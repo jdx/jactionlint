@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// The landing page (docs/index.md). The code blocks that a test or the release workflow keeps up to date stay in
-// index.md and fill the slots of this component: the demo workflow, its output and its fixes, and the CI workflow.
-// home.data.ts reads the findings of the demo and the number of rules at build time.
+// The landing page (docs/index.md). It presents the four things jactionlint does, in the order of the strip under
+// the hero: check, fix, run and update. The code blocks stay in index.md, where a test or the release workflow keeps
+// most of them up to date, and fill the slots of this component: the demo workflow, its output and its fixes, the
+// transcript of a local run, the diff of an update, and the CI workflow. home.data.ts reads the findings of the demo
+// and the number of rules at build time.
 import { computed, onUnmounted, ref } from "vue";
 import { data as home, type RuleGroup } from "../home.data";
 
@@ -118,12 +120,11 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   <div class="jh">
     <section class="jh-hero" aria-labelledby="jh-title">
       <div class="jh-hero-copy">
-        <p class="jh-eyebrow"><span class="jh-eyebrow-dot" aria-hidden="true"></span>Static checker for GitHub Actions</p>
-        <h1 id="jh-title">Catch broken and insecure workflows <span class="jh-gradient">before they run</span></h1>
+        <p class="jh-eyebrow"><span class="jh-eyebrow-dot" aria-hidden="true"></span>Linter and local runner for GitHub Actions</p>
+        <h1 id="jh-title">Lint, fix and run your workflows <span class="jh-gradient">before you push</span></h1>
         <p class="jh-lede">
-          jactionlint checks your workflows, composite actions and <code>dependabot.yml</code>. It type-checks
-          expressions, validates the inputs of actions and runs shellcheck on your scripts. It finds script injection,
-          risky triggers and tokens with more permissions than they need, and fixes what it can.
+          jactionlint finds the bugs and the security holes in your GitHub Actions workflows and fixes what it can.
+          Then it runs the jobs on your machine, actions included, with every step in a sandbox.
         </p>
         <div class="jh-actions">
           <a class="jh-button jh-button-brand" href="/install">Get started <span aria-hidden="true">→</span></a>
@@ -246,42 +247,47 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       </div>
     </section>
 
-    <section class="jh-stats" aria-label="jactionlint in numbers">
-      <ul>
+    <nav class="jh-verbs" aria-label="What jactionlint does">
+      <ol>
         <li>
-          <a href="/rules">
-            <span class="jh-stat-value">{{ home.rules.total }}</span>
-            <span class="jh-stat-label">rules, each with a stable ID</span>
+          <a href="#check">
+            <span class="jh-verb-name">Check</span>
+            <code class="jh-verb-command">jactionlint</code>
+            <span class="jh-verb-text">{{ home.rules.total }} rules find bugs, security holes and policy gaps.</span>
           </a>
         </li>
         <li>
-          <a href="/zizmor-parity">
-            <span class="jh-stat-value">{{ home.rules.security }}</span>
-            <span class="jh-stat-label">security rules, covering the audits of zizmor</span>
+          <a href="#fix">
+            <span class="jh-verb-name">Fix</span>
+            <code class="jh-verb-command">jactionlint --fix</code>
+            <span class="jh-verb-text">{{ home.rules.fixable }} of the rules repair what they find.</span>
           </a>
         </li>
         <li>
-          <a href="/fix">
-            <span class="jh-stat-value">{{ home.rules.fixable }}</span>
-            <span class="jh-stat-label">rules that <code>--fix</code> can repair</span>
+          <a href="#run">
+            <span class="jh-verb-name">Run</span>
+            <code class="jh-verb-command">jactionlint run</code>
+            <span class="jh-verb-text">Jobs and their actions run on your machine, in a sandbox.</span>
           </a>
         </li>
         <li>
-          <a href="/online">
-            <span class="jh-stat-value">0</span>
-            <span class="jh-stat-label">network requests unless you pass <code>--online</code></span>
+          <a href="#update">
+            <span class="jh-verb-name">Update</span>
+            <code class="jh-verb-command">jactionlint update</code>
+            <span class="jh-verb-text">Actions move to the latest release that your policy allows.</span>
           </a>
         </li>
-      </ul>
-    </section>
+      </ol>
+    </nav>
 
-    <section class="jh-section" aria-labelledby="jh-checks-title">
-      <p class="jh-kicker">What it checks</p>
+    <section id="check" class="jh-section" aria-labelledby="jh-checks-title">
+      <p class="jh-kicker jh-kicker-command">jactionlint</p>
       <h2 id="jh-checks-title">Bugs, security holes and policy gaps in one pass</h2>
       <p class="jh-section-lede">
-        jactionlint started as a fork of actionlint and covers its checks, and its security rules follow the audits of
-        zizmor. Every finding names its rule, and <code>jactionlint --explain &lt;rule&gt;</code> tells you why it
-        matters and how to fix it.
+        jactionlint started as a fork of actionlint and covers its checks, and its
+        <a href="/zizmor-parity">{{ home.rules.security }} security rules</a> follow the audits of zizmor. Every finding
+        names its rule, and <code>jactionlint --explain &lt;rule&gt;</code> tells you why it matters and how to fix it.
+        The checks use <a href="/online">no network</a> unless you pass <code>--online</code>.
       </p>
       <div class="jh-cards jh-cards-3">
         <article class="jh-card is-correctness">
@@ -327,9 +333,9 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       </div>
     </section>
 
-    <section class="jh-section jh-split" aria-labelledby="jh-fix-title">
+    <section id="fix" class="jh-section jh-split" aria-labelledby="jh-fix-title">
       <div class="jh-split-copy">
-        <p class="jh-kicker">Automatic fixes</p>
+        <p class="jh-kicker jh-kicker-command">jactionlint --fix</p>
         <h2 id="jh-fix-title">Fixes, not just findings</h2>
         <p class="jh-section-lede">
           <code>jactionlint --fix</code> repairs the findings that have a mechanical fix, and <code>--diff</code> shows
@@ -352,6 +358,97 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <div class="jh-code jh-diff">
           <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint --diff test.yaml</p>
           <slot name="diff" />
+        </div>
+      </div>
+    </section>
+
+    <section id="run" class="jh-runner" aria-labelledby="jh-run-title">
+      <div class="jh-runner-inner jh-split">
+        <div class="jh-split-copy">
+          <p class="jh-kicker jh-kicker-command">jactionlint run</p>
+          <h2 id="jh-run-title">Run the workflow on your machine</h2>
+          <p class="jh-section-lede">
+            <code>jactionlint run ci</code> runs the jobs of a workflow here: the scripts, the matrix, the
+            <code>needs:</code> wiring and the actions that the steps use. You debug a workflow without a push and
+            without a wait for a runner.
+          </p>
+          <dl class="jh-facts">
+            <div>
+              <dt>A sandbox, not a container</dt>
+              <dd>
+                The operating system isolates every step, with Landlock and seccomp on Linux and Seatbelt on macOS. A
+                step works in a copy of your checkout and cannot read your home directory or your credentials. No
+                container engine runs unless the workflow asks for a container.
+              </dd>
+            </div>
+            <div>
+              <dt>The real actions</dt>
+              <dd>
+                JavaScript, composite and Docker actions and reusable workflows run as they are. An action must be
+                pinned to a commit, because to run it is to run the code of someone else.
+              </dd>
+            </div>
+            <div>
+              <dt>A cache on your machine</dt>
+              <dd>
+                A local cache service answers <code>actions/cache</code> and the <code>setup-*</code> actions
+                unmodified, so the second run restores what the first one saved.
+              </dd>
+            </div>
+            <div>
+              <dt>The plan before the run</dt>
+              <dd>
+                <code>--list</code> prints the jobs and the matrix cells that would run, and
+                <code>--dry-run</code> prints the commands with their expressions replaced.
+              </dd>
+            </div>
+          </dl>
+          <p class="jh-links">
+            <a href="/run">Run workflows locally →</a>
+            <a href="/run#differences-from-github">Differences from GitHub →</a>
+          </p>
+        </div>
+        <div class="jh-window jh-code-window">
+          <div class="jh-window-bar">
+            <span class="jh-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="jh-window-title">Terminal</span>
+          </div>
+          <div class="jh-code jh-transcript">
+            <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint run ci</p>
+            <slot name="run" />
+          </div>
+          <p class="jh-window-note">
+            A run shows what the workflow does here, not whether it passes on GitHub, and it lists what it skipped and
+            why. It runs on Linux and macOS, and under WSL2 on Windows.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="update" class="jh-section jh-split jh-split-flip" aria-labelledby="jh-update-title">
+      <div class="jh-split-copy">
+        <p class="jh-kicker jh-kicker-command">jactionlint update</p>
+        <h2 id="jh-update-title">Update actions on your terms</h2>
+        <p class="jh-section-lede">
+          <code>jactionlint update</code> finds the latest release of each action and reusable workflow that your
+          policy allows. It lists the updates, <code>--diff</code> previews them and <code>--apply</code> writes them.
+        </p>
+        <ul class="jh-points">
+          <li>A cooldown holds a release back until it is as old as you ask, and tag filters leave releases out.</li>
+          <li><code>--freeze</code> pins each reference to the commit of its release, with the version in a comment.</li>
+          <li><code>--check</code> exits with status 1 when a reference has an update, for a hook or a CI job.</li>
+          <li>A reference never moves to an older version.</li>
+        </ul>
+        <a class="jh-more" href="/update">How updates work →</a>
+      </div>
+      <div class="jh-window jh-code-window">
+        <div class="jh-window-bar">
+          <span class="jh-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="jh-window-title">Terminal</span>
+        </div>
+        <div class="jh-code jh-diff">
+          <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint update --diff .github/workflows/ci.yml</p>
+          <slot name="update" />
         </div>
       </div>
     </section>
@@ -463,8 +560,11 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
     </section>
 
     <section class="jh-cta" aria-labelledby="jh-cta-title">
-      <h2 id="jh-cta-title">Run it on your repository</h2>
-      <p>One command installs it. Run <code>jactionlint</code> at the root of a repository, with no configuration.</p>
+      <h2 id="jh-cta-title">Try it on your repository</h2>
+      <p>
+        One command installs it. With no configuration, <code>jactionlint</code> checks the repository and
+        <code>jactionlint run --list</code> shows what its workflows would run.
+      </p>
       <div class="jh-install">
         <span class="jh-prompt" aria-hidden="true">$</span>
         <code>{{ installCommand }}</code>
@@ -1149,15 +1249,15 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   background: var(--jh-group);
 }
 
-/* Numbers */
+/* The four things jactionlint does, each a link to its section */
 
-.jh-stats {
+.jh-verbs {
   max-width: var(--jh-max);
   margin: 0 auto;
   padding: 0 var(--jh-gutter);
 }
 
-.jh-stats ul {
+.jh-verbs ol {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
@@ -1170,47 +1270,76 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   list-style: none;
 }
 
-@media (min-width: 768px) {
-  .jh-stats ul {
+@media (max-width: 479px) {
+  .jh-verbs ol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 960px) {
+  .jh-verbs ol {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-.jh-stats li {
+.jh-verbs li {
   background: var(--vp-c-bg);
 }
 
-.jh-stats a {
+.jh-verbs a {
   display: block;
   height: 100%;
-  padding: 20px 22px;
+  padding: 20px 22px 22px;
   transition: background-color 0.2s;
 }
 
-.jh-stats a:hover {
+.jh-verbs a:hover {
   background: var(--vp-c-bg-soft);
 }
 
-.jh-stat-value {
+.jh-verb-name {
   display: block;
   color: var(--vp-c-text-1);
-  font-size: 34px;
+  font-size: 22px;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  transition: color 0.2s;
 }
 
-.jh-stats a:hover .jh-stat-value {
+.jh-verb-name::after {
+  content: " →";
+  color: var(--vp-c-brand-1);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.jh-verbs a:hover .jh-verb-name {
   color: var(--vp-c-brand-1);
 }
 
-.jh-stat-label {
+.jh-verbs a:hover .jh-verb-name::after {
+  opacity: 1;
+}
+
+.jh .jh-verb-command {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.jh-verb-text {
   display: block;
-  margin-top: 6px;
+  margin-top: 10px;
   color: var(--vp-c-text-2);
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 /* Sections */
@@ -1232,7 +1361,20 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   text-transform: uppercase;
 }
 
+/* A section that is named after its command */
+.jh-kicker-command {
+  font-size: 13.5px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.jh-kicker-command::before {
+  content: "$ ";
+  opacity: 0.6;
+}
+
 .jh-section h2,
+.jh-runner h2,
 .jh-cta h2 {
   margin: 0;
   color: var(--vp-c-text-1);
@@ -1251,12 +1393,66 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   line-height: 1.65;
 }
 
-.jh-section a:not(.jh-button) {
+.jh-section a:not(.jh-button),
+.jh-runner a:not(.jh-button) {
   color: var(--vp-c-brand-1);
 }
 
-.jh-section a:not(.jh-button):hover {
+.jh-section a:not(.jh-button):hover,
+.jh-runner a:not(.jh-button):hover {
   text-decoration: underline;
+}
+
+.jh-section-lede a {
+  font-weight: 500;
+}
+
+/* The local runner: a band over the whole width of the page, so that it stands apart from the sections of the linter */
+
+.jh-runner {
+  margin-top: 88px;
+  border-top: 1px solid var(--jh-border);
+  border-bottom: 1px solid var(--jh-border);
+  background: var(--vp-c-bg-soft);
+}
+
+.jh-runner-inner {
+  max-width: var(--jh-max);
+  margin: 0 auto;
+  padding: 72px var(--jh-gutter);
+}
+
+.jh-runner :not(pre) > code {
+  background: var(--vp-c-default-soft);
+}
+
+.jh-facts {
+  margin: 28px 0 0;
+}
+
+.jh-facts > div {
+  padding: 14px 0;
+  border-top: 1px solid var(--jh-border);
+}
+
+.jh-facts dt {
+  color: var(--vp-c-text-1);
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.jh-facts dd {
+  margin: 4px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.jh-runner .jh-links {
+  margin-top: 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--jh-border);
 }
 
 .jh-cards {
@@ -1366,6 +1562,14 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
     gap: 56px;
   }
 
+  /* The window on the left: the text comes first in the document, for a narrow screen and a screen reader */
+  .jh-split-flip {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  }
+
+  .jh-split-flip > .jh-split-copy {
+    order: 1;
+  }
 }
 
 .jh-points {
@@ -1411,6 +1615,25 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
 .jh-code code {
   font-size: 12.5px;
   line-height: 1.7;
+}
+
+/* A transcript wraps, as a terminal does: its lines are sentences, not code */
+.jh-transcript pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jh-transcript code {
+  width: auto;
+}
+
+/* The rest of a wrapped line hangs under its start, further in than the output of a step */
+.jh-transcript .line {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
+  padding-left: 6ch;
+  text-indent: -6ch;
 }
 
 .jh-diff .line {

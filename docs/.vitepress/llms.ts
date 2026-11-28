@@ -9,7 +9,7 @@ import { sidebar, type SidebarItem } from "./sidebar.ts";
 const siteUrl = "https://jactionlint.jdx.dev";
 const title = "jactionlint";
 const summary =
-  "A static checker for GitHub Actions workflow files: syntax, type-checked expressions, action inputs, reusable workflows, shellcheck and security checks.";
+  "A linter and a local runner for GitHub Actions workflows: syntax, type-checked expressions, action inputs, reusable workflows, shellcheck and security checks, automatic fixes, `jactionlint run` to run the jobs on your machine in a sandbox, and `jactionlint update` to update the actions.";
 const maxDescription = 200;
 
 interface Entry {

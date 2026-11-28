@@ -1,8 +1,8 @@
 ---
 layout: page
 sidebar: false
-title: Lint GitHub Actions workflows for bugs and security holes
-description: jactionlint checks GitHub Actions workflows, composite actions and dependabot.yml. It type-checks expressions, validates action inputs, runs shellcheck on scripts, finds script injection, risky triggers and excessive permissions, and fixes what it can.
+title: Lint, fix and run GitHub Actions workflows
+description: jactionlint checks GitHub Actions workflows, composite actions and dependabot.yml for bugs and security holes and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and updates the actions that the workflows use.
 ---
 
 <!--
@@ -10,6 +10,11 @@ The page is drawn by theme/HomePage.vue, and the code blocks below fill its slot
 (docs_demo_test.go) runs jactionlint on the demo:input block and compares its output with the demo:* blocks here and in
 README.md, and home.data.ts reads the findings of demo:output to mark them in the workflow. The release workflow
 updates the pin of jdx/jactionlint in the CI workflow.
+
+No test runs the run and update blocks, because a run needs the sandbox and the network and an update needs GitHub.
+They are what `jactionlint run ci` and `jactionlint update --diff .github/workflows/ci.yml` printed for the workflow
+that README.md shows under "Run a workflow locally", with lines of the step output left out of the run. Regenerate
+both when the format of either command changes.
 -->
 
 <HomePage>
@@ -94,6 +99,56 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
 +        env:
 +          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
        - run: echo "${{ matrix.os }}"
+```
+
+</template>
+<template v-slot:run>
+
+```jactionlint-run
+[job] test (ubuntu-latest)
+  [step 1] Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+    actions/checkout is replaced by the workspace copy of your checkout (758275c0ee34); use --no-shim actions/checkout to run the real action
+  [step 1] success
+  [step 2] Run actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+    Found in cache @ ~/.cache/jactionlint/toolcache/linux-amd64/node/24.22.3/x64
+    node: v24.22.3
+    npm: 11.19.1
+  [step 2] success
+  [step 3] Run npm test
+    ✔ adds an item (0.559036ms)
+    ✔ applies a coupon (0.114266ms)
+    ℹ pass 2
+    ℹ fail 0
+  [step 3] success
+  [post step 2] Post actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+  [post step 2] success
+[job] test (ubuntu-latest): success
+[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+
+Summary
+  success   test (ubuntu-latest)
+  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+```
+
+</template>
+<template v-slot:update>
+
+```diff
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -13,10 +13,10 @@
+     runs-on: ${{ matrix.os }}
+     timeout-minutes: 10
+     steps:
+-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           persist-credentials: false
+-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+           node-version: 24
+       - run: npm test
 ```
 
 </template>
