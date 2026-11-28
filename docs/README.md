@@ -9,6 +9,8 @@ This directory holds the pages of the jactionlint documentation. The site [jacti
 | [Ignore findings](ignore.md) | you accept a finding and silence it with a comment, an option, the config file or a zizmor comment. |
 | [Adopt new checks with a baseline](baseline.md) | you adopt a stricter profile before everything is fixed: record a baseline so that only new findings fail. |
 | [Fix findings automatically](fix.md) | you preview and apply the automatic fixes and want to know why a finding is not fixed. |
+| [Run workflows locally](run.md) | you run the jobs of a workflow on your machine with `jactionlint run` and want to know what the sandbox allows and how a local run differs from GitHub. |
+| [Update actions](update.md) | you update the actions that your workflows use with `jactionlint update`, with a cooldown, tag filters and pins to a commit. |
 | [Run jactionlint in CI](ci.md) | you run jactionlint on GitHub Actions with the action, mise, Docker or the download script and show findings as annotations or code scanning alerts. |
 | [Git hooks and editors](hooks.md) | you run jactionlint from hk or pre-commit, or connect an editor or another tool. |
 | [Online checks](online.md) | you turn on the checks that ask GitHub about the actions a workflow uses and want to know what they send and what happens when GitHub does not answer. |

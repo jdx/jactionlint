@@ -46,6 +46,72 @@ export const jactionlintOutput: Language = {
 };
 
 /**
+ * The transcript of `jactionlint run`: the labels of the jobs and the steps dimmed, what a step runs bold, and the
+ * result of a job or a step in the color of the result. The output of a step keeps the color of the text. Use it as
+ * ```jactionlint-run.
+ *
+ *   [job] test (ubuntu-latest)
+ *     [step 3] Run npm test
+ *       ✔ adds an item (0.559036ms)
+ *     [step 3] success
+ *   [job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux)
+ */
+const runResult = (result: string, scope: string) => [
+  {
+    match: `^(\\[job\\]) (.+?)(:) (${result})( \\(.*\\))?$`,
+    captures: {
+      1: { name: "comment.label.jactionlint-run" },
+      2: { name: "markup.bold.job.jactionlint-run" },
+      3: { name: "comment.separator.jactionlint-run" },
+      4: { name: `${scope}.jactionlint-run` },
+      5: { name: "comment.reason.jactionlint-run" },
+    },
+  },
+  {
+    match: `^(\\s+\\[(?:post )?step [0-9.]+\\]) (${result})( \\(.*\\))?$`,
+    captures: {
+      1: { name: "comment.label.jactionlint-run" },
+      2: { name: `${scope}.jactionlint-run` },
+      3: { name: "comment.reason.jactionlint-run" },
+    },
+  },
+  {
+    // A line of the summary. Two spaces come before the reason, one before the cell of a matrix in the name of a job
+    match: `^(\\s+)(${result})(\\s+)(.+?)(\\s{2,}\\(.*\\))?$`,
+    captures: {
+      2: { name: `${scope}.jactionlint-run` },
+      4: { name: "markup.bold.job.jactionlint-run" },
+      5: { name: "comment.reason.jactionlint-run" },
+    },
+  },
+];
+
+export const jactionlintRun: Language = {
+  name: "jactionlint-run",
+  scopeName: "text.jactionlint-run",
+  patterns: [
+    ...runResult("success", "entity.name.tag.success"),
+    ...runResult("failure", "keyword.failure"),
+    ...runResult("skipped", "variable.skipped"),
+    {
+      match: "^(\\[job\\]) (.+)$",
+      captures: {
+        1: { name: "comment.label.jactionlint-run" },
+        2: { name: "markup.bold.job.jactionlint-run" },
+      },
+    },
+    {
+      match: "^(\\s+\\[(?:post )?step [0-9.]+\\]) (.+)$",
+      captures: {
+        1: { name: "comment.label.jactionlint-run" },
+        2: { name: "markup.bold.command.jactionlint-run" },
+      },
+    },
+    { match: "^Summary$", name: "markup.bold.summary.jactionlint-run" },
+  ],
+};
+
+/**
  * Marks the lines of a ```diff block as added, removed or a hunk header, so that CSS can give a whole line a
  * background: Shiki colors only the text of the line.
  */

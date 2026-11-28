@@ -118,8 +118,6 @@ Differences from GitHub that you can see in the plan: a matrix built from JSON l
 | `--explain ID` | Explain a skip or a refusal (`--explain list` names them). |
 | `--version` | Print the behavior version of the runner. |
 
-Running the steps is not implemented yet.
-
 ## Actions and reusable workflows
 
 `uses:` steps run, in the sandbox like every other step.

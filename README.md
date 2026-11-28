@@ -4,7 +4,7 @@
 
 # jactionlint
 
-**Catch broken and insecure GitHub Actions workflows before they run.**
+**Lint, fix and run GitHub Actions workflows before you push.**
 
 [![CI status](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml/badge.svg)](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml)
 [![Latest release](https://img.shields.io/github/v/release/jdx/jactionlint?label=release&color=0f766e)](https://github.com/jdx/jactionlint/releases/latest)
@@ -14,18 +14,16 @@
 
 </div>
 
-jactionlint is a static checker for GitHub Actions. It reads your workflows, composite actions and `dependabot.yml` and reports two kinds of problems: the mistakes that make a run fail or misbehave, and the patterns that let an outsider run code in your repository or steal its token. It started as a fork of [actionlint](https://github.com/rhysd/actionlint) and covers its checks, and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor).
+jactionlint is a linter and a local runner for GitHub Actions. It finds the bugs and the security holes in your workflows, composite actions and `dependabot.yml` and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and it updates the actions that your workflows use. One binary does the four things:
 
-- **Correctness.** Unknown keys and events, type errors in `${{ }}` expressions, wrong inputs of actions and reusable workflows, and broken `needs:`, cron and glob patterns. [shellcheck](https://github.com/koalaman/shellcheck) and [pyflakes](https://github.com/PyCQA/pyflakes) check the scripts of `run:` steps.
-- **Security.** Script injection, excessive token permissions, dangerous triggers such as `pull_request_target`, cache poisoning, credentials left in the checkout and AI agent actions that outsiders can steer.
-- **Policy.** Actions used by a tag instead of a commit, and workflows without `permissions:`, a job timeout or a concurrency group.
-- **Fixes.** `jactionlint --fix` repairs what has a mechanical fix, and `--diff` shows the change first.
-- **Gradual adoption.** Profiles choose how much is checked, and a baseline fails the build only on new findings.
-- **Local runs.** `jactionlint run ci` runs the jobs of a workflow on your machine, every step in an OS sandbox, with a local actions cache and no container engine unless the workflow asks for one. See [Run workflows locally](https://jactionlint.jdx.dev/run).
-- **Updates.** `jactionlint update` finds the latest release of each action that your cooldown, tag and immutability policy allows, and shows, previews (`--diff`) or writes (`--apply`) the new references, pinned to a commit SHA with a version comment if you like. See [Update actions](https://jactionlint.jdx.dev/update).
-- **No network unless you ask.** The [online checks](https://jactionlint.jdx.dev/online), which ask GitHub about archived repositories, impostor commits and published advisories, run only with `--online`.
+| Command | What it does |
+| --- | --- |
+| `jactionlint` | **Check.** Reports the mistakes that make a run fail or misbehave, the patterns that let an outsider run code in your repository or steal its token, and the conventions that you want to enforce. |
+| `jactionlint --fix` | **Fix.** Repairs the findings that have a mechanical fix. `--diff` shows the change first. |
+| `jactionlint run` | **Run.** Runs the jobs of a workflow here, with the actions that the steps use. The operating system isolates every step, and no container engine runs unless the workflow asks for a container. |
+| `jactionlint update` | **Update.** Moves each action to the latest release that your cooldown and your tag filters allow, pinned to a commit if you like. |
 
-Try it without installing anything in the [playground](https://jactionlint.jdx.dev/playground), which runs jactionlint in your browser.
+jactionlint started as a fork of [actionlint](https://github.com/rhysd/actionlint) and covers its checks, and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor). Try the checks without installing anything in the [playground](https://jactionlint.jdx.dev/playground), which runs jactionlint in your browser.
 
 <a id="quick-start"></a>
 ## Quick start
@@ -34,7 +32,9 @@ Install jactionlint with [mise](https://mise.jdx.dev) and run it at the root of 
 
 ```sh
 mise use -g jactionlint
-jactionlint
+jactionlint              # check the workflows
+jactionlint --diff       # preview the fixes
+jactionlint run --list   # the jobs that a local run would start
 ```
 
 With no arguments, jactionlint checks the workflows, composite actions, `dependabot.yml` and Actions lock file of the repository. Pass file names to check only those, or `-` to read standard input. It exits with status 1 when a finding of level `error` is left.
@@ -49,7 +49,16 @@ Other ways to install it:
 
 Packages named `actionlint`, as in Homebrew core, install the original project, not this fork. [Installation](https://jactionlint.jdx.dev/install) covers every method.
 
-## Example
+<a id="example"></a>
+## Check and fix workflows
+
+The rules are in three groups:
+
+- **Correctness.** Unknown keys and events, type errors in `${{ }}` expressions, wrong inputs of actions and reusable workflows, and broken `needs:`, cron and glob patterns. [shellcheck](https://github.com/koalaman/shellcheck) and [pyflakes](https://github.com/PyCQA/pyflakes) check the scripts of `run:` steps.
+- **Security.** Script injection, excessive token permissions, dangerous triggers such as `pull_request_target`, cache poisoning, credentials left in the checkout and AI agent actions that outsiders can steer.
+- **Policy.** Actions used by a tag instead of a commit, and workflows without `permissions:`, a job timeout or a concurrency group.
+
+The checks use no network unless you ask. The [online checks](https://jactionlint.jdx.dev/online), which ask GitHub about archived repositories, impostor commits and published advisories, run only with `--online`.
 
 This workflow has a typo in a trigger, untrusted input in a script and an undefined matrix property. It also uses an action by tag and sets no permissions, timeout or concurrency group. Save it as `test.yaml`:
 
@@ -134,6 +143,103 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
        - run: echo "${{ matrix.os }}"
 ```
 
+## Run a workflow locally
+
+`jactionlint run` runs the jobs of a workflow on your machine, so that you can debug a script, an expression, a matrix or the `needs:` wiring without a push. Take this workflow, `.github/workflows/ci.yml`, in a Node.js project:
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - run: npm test
+```
+
+`jactionlint run ci` runs it. On Linux, the job for `ubuntu-latest` runs and the job for `macos-latest` is skipped, with the reason:
+
+```text
+[job] test (ubuntu-latest)
+  [step 1] Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+    actions/checkout is replaced by the workspace copy of your checkout (758275c0ee34); use --no-shim actions/checkout to run the real action
+  [step 1] success
+  [step 2] Run actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+    Found in cache @ ~/.cache/jactionlint/toolcache/linux-amd64/node/24.22.3/x64
+    node: v24.22.3
+    npm: 11.19.1
+  [step 2] success
+  [step 3] Run npm test
+    ✔ adds an item (0.559036ms)
+    ✔ applies a coupon (0.114266ms)
+    ℹ pass 2
+    ℹ fail 0
+  [step 3] success
+  [post step 2] Post actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+  [post step 2] success
+[job] test (ubuntu-latest): success
+[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+
+Summary
+  success   test (ubuntu-latest)
+  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+```
+
+The output of the steps is shortened here. What happens in a run:
+
+- **Every step runs in a sandbox** that the operating system enforces: Landlock and seccomp on Linux, Seatbelt on macOS. A step works in a copy of your checkout with a throwaway home directory. It cannot read your real home directory, and your environment variables, such as your tokens, do not reach it. `jactionlint run --check-sandbox` tests what your machine can enforce.
+- **The actions are the real ones.** JavaScript, composite and Docker actions and reusable workflows run as they are. An action must be pinned to a commit SHA, because to run it is to run the code of someone else. `--trust-actions` lifts that rule.
+- **No container engine runs** unless the workflow asks for a container or you pass `--container`. There is no runner image to pull. The tools of a hosted runner are there only if your machine has them or a step installs them.
+- **A local cache service** answers `actions/cache` and the `setup-*` actions unmodified, so the second run restores what the first one saved.
+- **Secrets are yours to give.** No token is injected: `secrets.*` and `github.token` are empty until you pass `--secret`, and the output masks them.
+- **You can see the plan first.** `jactionlint run --list` prints the jobs and the matrix cells that would run, and `--dry-run` prints the commands with their expressions replaced.
+
+A run answers the question "what does this do here", not "will this pass on GitHub". It lists everything that it skipped and why, and [Differences from GitHub](https://jactionlint.jdx.dev/run#differences-from-github) lists the rest. It runs on Linux and macOS. On Windows, use WSL2. See [Run workflows locally](https://jactionlint.jdx.dev/run).
+
+## Update actions
+
+`jactionlint update` reads the actions and reusable workflows that your workflows use and asks GitHub for the latest release of each that your policy allows. It lists the updates, `--diff` previews them and `--apply` writes them. For the workflow above, `jactionlint update --diff .github/workflows/ci.yml` prints:
+
+```diff
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -13,10 +13,10 @@
+     runs-on: ${{ matrix.os }}
+     timeout-minutes: 10
+     steps:
+-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+         with:
+           persist-credentials: false
+-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+           node-version: 24
+       - run: npm test
+```
+
+- **A cooldown** (`--min-age DAYS`, or `update.cooldown-days` in the config file) holds a release back until it is that old, and tag filters leave releases out.
+- **`--freeze`** pins each reference to the commit SHA of its release, with the version in a comment. A reference that is a commit SHA stays one.
+- **`--check`** exits with status 1 when a reference has an update, for a hook or a CI job.
+- **A reference never moves to an older version**, whatever the policy says.
+
+`update` is separate from `--fix`, so a lint run never moves a version. See [Update actions](https://jactionlint.jdx.dev/update).
+
 <a id="in-ci-with-mise"></a>
 ## Run it in CI
 
@@ -198,6 +304,8 @@ Silence a finding that you accept with a comment such as `# jactionlint ignore=u
 - [Installation](https://jactionlint.jdx.dev/install) and [Run jactionlint](https://jactionlint.jdx.dev/usage): install it, run it and read a finding.
 - [Checks](https://jactionlint.jdx.dev/checks) and [Rules](https://jactionlint.jdx.dev/rules): what each rule finds, with an example and the fix.
 - [Fix findings automatically](https://jactionlint.jdx.dev/fix): safe and unsafe fixes, and why a finding has none.
+- [Run workflows locally](https://jactionlint.jdx.dev/run): the sandbox, actions, containers, the cache and the differences from GitHub.
+- [Update actions](https://jactionlint.jdx.dev/update): how a release is chosen, pinning and the policy options.
 - [Configuration](https://jactionlint.jdx.dev/config): `.github/jactionlint.yaml`, profiles and rule levels.
 - [Go API](https://jactionlint.jdx.dev/api): use jactionlint from a Go program.
 

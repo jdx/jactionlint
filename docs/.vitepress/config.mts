@@ -1,5 +1,5 @@
 import { defineConfig } from "vitepress";
-import { diffLines, jactionlintOutput } from "./highlight.ts";
+import { diffLines, jactionlintOutput, jactionlintRun } from "./highlight.ts";
 import { generateLlms } from "./llms.ts";
 import { generateOgImage } from "./og/og.ts";
 import { redirects } from "./redirects.ts";
@@ -7,8 +7,8 @@ import { sidebar } from "./sidebar.ts";
 
 const siteUrl = "https://jactionlint.jdx.dev";
 const siteDescription =
-  "jactionlint is a static checker for GitHub Actions workflow files: syntax, type-checked expressions, action inputs, reusable workflows, shellcheck and security checks.";
-const socialTitle = "jactionlint — static checker for GitHub Actions workflow files";
+  "jactionlint is a linter and a local runner for GitHub Actions workflows: it type-checks expressions, validates action inputs, runs shellcheck, finds security holes, fixes what it can and runs the jobs on your machine in a sandbox.";
+const socialTitle = "jactionlint — lint, fix and run GitHub Actions workflows";
 
 export default defineConfig({
   title: "jactionlint",
@@ -20,7 +20,7 @@ export default defineConfig({
   srcExclude: ["README.md"],
 
   markdown: {
-    languages: [jactionlintOutput],
+    languages: [jactionlintOutput, jactionlintRun],
     codeTransformers: [diffLines],
     config(md) {
       // The docs talk about GitHub's ${{ }} expression syntax in plain text.
