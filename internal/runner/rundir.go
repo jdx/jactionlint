@@ -97,6 +97,11 @@ func (r *RunDir) BaseEnv() map[string]string {
 		"AGENT_TOOLSDIRECTORY": r.ToolCache,
 		"CI":                   "true",
 		"GITHUB_ACTIONS":       "true",
+		// The workspace copy lies inside the checkout it was copied from (.jactionlint/run/<id>), and mise reads the
+		// config files of every parent directory. It would load the checkout's mise.toml on top of the copy's, or fail
+		// on it, since the sandbox refuses it. On GitHub the parents of the workspace hold no such files, so mise stops
+		// at the directory above the copy here. A step that sets MISE_CEILING_PATHS itself overrides this.
+		"MISE_CEILING_PATHS": filepath.Dir(r.Work),
 	}
 }
 

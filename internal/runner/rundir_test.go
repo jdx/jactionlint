@@ -120,6 +120,9 @@ func TestNewRunDir(t *testing.T) {
 	if env["HOME"] != rd.Home || env["RUNNER_TEMP"] != rd.Temp || env["CI"] != "true" {
 		t.Errorf("env = %v", env)
 	}
+	if got, want := env["MISE_CEILING_PATHS"], filepath.Dir(rd.Work); got != want {
+		t.Errorf("MISE_CEILING_PATHS = %q, want %q", got, want)
+	}
 	if err := rd.Remove(); err != nil {
 		t.Fatal(err)
 	}
