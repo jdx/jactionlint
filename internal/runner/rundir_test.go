@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -120,10 +121,24 @@ func TestNewRunDir(t *testing.T) {
 	if env["HOME"] != rd.Home || env["RUNNER_TEMP"] != rd.Temp || env["CI"] != "true" {
 		t.Errorf("env = %v", env)
 	}
+	// A temp dir under a path with the list separator gets no ceiling; the
+	// separator test below covers that case.
+	if ceiling := filepath.Dir(rd.Work); !strings.ContainsRune(ceiling, os.PathListSeparator) {
+		if got := env["MISE_CEILING_PATHS"]; got != ceiling {
+			t.Errorf("MISE_CEILING_PATHS = %q, want %q", got, ceiling)
+		}
+	}
 	if err := rd.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(rd.Root); err == nil {
 		t.Error("run dir not removed")
+	}
+}
+
+func TestBaseEnvMiseCeilingPathsSkipsListSeparator(t *testing.T) {
+	work := filepath.Join(string(filepath.Separator)+"tmp", "a"+string(os.PathListSeparator)+"b", ".jactionlint", "run", "x", "work")
+	if v, ok := (&RunDir{Work: work}).BaseEnv()["MISE_CEILING_PATHS"]; ok {
+		t.Errorf("MISE_CEILING_PATHS = %q, want it unset for a path that holds the list separator", v)
 	}
 }
