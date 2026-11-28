@@ -130,3 +130,10 @@ func TestNewRunDir(t *testing.T) {
 		t.Error("run dir not removed")
 	}
 }
+
+func TestBaseEnvMiseCeilingPathsSkipsListSeparator(t *testing.T) {
+	work := filepath.Join(string(filepath.Separator)+"tmp", "a"+string(os.PathListSeparator)+"b", ".jactionlint", "run", "x", "work")
+	if v, ok := (&RunDir{Work: work}).BaseEnv()["MISE_CEILING_PATHS"]; ok {
+		t.Errorf("MISE_CEILING_PATHS = %q, want it unset for a path that holds the list separator", v)
+	}
+}

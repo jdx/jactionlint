@@ -85,7 +85,7 @@ func (r *RunDir) Remove() error { return os.RemoveAll(r.Root) }
 
 // BaseEnv is the environment every step starts from, before the GITHUB_* variables and the step's own env.
 func (r *RunDir) BaseEnv() map[string]string {
-	return map[string]string{
+	env := map[string]string{
 		"HOME":                 r.Home,
 		"XDG_CONFIG_HOME":      filepath.Join(r.Home, ".config"),
 		"XDG_CACHE_HOME":       filepath.Join(r.Home, ".cache"),
@@ -97,12 +97,17 @@ func (r *RunDir) BaseEnv() map[string]string {
 		"AGENT_TOOLSDIRECTORY": r.ToolCache,
 		"CI":                   "true",
 		"GITHUB_ACTIONS":       "true",
-		// The workspace copy lies inside the checkout it was copied from (.jactionlint/run/<id>), and mise reads the
-		// config files of every parent directory. It would load the checkout's mise.toml on top of the copy's, or fail
-		// on it, since the sandbox refuses it. On GitHub the parents of the workspace hold no such files, so mise stops
-		// at the directory above the copy here. A step that sets MISE_CEILING_PATHS itself overrides this.
-		"MISE_CEILING_PATHS": filepath.Dir(r.Work),
 	}
+	// The workspace copy lies inside the checkout it was copied from (.jactionlint/run/<id>), and mise reads the config
+	// files of every parent directory. It would load the checkout's mise.toml on top of the copy's, or fail on it, since
+	// the sandbox refuses it. On GitHub the parents of the workspace hold no such files, so mise (2025.10.7 and later)
+	// stops at the directory above the copy here. mise splits the variable at the path list separator and has no way
+	// to quote one, so a checkout whose path contains it gets no ceiling rather than one that names other directories.
+	// A step that sets MISE_CEILING_PATHS itself overrides this.
+	if ceiling := filepath.Dir(r.Work); !strings.ContainsRune(ceiling, os.PathListSeparator) {
+		env["MISE_CEILING_PATHS"] = ceiling
+	}
+	return env
 }
 
 // CopyWorkspace fills dst with what a fresh checkout of the repository at src plus its working changes would hold:
