@@ -59,6 +59,41 @@ func TestRequireExpressionWrapping(t *testing.T) {
 	}
 }
 
+// The runner passes needs and vars to a step of a composite action only when its if: has no ${{ }}, so
+// wrapping such a condition would stop the action from loading (#373).
+func TestRequireExpressionWrappingKeepsCompositeIfWithNeedsOrVars(t *testing.T) {
+	tests := []struct {
+		cond string
+		want int
+	}{
+		{"vars.NAME != ''", 0},
+		{"needs.build.result == 'success'", 0},
+		{"success() && VARS.NAME", 0},
+		{"github.ref == 'refs/heads/main'", 1},
+		{"env.FLAG == 'true'", 1},
+	}
+	for _, tc := range tests {
+		src := "name: x\ndescription: x\nruns:\n  using: composite\n  steps:\n    - run: echo\n      shell: bash\n      if: " + tc.cond + "\n"
+		l, err := NewLinter(io.Discard, &LinterOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.defaultConfig = ruleSwitch("require-expression-wrapping", true)
+		errs, err := l.Lint(".github/actions/x/action.yml", []byte(src), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := countMsg(errs, "require-expression-wrapping"); got != tc.want {
+			t.Errorf("cond=%q: want %d errors got %d (%v)", tc.cond, tc.want, got, errs)
+		}
+		for _, e := range errs {
+			if e.Kind == "expression" {
+				t.Errorf("cond=%q: a bare if: of a composite step can read needs and vars: %v", tc.cond, e)
+			}
+		}
+	}
+}
+
 func TestCheckFalsyTernary(t *testing.T) {
 	tests := []struct {
 		expr string
