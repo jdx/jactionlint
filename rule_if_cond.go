@@ -7,6 +7,7 @@ import (
 // RuleIfCond is a rule to check if: conditions.
 type RuleIfCond struct {
 	RuleBase
+	composite bool // the steps are the ones of a composite action
 }
 
 // NewRuleIfCond creates new RuleIfCond instance.
@@ -17,6 +18,12 @@ func NewRuleIfCond() *RuleIfCond {
 			desc: "Checks for if: conditions which are always true/false",
 		},
 	}
+}
+
+// VisitWorkflowPre is callback when visiting Workflow node before visiting its children.
+func (rule *RuleIfCond) VisitWorkflowPre(n *Workflow) error {
+	rule.composite = n.IsComposite()
+	return nil
 }
 
 // VisitStep is callback when visiting Step node.
@@ -42,7 +49,7 @@ func (rule *RuleIfCond) checkIfCond(n *String) {
 	if s >= 0 && e >= 0 {
 		rule.checkPlaceholder(n, s, e)
 	} else {
-		if rule.Config().RuleEnabled("require-expression-wrapping") && strings.TrimSpace(n.Value) != "" {
+		if rule.Config().RuleEnabled("require-expression-wrapping") && strings.TrimSpace(n.Value) != "" && !rule.needsBareIf(n) {
 			rule.ReportIDf("require-expression-wrapping", n.Pos, "if: condition %q must be wrapped in ${{ }} because \"require-expression-wrapping\" is enabled", n.Value)
 		}
 		rule.checkBare(n)
@@ -69,6 +76,29 @@ func (rule *RuleIfCond) checkPlaceholder(n *String, start, end int) {
 		return
 	}
 	rule.checkExpression(n.Pos, n.Value[start+len("${{"):end])
+}
+
+// needsBareIf tells whether the condition is one of a step of a composite action which reads the needs or the
+// vars context. The runner passes those only to a condition without ${{ }}, so wrapping it would stop the
+// action from loading (#373).
+func (rule *RuleIfCond) needsBareIf(n *String) bool {
+	if !rule.composite {
+		return false
+	}
+	e, err := NewExprParser().Parse(NewExprLexer(strings.TrimSpace(n.Value) + "}}"))
+	if err != nil {
+		return false
+	}
+	found := false
+	VisitExprNode(e, func(node, _ ExprNode, entering bool) {
+		if v, ok := node.(*VariableNode); ok && entering {
+			switch strings.ToLower(v.Name) {
+			case "needs", "vars":
+				found = true
+			}
+		}
+	})
+	return found
 }
 
 // checkBare checks an "if:" condition without ${{ }}.

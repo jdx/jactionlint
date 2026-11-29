@@ -31,6 +31,7 @@ type RuleExpression struct {
 	jobsTy           *ObjectType
 	payload          *eventPayload // what is known of github.event, or nil
 	workflow         *Workflow
+	bareIf           bool // an "if:" condition without ${{ }} is being checked
 	localActions     *LocalActionsCache
 	localWorkflows   *LocalReusableWorkflowCache
 	// online reads the outputs of actions which are not in the data set; nil when the online checks are off.
@@ -834,7 +835,8 @@ func (rule *RuleExpression) checkIfCondition(str *String, workflowKey string) {
 	} else {
 		src := str.Value + "}}" // }} is necessary since lexer lexes it as end of tokens
 		rule.origin = &exprOrigin{str: str, text: src}
-		defer func() { rule.origin = nil }()
+		rule.bareIf = true
+		defer func() { rule.origin, rule.bareIf = nil, false }()
 		line, col := rule.originPos(0)
 
 		expr, err := str.condExpr()
@@ -1068,6 +1070,7 @@ func (rule *RuleExpression) checkSemanticsOfExprNode(expr ExprNode, line, col in
 		c.UpdateJobs(rule.jobsTy)
 	}
 	c.setEventPayload(rule.payload)
+	var dropped []string // the contexts which a composite action does not get here
 	if workflowKey != "" {
 		ctx, sp := WorkflowKeyAvailability(workflowKey)
 		if a, ok := actionKeyAvailability[workflowKey]; ok {
@@ -1077,7 +1080,13 @@ func (rule *RuleExpression) checkSemanticsOfExprNode(expr ExprNode, line, col in
 			rule.Debug("No context availability was found for workflow key %q", workflowKey)
 		}
 		if rule.workflow != nil && rule.workflow.IsComposite() {
-			ctx = compositeContexts(ctx)
+			narrowed := compositeContexts(ctx, rule.bareIf)
+			for _, n := range ctx {
+				if !slices.Contains(narrowed, n) {
+					dropped = append(dropped, n)
+				}
+			}
+			ctx = narrowed
 		}
 		c.SetContextAvailability(ctx)
 		c.SetSpecialFunctionAvailability(sp)
@@ -1085,7 +1094,7 @@ func (rule *RuleExpression) checkSemanticsOfExprNode(expr ExprNode, line, col in
 
 	ty, errs := c.Check(expr)
 	if rule.workflow != nil && rule.workflow.IsComposite() {
-		errs = compositeExprErrors(errs)
+		errs = compositeExprErrors(errs, dropped)
 	}
 	ok := true
 	for _, err := range errs {
@@ -1491,12 +1500,22 @@ func init() {
 }
 
 // compositeContexts narrows the contexts available to a step of a workflow job to those available in a
-// composite action. GitHub documents only one difference: the secrets context is not available, so
-// a secret must be passed as an input. The other contexts are left alone because the runner does not
-// document whether it passes them on.
+// composite action. GitHub documents that the secrets context is not available, so a secret must be passed as
+// an input. The runner does not pass on the needs and vars contexts either: "Unrecognized named-value" stops
+// the action from loading when one is in run:, env:, with:, working-directory:, name:, continue-on-error:, the
+// value of an output, or an if: wrapped in ${{ }}. The one exception is the if: of a step without ${{ }},
+// which the runner evaluates with the contexts of the job (#373).
 // https://docs.github.com/en/actions/reference/workflows-and-actions/contexts
-func compositeContexts(ctx []string) []string {
-	return slices.DeleteFunc(slices.Clone(ctx), func(c string) bool { return c == "secrets" })
+func compositeContexts(ctx []string, bareIf bool) []string {
+	return slices.DeleteFunc(slices.Clone(ctx), func(c string) bool {
+		switch c {
+		case "secrets":
+			return true
+		case "needs", "vars":
+			return !bareIf
+		}
+		return false
+	})
 }
 
 // visitActionPre checks the parts of an action.yml which are not steps: the defaults of the inputs. It
@@ -1533,14 +1552,26 @@ func (rule *RuleExpression) visitActionPre(a *ActionFile) {
 	rule.matrixTy = nil
 }
 
-// compositeExprErrors tells what to do instead when a composite action reads the secrets context.
-func compositeExprErrors(errs []*ExprError) []*ExprError {
+// compositeExprErrors tells what to do instead when a composite action reads a context which the runner does
+// not pass on to it. dropped are the contexts which compositeContexts removed.
+func compositeExprErrors(errs []*ExprError, dropped []string) []*ExprError {
 	ret := make([]*ExprError, 0, len(errs))
 	for _, e := range errs {
-		if rest, ok := strings.CutPrefix(e.Message, `context "secrets" is not allowed here. `); ok && e.ID == "context-availability" {
-			c := *e
-			c.Message = `context "secrets" is not allowed in a composite action because secrets are not passed to it. declare an input and let the workflow pass the secret with "with:". ` + rest
-			e = &c
+		if e.ID == "context-availability" {
+			for _, n := range dropped {
+				rest, ok := strings.CutPrefix(e.Message, `context "`+n+`" is not allowed here. `)
+				if !ok {
+					continue
+				}
+				c := *e
+				if n == "secrets" {
+					c.Message = `context "secrets" is not allowed in a composite action because secrets are not passed to it. declare an input and let the workflow pass the secret with "with:". ` + rest
+				} else {
+					c.Message = `context "` + n + `" is not allowed here in a composite action because the runner passes it only to the "if:" of a step without ${{ }}. declare an input and let the workflow pass the value with "with:". ` + rest
+				}
+				e = &c
+				break
+			}
 		}
 		ret = append(ret, e)
 	}

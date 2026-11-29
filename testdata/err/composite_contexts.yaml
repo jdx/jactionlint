@@ -23,7 +23,14 @@ runs:
       shell: bash
     - run: echo "${{ inputs.unknown }}"
       shell: bash
-    - run: echo "${{ runner.os }} ${{ vars.NAME }} ${{ env.HOME }} ${{ job.status }} ${{ steps.greet.outputs.text }}"
+    - run: echo "${{ runner.os }} ${{ env.HOME }} ${{ job.status }} ${{ steps.greet.outputs.text }}"
+      shell: bash
+    # The runner passes needs and vars only to an if: without ${{ }}
+    - if: vars.NAME != '' && needs.build.result == 'success'
+      run: echo ok
+      shell: bash
+    - if: ${{ vars.NAME != '' }}
+      run: echo "${{ needs.build.result }}"
       shell: bash
     - if: ${{ always() && failure() }}
       run: echo failed

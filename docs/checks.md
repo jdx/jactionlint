@@ -1871,7 +1871,7 @@ if: |
 <a id="check-require-expression-wrapping"></a>
 ### Require `${{ }}` in `if:` conditions (pedantic)
 
-The rule `require-expression-wrapping` (`pedantic` profile) reports an `if:` condition of a job or a step that is written without `${{ }}`. GitHub Actions allows omitting `${{ }}` there, but some projects prefer to always write it so that it is obvious that an expression is used. With the rule on, `if: github.ref == 'refs/heads/main'` is reported and `if: ${{ github.ref == 'refs/heads/main' }}` is accepted. Other keys are not affected, because they always need `${{ }}` to evaluate an expression. The rule has no automatic fix.
+The rule `require-expression-wrapping` (`pedantic` profile) reports an `if:` condition of a job or a step that is written without `${{ }}`. GitHub Actions allows omitting `${{ }}` there, but some projects prefer to always write it so that it is obvious that an expression is used. With the rule on, `if: github.ref == 'refs/heads/main'` is reported and `if: ${{ github.ref == 'refs/heads/main' }}` is accepted. Other keys are not affected, because they always need `${{ }}` to evaluate an expression. The condition of a step of a composite action that reads `needs` or `vars` is not reported either: the runner passes those contexts only to a condition without `${{ }}`, so the wrapped form stops the action from loading. The rule has no automatic fix.
 
 **Configure.** The rule is off unless you choose the `pedantic` profile. To turn it on alone, set it in [the config file](./config.md#rules):
 
@@ -10385,7 +10385,7 @@ runs:
 Output:
 
 ```
-.github/actions/example/action.yml:11:30: context "secrets" is not allowed in a composite action because secrets are not passed to it. declare an input and let the workflow pass the secret with "with:". available contexts are "env", "github", "inputs", "job", "matrix", "needs", "runner", "steps", "strategy", "vars". see https://docs.github.com/en/actions/learn-github-actions/contexts#context-availability for more details [context-availability]
+.github/actions/example/action.yml:11:30: context "secrets" is not allowed in a composite action because secrets are not passed to it. declare an input and let the workflow pass the secret with "with:". available contexts are "env", "github", "inputs", "job", "matrix", "runner", "steps", "strategy". see https://docs.github.com/en/actions/learn-github-actions/contexts#context-availability for more details [context-availability]
    |
 11 |     - run: ./publish.sh "${{ secrets.PUBLISH_TOKEN }}"
    |                              ^~~~~~~~~~~~~~~~~~~~~
@@ -10401,7 +10401,9 @@ Output:
 
 <!-- Skip playground link -->
 
-The output has one finding for each of three rules: `secrets` is not available in a composite action (`context-availability`), `inputs.tokan` is not declared (`undefined-property`), and `inputs.tokan` reaches a script, where any caller can fill it with text that an outsider controls (`template-injection`). The rule [`action-syntax`](#check-composite-action-syntax) reports the syntax of the file.
+The output has one finding for each of three rules: `secrets` is not available in a composite action (`context-availability`), `inputs.tokan` is not declared (`undefined-property`), and `inputs.tokan` reaches a script, where any caller can fill it with text that an outsider controls (`template-injection`).
+
+The runner does not pass the `needs` and `vars` contexts to a composite action either: the action fails to load with `Unrecognized named-value` when one is in `run:`, `env:`, `with:`, `working-directory:`, `name:`, `continue-on-error:`, the value of an output, or an `if:` wrapped in `${{ }}`. The only place where they can be read is the `if:` of a step without `${{ }}`, which [`require-expression-wrapping`](#check-require-expression-wrapping) therefore does not report. Pass the value as an input instead. The rule [`action-syntax`](#check-composite-action-syntax) reports the syntax of the file.
 
 <a id="check-composite-action-syntax"></a>
 ## Composite action syntax
