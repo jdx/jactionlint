@@ -43,6 +43,10 @@ func TestStandardActionDirsUsesGitListing(t *testing.T) {
 	if out, err := runGit(root, "add", "action.yml", ".github", ".gitignore"); err != nil {
 		t.Fatal(out)
 	}
+	// The global config of the developer could hide untracked files
+	if out, err := runGit(root, "config", "status.showUntrackedFiles", "normal"); err != nil {
+		t.Fatal(out)
+	}
 
 	want := []string{".github/actions/tracked", ".", "untracked"}
 	if diff := cmp.Diff(want, standardActionDirs(root)); diff != "" {
