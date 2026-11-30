@@ -1,6 +1,7 @@
 package jactionlint
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // This file finds which local workflows run a composite action. The rules which depend on the
@@ -373,27 +375,93 @@ var skippedActionSearchDirs = map[string]bool{
 // of a repository that keeps several of them in its subdirectories (`hassfest/action.yml`), also below
 // ".github/workflows". Dependencies and test fixtures are skipped; an action in one of them is still
 // linted when a `uses:` refers to it or its file is given.
+//
+// When the root is a git work tree, the files are the ones git lists, so an ignored tree (build output,
+// a cache) and a repository cloned inside the root are not read at all. Otherwise the tree is walked, which
+// does not enter a nested repository either.
 func standardActionDirs(root string) []string {
+	files, ok := gitActionFiles(root)
+	if !ok {
+		files = walkActionFiles(root)
+	}
 	var dirs []string
+	for _, rel := range files {
+		// An action.yml directly in .github/workflows is a workflow for GitHub, which IsActionPath knows
+		if !IsActionPath(rel) || slices.ContainsFunc(strings.Split(path.Dir(rel), "/"), func(s string) bool { return skippedActionSearchDirs[s] }) {
+			continue
+		}
+		if d := path.Dir(rel); !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// gitActionFiles returns the action.yml and action.yaml files which git lists in the work tree of root, relative
+// to root with "/" in sorted order: the tracked ones which exist and the untracked ones which are not ignored. The
+// untracked ones are left out when the repository says not to show them (status.showUntrackedFiles=no), as a
+// repository of dotfiles in a home directory does, since git would otherwise read the whole home directory. It
+// reports false when git cannot list the files.
+func gitActionFiles(root string) ([]string, bool) {
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := []string{"ls-files", "-z", "--cached"}
+	if out, err := gitReadCommand(ctx, root, "config", "--get", "status.showUntrackedFiles").Output(); err != nil || strings.TrimSpace(string(out)) != "no" {
+		args = append(args, "--others", "--exclude-standard")
+	}
+	args = append(args, "--", ":(glob)**/action.yml", ":(glob)**/action.yaml")
+	out, err := gitReadCommand(ctx, root, args...).Output()
+	if err != nil {
+		return nil, false
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f == "" || slices.Contains(files, f) {
+			continue // a file with a merge conflict is listed once for each stage
+		}
+		if s, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err != nil || s.IsDir() {
+			continue // a tracked file which was deleted
+		}
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	return files, true
+}
+
+// walkActionFiles walks the tree of root for action.yml and action.yaml files when git cannot list them, and
+// returns them relative to root with "/". It does not enter the directories which are never searched for actions
+// nor another repository below root (a directory with .git or .jj), whose actions are not the ones of this one.
+func walkActionFiles(root string) []string {
+	var files []string
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && skippedActionSearchDirs[d.Name()] {
+			if p == root {
+				return nil
+			}
+			if skippedActionSearchDirs[d.Name()] {
 				return filepath.SkipDir
+			}
+			for _, m := range repositoryMarkers {
+				if _, err := os.Lstat(filepath.Join(p, m)); err == nil {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
-		// An action.yml directly in .github/workflows is a workflow for GitHub, which IsActionPath knows
-		if n := d.Name(); (n == "action.yml" || n == "action.yaml") && IsActionPath(filepath.ToSlash(p)) {
-			if rel, err := filepath.Rel(root, filepath.Dir(p)); err == nil && !slices.Contains(dirs, filepath.ToSlash(rel)) {
-				dirs = append(dirs, filepath.ToSlash(rel))
+		if n := d.Name(); n == "action.yml" || n == "action.yaml" {
+			if rel, err := filepath.Rel(root, p); err == nil {
+				files = append(files, filepath.ToSlash(rel))
 			}
 		}
 		return nil
 	})
-	return dirs
+	return files
 }
 
 // actionPaths returns the metadata files of all actions of the repository: the ones in the usual places
