@@ -1,6 +1,6 @@
 [tools]
 go = "1.27"
-hk = "latest"
+hk = { version = "latest", minimum_release_age = "0s" }
 pkl = "latest"
 shellcheck = "0.11.0"
 zizmor = "1.30.1"
