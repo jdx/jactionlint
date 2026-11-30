@@ -26,6 +26,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          # bumped so cached installs of tools pinned to "latest" (hk) are refreshed
+          cache_key_prefix: mise-v2
       - name: Restore Go modules
         id: go-mod-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -90,6 +93,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          # bumped so cached installs of tools pinned to "latest" (hk) are refreshed
+          cache_key_prefix: mise-v2
       # Builds main.wasm, then runs the playground tests against it (the permalinks in docs/checks.md etc.)
       - name: Test playground
         run: mise run docs:test
@@ -102,6 +108,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          # bumped so cached installs of tools pinned to "latest" (hk) are refreshed
+          cache_key_prefix: mise-v2
       - run: hk check --all
   docker:
     name: Dockerfile
