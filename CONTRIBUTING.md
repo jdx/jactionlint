@@ -172,6 +172,8 @@ mise run lint-fix   # hk fix --all
 
 Run staticcheck through hk. The raw commands are `staticcheck ./ ./scripts/... ./cmd/... ./internal/...` and `mise run lint:wasm`. They avoid `./...` because `docs/node_modules` can hold Go packages.
 
+If staticcheck fails with an export-data error, the installed staticcheck is older than 0.8.2. Run `mise up staticcheck`.
+
 To run the fast steps before every commit, and every step plus the tests before every push, install the git hooks once:
 
 ```sh
