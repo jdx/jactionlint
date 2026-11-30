@@ -84,7 +84,7 @@ upstream checkouts untouched.
 
 Use the [upstream feature review guide](docs/upstream-feature-review.md) to review and port relevant behavior. Updating a pin alone does not implement it.
 
-- **Go.** Builds, tests and govulncheck use the toolchain that `go.mod` selects. The Go entry of `mise.toml` is pinned for staticcheck, which cannot read the export data of a newer toolchain: read the comment above it before you change it.
+- **Go.** Builds, tests, staticcheck and govulncheck use the toolchain that `go.mod` selects. The Go entry of `mise.toml` follows the latest 1.27 release; when it is older than the `toolchain` line, Go downloads that toolchain.
 - **Missing tools.** Tests skip ShellCheck and Pyflakes checks when those tools are missing. The `github-script` test also skips without Node.js on `PATH`. `mise install` provides ShellCheck and Pyflakes.
 - **Windows.** CI runs the unit tests, the tests of the action and the tests of the download script on Windows. `mise run test` leaves out `-race` there, because `-race` needs cgo. The tool that maintains `docs/checks.md` runs on Linux and macOS only.
 
@@ -170,7 +170,9 @@ mise run lint-fix   # hk fix --all
 
 `hk fix --all` fixes what can be fixed: formatting, the fixable findings of the workflows, and the generated files of the last row. Run one step with `hk check --all -S rules_doc`.
 
-Run staticcheck through hk. The raw commands are `GOTOOLCHAIN=local staticcheck ./ ./scripts/... ./cmd/...` and `mise run lint:wasm`. They run on the Go that mise installs, and they avoid `./...` because `docs/node_modules` can hold Go packages. Plain `staticcheck ./...` reports an internal error about the export data version.
+Run staticcheck through hk. The raw commands are `staticcheck ./ ./scripts/... ./cmd/... ./internal/...` and `mise run lint:wasm`. They avoid `./...` because `docs/node_modules` can hold Go packages.
+
+If staticcheck fails with an export-data error, the installed staticcheck is older than 0.8.2. Run `mise up staticcheck`.
 
 To run the fast steps before every commit, and every step plus the tests before every push, install the git hooks once:
 
