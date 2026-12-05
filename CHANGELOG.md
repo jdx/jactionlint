@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.7.1](https://github.com/jdx/jactionlint/compare/v2.7.0...v2.7.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **expression:** reject needs and vars in a composite action outside a bare if: ([#374](https://github.com/jdx/jactionlint/issues/374)) ([7a4a2c5](https://github.com/jdx/jactionlint/commit/7a4a2c5ed851315c76aaf06b74a393fa5161538f))
+* **repository:** find actions with git ls-files instead of walking the tree ([#378](https://github.com/jdx/jactionlint/issues/378)) ([31e2e3f](https://github.com/jdx/jactionlint/commit/31e2e3fc4a651ec6b7da493c7c9eeb50c06e97e0))
+* **run:** stop mise from reading the checkout above the workspace copy ([#370](https://github.com/jdx/jactionlint/issues/370)) ([903d92c](https://github.com/jdx/jactionlint/commit/903d92c3f89b5f7057592f8c9fb8679f654f5197))
+
 ## [2.7.0](https://github.com/jdx/jactionlint/compare/v2.6.0...v2.7.0) (2026-11-28)
 
 
