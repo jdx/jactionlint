@@ -4,7 +4,7 @@ package jactionlint
 
 // The shapes of the payloads of the webhook events, which are the shapes of github.event. They are derived from
 // the JSON schemas of the webhooks of octokit/webhooks (MIT licence) at the commit aa80c24a3f55354465b8b1438d33dd5602956d0d and of
-// the OpenAPI description of github/rest-api-description (MIT licence), version 1.1.4 (SHA-256 b3bed8edc003),
+// the OpenAPI description of github/rest-api-description (MIT licence), version 1.1.4 (SHA-256 2416877efde6),
 // reduced to the first 3 levels of objects: an object of a deeper level is not written, and nothing is known of it.
 // A property of an object is known when the payload of any action of the event has it, in any of the sources.
 //
@@ -199,12 +199,13 @@ var eventPayloads = map[string]string{
 		compare,completed_at,context,created,created_at,custom_pattern_name,custom_pattern_scope,definition:{allowed_values:[],
 		default_value,description,property_name,regex,require_explicit_values,required,source_type,url,value_type,values_editable_by},
 		deleted,deployment:@deployment,deployment_callback_url,deployment_status:@deployment_status,description,discussion:@discussion,
-		effective_date,enterprise,environment,event,forced,forkee:@forkee,head_commit:@commits,hook:{active,app_id,config:{content_type,
-		insecure_ssl,secret,url},created_at,deliveries_url,events:[],id,last_response:{code,message,status},name,ping_url,
-		test_url,type,updated_at,url},hook_id,id,inputs,installation,invitation:{created_at,email,failed_at,failed_reason,
-		id,invitation_source,invitation_teams_url,inviter,login,node_id,role,team_count},issue:{active_lock_reason,assignee,
-		assignees,author_association,body,body_html,body_text,closed_at,closed_by,comments,comments_url,created_at,draft,
-		events_url,html_url,id,issue_dependencies_summary:@issue_dependencies_summary,issue_field_values:[@issue_field_value],
+		dry_run:{dry_run_id,finished_at,patterns:[{custom_pattern_version,id,match_count,name,reason,status}],started_at,
+		status,total_repos},effective_date,enterprise,environment,event,forced,forkee:@forkee,head_commit:@commits,hook:{active,
+		app_id,config:{content_type,insecure_ssl,secret,url},created_at,deliveries_url,events:[],id,last_response:{code,
+		message,status},name,ping_url,test_url,type,updated_at,url},hook_id,id,inputs,installation,invitation:{created_at,
+		email,failed_at,failed_reason,id,invitation_source,invitation_teams_url,inviter,login,node_id,role,team_count},
+		issue:{active_lock_reason,assignee,assignees,author_association,body,body_html,body_text,closed_at,closed_by,comments,
+		comments_url,created_at,draft,events_url,html_url,id,issue_dependencies_summary:@issue_dependencies_summary,issue_field_values:[@issue_field_value],
 		labels:[],labels_url,locked,milestone,node_id,number,parent_issue_url,performed_via_github_app,pinned_comment:@nullable_issue_comment,
 		pull_request:{diff_url,html_url,merged_at,patch_url,url},reactions:@reactions,repository:@repository,repository_url,
 		state,state_reason,status:{category,id,name},sub_issues_summary:{completed,percent_completed,total},timeline_url,

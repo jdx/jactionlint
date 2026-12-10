@@ -491,8 +491,8 @@
     },
     {
         "slug": "treosh/lighthouse-ci-action",
-        "tags": ["v1", "v2", "v3", "v7", "v8", "v9", "v10", "v11", "v12"],
-        "next": "v13"
+        "tags": ["v1", "v2", "v3", "v7", "v8", "v9", "v10", "v11", "v12", "v13"],
+        "next": "v14"
     },
     {
         "slug": "wearerequired/lint-action",
