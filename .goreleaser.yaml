@@ -56,7 +56,9 @@ archives:
         - LICENSE.txt
         - NOTICE.md
         - CONTRIBUTING.md
-        - docs
+        # Only the Markdown guides. docs/ is also the website's VitePress project, and its package.json in an
+        # archive makes installers such as pnpm take it as the manifest of this package and link no command.
+        - docs/*.md
         - man/jactionlint.1
     id: nix
     ids: [macos, linux, freebsd]
