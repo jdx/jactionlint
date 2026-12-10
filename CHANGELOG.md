@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.7.2](https://github.com/jdx/jactionlint/compare/v2.7.1...v2.7.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* do not panic on an invalid reusable workflow call outside a project ([#384](https://github.com/jdx/jactionlint/issues/384)) ([575cad1](https://github.com/jdx/jactionlint/commit/575cad1538787418db30fe969bed297b8eaf0b1c))
+* leave the website sources out of the release archives ([#386](https://github.com/jdx/jactionlint/issues/386)) ([5a7acc3](https://github.com/jdx/jactionlint/commit/5a7acc3c12bc8b94e1ea04a9efb9e6b6e7a3e4ba))
+
 ## [2.7.1](https://github.com/jdx/jactionlint/compare/v2.7.0...v2.7.1) (2026-12-05)
 
 
