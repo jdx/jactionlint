@@ -937,6 +937,41 @@ func TestReusableWorkflowNullCache(t *testing.T) {
 	}
 }
 
+// The rules write to the cache without asking whether there is a project.
+func TestReusableWorkflowNullCacheLintInvalidUses(t *testing.T) {
+	for _, uses := range []string{"$/", "./workflow.yml@main"} {
+		t.Run(uses, func(t *testing.T) {
+			dir := t.TempDir()
+			var files []string
+			for name, src := range map[string]string{
+				"a.yml": "on: push\njobs:\n  a:\n    uses: " + uses + "\n",
+				"b.yml": "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+			} {
+				f := filepath.Join(dir, name)
+				if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, f)
+			}
+
+			l, err := NewLinter(io.Discard, &LinterOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			errs, err := l.LintFiles(files, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range errs {
+				if e.Kind == "workflow-call" && filepath.Base(e.Filepath) == "a.yml" {
+					return
+				}
+			}
+			t.Fatalf("the invalid call was not reported for a.yml: %v", errs)
+		})
+	}
+}
+
 func TestReusableWorkflowCacheFactory(t *testing.T) {
 	cwd := filepath.Join("path", "to", "project1")
 	f := NewLocalReusableWorkflowCacheFactory(cwd, nil)

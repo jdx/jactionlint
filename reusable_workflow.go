@@ -338,8 +338,11 @@ func (c *LocalReusableWorkflowCache) writeFailure(key string, f reusableFailure)
 
 func (c *LocalReusableWorkflowCache) writeCache(key string, val *ReusableWorkflowMetadata) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cache == nil {
+		return // The null cache of files outside a project remembers nothing
+	}
 	c.cache[key] = val
-	c.mu.Unlock()
 }
 
 // FindMetadata finds/parses a reusable workflow metadata located by the 'spec' argument. When project
