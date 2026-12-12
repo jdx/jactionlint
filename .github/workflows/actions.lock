@@ -13,6 +13,7 @@ workflows:
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803'
         - 'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc'
+        - 'jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca'
         - 'jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c'
     '.github/workflows/codeql.yaml':
         - 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803'
@@ -175,6 +176,11 @@ dependencies:
         commit: 'sha1-f06c13b6b1a9625abc9e6e439d9c05a8f2190e94'
         owner_id: 24697112
         repo_id: 209873006
+    'jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca':
+        ref: 'v5.6.0'
+        commit: 'sha1-138657d3802327733c2c415677eb495ff96a46ca'
+        owner_id: 216188
+        repo_id: 738284564
     'jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c':
         ref: 'v4.3.0'
         commit: 'sha1-c2a87611a18de5b3828c5652fe268e992400cb5c'
