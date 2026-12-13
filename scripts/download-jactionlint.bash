@@ -187,7 +187,6 @@ if [[ "$os" == "windows" ]]; then
     else
         # Not every Windows has unzip: the windows-2025 runner image of GitHub Actions dropped it. Windows 10 and later
         # ship bsdtar as tar.exe in System32, which reads zip archives. The tar of Git Bash is GNU tar, which cannot.
-        # A native program does not understand Cygwin paths, so the paths are given in the Windows form.
         bsdtar=''
         if command -v cygpath >/dev/null; then
             bsdtar="$(cygpath -u "${SYSTEMROOT:-C:\Windows}")/System32/tar.exe"
@@ -196,7 +195,10 @@ if [[ "$os" == "windows" ]]; then
             echo "Extracting ${file} needs unzip or the tar.exe of Windows, and neither was found" >&2
             exit 1
         fi
-        "$bsdtar" -xvf "$(cygpath -w "$archive")" -C "$(cygpath -w "$target_dir")" "${name}.exe"
+        # tar.exe neither understands Cygwin paths nor reads arguments outside the ANSI code page, so it gets only the
+        # plain names of the files in the temporary directory, and bash moves the executable to the target directory.
+        (cd "$tempdir" && "$bsdtar" -xvf "$file" "${name}.exe")
+        mv -f "$tempdir/${name}.exe" "$target_dir/"
     fi
     exe="$target_dir/${name}.exe"
 else
