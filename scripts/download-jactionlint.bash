@@ -3,7 +3,7 @@
 set -e -o pipefail
 
 # Default value is updated by the release workflow after each release
-version="2.7.1"
+version="2.7.2"
 default_version="$version"
 
 function usage() {

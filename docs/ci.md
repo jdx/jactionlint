@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: jdx/jactionlint@78d575f30adb2ba976bff105df28d1c152f2b14e # v2.7.1
+      - uses: jdx/jactionlint@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
 ```
 
 The default profile asks for `permissions`, a timeout, a concurrency group and a pin by commit on every action, so the workflow has all four. Pin `jdx/jactionlint` the same way, with the release in a comment. A release has only its exact tag, so there is no moving tag such as `v2` to follow. The pin also pins jactionlint, because the `version` input defaults to the release that the action was published with.
@@ -385,7 +385,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/jactionlint@78d575f30adb2ba976bff105df28d1c152f2b14e # v2.7.1
+      - uses: jdx/jactionlint@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
         with:
           args: --changed-since=origin/main
 ```
