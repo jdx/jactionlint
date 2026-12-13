@@ -4592,6 +4592,7 @@ var PopularActions = map[string]*ActionMetadata{
 			"enablebuildretry":                 {"enableBuildRetry", false, false, ""},
 			"enablegpu":                        {"enableGpu", false, false, ""},
 			"enginelaunchwrapper":              {"engineLaunchWrapper", false, false, ""},
+			"githubtoken":                      {"githubToken", false, false, ""},
 			"gitprivatetoken":                  {"gitPrivateToken", false, false, ""},
 			"linux64removeexecutableextension": {"linux64RemoveExecutableExtension", false, false, ""},
 			"localcacheenabled":                {"localCacheEnabled", false, false, ""},
@@ -5438,7 +5439,10 @@ var PopularActions = map[string]*ActionMetadata{
 			"codex-user":             {"codex-user", false, false, ""},
 			"codex-version":          {"codex-version", false, false, ""},
 			"effort":                 {"effort", false, false, ""},
+			"github-oidc":            {"github-oidc", false, false, ""},
+			"identity-provider-id":   {"identity-provider-id", false, false, ""},
 			"model":                  {"model", false, false, ""},
+			"oidc-audience":          {"oidc-audience", false, false, ""},
 			"openai-api-key":         {"openai-api-key", false, false, ""},
 			"output-file":            {"output-file", false, false, ""},
 			"output-schema":          {"output-schema", false, false, ""},
@@ -5449,6 +5453,7 @@ var PopularActions = map[string]*ActionMetadata{
 			"responses-api-endpoint": {"responses-api-endpoint", false, false, ""},
 			"safety-strategy":        {"safety-strategy", false, false, ""},
 			"sandbox":                {"sandbox", false, false, ""},
+			"service-account-id":     {"service-account-id", false, false, ""},
 			"working-directory":      {"working-directory", false, false, ""},
 		},
 		Outputs: ActionMetadataOutputs{
@@ -6285,6 +6290,28 @@ var PopularActions = map[string]*ActionMetadata{
 			"resultspath":      {"resultsPath"},
 		},
 	},
+	"treosh/lighthouse-ci-action@v13": {
+		Name: "Lighthouse CI Action",
+		Inputs: ActionMetadataInputs{
+			"artifactname":           {"artifactName", false, false, ""},
+			"basicauthpassword":      {"basicAuthPassword", false, false, ""},
+			"basicauthusername":      {"basicAuthUsername", false, false, ""},
+			"budgetpath":             {"budgetPath", false, false, ""},
+			"configpath":             {"configPath", false, false, ""},
+			"runs":                   {"runs", false, false, ""},
+			"serverbaseurl":          {"serverBaseUrl", false, false, ""},
+			"servertoken":            {"serverToken", false, false, ""},
+			"temporarypublicstorage": {"temporaryPublicStorage", false, false, ""},
+			"uploadartifacts":        {"uploadArtifacts", false, false, ""},
+			"uploadextraargs":        {"uploadExtraArgs", false, false, ""},
+			"urls":                   {"urls", false, false, ""},
+		},
+		Outputs: ActionMetadataOutputs{
+			"assertionresults": {"assertionResults"},
+			"links":            {"links"},
+			"resultspath":      {"resultsPath"},
+		},
+	},
 	"wearerequired/lint-action@v3": {
 		Name: "Lint Action",
 		Inputs: ActionMetadataInputs{
@@ -6842,5 +6869,6 @@ var PopularActionRuntimes = map[string]string{
 	"softprops/action-gh-release@v3":                     "node24",
 	"treosh/lighthouse-ci-action@v11":                    "node20",
 	"treosh/lighthouse-ci-action@v12":                    "node24",
+	"treosh/lighthouse-ci-action@v13":                    "node24",
 	"wearerequired/lint-action@v3":                       "node24",
 }
