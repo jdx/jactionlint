@@ -1,6 +1,7 @@
 package jactionlint
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -197,5 +198,24 @@ func TestObfuscationLeavesConstantIfToConstantCondition(t *testing.T) {
 		if got := errsWithID(lintWithConfig(t, cfg, src), "obfuscation"); len(got) != want {
 			t.Errorf("%s: want %d obfuscation findings but got %v", cond, want, got)
 		}
+	}
+}
+
+// Each format('{0}{0}', ...) doubles its argument, so the values of nested calls are not computed past a size.
+func TestObfuscationOfNestedFormatIsBounded(t *testing.T) {
+	expr := "'x'"
+	for range 24 {
+		expr = "format('{0}{0}', " + expr + ")"
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	e, err := NewExprParser().Parse(NewExprLexer(expr + "}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	constantOpensExpression(e)
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 4<<20 {
+		t.Errorf("allocated %d bytes for an expression of %d bytes", n, len(expr))
 	}
 }

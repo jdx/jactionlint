@@ -259,8 +259,12 @@ type constantValue struct {
 	truth condTruth
 }
 
-// maxConstantValues bounds the values which constantValues follows.
-const maxConstantValues = 16
+// maxConstantValues bounds the values which constantValues follows, and maxConstantText the size of one: a format()
+// in a format() can double its argument at each level.
+const (
+	maxConstantValues = 16
+	maxConstantText   = 1 << 16
+)
 
 // constantValues returns the values the expression can have, and false when they are not computed. There is more than
 // one where the truth of the left side of `&&` or `||` is not known, as for a comparison.
@@ -330,6 +334,9 @@ func constantValues(expr ExprNode) ([]constantValue, bool) {
 			}
 			var ret []constantValue
 			for _, c := range calls {
+				if formatMayExceed(c, maxConstantText) {
+					return nil, false
+				}
 				res, ok := formatOfLiterals(c)
 				if !ok {
 					return nil, false
@@ -340,6 +347,26 @@ func constantValues(expr ExprNode) ([]constantValue, bool) {
 		}
 	}
 	return nil, false
+}
+
+// formatMayExceed reports whether format() with these string arguments can be longer than the limit, without building
+// the result: each "{" of the format can put the longest argument in once.
+func formatMayExceed(args []ExprNode, limit int) bool {
+	if len(args) == 0 {
+		return false
+	}
+	f, ok := args[0].(*StringNode)
+	if !ok {
+		return false
+	}
+	longest := 0
+	for _, a := range args[1:] {
+		if s, ok := a.(*StringNode); ok {
+			longest = max(longest, len(s.Value))
+		}
+	}
+	n := strings.Count(f.Value, "{")
+	return len(f.Value) > limit || (longest > 0 && n > (limit-len(f.Value))/longest)
 }
 
 // reducibleOperation reports whether the node is an operation, not a plain literal, whose result is constant: a
