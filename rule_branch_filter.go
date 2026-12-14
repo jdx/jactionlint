@@ -59,6 +59,14 @@ var branchFilterEvents = map[string]bool{"push": true, "pull_request": true, "pu
 // swappedDefaultBranches are the names that a default branch is renamed from and to.
 var swappedDefaultBranches = map[string]bool{"main": true, "master": true}
 
+// otherDefaultBranch returns main for master and master for main.
+func otherDefaultBranch(name string) string {
+	if name == "main" {
+		return "master"
+	}
+	return "main"
+}
+
 // branchFilterEntry is an entry of a branch filter that the rule may report.
 type branchFilterEntry struct {
 	value  *String
@@ -89,8 +97,9 @@ func (rule *RuleUnmatchedBranchFilter) VisitWorkflowPre(n *Workflow) error {
 				continue
 			}
 			for _, v := range f.filter.Values {
-				// Without the option pedantic only master and main of "branches" can be reported
-				if isPlainBranchName(v.Value) && (pedantic || swappedDefaultBranches[v.Value]) {
+				// Without the option pedantic only master and main of "branches" can be reported, and only when the filter
+				// cannot match the other one, which is then the default branch: GitHub is not asked for nothing
+				if isPlainBranchName(v.Value) && (pedantic || swappedDefaultBranches[v.Value] && !branchFilterMayMatch(f.filter, otherDefaultBranch(v.Value))) {
 					entries = append(entries, branchFilterEntry{v, f.filter, hook.Hook.Value, f.where, f.ignore})
 				}
 			}

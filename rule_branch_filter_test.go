@@ -358,6 +358,22 @@ func TestUnmatchedBranchFilterOnline(t *testing.T) {
 		got := lintBranchFilterOnline(t, "example/branch-filter-many", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [develop, release/v9, relase/v9]\n"+jobs)
 		check(t, got, []string{`the entry "relase/v9" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of example/branch-filter-many on GitHub`})
 	})
+	t.Run("no lookup for a filter that cannot be reported", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		t.Setenv("GITHUB_REPOSITORY", "example/branch-filter")
+		c := onlineFixtureClient(t)
+		on := "on:\n  push:\n    branches: [main, master]\n  pull_request:\n    branches: ['ma*', master]\n  pull_request_target:\n    branches-ignore: [master]\n"
+		got := lintBranchFilterWith(t, &LinterOptions{WorkingDir: root, Online: true, GitHubClient: c}, root, wf, branchFilterDefault, on+jobs)
+		check(t, got, nil)
+		if n := c.Calls(); n != 0 {
+			t.Errorf("%d lookups, want none", n)
+		}
+		got = lintBranchFilterWith(t, &LinterOptions{WorkingDir: root, Online: true, GitHubClient: c}, root, wf, branchFilterDefault, "on:\n  push:\n    branches: [master, develop]\n"+jobs)
+		check(t, got, []string{`whose default branch is "main"`})
+		if n := c.Calls(); n == 0 {
+			t.Error("GitHub was not asked for a filter that can be reported")
+		}
+	})
 	t.Run("GitHub does not know the repository: the clone", func(t *testing.T) {
 		root := branchRepo(t, "main", nil)
 		got := lintBranchFilterOnline(t, "ghost-owner/deploy", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [master]\n"+jobs)
