@@ -12,4 +12,5 @@ categories = ["development-tools"]
 
 [dependencies]
 jactionlint-core.workspace = true
+regex.workspace = true
 

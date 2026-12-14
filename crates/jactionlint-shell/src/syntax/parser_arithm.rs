@@ -5,13 +5,13 @@
 
 use super::lexer::rune_of;
 use super::nodes::{ArithmExpr, BinaryArithm, ParamExp, ParenArithm, Pos, UnaryArithm, Word, WordPart, valid_name};
-use super::parser::{Parser, Quote, q, qt};
+use super::parser::{NESTING_CHAIN, NESTING_LEVEL, Parser, Quote, q, qt};
 use super::tokens::{BinAritOperator, Token, UnAritOperator};
 
 impl<'a> Parser<'a> {
     /// arithmExpr parses an arithmetic expression. With `compact` (for `let`), spaces end it.
     pub(crate) fn arithm_expr(&mut self, compact: bool) -> Option<ArithmExpr> {
-        self.arithm_expr_comma(compact)
+        self.nested(NESTING_LEVEL, |p| p.arithm_expr_comma(compact))
     }
 
     fn arithm_expr_comma(&mut self, compact: bool) -> Option<ArithmExpr> {
@@ -48,7 +48,7 @@ impl<'a> Parser<'a> {
         let pos = self.pos;
         let tok = self.tok;
         self.next_arith_op(compact);
-        let y = self.arithm_expr_assign(compact);
+        let y = self.nested(NESTING_CHAIN, |p| p.arithm_expr_assign(compact));
         if y.is_none() {
             self.follow_err_exp_tok(pos, tok);
         }
@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
         }
         let colon_pos = self.pos;
         self.next_arith_op(compact);
-        let false_expr = self.arithm_expr_ternary(compact);
+        let false_expr = self.nested(NESTING_CHAIN, |p| p.arithm_expr_ternary(compact));
         if false_expr.is_none() {
             self.follow_err_exp_tok(colon_pos, Token::Colon);
         }
@@ -164,7 +164,7 @@ impl<'a> Parser<'a> {
         let op = self.tok;
         let pos = self.pos;
         self.next_arith_op(compact);
-        let y = self.arithm_expr_power(compact);
+        let y = self.nested(NESTING_CHAIN, |p| p.arithm_expr_power(compact));
         if y.is_none() {
             self.follow_err_exp_tok(pos, op);
         }
@@ -186,7 +186,7 @@ impl<'a> Parser<'a> {
         {
             let op_pos = self.pos;
             self.next_arith_op(compact);
-            let x = self.arithm_expr_unary(compact);
+            let x = self.nested(NESTING_CHAIN, |p| p.arithm_expr_unary(compact));
             if x.is_none() {
                 self.follow_err_exp(op_pos, q(op.as_str()));
             }
@@ -209,7 +209,7 @@ impl<'a> Parser<'a> {
                 if self.tok != Token::LitWord {
                     self.follow_err(op_pos, q(op.as_str()), "a literal".to_string());
                 }
-                let x = self.arithm_expr_value(compact);
+                let x = self.nested(NESTING_CHAIN, |p| p.arithm_expr_value(compact));
                 return Some(ArithmExpr::UnaryArithm(Box::new(UnaryArithm {
                     op_pos,
                     op,
@@ -301,6 +301,15 @@ impl<'a> Parser<'a> {
         next_op: fn(&mut Parser<'a>, bool) -> Option<ArithmExpr>,
         operators: &[BinAritOperator],
     ) -> Option<ArithmExpr> {
+        self.nested(0, |p| p.arithm_expr_binary_nested(compact, next_op, operators))
+    }
+
+    fn arithm_expr_binary_nested(
+        &mut self,
+        compact: bool,
+        next_op: fn(&mut Parser<'a>, bool) -> Option<ArithmExpr>,
+        operators: &[BinAritOperator],
+    ) -> Option<ArithmExpr> {
         let mut value = next_op(self, compact);
         loop {
             let found = operators.iter().copied().find(|op| self.tok == op.token());
@@ -312,6 +321,9 @@ impl<'a> Parser<'a> {
             }
             if value.is_none() {
                 self.cur_err(format!("{} must follow an expression", qt(self.tok)));
+            }
+            if !self.deeper(NESTING_CHAIN) {
+                return value;
             }
             let pos = self.pos;
             self.next_arith_op(compact);
