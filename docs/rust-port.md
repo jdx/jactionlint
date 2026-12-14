@@ -37,13 +37,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **No arguments.** Until the port finds the workflows of the repository by itself, the command requires files or
   `-` and exits 2 without them, instead of checking nothing and succeeding.
 
-One known difference is not on purpose. yaml.v4 decodes the file in chunks of 512 bytes as its scanner reads on, so
-bytes which are not valid text are an error only when they are in a chunk that the parse of the first document
-reaches; past it, v2 checks the first document as usual. The port follows the scanner's reading, including the two
-tokens of libyaml it reads into the next document (`decode_first_document` in jactionlint-yaml, which counts them
-from the events of saphyr-parser), except after a YAML syntax error in the first document or in those first tokens of
-the next one: there it counts only up to the error, so when the tokens after the error run into a later chunk which
-holds such bytes, the port reports the syntax error (or no error) and v2 the decoding error.
+Two known differences are not on purpose, both about a file with more than one YAML document:
+
+- yaml.v4 decodes the file in chunks of 512 bytes as its scanner reads on, so bytes which are not valid text are an
+  error only in a chunk that the scanner reaches; past it, v2 checks the first document as usual. The scanner reads
+  two tokens into the next document, which `scanned_after` in jactionlint-yaml follows with libyaml's rules for
+  them. After a YAML syntax error in the first document the port does not follow it: when the tokens after the
+  error run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
+- An error of libyaml's scanner in those two tokens of the next document, such as `mapping keys are not allowed in
+  this context` for `&a ? b`, is the YAML error of the file in v2. The port only checks the first document.
 
 ## What v3 drops
 
