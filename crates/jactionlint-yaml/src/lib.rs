@@ -13,6 +13,7 @@
 //! - Only the first document of the stream is read, like `yaml.Unmarshal`.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -313,7 +314,8 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
 /// (`fetchMoreTokens` in internal/libyaml/scanner.go). After the first document, that is the start of the next one.
 const SCANNER_LOOKAHEAD_TOKENS: usize = 2;
 
-/// How many characters past a token the scanner looks: `---` and `...` are recognized by the character after them.
+/// How many characters the scanner makes sure it has at the start of each token (`fetchNextToken`): `---` and `...`
+/// are recognized by the character after them.
 const SCANNER_LOOKAHEAD: usize = 4;
 
 /// The size of the chunks in which yaml.v4 reads and decodes its input (`input_raw_buffer_size`).
@@ -329,27 +331,22 @@ pub fn decode_first_document(b: &[u8]) -> Result<String, YamlError> {
     let mut read = 0;
     // The result is the one of the source returned: parsing it again gives the same document or syntax error
     let _ = load_reading(&text, Some(&mut read));
-    // The offset of the byte after the last character the scanner needed
+    // The offset of the byte after the last character the scanner needed. Needing one past the text which decodes
+    // is needing the bytes which do not.
     let mut offset = bad.bom;
-    let mut needed = None;
-    for (k, c) in text.chars().enumerate() {
+    let mut chars = text.chars();
+    for _ in 0..read {
+        let Some(c) = chars.next() else { return Err(bad.error) };
         offset += match (bad.utf16, c.len_utf16()) {
             (true, n) => 2 * n,
             (false, _) => c.len_utf8(),
         };
-        if k == read + SCANNER_LOOKAHEAD {
-            needed = Some(offset);
-            break;
-        }
     }
-    match needed {
-        Some(n) if bad.offset >= n.div_ceil(READ_CHUNK) * READ_CHUNK => Ok(text),
-        _ => Err(bad.error),
-    }
+    if bad.offset >= offset.max(1).div_ceil(READ_CHUNK) * READ_CHUNK { Ok(text) } else { Err(bad.error) }
 }
 
-/// [`load`], which also sets `read` to the index of the character after the last token which yaml.v4's scanner has
-/// read when it is done with the first document.
+/// [`load`], which also sets `read` to the index of the character after the last one which yaml.v4's scanner has
+/// needed when it is done with the first document.
 fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, YamlError> {
     let reading = read.is_some();
     let mut mark = |i: usize| {
@@ -376,7 +373,7 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
             None => break,
             Some(Ok(e)) => e,
             Some(Err(e)) => {
-                mark(e.marker().index());
+                mark(e.marker().index() + SCANNER_LOOKAHEAD);
                 let line = e.marker().line();
                 let column = e.marker().col() + 1;
                 let mut message = error_message(e.info(), &lines, line, column);
@@ -388,7 +385,7 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
                 return Err(YamlError { message, line, column });
             }
         };
-        mark(span.end.index());
+        mark(span.end.index().max(span.start.index() + SCANNER_LOOKAHEAD));
         let (line, column) = position(&span);
         match event {
             Event::StreamStart | Event::Nothing => {}
@@ -676,8 +673,9 @@ fn push_child(stack: &mut [Frame], node: NodeRef) {
 /// when the indentation goes back, and the KEY of a simple key, which only the `:` after the key confirms. Returns
 /// the index of the character after the last one read, or the length of the text when the scanner reaches its end.
 fn scanned_after(chars: &[char], start: usize) -> usize {
-    let column = chars[..start.min(chars.len())].iter().rev().take_while(|&&c| c != '\n' && c != '\r').count();
-    let mut c = Cursor { chars, i: start, column, line: 0 };
+    let column = chars[..start.min(chars.len())].iter().rev().take_while(|&&c| !is_line_break(c)).count();
+    let mut c = Cursor { chars, i: start, column, line: 0, seen: Cell::new(start) };
+    let mut need = start;
     let mut flow = 0usize;
     // The columns of the open block collections; none is the indentation -1 of the document
     let mut indents: Vec<usize> = Vec::new();
@@ -711,9 +709,10 @@ fn scanned_after(chars: &[char], start: usize) -> usize {
             c.bump();
         }
         if c.at(0).is_none() {
-            // STREAM-END: the scanner has read to the end
-            return chars.len();
+            // STREAM-END: the scanner has looked past the end
+            return chars.len() + 1;
         }
+        need = need.max(c.i + SCANNER_LOOKAHEAD);
         if flow == 0 {
             // A simple key is on one line, and BLOCK-END closes each collection indented past this token
             if key.is_some_and(|(line, _)| line != c.line) {
@@ -806,7 +805,12 @@ fn scanned_after(chars: &[char], start: usize) -> usize {
         }
         tokens += 1;
     }
-    c.i
+    need.max(c.seen.get())
+}
+
+/// The line breaks of libyaml (`is_break`): LF, CR, NEL, LS and PS.
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
 /// A position in the text for [`scanned_after`], with libyaml's line and column.
@@ -815,10 +819,13 @@ struct Cursor<'a> {
     i: usize,
     column: usize,
     line: usize,
+    /// The index after the last character looked at
+    seen: Cell<usize>,
 }
 
 impl Cursor<'_> {
     fn at(&self, k: usize) -> Option<char> {
+        self.seen.set(self.seen.get().max(self.i + k + 1));
         self.chars.get(self.i + k).copied()
     }
 
@@ -827,7 +834,7 @@ impl Cursor<'_> {
     }
 
     fn is_break(&self, k: usize) -> bool {
-        matches!(self.at(k), Some('\n' | '\r'))
+        self.at(k).is_some_and(is_line_break)
     }
 
     fn is_breakz(&self, k: usize) -> bool {
@@ -857,7 +864,7 @@ impl Cursor<'_> {
                 self.line += 1;
                 self.column = 0;
             }
-            Some('\n' | '\r') => {
+            Some(c) if is_line_break(c) => {
                 self.i += 1;
                 self.line += 1;
                 self.column = 0;
@@ -1432,6 +1439,25 @@ d: e
         directive.extend(long("K@\n").as_bytes().iter().map(|&c| if c == b'@' { 0xff } else { c }));
         // A directive is a token before the `---`
         assert!(first(&directive).is_ok());
+        // The scanner needs four characters at the start of a token, not past its end: a `[` at offset 508 needs
+        // the first chunk only, one at 509 the byte at 512 too
+        let bracket = |at: usize| {
+            let mut b = b"on: push\n...\n#".to_vec();
+            b.extend(b"#".repeat(at - b.len() - 5));
+            b.extend(b"\n---\n[");
+            assert_eq!(b.len() - 1, at);
+            b.extend(b" ".repeat(512 - b.len()));
+            b.extend(b"\xff\n");
+            first(&b).is_ok()
+        };
+        assert!(bracket(508));
+        assert!(!bracket(509));
+        // NEL, LS and PS are line breaks to the scanner, like LF: the `---` after them ends the scalar
+        for line_break in ["\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let mut b = format!("on: push\n---\nx{line_break}---\n{}", "a".repeat(600)).into_bytes();
+            b.extend(b"\xff\n");
+            assert!(first(&b).is_ok(), "{line_break:?}");
+        }
         // The UTF-16 byte offsets count two bytes for each character
         let mut utf16 = vec![0xff, 0xfe];
         for c in "on: push
