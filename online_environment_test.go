@@ -408,3 +408,65 @@ func TestEnvironmentGateForTheOptOutOfTheCheckoutProtection(t *testing.T) {
 		})
 	}
 }
+
+const calleeOptOutWorkflow = `on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: true
+`
+
+// The same step in a reusable workflow whose callers are not known goes through the same decision about the
+// environment: only an environment which is no gate brings the finding back.
+func TestEnvironmentGateForTheOptOutOfACallee(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  func(f *fakeGitHub)
+		offline bool
+		finding bool
+	}{
+		{"required reviewers", func(f *fakeGitHub) {
+			f.json("/repos/o/r/environments/release", environmentJSON(`{"id":1,"type":"required_reviewers"}`))
+		}, false, false},
+		{"no required reviewers", func(f *fakeGitHub) { f.json("/repos/o/r/environments/release", environmentJSON("")) }, false, true},
+		{"the lookup fails", func(f *fakeGitHub) {
+			f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"no"}`)
+			})
+		}, false, false},
+		{"without --online", func(f *fakeGitHub) {}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGitHub(t)
+			tc.answer(f)
+			setOnlineEnv(t, f, "tok")
+			t.Setenv("GITHUB_REPOSITORY", "o/r")
+			_, wf := onlineProject(t, calleeOptOutWorkflow, environmentConfig)
+			args := []string{"--online", wf}
+			if tc.offline {
+				args = []string{wf}
+			}
+			_, stdout, stderr := runOnlineCommand(t, args...)
+			if got := strings.Contains(stdout, `"allow-unsafe-pr-checkout"`); got != tc.finding {
+				t.Errorf("opt-out reported: %v, want %v\n%s%s", got, tc.finding, stdout, stderr)
+			}
+			if tc.finding && !strings.Contains(stdout, "no required reviewers") {
+				t.Errorf("the message does not say that the environment is no gate:\n%s", stdout)
+			}
+			if tc.offline && f.total() != 0 {
+				t.Errorf("%d requests without --online", f.total())
+			}
+		})
+	}
+}

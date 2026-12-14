@@ -599,9 +599,20 @@ func (rule *RuleUntrustedCheckout) reportOptOut(s *Step) {
 // job or a step back there (a condition on the event, a merged pull request, a gate, an environment, a permission
 // check) holds it back here.
 func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
-	events := eventsAfterCondition([]string{"pull_request_target", "workflow_run"}, n.If)
-	if len(events) == 0 || conditionRequiresMerged(n.If) || (n.Environment != nil && n.Environment.Name != nil) {
-		return // the reviewers of an environment decide
+	// the events that the job and the jobs it needs let through, as for the job of a workflow (VisitJobPre)
+	events := neededEvents(rule.wf, n, eventsAfterCondition([]string{"pull_request_target", "workflow_run"}, n.If), map[*Job]bool{})
+	if len(events) == 0 || conditionRequiresMerged(n.If) {
+		return
+	}
+	// The reviewers of an environment decide, as in a workflow (environmentGate): only an environment that the online
+	// checks find to be no gate brings the finding back, and the message says so.
+	env := ""
+	if n.Environment != nil && n.Environment.Name != nil {
+		note, none := rule.gates.noGate(n)
+		if !none {
+			return
+		}
+		env = ". " + note
 	}
 	if rule.ownGates(n, false, false).merge(rule.neededGates(rule.wf, n, events, false, map[*Job]bool{})).gated() {
 		return
@@ -623,8 +634,8 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 		rule.ReportIDf(
 			"untrusted-checkout",
 			opt.Value.Pos,
-			"this step sets \"allow-unsafe-pr-checkout\", which turns off the protection of actions/checkout that refuses to check out the code of a pull request from a fork. the events that reach this %s are not known, but the input does something only in a \"pull_request_target\" or \"workflow_run\" workflow, so it is written to be called from one. the step then checks out whatever \"ref\" and \"repository\" name, so nothing stops the code of the pull request from reaching a privileged workflow, which has secrets and may have a write token. remove the input and check out the base branch, or document why the code is safe to run",
-			rule.callee,
+			"this step sets \"allow-unsafe-pr-checkout\", which turns off the protection of actions/checkout that refuses to check out the code of a pull request from a fork. the events that reach this %s are not known, but the input does something only in a \"pull_request_target\" or \"workflow_run\" workflow, so it is written to be called from one. the step then checks out whatever \"ref\" and \"repository\" name, so nothing stops the code of the pull request from reaching a privileged workflow, which has secrets and may have a write token%s. remove the input and check out the base branch, or document why the code is safe to run",
+			rule.callee, env,
 		)
 	}
 }
