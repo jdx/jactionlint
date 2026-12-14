@@ -148,8 +148,8 @@ The last column holds the difference that matters most; [where a rule differs on
 | `bot-conditions` | [`bot-conditions`](./rules.md#bot-conditions) | differs | Judged by the events that reach the job, also through local reusable workflows; a negated test and a conjunction with a check of the pull request author are not reported. The fix is unsafe, zizmor's is safe. |
 | `cache-poisoning` | [`cache-poisoning`](./rules.md#cache-poisoning) | differs | Fewer findings by default, because `tags-ignore` is not a release trigger; the option `pedantic` adds zizmor's heuristics. See [the check](./checks.md#check-cache-poisoning). |
 | `concurrency-limits` | [`concurrency-limits`](./rules.md#concurrency-limits) | differs | In `default`, not pedantic. A workflow that only `schedule` or `workflow_dispatch` starts is reported with the option `pedantic`, and the advice for it never cancels runs. Not reported: `copilot-setup-steps.yml`, generated files, a `concurrency:` that is one expression. For a release workflow it advises `cancel-in-progress: false`, as `concurrency-cancels-release` does. |
-| `dangerous-triggers` | [`dangerous-triggers`](./rules.md#dangerous-triggers) | differs | Also reports `issue_comment`, at the trigger instead of `on:`; a workflow that cannot write and reads no secret needs the option `pedantic`. |
-| `dependabot-cooldown` | [`dependabot-cooldown`](./rules.md#dependabot-cooldown) | differs | Reports every update below the minimum, where zizmor stops at the first update that meets it; an update that proposes nothing is not reported. `--fix` writes the value of the option `default-days`, where zizmor writes 7. |
+| `dangerous-triggers` | [`dangerous-triggers`](./rules.md#dangerous-triggers) | differs | A workflow that cannot write and reads no secret needs the option `pedantic`. zizmor 1.33.1 reports `issue_comment` and reports at the trigger, as jactionlint does; zizmor 1.30.1 did neither. |
+| `dependabot-cooldown` | [`dependabot-cooldown`](./rules.md#dependabot-cooldown) | differs | Reports every update below the minimum, as zizmor 1.33.1 does (zizmor 1.30.1 stops at the first update that meets it). zizmor also compares the `semver-*-days` periods since 1.33.0, which jactionlint does not. An update that proposes nothing is not reported. `--fix` writes the value of the option `default-days`, where zizmor writes its minimum (7 by default). |
 | `dependabot-execution` | [`dependabot-execution`](./rules.md#dependabot-execution) | same | The fix is unsafe in both. |
 | `excessive-permissions` | [`excessive-permissions`](./rules.md#excessive-permissions), [`missing-permissions`](./rules.md#missing-permissions) | differs | Two rules: the workflow level and jobs without `permissions:`. See [permissions](#where-a-rule-differs-on-purpose). |
 | `forbidden-uses` | [`forbidden-uses`](./rules.md#forbidden-uses) | not comparable | Opt-in; `allow` and `deny` have the names of zizmor's, and no run compared them. |
@@ -336,7 +336,7 @@ jactionlint does not do these things that zizmor does or proposes:
 - **`zizmor.yml`.** It is not read, see [move from zizmor](#move-from-zizmor-to-jactionlint).
 - **A negated bot test.** `bot-conditions` does not report `!(github.actor == 'dependabot[bot]')`.
 - **Policy patterns with `@ref`.** `unpinned-uses` rejects them when it reads the configuration.
-- **Positions.** Some rules report at another line than zizmor (`dangerous-triggers` at the trigger, `unpinned-images` at the matrix value, `github-env` at the write), so a comparison by line shows differences that are not missing findings.
+- **Positions.** Some rules report at another line than zizmor (`unpinned-images` at the matrix value, `github-env` at the write), so a comparison by line shows differences that are not missing findings.
 
 ### Limits of the workflow rules
 
