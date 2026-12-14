@@ -408,3 +408,110 @@ func TestEnvironmentGateForTheOptOutOfTheCheckoutProtection(t *testing.T) {
 		})
 	}
 }
+
+const calleeOptOutWorkflow = `on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          allow-unsafe-pr-checkout: true
+`
+
+// The same step in a reusable workflow whose callers are not known goes through the same decision about the
+// environment: only an environment which is no gate brings the finding back.
+func TestEnvironmentGateForTheOptOutOfACallee(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  func(f *fakeGitHub)
+		offline bool
+		finding bool
+	}{
+		{"required reviewers", func(f *fakeGitHub) {
+			f.json("/repos/o/r/environments/release", environmentJSON(`{"id":1,"type":"required_reviewers"}`))
+		}, false, false},
+		{"no required reviewers", func(f *fakeGitHub) { f.json("/repos/o/r/environments/release", environmentJSON("")) }, false, true},
+		{"the lookup fails", func(f *fakeGitHub) {
+			f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"no"}`)
+			})
+		}, false, false},
+		{"without --online", func(f *fakeGitHub) {}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGitHub(t)
+			tc.answer(f)
+			setOnlineEnv(t, f, "tok")
+			t.Setenv("GITHUB_REPOSITORY", "o/r")
+			_, wf := onlineProject(t, calleeOptOutWorkflow, environmentConfig)
+			args := []string{"--online", wf}
+			if tc.offline {
+				args = []string{wf}
+			}
+			_, stdout, stderr := runOnlineCommand(t, args...)
+			if got := strings.Contains(stdout, `"allow-unsafe-pr-checkout"`); got != tc.finding {
+				t.Errorf("opt-out reported: %v, want %v\n%s%s", got, tc.finding, stdout, stderr)
+			}
+			if tc.finding && !strings.Contains(stdout, "no required reviewers") {
+				t.Errorf("the message does not say that the environment is no gate:\n%s", stdout)
+			}
+			if tc.offline && f.total() != 0 {
+				t.Errorf("%d requests without --online", f.total())
+			}
+		})
+	}
+}
+
+// The environment of a job is looked up only for a finding that depends on the answer: a reusable workflow whose
+// callers are not known and that has no step with the input makes no request, so a token that cannot read the
+// environment does not fail --online=strict there.
+func TestEnvironmentGateOfACalleeWithoutTheOptOutIsNotLookedUp(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"no"}`)
+	})
+	setOnlineEnv(t, f, "tok")
+	t.Setenv("GITHUB_REPOSITORY", "o/r")
+	wf := strings.Replace(calleeOptOutWorkflow, "          allow-unsafe-pr-checkout: true\n", "", 1)
+	if wf == calleeOptOutWorkflow {
+		t.Fatal("the workflow still has the input")
+	}
+	_, path := onlineProject(t, wf, environmentConfig)
+	_, stdout, stderr := runOnlineCommand(t, "--online", path)
+	if n := f.count("/repos/o/r/environments/release"); n != 0 {
+		t.Errorf("%d lookups of the environment for a job without the input\n%s%s", n, stdout, stderr)
+	}
+}
+
+// A needed job that holds the job back decides before the environment of the job is asked about, as in a workflow.
+func TestEnvironmentGateOfACalleeBehindANeededJobIsNotLookedUp(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"no"}`)
+	})
+	setOnlineEnv(t, f, "tok")
+	t.Setenv("GITHUB_REPOSITORY", "o/r")
+	wf := strings.Replace(calleeOptOutWorkflow, "  deploy:\n", "  gate:\n    if: github.actor == 'trusted'\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  deploy:\n    needs: gate\n", 1)
+	if wf == calleeOptOutWorkflow {
+		t.Fatal("the workflow has no needed job")
+	}
+	_, path := onlineProject(t, wf, environmentConfig)
+	_, stdout, stderr := runOnlineCommand(t, "--online", path)
+	if n := f.count("/repos/o/r/environments/release"); n != 0 {
+		t.Errorf("%d lookups of the environment behind a needed job that holds the job back\n%s%s", n, stdout, stderr)
+	}
+	if strings.Contains(stdout, `"allow-unsafe-pr-checkout"`) {
+		t.Errorf("the needed job holds the job back, so nothing is reported:\n%s", stdout)
+	}
+}

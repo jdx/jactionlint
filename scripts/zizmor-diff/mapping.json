@@ -211,6 +211,11 @@
       "coverage": "partial",
       "notes": "Different scope. zizmor 1.30.1 checks the repo: URLs of .pre-commit-config.yaml, which jactionlint does not lint. jactionlint checks http, ftp and git locations in run: scripts and with: inputs of workflows, so the two never report the same finding.",
       "jactionlint": [{ "rule": "insecure-url-scheme" }]
+    },
+    "unsafe-checkout": {
+      "coverage": "partial",
+      "notes": "zizmor reports allow-unsafe-pr-checkout on actions/checkout wherever it is true or an expression, and not where it is false. jactionlint reports it where it lets the code of a fork in: the step has a ref or repository which is an expression or names refs/pull/, in a workflow with an event the protection covers, or in a reusable workflow or composite action whose callers are not all known. That is when no workflow of the repository with an event of its own calls the file, and also when one of its callers is a reusable workflow that nothing calls, even beside a caller that is known. Where the protection does not cover the event, the checkout itself is the finding. Not reported: the input without ref and repository, the input with a ref and a repository that are both constants (a constant ref beside a repository that is an expression is reported), and the input in a workflow which no pull request reaches.",
+      "jactionlint": [{ "rule": "untrusted-checkout" }]
     }
   }
 }

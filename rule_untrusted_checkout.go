@@ -34,6 +34,10 @@ type RuleUntrustedCheckout struct {
 	envJob bool
 	// guard is which events of the workflow the protection of actions/checkout covers, see untrusted_checkout_guard.go.
 	guard checkoutEvents
+	// callee is what the file is ("reusable workflow" or "composite action") when its callers are not all known. It is
+	// "" otherwise. reported has the inputs of the job being judged that reportOptOut reported for the known events.
+	callee   string
+	reported map[*Input]bool
 	// path is the file being linted. calls are the calls of it as a reusable workflow or composite action that reach it with a
 	// privileged event, inputTaint the inputs that they fill with the head of a pull request.
 	path       string
@@ -216,8 +220,30 @@ func (rule *RuleUntrustedCheckout) VisitWorkflowPre(n *Workflow) error {
 			calleeKnown = len(rule.calls) > 0 && ((n.Action != nil && n.Action.Callers.Known()) || (n.callerEvents != nil && n.callerEvents.Known))
 		}
 	}
+	// A reusable workflow or a composite action that no event of its own and no workflow of the repository starts: what
+	// calls it is not known (see reportCalleeOptOuts)
+	callersKnown := n.callerEvents != nil && n.callerEvents.Known
+	if n.Action != nil && n.Action.Callers.Known() {
+		// a caller without events is a reusable workflow that nothing calls: what reaches the action through it is not known
+		callersKnown = true
+		for _, c := range n.Action.Callers.Callers {
+			if len(c.Events) == 0 {
+				callersKnown = false
+			}
+		}
+	}
 	rule.allPrivileged = rule.privileged
 	rule.guard = checkoutGuardEvents(n, rule.privileged, rule.project, rule.siblings, calleeKnown)
+	// An event that is known says nothing about the callers that are not: they can reach a job or a step which the
+	// known events do not. The checkouts which reportOptOut reports for those events are not reported again.
+	rule.callee = ""
+	if !callersKnown {
+		if n.Action != nil {
+			rule.callee = "composite action"
+		} else if _, reusable := n.FindWorkflowCallEvent(); reusable {
+			rule.callee = "reusable workflow"
+		}
+	}
 	rule.loose = rule.pedantic("untrusted-checkout")
 	rule.anyCheckout = anyCheckoutOption(rule.Config())
 	rule.labelRerun = rule.labelRerun || rerunsOnPush(n)
@@ -240,6 +266,11 @@ func (rule *RuleUntrustedCheckout) setEvents(events []string) {
 
 // VisitJobPre is callback when visiting Job node before visiting its children.
 func (rule *RuleUntrustedCheckout) VisitJobPre(n *Job) error {
+	if rule.callee != "" {
+		// deferred: after the known events have reported theirs, on each of the ways out of this function
+		rule.reported = map[*Input]bool{}
+		defer rule.reportCalleeOptOuts(n)
+	}
 	rule.setEvents(neededEvents(rule.wf, n, eventsAfterCondition(rule.allPrivileged, n.If), map[*Job]bool{}))
 	if len(rule.privileged) == 0 {
 		return nil
@@ -547,24 +578,8 @@ func (rule *RuleUntrustedCheckout) reportOptOut(s *Step) {
 	if !rule.guard.applies {
 		return
 	}
-	e, ok := s.Exec.(*ExecAction)
-	if !ok {
-		return
-	}
-	if _, u := stepAction(s); u == nil || !u.isRepoAction("actions/checkout") {
-		return
-	}
-	opt := e.Inputs["allow-unsafe-pr-checkout"]
-	if opt == nil || opt.Value == nil || !checkoutOptOut(opt.Value.Value) {
-		return
-	}
-	named := false
-	for _, name := range []string{"ref", "repository"} {
-		if in := e.Inputs[name]; in != nil && in.Value != nil && (strings.Contains(in.Value.Value, "${{") || strings.Contains(in.Value.Value, "refs/pull/")) {
-			named = true
-		}
-	}
-	if !named {
+	opt := checkoutOptOutInput(s)
+	if opt == nil {
 		return
 	}
 	gate, ok := rule.environmentNote()
@@ -580,6 +595,91 @@ func (rule *RuleUntrustedCheckout) reportOptOut(s *Step) {
 		"this step sets \"allow-unsafe-pr-checkout\", which turns off the protection of actions/checkout that refuses to check out the code of a pull request from a fork in a %q workflow. the step then checks out whatever \"ref\" and \"repository\" name, so nothing stops the code of the pull request from reaching a privileged workflow, which has secrets and may have a write token%s. remove the input and check out the base branch, or document why the code is safe to run",
 		rule.privileged[0], gate,
 	)
+	if rule.reported != nil {
+		rule.reported[opt] = true
+	}
+}
+
+// reportCalleeOptOuts is reportOptOut for the job of a reusable workflow or a composite action whose callers are not
+// known, so the events it runs for are not known either. The input does something only in a workflow that the protection
+// covers, so writing it says that such a workflow is the caller, and the job is judged as the job of one: what holds a
+// job or a step back there (a condition on the event, a merged pull request, a gate, an environment, a permission
+// check) holds it back here.
+func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
+	// the events that the job and the jobs it needs let through, as for the job of a workflow (VisitJobPre)
+	events := neededEvents(rule.wf, n, eventsAfterCondition([]string{"pull_request_target", "workflow_run"}, n.If), map[*Job]bool{})
+	if len(events) == 0 || conditionRequiresMerged(n.If) {
+		return
+	}
+	if rule.ownGates(n, false, false).gated() {
+		return
+	}
+	// the steps first: what follows can ask GitHub about an environment, which only a finding is worth
+	var found []*Input
+	var gate permissionGateState
+	steps, groups := flattenStepsGroup(n.Steps)
+	for i, s := range steps {
+		if isPermissionGate(s) {
+			gate.see(groups[i])
+			continue
+		}
+		opt := checkoutOptOutInput(s)
+		if opt == nil || rule.reported[opt] || isStaticallyFalse(s.If) || len(eventsAfterCondition(events, s.If)) == 0 || conditionRequiresMerged(s.If) {
+			continue
+		}
+		if conditionIsGuard(s.If) || (gate.holds(groups[i]) && !stepRunsAfterFailure(s)) {
+			continue
+		}
+		found = append(found, opt)
+	}
+	if len(found) == 0 {
+		return
+	}
+	// the jobs it needs before its own environment, as for the job of a workflow: a needed job that holds the job back
+	// makes the answer about the environment one that nothing depends on
+	if rule.neededGates(rule.wf, n, events, false, map[*Job]bool{}).gated() {
+		return
+	}
+	// The reviewers of an environment decide, as in a workflow (environmentGate): only an environment that the online
+	// checks find to be no gate brings the finding back, and the message says so.
+	env := ""
+	if n.Environment != nil && n.Environment.Name != nil {
+		note, none := rule.gates.noGate(n)
+		if !none {
+			return
+		}
+		env = ". " + note
+	}
+	for _, opt := range found {
+		rule.ReportIDf(
+			"untrusted-checkout",
+			opt.Value.Pos,
+			"this step sets \"allow-unsafe-pr-checkout\", which turns off the protection of actions/checkout that refuses to check out the code of a pull request from a fork. the events that reach this %s are not known, but the input does something only in a \"pull_request_target\" or \"workflow_run\" workflow, so it is written to be called from one. the step then checks out whatever \"ref\" and \"repository\" name, so nothing stops the code of the pull request from reaching a privileged workflow, which has secrets and may have a write token%s. remove the input and check out the base branch, or document why the code is safe to run",
+			rule.callee, env,
+		)
+	}
+}
+
+// checkoutOptOutInput returns the `allow-unsafe-pr-checkout` input of an `actions/checkout` step that turns the protection
+// off, or may do so, while the step checks out a ref or a repository that is not a constant. It returns nil for another step.
+func checkoutOptOutInput(s *Step) *Input {
+	e, ok := s.Exec.(*ExecAction)
+	if !ok {
+		return nil
+	}
+	if _, u := stepAction(s); u == nil || !u.isRepoAction("actions/checkout") {
+		return nil
+	}
+	opt := e.Inputs["allow-unsafe-pr-checkout"]
+	if opt == nil || opt.Value == nil || !checkoutOptOut(opt.Value.Value) {
+		return nil
+	}
+	for _, name := range []string{"ref", "repository"} {
+		if in := e.Inputs[name]; in != nil && in.Value != nil && (strings.Contains(in.Value.Value, "${{") || strings.Contains(in.Value.Value, "refs/pull/")) {
+			return opt
+		}
+	}
+	return nil
 }
 
 // checkoutOptOut reports whether the value of `allow-unsafe-pr-checkout` turns the protection off or may do so: true, or an

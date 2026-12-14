@@ -30,7 +30,9 @@ import (
 //     `refs/pull/...`), or that reads an input of the caller that is untrusted in the same way.
 //
 // What is not known stays out: a callee that no workflow of the project calls, a call through a composite action that calls
-// another one, a value from a step output or a matrix, and a `uses:` with an expression do not give a finding.
+// another one, a value from a step output or a matrix, and a `uses:` with an expression do not give a finding. The one
+// finding of a callee whose callers are not known is the input that turns off the protection of actions/checkout
+// (RuleUntrustedCheckout.reportCalleeOptOuts).
 
 // maxCallDepth is how many levels of reusable workflows that call each other are followed.
 const maxCallDepth = 3
