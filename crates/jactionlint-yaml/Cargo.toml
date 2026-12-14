@@ -1,0 +1,14 @@
+[package]
+name = "jactionlint-yaml"
+version = "0.0.1"
+description = "Internal crate of jactionlint: a YAML node tree with the positions and tags of yaml.v4. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter", "yaml"]
+categories = ["development-tools"]
+
+[dependencies]
+saphyr-parser.workspace = true

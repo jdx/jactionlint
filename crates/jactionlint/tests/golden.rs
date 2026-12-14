@@ -4,19 +4,24 @@
 //! `.out` file next to it. The Rust port does not have every rule yet, so this test compares only the findings of
 //! the kinds that `jactionlint::PORTED_KINDS` lists, on both sides. A fixture whose ported findings differ is a gap.
 //!
-//! tests/golden_gaps.txt lists the known gaps. The test fails when a fixture outside the list differs (a
+//! crates/jactionlint/tests/golden_gaps.txt lists the known gaps. The test fails when a fixture outside the list differs (a
 //! regression) and when a listed fixture matches (the list is out of date). Run with `UPDATE_GOLDEN_GAPS=1` to
 //! rewrite the list after porting something; the diff of the list shows the progress.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const GAPS_FILE: &str = "tests/golden_gaps.txt";
+const GAPS_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden_gaps.txt");
+
+/// The testdata directory of the Go implementation, at the root of the repository.
+fn testdata() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
+}
 
 fn fixtures() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    for dir in ["testdata/examples", "testdata/err"] {
-        for e in std::fs::read_dir(dir).unwrap() {
+    for dir in ["examples", "err"] {
+        for e in std::fs::read_dir(testdata().join(dir)).unwrap() {
             let p = e.unwrap().path();
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             // Dependabot configurations and action metadata have their own Go tests
@@ -69,7 +74,7 @@ fn check(path: &Path) -> Option<String> {
 }
 
 fn fixture_name(p: &Path) -> String {
-    p.strip_prefix("testdata").unwrap().with_extension("").to_string_lossy().replace('\\', "/")
+    p.strip_prefix(testdata()).unwrap().with_extension("").to_string_lossy().replace('\\', "/")
 }
 
 #[test]
