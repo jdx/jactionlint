@@ -7,7 +7,9 @@ use std::fmt;
 
 use indexmap::IndexMap;
 
-use jactionlint_core::gofmt::go_quote;
+use jactionlint_core::gofmt::{go_equal_fold, go_quote};
+
+use crate::graph::{ActionCallers, WorkflowCallers, trigger_danger};
 
 /// A position in the file (`Pos` in ast.go).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -648,6 +650,18 @@ pub struct Step {
     pub(crate) timeout_key: Option<Pos>,
 }
 
+/// Calls `f` for every step, including the steps nested in "parallel:" groups (`walkSteps` in rule_batch_a_util.go).
+pub fn walk_steps<'a>(steps: &'a [Step], f: &mut impl FnMut(&'a Step)) {
+    for s in steps {
+        f(s);
+        if let Some(Exec::Parallel(p)) = &s.exec
+            && let Some(nested) = &p.steps
+        {
+            walk_steps(nested, f);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Credentials {
     pub username: Option<Str>,
@@ -774,7 +788,9 @@ pub struct Job {
     pub services: Option<Services>,
     pub workflow_call: Option<WorkflowCall>,
     pub snapshot: Option<Snapshot>,
-    /// The synthetic job which holds the steps of a composite action. Always false until ParseAction is ported.
+    /// The synthetic job which holds the steps of a composite action (see `parse_action`). Such a job has no
+    /// runs-on, needs, permissions or timeout-minutes of its own: they belong to the job of the workflow which calls
+    /// the action. Unlike in a workflow job, every run step of a composite action must set shell.
     pub composite: bool,
     pub pos: Pos,
 }
@@ -795,9 +811,21 @@ pub struct Workflow {
     /// The jobs by their lowercased IDs. `None` when `jobs` is missing.
     pub jobs: Option<IndexMap<String, Job>>,
     // TODO: `Comments` (comments.go), the comments of the source by line.
-    // TODO: `Action` (action_file.go), set by ParseAction for an action.yml.
-    // TODO: the fields which the linter fills before running the rules: `inheritedSecrets`, `callerEvents`,
-    // `callerJobs` and `calleeGroups`.
+    /// Set instead of `on` when the file is the metadata of an action (action.yml) parsed with `parse_action`. The
+    /// workflow then has no events, permissions or other workflow-level configuration. The steps of a composite
+    /// action are in `jobs` as one job with `composite` set.
+    pub action: Option<ActionFile>,
+    /// The linter knows that the workflow is a reusable workflow which at least one workflow of the repository calls
+    /// and every call passes "secrets: inherit". The secrets that the workflow declares are then not all it can read.
+    pub inherited_secrets: bool,
+    /// The events of the local workflows which run this reusable workflow, directly or through other reusable
+    /// workflows. `None` when the linter did not look (no project), and then nothing is known about the callers.
+    pub caller_events: Option<WorkflowCallers>,
+    /// The jobs of the local workflows which call this reusable workflow directly. They tell what the callers pass
+    /// in "with:". Empty when the linter did not look or nothing in the repository calls the workflow.
+    pub caller_jobs: Vec<Job>,
+    // TODO(step 8): `calleeGroups`, the concurrency groups of the local reusable workflows which this workflow calls
+    // (see `CallGraph`), when the concurrency rules are ported.
     /// The content of the source file.
     pub source: String,
 }
@@ -809,5 +837,146 @@ impl Workflow {
             Event::WorkflowCall(c) => Some(c),
             _ => None,
         })
+    }
+}
+
+impl Workflow {
+    /// Whether the workflow is the metadata of a composite action (`IsComposite` in action_file.go).
+    pub fn is_composite(&self) -> bool {
+        self.action.as_ref().is_some_and(|a| a.runs.as_ref().is_some_and(ActionFileRuns::is_composite))
+    }
+
+    /// The callers of the action, when the workflow is the metadata of an action and the linter knows them.
+    fn action_callers(&self) -> Option<&ActionCallers> {
+        self.action.as_ref()?.callers.as_deref()
+    }
+
+    /// The events which decide the context a workflow-level rule judges (`TriggerEvents` in action_graph.go). They are
+    /// the events of the workflow, or, for the metadata of an action, those of the workflows which call it (see
+    /// `ActionCallers`).
+    pub fn trigger_events(&self) -> Vec<&Event> {
+        if self.action.is_some() {
+            return self.action_callers().map(ActionCallers::events).unwrap_or_default();
+        }
+        self.on.iter().flatten().collect()
+    }
+
+    /// Tells that the metadata of an action is called from a workflow with a trigger that an outsider controls (see
+    /// `trigger_danger`), for the findings that get worse because of it (`callerWarning` in action_graph.go). It is
+    /// "" for a workflow, and for an action which no local workflow calls or which only runs on the triggers of the
+    /// repository's own people.
+    pub fn caller_warning(&self) -> String {
+        let Some(callers) = self.action_callers() else { return String::new() };
+        let Some((cl, trigger)) = callers.dangerous() else { return String::new() };
+        if trigger_danger(trigger) < 4 {
+            return String::new();
+        }
+        format!("this action is called from {}, which runs on {}", callers.who(cl), go_quote(trigger))
+    }
+
+    /// The events which can start the run of the workflow and whether they are known (`actorEvents` in
+    /// action_graph.go). For the metadata of an action they are the events of the workflows which call it. For a
+    /// reusable workflow they are its own events and those of its callers, and the callers must be known: a workflow
+    /// that nothing in the repository calls may be called by another repository on any event.
+    pub fn actor_events(&self) -> (Vec<&Event>, bool) {
+        if self.action.is_some() {
+            let ev = self.action_callers().map(ActionCallers::events).unwrap_or_default();
+            let known = !ev.is_empty();
+            return (ev, known);
+        }
+        let mut ret = Vec::new();
+        let mut called = false;
+        for e in self.on.iter().flatten() {
+            if matches!(e, Event::WorkflowCall(_)) {
+                called = true;
+            } else {
+                ret.push(e);
+            }
+        }
+        if called {
+            match &self.caller_events {
+                Some(c) if c.known => ret.extend(c.events.iter()),
+                _ => return (Vec::new(), false),
+            }
+        }
+        let known = !ret.is_empty();
+        (ret, known)
+    }
+}
+
+/// The syntax tree of the metadata file of an action (action.yml or action.yaml), `ActionFile` in action_file.go. It
+/// is not the same as the action metadata which is only what is needed to check the inputs of a step which uses the
+/// action: it keeps positions and the steps of a composite action so that the rules which check steps can check
+/// them too.
+///
+/// `parse_action` returns a `Workflow` with the `ActionFile` in its `action` field. The steps of a composite action
+/// are in one synthetic job of the workflow (see `Job::composite`), so the rules which visit steps visit them like
+/// the steps of a workflow job. Actions of other kinds ("node" and "docker") have no job.
+///
+/// <https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax>
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionFile {
+    pub name: Option<Str>,
+    pub author: Option<Str>,
+    pub description: Option<Str>,
+    /// The inputs in the order of the source. Their IDs are case-insensitive.
+    pub inputs: Vec<ActionFileInput>,
+    /// The outputs in the order of the source.
+    pub outputs: Vec<ActionFileOutput>,
+    /// The "runs" section. `None` only when the section is missing.
+    pub runs: Option<ActionFileRuns>,
+    /// The position of the file.
+    pub pos: Pos,
+    /// The local workflows which run the action. The linter sets it when it knows the repository; it is `None` when it
+    /// does not (for example when linting standard input), and then the rules which depend on the caller assume
+    /// nothing about it. See `ActionCallers`.
+    pub callers: Option<std::sync::Arc<ActionCallers>>,
+}
+
+/// One input in the "inputs" section of an action.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionFileInput {
+    /// The name of the input.
+    pub id: Str,
+    pub description: Option<Str>,
+    pub required: Option<Bool>,
+    /// `None` when the input has no default.
+    pub default: Option<Str>,
+    pub deprecation_message: Option<Str>,
+}
+
+/// One output in the "outputs" section of an action.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionFileOutput {
+    /// The name of the output.
+    pub id: Str,
+    pub description: Option<Str>,
+    /// The "value" of the output of a composite action. `None` for other actions.
+    pub value: Option<Str>,
+}
+
+/// The "runs" section of an action.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionFileRuns {
+    /// The "using" key: "composite", "docker" or "node20" and the like.
+    pub using: Option<Str>,
+    /// The position of the "runs" key.
+    pub pos: Pos,
+    /// The "steps" of a composite action.
+    pub steps: Option<Vec<Step>>,
+    /// The "main" script of a JavaScript action.
+    pub main: Option<Str>,
+    /// The "image" of a Docker action: "Dockerfile" or "docker://image:tag".
+    pub image: Option<Str>,
+    /// The "pre-if" condition of a JavaScript or Docker action. `None` when the key is missing.
+    pub pre_if: Option<Str>,
+    /// The "post-if" condition of a JavaScript or Docker action. `None` when the key is missing.
+    pub post_if: Option<Str>,
+}
+
+impl ActionFileRuns {
+    /// Whether the action runs steps like a job: "runs.using" is "composite".
+    pub fn is_composite(&self) -> bool {
+        self.using.as_ref().is_some_and(|u| go_equal_fold(&u.value, "composite"))
     }
 }
