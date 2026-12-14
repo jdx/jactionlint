@@ -1,5 +1,5 @@
 {
-  "zizmor": "1.30.1",
+  "zizmor": "1.33.1",
   "audits": {
     "anonymous-definition": {
       "coverage": "full",
@@ -13,7 +13,7 @@
     },
     "dangerous-triggers": {
       "coverage": "full",
-      "notes": "pull_request_target, workflow_run and issue_comment (zizmor 1.30.1 does not flag issue_comment yet). jactionlint reports at the trigger and zizmor at on:, so lines differ for multi-line on blocks.",
+      "notes": "pull_request_target, workflow_run and issue_comment (zizmor flags issue_comment since 1.31.0). Both report at the trigger: zizmor 1.33.1 does, where 1.30.1 reported at on:, so lines differed for multi-line on blocks.",
       "jactionlint": [{ "rule": "dangerous-triggers" }]
     },
     "insecure-commands": {
@@ -94,7 +94,7 @@
     },
     "dependabot-cooldown": {
       "coverage": "partial",
-      "notes": "jactionlint compares default-days (explicit or implicit) with the minimum and, for the ecosystems with SemVer periods, each semver-*-days key, like zizmor since 1.33.0. Two differences from 1.33: jactionlint compares default-days even when all three semver-*-days keys are set, because Dependabot uses it for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, and it does not report a period of 0 beside a default-days that is long enough, because Dependabot reads 0 as not set. Up to 1.32 zizmor stopped at the first update which satisfies the minimum and did not check the semver-*-days keys.",
+      "notes": "jactionlint compares default-days (explicit or implicit) with the minimum and, for the ecosystems with SemVer periods, each semver-*-days key, like zizmor since 1.33.0. Two differences from 1.33: jactionlint compares default-days even when all three semver-*-days keys are set, because Dependabot uses it for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, and it does not report a period of 0 beside a default-days, written or implicit, that is long enough, because Dependabot reads 0 as not set. Up to 1.32 zizmor stopped at the first update which satisfies the minimum and did not check the semver-*-days keys.",
       "jactionlint": [{ "rule": "dependabot-cooldown" }]
     },
     "dependabot-execution": {

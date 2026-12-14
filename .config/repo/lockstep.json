@@ -41,7 +41,7 @@
       "criticality": 10,
       "materialization": "sparse",
       "notes": "Review changed audit scans, patterns, tests, and audit IDs against jactionlint checks; report newly added audits without a local mapping.",
-      "pinned_tag": "v1.30.1",
+      "pinned_tag": "v1.33.1",
       "verification": {
         "kind": "audit-inventory",
         "script": "scripts/upstream/main.mjs"

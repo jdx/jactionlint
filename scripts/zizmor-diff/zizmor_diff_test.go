@@ -136,7 +136,7 @@ func TestDefaultMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Zizmor != "1.30.1" {
+	if m.Zizmor != "1.33.1" {
 		t.Errorf("mapping targets zizmor %q", m.Zizmor)
 	}
 	for _, name := range []string{
