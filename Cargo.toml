@@ -24,7 +24,6 @@ jactionlint-rules = { path = "crates/jactionlint-rules", version = "0.0.1" }
 jactionlint-workflow = { path = "crates/jactionlint-workflow", version = "0.0.1" }
 jactionlint-yaml = { path = "crates/jactionlint-yaml", version = "0.0.1" }
 
-clap = { version = "4", features = ["derive"] }
 getrandom = "0.4"
 indexmap = "2"
 libc = "0.2"
