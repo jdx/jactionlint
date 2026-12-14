@@ -28,6 +28,18 @@ type zizmorAlias struct {
 	// MessageContains narrows the alias to the diagnostics of the ID whose message contains it. It is
 	// empty when every diagnostic of the ID is meant.
 	MessageContains string
+	// MessagePrefix narrows the alias further to the diagnostics whose message starts with it. A message quotes
+	// what the workflow wrote (the path of an action, a name), so a text inside it can come from the workflow; the
+	// start of a message is the text of the rule.
+	MessagePrefix string
+}
+
+// partial returns whether the alias stands for only some diagnostics of the ID.
+func (a zizmorAlias) partial() bool { return a.MessageContains != "" || a.MessagePrefix != "" }
+
+// selects returns whether the message is one of a diagnostic that the alias stands for.
+func (a zizmorAlias) selects(message string) bool {
+	return strings.HasPrefix(message, a.MessagePrefix) && strings.Contains(message, a.MessageContains)
 }
 
 // zizmorAliases lists the zizmor audits whose findings jactionlint reports under another ID. An
@@ -37,7 +49,7 @@ var zizmorAliases = map[string][]zizmorAlias{
 	// jactionlint reports a missing permissions block, which is one case of excessive-permissions
 	"excessive-permissions": {{ID: "missing-permissions"}},
 	// the input that turns off the protection of actions/checkout is one of the findings of untrusted-checkout
-	"unsafe-checkout": {{ID: "untrusted-checkout", MessageContains: "allow-unsafe-pr-checkout"}},
+	"unsafe-checkout": {{ID: "untrusted-checkout", MessageContains: "allow-unsafe-pr-checkout", MessagePrefix: `this step sets "allow-unsafe-pr-checkout"`}},
 	// Docker images are checked by unpinned-uses
 	"unpinned-images": {{ID: "unpinned-uses", MessageContains: "docker image"}},
 }
@@ -216,7 +228,7 @@ func splitSourceLines(src []byte) []string {
 // ignore stands for.
 func (e *inlineIgnoreEntry) matchesZizmor(err *Error) bool {
 	for _, t := range e.targets {
-		if t.ID == err.ID && (t.MessageContains == "" || strings.Contains(err.Message, t.MessageContains)) {
+		if t.ID == err.ID && t.selects(err.Message) {
 			return true
 		}
 	}
@@ -389,7 +401,7 @@ func migrateZizmorIgnores(src []byte) ([]byte, []string, []zizmorSkip) {
 func migrationIDs(name string) []string {
 	var ret []string
 	for _, a := range zizmorAliases[name] {
-		if a.MessageContains != "" {
+		if a.partial() {
 			return nil // covers only part of the findings of a rule: the zizmor comment stays
 		}
 	}

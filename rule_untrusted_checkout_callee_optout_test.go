@@ -99,6 +99,9 @@ func TestRuleUntrustedCheckoutCalleeOptOut(t *testing.T) {
 		{"a job with a condition that holds nothing back", workflow, reusable + "    if: github.event_name != 'push'\n    steps:\n" + checkout + optOut, nil, "reusable workflow"},
 		{"a reusable workflow that only a reusable workflow without a caller calls", workflow, reusable + "    steps:\n" + checkout + optOut,
 			map[string]string{".github/workflows/mid.yml": caller("workflow_call", "main")}, "reusable workflow"},
+		{"a composite action with a caller that is known and one that is not", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n",
+			map[string]string{".github/workflows/ci.yml": user("push", "main"), ".github/workflows/mid.yml": user("workflow_call", "main")}, "composite action"},
+		{"a constant ref beside a repository that is an expression", workflow, reusable + "    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: main\n          repository: ${{ inputs.ref }}\n" + optOut, nil, "reusable workflow"},
 		{"a composite action that only a reusable workflow without a caller uses", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n",
 			map[string]string{".github/workflows/mid.yml": user("workflow_call", "main")}, "composite action"},
 		{"a composite action that nothing uses", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n", nil, "the events that reach this composite action are not known"},
@@ -189,6 +192,11 @@ func TestZizmorIgnoreUnsafeCheckout(t *testing.T) {
 	}
 	if o, other := optOuts(step("", "", named)); o != 0 || other != 1 {
 		t.Errorf("a comment for untrusted-checkout on the line of the input must ignore that finding only, got %d and %d", o, other)
+	}
+	// the finding about the checkout names the action that runs the code, and a path can hold the name of the input
+	collide := strings.Replace(step(ignore, "", ""), "      - run: make\n", "      - uses: ./.github/actions/allow-unsafe-pr-checkout\n", 1)
+	if o, other := optOuts(collide); o != 0 || other != 1 {
+		t.Errorf("an action path with the name of the input: want only the finding about the checkout, got %d about the input and %d others", o, other)
 	}
 	e := &inlineIgnoreEntry{zizmor: "unsafe-checkout", targets: zizmorTargets("unsafe-checkout")}
 	if e.match(&Error{ID: "untrusted-checkout", Message: "this step checks out code from a pull request"}) {

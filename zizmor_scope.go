@@ -1,8 +1,6 @@
 package jactionlint
 
 import (
-	"strings"
-
 	"go.yaml.in/yaml/v4"
 )
 
@@ -42,16 +40,16 @@ func (r zizmorRegion) has(line int) bool { return r.start <= line && line <= r.e
 
 // zizmorScope is a range of lines in which the findings of the rules are ignored by a comment.
 type zizmorScope struct {
-	// rules has the IDs of the rules. The value narrows the scope to the findings of the rule whose message contains it,
-	// and is empty when every finding of the rule is meant.
-	rules      map[string]string
+	// rules has the IDs of the rules. The value narrows the scope to some findings of the rule (zizmorAlias.selects),
+	// and is the zero value when every finding of the rule is meant.
+	rules      map[string]zizmorAlias
 	start, end int
 }
 
 // covers returns whether the error is one that the scope ignores.
 func (sc zizmorScope) covers(err *Error) bool {
 	part, ok := sc.rules[err.ID]
-	return ok && strings.Contains(err.Message, part) && sc.start <= err.Line && err.Line <= sc.end
+	return ok && part.selects(err.Message) && sc.start <= err.Line && err.Line <= sc.end
 }
 
 type zizmorJob struct {
@@ -190,11 +188,11 @@ func zizmorScopesOf(st *zizmorStructure, line int, entries []*inlineIgnoreEntry)
 	}
 	var ret []zizmorScope
 	add := func(set map[string]bool, r zizmorRegion) {
-		rules := map[string]string{}
+		rules := map[string]zizmorAlias{}
 		for _, e := range entries {
 			for _, t := range e.targets {
 				if set[t.ID] {
-					rules[t.ID] = ""
+					rules[t.ID] = zizmorAlias{}
 				}
 			}
 		}
@@ -209,7 +207,7 @@ func zizmorScopesOf(st *zizmorStructure, line int, entries []*inlineIgnoreEntry)
 				continue
 			}
 			for _, t := range e.targets {
-				ret = append(ret, zizmorScope{map[string]string{t.ID: t.MessageContains}, r.start, r.end})
+				ret = append(ret, zizmorScope{map[string]zizmorAlias{t.ID: t}, r.start, r.end})
 			}
 		}
 	}
