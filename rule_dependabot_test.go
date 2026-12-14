@@ -217,6 +217,12 @@ func TestDependabotCooldownSemverDays(t *testing.T) {
 			[]string{`"cooldown.default-days" is 2`, `"cooldown.semver-patch-days" is 0`}},
 		{"a period of 0 is reported when default-days is missing", update("uv", "    cooldown:\n      semver-patch-days: 0\n"), nil,
 			[]string{`"cooldown" does not set "default-days"`, `"cooldown.semver-patch-days" is 0`}},
+		// the implicit default-days of 3 is long enough for a minimum of 3, with or without the key that is read as not set
+		{"a period of 0 waits for an implicit default-days that is long enough", update("npm", "    cooldown:\n      semver-patch-days: 0\n"), map[string]any{"days": 3}, nil},
+		{"a period of 0 is reported when the implicit default-days is short", update("npm", "    cooldown:\n      semver-patch-days: 0\n"), map[string]any{"days": 4},
+			[]string{`"cooldown" does not set "default-days"`, `"cooldown.semver-patch-days" is 0`}},
+		{"a period of 0 beside a default-days that is not a number is reported", update("npm", "    cooldown:\n      default-days: soon\n      semver-patch-days: 0\n"), map[string]any{"days": 3},
+			[]string{"default-days must be an integer", `"cooldown.semver-patch-days" is 0`}},
 		{"every kind has a period, one is short and default-days is missing", update("cargo", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 6\n"), nil,
 			[]string{`"cooldown" does not set "default-days"`, `"cooldown.semver-patch-days" is 6`}},
 		{"two kinds have a period: the third falls back to the implicit default-days", update("pip", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n"), nil,

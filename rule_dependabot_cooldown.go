@@ -77,13 +77,14 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 	if u.Cooldown != nil && u.Cooldown.DefaultDays != nil {
 		days = u.Cooldown.DefaultDays.Value
 	}
-	// writtenLong is whether a "default-days" that is long enough is written, which a kind of update without a
-	// period of its own waits for.
+	// writtenLong is whether a "default-days" that is long enough is written, which the advice to remove a period
+	// needs: the message of the finding names the key.
 	writtenLong := u.Cooldown != nil && u.Cooldown.DefaultDays != nil && days >= minDays
-	// Dependabot reads a period that is not positive as not set: the kind of update waits for "default-days". Such a
-	// period is short only when "default-days" is.
+	// Dependabot reads a period that is not positive as not set: the kind of update waits for "default-days", written
+	// or implicit. Such a period is short only when that is, or when it is not known (a value that is not a number).
+	defaultLong := !invalidDefault && days >= minDays
 	isShort := func(s dependabotSemverDays) bool {
-		return s.days != nil && s.days.Value < minDays && (s.days.Value > 0 || !writtenLong)
+		return s.days != nil && s.days.Value < minDays && (s.days.Value > 0 || !defaultLong)
 	}
 	short, set := false, 0
 	for _, s := range semver {
