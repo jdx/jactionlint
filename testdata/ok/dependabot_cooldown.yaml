@@ -25,9 +25,18 @@ updates:
     schedule:
       interval: weekly
     cooldown:
+      default-days: 7
       semver-major-days: 30
       semver-minor-days: 14
       semver-patch-days: 7
+  # a period of 0 is read as not set, so a patch update waits for default-days
+  - package-ecosystem: cargo
+    directory: "/zero"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 30
+      semver-patch-days: 0
   - package-ecosystem: docker
     directory: "/"
     schedule:

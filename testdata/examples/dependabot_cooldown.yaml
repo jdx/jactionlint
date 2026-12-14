@@ -24,8 +24,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    # OK: every kind of update has a period of at least 7 days
+    # OK: default-days and the period of every kind of update are at least 7 days
     cooldown:
+      default-days: 7
       semver-major-days: 30
       semver-minor-days: 14
       semver-patch-days: 7

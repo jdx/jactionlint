@@ -73,24 +73,37 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 			{"semver-patch-days", u.Cooldown.SemverPatchDays},
 		}
 	}
-	short, set := false, 0
-	for _, s := range semver {
-		if s.days == nil {
-			continue
-		}
-		set++
-		short = short || s.days.Value < minDays
-	}
-
 	days := dependabotImplicitCooldownDays
 	if u.Cooldown != nil && u.Cooldown.DefaultDays != nil {
 		days = u.Cooldown.DefaultDays.Value
 	}
-	// When each kind of update has its own period, "default-days" delays nothing that the three do not delay
-	// already, so it is not compared, whether it is written or not.
-	defaultOK := invalidDefault || days >= minDays || (set > 0 && set == len(semver))
+	// writtenLong is whether a "default-days" that is long enough is written, which a kind of update without a
+	// period of its own waits for.
+	writtenLong := u.Cooldown != nil && u.Cooldown.DefaultDays != nil && days >= minDays
+	// Dependabot reads a period that is not positive as not set: the kind of update waits for "default-days". Such a
+	// period is short only when "default-days" is.
+	isShort := func(s dependabotSemverDays) bool {
+		return s.days != nil && s.days.Value < minDays && (s.days.Value > 0 || !writtenLong)
+	}
+	short, set := false, 0
+	for _, s := range semver {
+		if s.days != nil && s.days.Value > 0 {
+			set++
+		}
+		short = short || isShort(s)
+	}
+
+	// "default-days" is compared even when each kind of update has its own period. Dependabot uses it for an update
+	// that is none of the three kinds: a version that it cannot read as SemVer, and a version whose major, minor and
+	// patch numbers do not rise, like 1.0.0-rc.1 to 1.0.0 (cooldown_days_for of dependabot-core).
+	defaultOK := invalidDefault || days >= minDays
 	if defaultOK && !short {
 		return nil
+	}
+	// what "default-days" is still for, in the message of an update that gives every kind a period
+	rest := ""
+	if set > 0 && set == len(semver) {
+		rest = ". the three \"semver-*-days\" periods do not cover every update: Dependabot uses \"default-days\" for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, such as a pre-release to its release"
 	}
 
 	// The fix needs a number of days chosen by the user. There is no default on purpose.
@@ -111,11 +124,11 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 
 	// Without its period a kind of update waits for "default-days", which is advice only when that is long enough
 	remove := ""
-	if u.Cooldown != nil && u.Cooldown.DefaultDays != nil && u.Cooldown.DefaultDays.Value >= minDays {
+	if writtenLong {
 		remove = ", or remove it so that \"default-days\" applies"
 	}
 	for _, s := range semver {
-		if d := s.days; d != nil && d.Value < minDays {
+		if d := s.days; isShort(s) {
 			r.report(d.Pos, r.raiseDays(s.key, d, fixDays), "\"cooldown.%s\" is %d, which is less than the minimum %d days. set it to at least %d%s%s", s.key, d.Value, minDays, minDays, remove, hint)
 		}
 	}
@@ -127,10 +140,10 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 	case u.Cooldown == nil:
 		r.report(u.Pos, r.addCooldown(u, fixDays), "\"cooldown\" is not set in this update, so Dependabot applies its implicit cooldown of %d days. set \"cooldown.default-days\" to at least %d to avoid updating to a version right after its release%s", dependabotImplicitCooldownDays, minDays, hint)
 	case u.Cooldown.DefaultDays == nil:
-		r.report(u.Cooldown.Pos, r.addDefaultDays(u, fixDays), "\"cooldown\" does not set \"default-days\", so Dependabot applies its implicit cooldown of %d days. set \"default-days\" to at least %d%s", dependabotImplicitCooldownDays, minDays, hint)
+		r.report(u.Cooldown.Pos, r.addDefaultDays(u, fixDays), "\"cooldown\" does not set \"default-days\", so Dependabot applies its implicit cooldown of %d days%s. set \"default-days\" to at least %d%s", dependabotImplicitCooldownDays, rest, minDays, hint)
 	default:
 		d := u.Cooldown.DefaultDays
-		r.report(d.Pos, r.raiseDays("default-days", d, fixDays), "\"cooldown.default-days\" is %d, which is less than the minimum %d days. set it to at least %d%s", d.Value, minDays, minDays, hint)
+		r.report(d.Pos, r.raiseDays("default-days", d, fixDays), "\"cooldown.default-days\" is %d, which is less than the minimum %d days%s. set it to at least %d%s", d.Value, minDays, rest, minDays, hint)
 	}
 	return nil
 }

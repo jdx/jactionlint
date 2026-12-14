@@ -10151,13 +10151,17 @@ Output:
    |
 22 |       semver-patch-days: 1
    |                          ^
+.github/dependabot.yml:28:5: "cooldown" does not set "default-days", so Dependabot applies its implicit cooldown of 3 days. the three "semver-*-days" periods do not cover every update: Dependabot uses "default-days" for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, such as a pre-release to its release. set "default-days" to at least 7. set "default-days" in the "dependabot-cooldown" rule options of the configuration to turn on the --fix fix [dependabot-cooldown]
+   |
+28 |     cooldown:
+   |     ^~~~~~~~~
 ```
 
 <!-- Skip playground link -->
 
 **What is reported.** The finding is at the update when it has no `cooldown`, at `cooldown` when it has no `default-days`, and at the value otherwise.
 
-A period for one kind of update replaces `default-days` for that kind, so `default-days: 7` with `semver-patch-days: 1` lets a patch release through after one day. Each of `semver-major-days`, `semver-minor-days` and `semver-patch-days` below the minimum is reported at its value. When an update sets all three, `default-days` is not compared, because every kind of update has its period. Dependabot reads the three keys only for [the ecosystems whose versions it compares as SemVer](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown-) (npm, pip, uv, cargo, gomod, bundler and others, but not `github-actions`, `docker` or `terraform`). For another ecosystem the three keys are not compared and `default-days` is required.
+A period for one kind of update replaces `default-days` for that kind, so `default-days: 7` with `semver-patch-days: 1` lets a patch release through after one day. Each of `semver-major-days`, `semver-minor-days` and `semver-patch-days` below the minimum is reported at its value. A period of 0 is the exception when `default-days` is long enough: Dependabot reads 0 as not set, so that kind of update waits for `default-days`. `default-days` is compared even when an update sets all three periods, because Dependabot uses it for an update that is none of the three kinds: a version that is not SemVer, and one whose major, minor and patch numbers do not rise, such as `1.0.0-rc.1` to `1.0.0`. Dependabot reads the three keys only for [the ecosystems whose versions it compares as SemVer](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown-) (npm, pip, uv, cargo, gomod, bundler and others, but not `github-actions`, `docker` or `terraform`). For another ecosystem the three keys are not compared and `default-days` is required.
 
 **What is not reported.** The `include` and `exclude` lists of `cooldown` are not checked. An update whose version updates are turned off is skipped: `open-pull-requests-limit: 0`, or an `ignore` of `dependency-name: "*"` without `versions` (and without `update-types`, or with all three semver update types).
 

@@ -94,7 +94,7 @@
     },
     "dependabot-cooldown": {
       "coverage": "partial",
-      "notes": "jactionlint compares default-days (explicit or implicit) with the minimum and, for the ecosystems with SemVer periods, each semver-*-days key, like zizmor since 1.33.0. Up to 1.32 zizmor stopped at the first update which satisfies the minimum and did not check the semver-*-days keys.",
+      "notes": "jactionlint compares default-days (explicit or implicit) with the minimum and, for the ecosystems with SemVer periods, each semver-*-days key, like zizmor since 1.33.0. Two differences from 1.33: jactionlint compares default-days even when all three semver-*-days keys are set, because Dependabot uses it for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, and it does not report a period of 0 beside a default-days that is long enough, because Dependabot reads 0 as not set. Up to 1.32 zizmor stopped at the first update which satisfies the minimum and did not check the semver-*-days keys.",
       "jactionlint": [{ "rule": "dependabot-cooldown" }]
     },
     "dependabot-execution": {

@@ -49,7 +49,7 @@ updates:
     cooldown:
       default-days: 7
       semver-patch-days: 1
-  # ERROR: the major period is too short; default-days is not asked for, because every kind has a period
+  # ERROR: the major period is too short, and default-days is missing: an update that is none of the three kinds waits for it
   - package-ecosystem: uv
     directory: "/"
     schedule:
