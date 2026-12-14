@@ -34,9 +34,10 @@ type RuleUntrustedCheckout struct {
 	envJob bool
 	// guard is which events of the workflow the protection of actions/checkout covers, see untrusted_checkout_guard.go.
 	guard checkoutEvents
-	// callee is what the file is ("reusable workflow" or "composite action") when its callers are not all known and no
-	// event that is known is one that the protection of actions/checkout covers. It is "" otherwise.
-	callee string
+	// callee is what the file is ("reusable workflow" or "composite action") when its callers are not all known. It is
+	// "" otherwise. reported has the inputs of the job being judged that reportOptOut reported for the known events.
+	callee   string
+	reported map[*Input]bool
 	// path is the file being linted. calls are the calls of it as a reusable workflow or composite action that reach it with a
 	// privileged event, inputTaint the inputs that they fill with the head of a pull request.
 	path       string
@@ -233,11 +234,10 @@ func (rule *RuleUntrustedCheckout) VisitWorkflowPre(n *Workflow) error {
 	}
 	rule.allPrivileged = rule.privileged
 	rule.guard = checkoutGuardEvents(n, rule.privileged, rule.project, rule.siblings, calleeKnown)
-	// An event that is known says nothing about the callers that are not, unless the protection covers it: then the
-	// input is reported as the one of a workflow (reportOptOut), and once is enough. A caller that a comment starts is
-	// not such an event, because the input does nothing for it.
+	// An event that is known says nothing about the callers that are not: they can reach a job or a step which the
+	// known events do not. The checkouts which reportOptOut reports for those events are not reported again.
 	rule.callee = ""
-	if !callersKnown && !rule.guard.applies {
+	if !callersKnown {
 		if n.Action != nil {
 			rule.callee = "composite action"
 		} else if _, reusable := n.FindWorkflowCallEvent(); reusable {
@@ -267,8 +267,9 @@ func (rule *RuleUntrustedCheckout) setEvents(events []string) {
 // VisitJobPre is callback when visiting Job node before visiting its children.
 func (rule *RuleUntrustedCheckout) VisitJobPre(n *Job) error {
 	if rule.callee != "" {
-		// before the events are looked at: with the option pedantic a workflow_dispatch of the file counts as one
-		rule.reportCalleeOptOuts(n)
+		// deferred: after the known events have reported theirs, on each of the ways out of this function
+		rule.reported = map[*Input]bool{}
+		defer rule.reportCalleeOptOuts(n)
 	}
 	rule.setEvents(neededEvents(rule.wf, n, eventsAfterCondition(rule.allPrivileged, n.If), map[*Job]bool{}))
 	if len(rule.privileged) == 0 {
@@ -594,6 +595,9 @@ func (rule *RuleUntrustedCheckout) reportOptOut(s *Step) {
 		"this step sets \"allow-unsafe-pr-checkout\", which turns off the protection of actions/checkout that refuses to check out the code of a pull request from a fork in a %q workflow. the step then checks out whatever \"ref\" and \"repository\" name, so nothing stops the code of the pull request from reaching a privileged workflow, which has secrets and may have a write token%s. remove the input and check out the base branch, or document why the code is safe to run",
 		rule.privileged[0], gate,
 	)
+	if rule.reported != nil {
+		rule.reported[opt] = true
+	}
 }
 
 // reportCalleeOptOuts is reportOptOut for the job of a reusable workflow or a composite action whose callers are not
@@ -620,7 +624,7 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 			continue
 		}
 		opt := checkoutOptOutInput(s)
-		if opt == nil || isStaticallyFalse(s.If) || len(eventsAfterCondition(events, s.If)) == 0 || conditionRequiresMerged(s.If) {
+		if opt == nil || rule.reported[opt] || isStaticallyFalse(s.If) || len(eventsAfterCondition(events, s.If)) == 0 || conditionRequiresMerged(s.If) {
 			continue
 		}
 		if conditionIsGuard(s.If) || (gate.holds(groups[i]) && !stepRunsAfterFailure(s)) {

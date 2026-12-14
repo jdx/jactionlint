@@ -160,6 +160,28 @@ func TestRuleUntrustedCheckoutCalleeOptOut(t *testing.T) {
 			t.Errorf("want the input reported once, got %d: %v", n, errs)
 		}
 	})
+	// A known caller reports only the checkouts that its event reaches. The others are still there for the unknown one.
+	t.Run("a checkout that the event of the known caller does not reach", func(t *testing.T) {
+		step := func(cond string) string {
+			return "      - if: github.event_name == '" + cond + "'\n        uses: actions/checkout@v7\n        with:\n          ref: ${{ inputs.ref }}\n          allow-unsafe-pr-checkout: true # want\n"
+		}
+		jobIf := reusable + "    if: github.event_name == 'workflow_run'\n    steps:\n" + checkout + optOut
+		stepIf := reusable + "    steps:\n" + step("workflow_run")
+		both := reusable + "    steps:\n" + step("pull_request_target") + step("workflow_run")
+		others := map[string]string{
+			".github/workflows/caller.yml": caller("pull_request_target", "main"),
+			".github/workflows/mid.yml":    caller("workflow_call", "main"),
+		}
+		for what, src := range map[string]string{"a job condition": jobIf, "a step condition": stepIf, "one step for each event": both} {
+			var got []*Error
+			for _, e := range lintFileInProject(t, workflow, src, others) {
+				if strings.HasPrefix(e.Message, `this step sets "allow-unsafe-pr-checkout"`) {
+					got = append(got, e)
+				}
+			}
+			t.Run(what, func(t *testing.T) { checkLines(t, got, markedWantLines(src)...) })
+		}
+	})
 	t.Run("a composite action that a pull_request_target workflow uses", func(t *testing.T) {
 		src := action + actionCheckout + "        allow-unsafe-pr-checkout: true\n    - run: make\n      shell: bash\n"
 		errs := lintFileInProject(t, actionFile, src, map[string]string{".github/workflows/user.yml": user("pull_request_target", "${{ github.event.pull_request.head.sha }}")})
