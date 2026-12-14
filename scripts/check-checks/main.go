@@ -316,7 +316,7 @@ func cloneWithBranches(dir string, branches []string) error {
 			return err
 		}
 	}
-	return git("clone", "-q", "file://"+filepath.ToSlash(src), dir)
+	return git("clone", "-q", "--origin", "origin", "file://"+filepath.ToSlash(src), dir)
 }
 
 func sortedKeys(m map[string]string) []string {

@@ -22,7 +22,7 @@ func branchRepo(t *testing.T, def string, branches []string, cloneArgs ...string
 	for _, b := range branches {
 		gitRun(t, src, "branch", b)
 	}
-	gitRun(t, "", append(append([]string{"clone", "-q"}, cloneArgs...), "file://"+filepath.ToSlash(src), dst)...)
+	gitRun(t, "", append(append([]string{"clone", "-q", "--origin", "origin"}, cloneArgs...), "file://"+filepath.ToSlash(src), dst)...)
 	return dst
 }
 
@@ -218,6 +218,13 @@ func TestUnmatchedBranchFilterNeedsEveryBranch(t *testing.T) {
 		root := branchRepo(t, "main", nil)
 		gitRun(t, root, "update-ref", "-d", "refs/remotes/origin/main")
 		gitRun(t, root, "branch", "-q", "-m", "main", "local")
+		if got := lintBranchFilter(t, root, ".github/workflows/ci.yaml", branchFilterPedantic, on); len(got) != 0 {
+			t.Errorf("reported: %q", got)
+		}
+	})
+	t.Run("the default branch was pruned but a local branch has its name", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		gitRun(t, root, "update-ref", "-d", "refs/remotes/origin/main")
 		if got := lintBranchFilter(t, root, ".github/workflows/ci.yaml", branchFilterPedantic, on); len(got) != 0 {
 			t.Errorf("reported: %q", got)
 		}

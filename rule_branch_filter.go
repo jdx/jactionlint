@@ -214,8 +214,12 @@ func gitRepoBranches(root string) *repoBranches {
 		return nil
 	}
 	names := map[string]struct{}{}
+	hasDefault := false
 	for _, ref := range strings.Split(out, "\n") {
 		ref = strings.TrimSpace(ref)
+		if ref == "refs/remotes/origin/"+def {
+			hasDefault = true
+		}
 		if name, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
 			names[name] = struct{}{}
 			continue
@@ -227,8 +231,10 @@ func gitRepoBranches(root string) *repoBranches {
 			}
 		}
 	}
-	if _, ok := names[def]; !ok {
-		return nil // origin/HEAD names a branch that was pruned: the clone is out of date
+	if !hasDefault {
+		// origin/HEAD names a branch that was pruned (git fetch does not update origin/HEAD): the clone is out of date,
+		// even when a local branch has the old name
+		return nil
 	}
 	return &repoBranches{names: names, defaultBranch: def}
 }
