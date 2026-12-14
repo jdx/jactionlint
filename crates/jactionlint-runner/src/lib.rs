@@ -2,8 +2,10 @@
 //!
 //! It has no stability promise: everything here may change in any release.
 //!
-//! This crate holds the parts of `internal/runner` that do not need the linter: so far the local actions cache
-//! ([`cache`]). The evaluator of expressions is in `jactionlint_expr::eval`. The runner itself waits for the linter
-//! (see docs/rust-port.md).
+//! This crate holds the parts of `internal/runner` that do not need the linter: the local actions cache ([`cache`]),
+//! the sandbox that runs the steps ([`sandbox`]) and the cancellation of work ([`ctx`]). The evaluator of expressions
+//! is in `jactionlint_expr::eval`. The runner itself waits for the linter (see docs/rust-port.md).
 
 pub mod cache;
+pub mod ctx;
+pub mod sandbox;

@@ -214,7 +214,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
-| 13. `jactionlint run` | `internal/runner` | 10,700 | |
+| 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
@@ -256,6 +256,45 @@ When the Go code is deleted, `TestRustData` goes with it, and:
   "Generated" header.
 - `facts_schema.json` becomes the source of the schema; a test already checks that schema/jactionlint-facts.json is
   the same document and that the types match it.
+
+## `jactionlint run`
+
+The packages that `internal/runner` is built on are ported ahead of it, because they do not need the linter:
+
+| Go | Rust |
+| --- | --- |
+| `internal/runner/eval` | `jactionlint_expr::eval`: the evaluation of expressions belongs with them. `tests/eval_differential.rs` compares it with v2 on 1,429 expressions and templates (every `${{ }}` of testdata and edge cases of coercion, numbers and JSON), which `TestRustEvalCorpus` (`internal/runner/eval/rust_eval_test.go`) writes with `JACTIONLINT_UPDATE_RUST_EVAL=1` |
+| `internal/runner/cache` | `jactionlint_runner::cache`. `real_actions_cache` runs `@actions/cache` against it when `JACTIONLINT_ACTIONS_CACHE_DIRS` names installs of it, as `TestRealActionsCache` does |
+| `internal/sandbox` | `jactionlint_runner::sandbox`, with `#[cfg]` where Go has build tags. The escape suite is `tests/sandbox_escape`, a test without libtest, because the sandbox starts the test binary again as its helper |
+| `context.Context` | `jactionlint_runner::ctx::Context`, the cancellation that `sandbox::run` takes |
+| `internal/toolcmd` | not ported: only the Go scripts `fix-corpus` and `zizmor-diff` use it, and it goes with them |
+
+What the runner will call:
+
+- `eval::Env { contexts, status, hash_files }` with `eval`, `interpolate`, `value_of` (Go's `Value`), `condition`,
+  `can_eval`, and `has_expr`, `string_contexts`, `refs`, `to_string`, `to_number`, `format_number`, `truthy`,
+  `from_json`. Go's `Normalize` has no counterpart: values are built with the `From` impls of `eval::Value` (numbers,
+  strings, vectors and maps of them) or read with `from_json`.
+- `cache::Store::open` (and its `max_bytes`, `ttl`, `read_only`), `Service::new(store, scopes)` with `env()` for the
+  step and `close()`, `lock_dir`, and `CacheError::Exists`.
+- `sandbox::default_policy(&Options)`, `path_dirs`, `scrub_env`, `DEFAULT_PASS_ENV`, `is_dangerous_env`,
+  `available`, `describe`, `run` and `run_unrestricted` with an `Io`, `RunError::Setup`, `Net`, `POLICY_VERSION`.
+- `sandbox::maybe_helper()`, first in `main` of the `jactionlint` binary. Go runs the helper from an `init`
+  function; Rust has none, and without the call the sandbox cannot start on Linux.
+
+Differences from v2, on purpose or unavoidable:
+
+- eval: an `eval::Value` is a value, not a Go `any`, so a filter (`a.*.b`) that ends an expression is a plain
+  array; where v2 prints `null` for it (an empty filter of nothing, or one with a non-finite number), so does the
+  port. `toUpper` of the few Greek letters that Go maps to one letter and Rust to two differs.
+- cache: the index writes its times in UTC (v2 writes the local zone; both read both). The service runs on
+  tiny_http instead of net/http: no header timeout, a request for several ranges gets the whole file, and there
+  are no conditional requests (`@actions/cache` uses none of them). JSON bodies do not escape `<`, `>` and `&`. The
+  texts of I/O errors are Rust's, and the JSON part of the message about a damaged index is serde's.
+- sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
+  JSON errors in a policy are serde's. `Io` takes `Arc<Mutex<dyn Write>>` writers; the same `Arc` for stdout and
+  stderr shares one pipe, as the same `io.Writer` does in Go. Without process groups (Windows), `run_unrestricted`
+  kills the command with `taskkill /F` where v2 calls `Process.Kill`.
 
 ## Decisions
 
