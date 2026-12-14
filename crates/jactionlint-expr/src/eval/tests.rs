@@ -347,7 +347,7 @@ fn corpus() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../internal/runner/eval/testdata/corpus.json");
     let text = std::fs::read_to_string(path).unwrap();
     let cases = match from_json(&text).unwrap() {
-        Value::Array(a) => a,
+        Value::Array(ref a) => a.clone(),
         v => panic!("{v:?}"),
     };
     assert!(cases.len() >= 40, "corpus too small: {}", cases.len());
@@ -451,13 +451,27 @@ fn identity_of_arrays() {
 
 #[test]
 fn deep_json() {
-    // The deepest value of encoding/json, through the evaluator and back
-    let deep = format!("{}{}", "[".repeat(10000), "]".repeat(10000));
-    let v = from_json(&deep).unwrap();
-    assert!(matches!(&v, Value::Array(a) if a.len() == 1));
-    drop(v);
-    let v = from_json(&format!("{}{}", "[".repeat(500), "]".repeat(500))).unwrap();
-    assert!(to_json(&v).starts_with("[\n  [\n    [\n"));
-    let too_deep = format!("{}{}", "[".repeat(10001), "]".repeat(10001));
-    assert_eq!(from_json(&too_deep).unwrap_err(), "invalid JSON: exceeded max depth");
+    // The deepest value of encoding/json, through the evaluator and back. Go's stacks grow; here a thread with a
+    // small stack shows that no step (decoding, toJSON, dropping) takes one call per level.
+    std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let deep = format!("{}{}", "[".repeat(10000), "]".repeat(10000));
+            let v = from_json(&deep).unwrap();
+            assert!(matches!(&v, Value::Array(a) if a.len() == 1));
+            drop(v);
+            let v = Env::default().eval(&format!("fromJSON('{}{}')", "[".repeat(2000), "]".repeat(2000))).unwrap();
+            let text = to_json(&v);
+            assert!(text.starts_with("[\n  [\n    [\n") && text.ends_with("\n  ]\n]"), "{}", &text[..40]);
+            assert_eq!(text.matches('[').count(), 2000);
+            assert_eq!(from_json(&text).map(|w| to_json(&w)), Ok(text));
+            let too_deep = format!("{}{}", "[".repeat(10001), "]".repeat(10001));
+            assert_eq!(from_json(&too_deep).unwrap_err(), "invalid JSON: exceeded max depth");
+            let nan = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
+            let Value::Array(ref a) = from_json(&nan).unwrap() else { unreachable!() };
+            assert!(!value::has_non_finite(a));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

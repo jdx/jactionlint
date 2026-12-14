@@ -274,7 +274,9 @@ What the runner will call:
 - `eval::Env { contexts, status, hash_files }` with `eval`, `interpolate`, `value_of` (Go's `Value`), `condition`,
   `can_eval`, and `has_expr`, `string_contexts`, `refs`, `to_string`, `to_number`, `format_number`, `truthy`,
   `from_json`. Go's `Normalize` has no counterpart: values are built with the `From` impls of `eval::Value` (numbers,
-  strings, vectors and maps of them) or read with `from_json`.
+  strings, vectors and maps of them) or read with `from_json`. `Value` drops, decodes and encodes values without a
+  call per level, so the 10,000 levels that `fromJSON` takes fit any stack; because it implements `Drop`, a match
+  takes its arrays and objects by reference (`Value::Array(ref a)`) and clones the `Arc`.
 - `cache::Store::open` (and its `max_bytes`, `ttl`, `read_only`), `Service::new(store, scopes)` with `env()` for the
   step and `close()`, `lock_dir`, and `CacheError::Exists`.
 - `sandbox::default_policy(&Options)`, `path_dirs`, `scrub_env`, `DEFAULT_PASS_ENV`, `is_dangerous_env`,
