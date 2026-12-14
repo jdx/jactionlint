@@ -11,6 +11,7 @@
 //!   whose node is not finished (a recursive alias) stays an [`Kind::Alias`] node and is listed in
 //!   [`Document::recursive_aliases`].
 //! - Only the first document of the stream is read, like `yaml.Unmarshal`.
+//! - Tabs are accepted and rejected as libyaml does, with its messages (see the `tabs` module).
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -18,6 +19,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
+
+mod tabs;
 
 /// The kind of a node, as `yaml.Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,7 +350,34 @@ pub fn decode_first_document(b: &[u8]) -> Result<String, YamlError> {
 
 /// [`load`], which also sets `read` to the index of the character after the last one which yaml.v4's scanner has
 /// needed when it is done with the first document.
-fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, YamlError> {
+fn load_reading(src: &str, read: Option<&mut usize>) -> Result<Document, YamlError> {
+    if !src.contains('\t') {
+        return load_events(src, read);
+    }
+    // saphyr-parser treats tabs unlike libyaml: follow libyaml's scanner for them (see the tabs module)
+    let scan = tabs::scan(src);
+    let text = scan.text.as_deref().unwrap_or(src);
+    let Some(tab) = scan.error else { return load_events(text, read) };
+    // What saphyr makes of the source up to the tab decides which error yaml.v4 reports first: the parser's, or
+    // the scanner's at the tab, which the scanner reaches when it reads ahead of the parser
+    let end = text.char_indices().nth(tab.index).map_or(text.len(), |(i, _)| i);
+    let result = load_events(&text[..end], None);
+    if tab.wins_over(result.as_ref().err().map(|e| (e.line, e.column))) {
+        if let Some(r) = read {
+            *r = (*r).max(tab.index + SCANNER_LOOKAHEAD);
+        }
+        let (line, column) = (tab.line, tab.column);
+        return Err(YamlError { message: tab.message.to_string(), line, column });
+    }
+    match result {
+        Err(_) => load_events(&text[..end], read),
+        // The first document ends before the scanner reaches the tab
+        Ok(doc) => Ok(load_events(text, read).unwrap_or(doc)),
+    }
+}
+
+/// [`load_reading`] with the events of saphyr-parser.
+fn load_events(src: &str, mut read: Option<&mut usize>) -> Result<Document, YamlError> {
     let reading = read.is_some();
     let mut mark = |i: usize| {
         if let Some(r) = read.as_deref_mut() {
@@ -1604,6 +1634,66 @@ d: e
             let e = load(src).expect_err(src);
             assert_eq!((e.message.as_str(), e.line, e.column), (msg, line, column), "{src:?}");
         }
+    }
+
+    /// Tabs, with the errors of yaml.v4 (go.yaml.in/yaml/v4 v4.0.0-rc.6, as jactionlint v2 reports them), or None
+    /// where it reads the document.
+    #[test]
+    fn tabs_like_yaml_v4() {
+        for (src, want) in [
+            ("\ton: push\n", Some(("found character that cannot start any token", 1, 1))),
+            ("\t\non: push\n", Some(("found character that cannot start any token", 1, 1))),
+            ("on:\n\t- push\n", Some(("found character that cannot start any token", 2, 1))),
+            ("# x\n\ton: push\n", Some(("found character that cannot start any token", 2, 1))),
+            ("-\tb\n", Some(("found character that cannot start any token", 1, 2))),
+            ("- a\n-\t# c\n", Some(("found character that cannot start any token", 2, 2))),
+            ("? a\n?\tb\n", Some(("found character that cannot start any token", 2, 2))),
+            ("on: push\n...\n\t\n", Some(("found character that cannot start any token", 3, 1))),
+            ("on: push\n---\n\t\n", Some(("found character that cannot start any token", 3, 1))),
+            ("{a: b}\n\tc: d\n", Some(("found character that cannot start any token", 2, 1))),
+            ("on: push\n\tjobs:\n", Some(("found a tab character that violates indentation", 2, 1))),
+            ("on: push\n\t# c\n", Some(("found a tab character that violates indentation", 2, 1))),
+            ("a: b\n  c\n\td\n", Some(("found a tab character that violates indentation", 3, 1))),
+            ("a:\n  b: c\n\t# d\n", Some(("found a tab character that violates indentation", 3, 1))),
+            ("- a\nb\n\tc: d\n", Some(("found a tab character that violates indentation", 3, 1))),
+            ("a: |\n\tb\n", Some(("found a tab character where an indentation space is expected", 2, 1))),
+            ("a: |\n  x\n\ty\n", Some(("found a tab character where an indentation space is expected", 3, 1))),
+            ("a: |\n  b\n \t\n", Some(("found a tab character where an indentation space is expected", 3, 2))),
+            ("a: >\n  b\n\n\tc\n", Some(("found a tab character where an indentation space is expected", 4, 1))),
+            ("a:\tb\n", None),
+            ("a\t: b\n", None),
+            ("a: b\t# c\n", None),
+            ("? a\n:\t# c\n", None),
+            ("a: [b,\tc]\n", None),
+            ("a: [b,\n\tc]\n", None),
+            ("a: \"b\"\t\n", None),
+            ("a: 'f\n\t  g'\n", None),
+            ("a: b\n  \t\n", None),
+            ("# x\n\t# y\non: push\n", None),
+            ("a: b\n# c\n\t# d\n", None),
+            ("a: b\n--- \t\nc: d\n", None),
+            ("on: push\n---\na: b\n\t\n", None),
+            ("- a\nb: c\n\tx\n", Some(("did not find expected '-' indicator", 2, 1))),
+            ("a: *x\nb: c\n\td\n", Some(("unknown anchor 'x' referenced", 1, 4))),
+            ("a:\n  - b\n [c, d, e]\n\tx\n", Some(("found character that cannot start any token", 4, 1))),
+            ("a:\n  - b\n [c, d, e] f\n\tx\n", Some(("found a tab character that violates indentation", 4, 1))),
+            // The scanner reads past the `[` at which the parser stops while it may be a simple key
+            ("a:\n  - b\n [c, d, e]\n \"x\"\n\ty\n", Some(("did not find expected key", 3, 2))),
+        ] {
+            let got = load(src).err();
+            assert_eq!(got.as_ref().map(|e| (e.message.as_str(), e.line, e.column)), want, "{src:?}");
+        }
+    }
+
+    /// A tab which only separates tokens is no part of any value.
+    #[test]
+    fn separating_tabs_are_not_content() {
+        let d = load("a\t: [b,\n\tc]\nd: 'e\t\n\t  f'\ng: h\t# i\nj: k\tl\n").unwrap();
+        let m = &d.root.content[0];
+        let values: Vec<&str> = m.content.iter().map(|n| n.value.as_str()).collect();
+        assert_eq!(values, ["a", "", "d", "e f", "g", "h", "j", "k\tl"]);
+        assert_eq!(m.content[1].content.iter().map(|n| n.value.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!((m.content[3].line, m.content[3].column), (3, 4));
     }
 
     /// Aliases of aliases ("billion laughs") stop at [`MAX_ALIASED_NODES`] at the alias which passes it; ordinary

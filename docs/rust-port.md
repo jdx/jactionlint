@@ -62,7 +62,19 @@ Two known differences are not on purpose, both about a file with more than one Y
   them. After a YAML syntax error in the first document the port does not follow it: when the tokens after the
   error run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
 - An error of libyaml's scanner in those two tokens of the next document, such as `mapping keys are not allowed in
-  this context` for `&a ? b`, is the YAML error of the file in v2. The port only checks the first document.
+  this context` for `&a ? b`, is the YAML error of the file in v2. The port only checks the first document, except
+  for the tabs which libyaml rejects (below).
+
+Tabs are where saphyr-parser and libyaml differ most: libyaml skips a tab between tokens only in a flow collection or
+where no simple key may start, and rejects one in the indentation of a plain or block scalar; saphyr rejects other
+tabs, with other messages. The `tabs` module of jactionlint-yaml follows libyaml's scanner over the file (flow level,
+indentation, simple keys, the comments it reads ahead) to the first tab it rejects, with yaml.v4's message and
+position. Whether v2 reports that error or one of its parser first depends on how far the scanner reads ahead of the
+parser (two tokens, and on to the `:` of a possible simple key), which the module follows too: saphyr parses the text
+before the tab, and the tab wins unless saphyr's error is at a token which the parser reaches before the scanner
+reaches the tab. The tabs which libyaml skips as separation are given to saphyr as spaces. On a few thousand files of
+testdata with tabs placed at line starts, after `-`, `?` and `:`, in flow collections, scalars and comments, the port
+reports what v2 reports, except where it already differs with spaces in place of the tabs.
 
 On Windows, go-runewidth takes East Asian widths from the code page of the console; the port takes the default
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
@@ -80,7 +92,7 @@ scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not 
 
 | Go dependency | Rust crate | Status |
 | --- | --- | --- |
-| go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `jactionlint-yaml` | done: positions, tags and error messages match yaml.v4 on the goldens |
+| go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `jactionlint-yaml` | done: positions, tags and error messages match yaml.v4 on the goldens, and for tabs |
 | spf13/pflag | clap | started |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
