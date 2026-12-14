@@ -12,4 +12,8 @@ categories = ["development-tools"]
 
 [dependencies]
 jactionlint-core.workspace = true
-
+jactionlint-expr.workspace = true
+jactionlint-workflow.workspace = true
+jactionlint-yaml.workspace = true
+indexmap.workspace = true
+regex.workspace = true
