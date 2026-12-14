@@ -25,7 +25,9 @@ run = "go build ./cmd/jactionlint"
 
 [tasks.generate]
 description = "Regenerate popular_actions.go, all_webhooks.go, availability.go and event_payloads.go (fetches data from GitHub) and docs/rules.md"
-run = ["go generate", "go run ./scripts/generate-rules-doc"]
+# The last command writes the Rust copies of the tables (crates/jactionlint-data, docs/rust-port.md)
+run = ["go generate", "go run ./scripts/generate-rules-doc", "go test -run ^TestRustData$ ."]
+env = { JACTIONLINT_UPDATE_RUST_DATA = "1" }
 
 [tasks."schema-pin"]
 description = "Pin the latest actions/runner schemas that TestSchemaConformance compares the parser with. Usage: mise run schema-pin [commit]"

@@ -79,6 +79,13 @@ fn all_special_funcs() -> Vec<&'static str> {
     special_function_names().iter().map(|(n, _)| *n).collect()
 }
 
+/// The table of the special functions is a copy of the one of jactionlint-data, which TestRustData keeps in step
+/// with availability.go. A dev-dependency checks it, so that the type checker does not wait for the data to build.
+#[test]
+fn special_function_names_are_the_ones_of_availability_go() {
+    assert_eq!(special_function_names(), jactionlint_data::availability::special_function_names());
+}
+
 /// Checks the expression, which must have no error, and returns its type.
 fn check_type(c: &mut ExprSemanticsChecker, input: &str) -> ExprType {
     let (ty, errs) = c.check(&parse(input));
