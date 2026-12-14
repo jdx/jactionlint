@@ -7,13 +7,13 @@
 	branch = v1.7.12
 	shallow = true
 	sparse-checkout = /*.go /go.mod /go.sum /cmd/** /testdata/err/** /testdata/examples/**
-# zizmor-v1.30.1 sha256:32e54fb73f6172bd53194d25b9270dcd7abe0a44daa97999f000a2d2c8fb9f5c
+# zizmor-v1.33.1 sha256:0699cd28bd29b855e7cc5ec6418d6962d9570246044378a87fe707518be620cc
 [submodule "upstream/zizmor"]
 	path = upstream/zizmor
 	url = https://github.com/zizmorcore/zizmor.git
 	ignore = dirty
-	ref = 99a054ed9283c90abdd2d5b9fb5101d27dde9783 # v1.30.1
-	branch = v1.30.1
+	ref = 0af0be985a4cae71ecfaa64ef574a94b35dc722a # v1.33.1
+	branch = v1.33.1
 	shallow = true
 	sparse-checkout = /crates/zizmor/src/audit/**
 # shellcheck-v0.11.0 sha256:49f2e5c15f3004997fed25933c06d775899f2bf511a1cdd8234bf16f87f5d772

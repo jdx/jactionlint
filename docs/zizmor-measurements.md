@@ -10,10 +10,10 @@ The page holds the figures of two runs and of a refresh. The first run ran on 20
 | --- | --- | --- |
 | Date | 2026-10-13 | Committed 2026-10-09 to 2026-10-12 (commits below) |
 | jactionlint | main at commit `2baf2cb7` (`v2.1.1-0.20261013205457-2baf2cb76315`) | Not recorded: the figures say only "main" |
-| zizmor | 1.30.1, the version that `scripts/zizmor-diff` runs and that `scripts/zizmor-diff/mapping.json` names | The same version |
+| zizmor | 1.30.1, the version that `scripts/zizmor-diff` ran and that `scripts/zizmor-diff/mapping.json` named at the time. Both name 1.33.1 now | The same version |
 | Corpus | The 24 entries of `scripts/zizmor-diff/corpus.txt`: 23 `~/src/*-jactionlint` clones and `~/src/mise`. 23 existed on the machine of the run; `omapac-jactionlint` did not | 1,109 local clones of public repositories. The list, the commits and the clone date are not in the repository |
 | Matching | `--line-tolerance 3` | `--line-tolerance 3` |
-| Provenance | Reproducible: run the command below on the same clones, left clean as described next | Not reproducible from the repository |
+| Provenance | Reproducible: run the command below on the same clones, left clean as described next, with jactionlint at the commit above and zizmor 1.30.1 | Not reproducible from the repository |
 
 `~/src/mise` is a working clone. Its ignored directory `.claude/worktrees` holds other checkouts of the repository, and jactionlint checks the composite actions in any directory of a repository, so a run on the clone adds one finding of `require-expression-wrapping` per worktree that zizmor, which honors `.gitignore`, does not report. The jactionlint figures below are for a clone of the same commit without that directory; the zizmor figures do not depend on it.
 
@@ -29,6 +29,8 @@ go run ./scripts/zizmor-diff \
     --line-tolerance 3 \
     --markdown report.md --json report.json
 ```
+
+At commit `2baf2cb7` the harness runs zizmor 1.30.1 when no `--zizmor` is given, so the command repeats the run as written from a checkout of that commit. A later checkout runs the zizmor that `mise.toml` pins, which is 1.33.1 now: build jactionlint at `2baf2cb7` and add `--zizmor "mise exec zizmor@1.30.1 -- zizmor"` to the command there. The first lines of the report name the zizmor version that ran.
 
 To build another corpus, clone repositories into separate directories and list them in a corpus file (`--corpus-file FILE`: one directory or `label=directory` per line, `~` expands, `#` starts a comment) or pass them with `--repos DIR`. A directory that does not exist is reported as skipped. The flags are in [the harness README](https://github.com/jdx/jactionlint/blob/main/scripts/zizmor-diff/README.md), and `go test ./scripts/zizmor-diff` needs neither zizmor nor the network.
 
