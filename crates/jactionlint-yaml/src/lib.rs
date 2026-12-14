@@ -829,6 +829,11 @@ impl Cursor<'_> {
         self.chars.get(self.i + k).copied()
     }
 
+    /// The scanner fills its buffer to `k` characters from here (`cache` in libyaml).
+    fn need(&self, k: usize) {
+        self.seen.set(self.seen.get().max(self.i + k));
+    }
+
     fn is_blank(&self, k: usize) -> bool {
         matches!(self.at(k), Some(' ' | '\t'))
     }
@@ -878,9 +883,11 @@ impl Cursor<'_> {
     }
 
     /// `yaml_parser_scan_plain_scalar`: the scalar goes on over lines, past the blanks and breaks which it reads,
-    /// until `: `, ` #`, a document marker, a line indented less than `indent`, or a flow indicator in a flow.
+    /// until `: `, ` #`, a document marker, a line indented less than `indent`, or a flow indicator in a flow. The
+    /// buffer is filled like in [`Cursor::quoted`].
     fn plain(&mut self, flow: bool, indent: usize) {
         loop {
+            self.need(4);
             if self.document_marker() || self.at(0) == Some('#') {
                 return;
             }
@@ -892,12 +899,14 @@ impl Cursor<'_> {
                     return;
                 }
                 self.bump();
+                self.need(2);
             }
             if !(self.is_blank(0) || self.is_break(0)) {
                 return;
             }
             while self.is_blank(0) || self.is_break(0) {
                 self.bump();
+                self.need(2);
             }
             if !flow && self.column < indent {
                 return;
@@ -905,19 +914,40 @@ impl Cursor<'_> {
         }
     }
 
-    /// A single or double quoted scalar, to its closing quote.
+    /// `yaml_parser_scan_flow_scalar`: a single or double quoted scalar, to its closing quote. Like libyaml, it
+    /// fills the buffer to four characters at the start of each line of the scalar and to two after each character.
     fn quoted(&mut self, quote: char) {
         self.bump();
-        while let Some(c) = self.at(0) {
-            if c == quote && quote == '\'' && self.at(1) == Some('\'') {
-                self.bump();
-            } else if c == quote {
+        loop {
+            self.need(4);
+            if self.at(0).is_none() {
+                return;
+            }
+            while !self.is_blankz(0) {
+                match self.at(0) {
+                    Some('\'') if quote == '\'' && self.at(1) == Some('\'') => {
+                        self.bump();
+                        self.bump();
+                    }
+                    Some(c) if c == quote => break,
+                    // An escaped line break ends the run; an escape takes the character after it
+                    Some('\\') if quote == '"' && self.is_break(1) => self.bump(),
+                    Some('\\') if quote == '"' => {
+                        self.bump();
+                        self.bump();
+                    }
+                    _ => self.bump(),
+                }
+                self.need(2);
+            }
+            if self.at(0) == Some(quote) {
                 self.bump();
                 return;
-            } else if c == '\\' && quote == '"' {
-                self.bump();
             }
-            self.bump();
+            while self.is_blank(0) || self.is_break(0) {
+                self.bump();
+                self.need(2);
+            }
         }
     }
 
@@ -1452,6 +1482,18 @@ d: e
         };
         assert!(bracket(508));
         assert!(!bracket(509));
+        // A quoted scalar fills the buffer two characters past each one it reads: a closing quote at offset 511
+        // needs the byte at 512, one at 510 does not
+        let quoted = |close: usize| {
+            let mut b = b"on: push\n---\n&a \"".to_vec();
+            b.extend(b"a".repeat(close - b.len()));
+            b.push(b'"');
+            b.extend(b" ".repeat(512 - b.len()));
+            b.extend(b"\xff\n");
+            first(&b).is_ok()
+        };
+        assert!(quoted(510));
+        assert!(!quoted(511));
         // NEL, LS and PS are line breaks to the scanner, like LF: the `---` after them ends the scalar
         for line_break in ["\n", "\u{85}", "\u{2028}", "\u{2029}"] {
             let mut b = format!("on: push\n---\nx{line_break}---\n{}", "a".repeat(600)).into_bytes();
