@@ -1,0 +1,50 @@
+name: release-plz
+
+# Publishes the crates of the Rust port (crates/) to crates.io with trusted publishing. See docs/rust-port.md and
+# release-plz.toml.
+#
+# It runs by hand only while v2 is released from the Go code: release-please owns the tags and the GitHub releases,
+# and this workflow only uploads the crate versions that crates.io does not have yet. Bump the versions in the
+# manifests first, merge, then run it on main.
+#
+# Each crate has a Trusted Publisher on crates.io naming this repository and this file, release-plz.yaml. Renaming
+# the file breaks publishing until the publishers are updated. There is no CARGO_REGISTRY_TOKEN secret.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs would both publish, and one that is cancelled half-way through leaves some crates released and others
+# not. A queued run is correct on its own: it finds the versions already published.
+concurrency:
+  group: release-plz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish crates
+    # Forks never publish, and neither does a run on another branch
+    if: ${{ github.repository_owner == 'jdx' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Trusted publishing: the OIDC token proves that this workflow, in this repository, is the configured publisher
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Exchanges the OIDC token for a short-lived crates.io token
+      - name: Authenticate with crates.io
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish with release-plz
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
