@@ -1,0 +1,427 @@
+//! `jactionlint --migrate-config` (config_migrate.go): rewrites the deprecated keys of a config file into "rules".
+//!
+//! v2 decodes the file into yaml.v4 nodes, edits them and encodes the whole document again, which also reformats
+//! the parts it did not change (blank lines, quotes, indentation). The port edits the text instead: it removes the
+//! lines of the deprecated keys and writes the entries of "rules", so the rest of the file stays as it was. The
+//! keys it migrates, the entries it writes and their order are those of v2 (see docs/rust-port.md).
+
+use jactionlint_core::gofmt::go_quote;
+use jactionlint_yaml::{Kind, Node, Style};
+
+use crate::config::{OptionValue, RuleConfig, parse_config_inner};
+use crate::construct::Ctor;
+use crate::gopath;
+use crate::ignores::{ignore_target_end, is_comment_or_blank};
+use crate::registry::{DEPRECATED_PROFILE_ALL, DEPRECATED_PROFILE_STRICT};
+use crate::rules::{LegacyConfig, decode_legacy};
+
+/// `legacyConfigKeys`: the deprecated keys which the migration rewrites.
+pub const LEGACY_CONFIG_KEYS: &[&str] = &[
+    "timeout-minutes",
+    "require-commit-hash",
+    "require-permissions",
+    "require-checkout-before-local-action",
+    "require-expression-wrapping",
+    "check-falsy-ternary",
+    "check-workflow-run-names",
+    "require-shell",
+    "max-run-lines",
+];
+
+/// `ruleConfigNode`: the text of a rule in "rules": its level, or a flow mapping with the level and the options.
+fn rule_config_text(rc: &RuleConfig) -> String {
+    if rc.options.is_empty() {
+        return rc.level.as_str().to_string();
+    }
+    let mut parts = vec![format!("level: {}", rc.level.as_str())];
+    for (name, v) in &rc.options {
+        let val = match v {
+            OptionValue::Int(i) => i.to_string(),
+            // strconv.FormatFloat(v, 'f', -1, 64)
+            OptionValue::Number(f) => format_float_f(*f),
+            OptionValue::Bool(b) => b.to_string(),
+            OptionValue::Strings(ss) => format!("[{}]", ss.join(" ")),
+            OptionValue::StringMap(m) => {
+                format!("map[{}]", m.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(" "))
+            }
+        };
+        parts.push(format!("{name}: {val}"));
+    }
+    format!("{{{}}}", parts.join(", "))
+}
+
+/// `strconv.FormatFloat(f, 'f', -1, 64)`: the shortest decimal which reads back as the float, without an exponent.
+fn format_float_f(f: f64) -> String {
+    let s = format!("{f}");
+    if s.contains(['e', 'E']) { format!("{f:.0}") } else { s }
+}
+
+fn yaml_error(e: &jactionlint_yaml::YamlError) -> String {
+    if e.line == 0 {
+        format!("yaml: {}", e.message)
+    } else {
+        format!("go-yaml load error at L{}.C{}: {}", e.line, e.column, e.message)
+    }
+}
+
+/// The 0-based index of the first of the comment lines right above the line (no blank line between), which yaml.v4
+/// takes as the head comment of the key on the line.
+fn head_comment_start(lines: &[&str], i: usize) -> usize {
+    let mut s = i;
+    while s > 0 && is_comment_or_blank(lines[s - 1]).0 {
+        s -= 1;
+    }
+    s
+}
+
+/// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
+/// were migrated. The content is the input and the list is empty when there is nothing to migrate.
+pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
+    parse_config_inner(src.as_bytes())?;
+    let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error(&e).replace('\n', " "))?;
+    let Some(top) = doc.root.content.first().filter(|n| n.kind == Kind::Mapping) else {
+        return Ok((src.to_string(), Vec::new()));
+    };
+    let mut legacy = LegacyConfig::default();
+    let mut ctor = Ctor::default();
+    decode_legacy(&mut ctor, top, &mut legacy);
+    ctor.result().map_err(|e| e.replace('\n', " "))?;
+    let entries = legacy.entries()?;
+
+    let pairs: Vec<(&Node, &Node)> = top.content.chunks(2).filter(|p| p.len() == 2).map(|p| (&*p[0], &*p[1])).collect();
+    let profile_value = pairs.iter().find_map(|(k, v)| {
+        (k.value == "profile"
+            && v.kind == Kind::Scalar
+            && (v.value == DEPRECATED_PROFILE_STRICT || v.value == DEPRECATED_PROFILE_ALL))
+            .then_some(*v)
+    });
+    if entries.is_empty() && profile_value.is_none() {
+        return Ok((src.to_string(), Vec::new()));
+    }
+    if top.style == Style::Flow {
+        return Err("could not migrate the config: write its top-level mapping in block style".to_string());
+    }
+
+    let lines: Vec<&str> = src.split('\n').collect();
+    // What happens to each line: kept, dropped, or replaced
+    let mut out: Vec<Option<String>> = lines.iter().map(|l| Some(l.to_string())).collect();
+    let mut inserts: Vec<(usize, Vec<String>)> = Vec::new(); // lines to insert before the 0-based line
+
+    if let Some(v) = profile_value {
+        let l = v.line - 1;
+        let line = lines[l];
+        let start = line.char_indices().nth(v.column - 1).map(|(i, _)| i).unwrap_or(line.len());
+        let len = match v.style {
+            Style::SingleQuoted | Style::DoubleQuoted => v.value.len() + 2,
+            _ => v.value.len(),
+        };
+        out[l] = Some(format!("{}pedantic{}", &line[..start], &line[(start + len).min(line.len())..]));
+    }
+
+    // Remove the deprecated keys and the comments right above them
+    let mut migrated: Vec<String> = Vec::new();
+    let mut insert_at: Option<usize> = None;
+    let mut comment: Vec<String> = Vec::new();
+    for (k, _) in &pairs {
+        if !LEGACY_CONFIG_KEYS.contains(&k.value.as_str()) {
+            continue;
+        }
+        let l = k.line - 1;
+        let hc = head_comment_start(&lines, l);
+        if insert_at.is_none() {
+            insert_at = Some(hc);
+        }
+        for (i, c) in lines.iter().enumerate().take(l).skip(hc) {
+            comment.push(c.trim_start().to_string());
+            out[i] = None;
+        }
+        for o in out.iter_mut().take(ignore_target_end(&lines, l)).skip(l) {
+            *o = None;
+        }
+        migrated.push(k.value.clone());
+    }
+
+    let rules = pairs.iter().find(|(k, _)| k.value == "rules").copied();
+    let existing: Vec<String> = match rules {
+        Some((_, v)) if v.kind == Kind::Mapping => {
+            v.content.chunks(2).filter(|p| p.len() == 2).map(|p| p[0].value.clone()).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut new_entries: Vec<String> = Vec::new();
+    let mut seen = existing.clone();
+    for e in &entries {
+        if seen.iter().any(|r| r == e.rule) {
+            continue;
+        }
+        seen.push(e.rule.to_string());
+        new_entries.push(format!("{}: {}", e.rule, rule_config_text(&e.rc)));
+    }
+
+    match rules {
+        None if !entries.is_empty() => {
+            let at = insert_at.unwrap_or(lines.len());
+            let mut block = comment.clone();
+            block.push("rules:".to_string());
+            block.extend(new_entries.iter().map(|e| format!("  {e}")));
+            inserts.push((at, block));
+        }
+        None => {}
+        Some((k, v)) => {
+            let kl = k.line - 1;
+            let empty = v.kind != Kind::Mapping || v.content.is_empty();
+            if v.kind == Kind::Mapping && v.style == Style::Flow && !v.content.is_empty() {
+                // A flow mapping: the entries go before its closing brace
+                let end = ignore_target_end(&lines, kl) - 1;
+                let line = out[end].clone().unwrap_or_default();
+                let Some(close) = line.rfind('}') else {
+                    return Err("could not migrate the config: \"rules\" is not a mapping it can edit".to_string());
+                };
+                let added: String = new_entries.iter().map(|e| format!(", {e}")).collect();
+                out[end] = Some(format!("{}{added}{}", line[..close].trim_end(), &line[close..]));
+                if !comment.is_empty() {
+                    inserts.push((head_comment_start(&lines, kl), comment.clone()));
+                }
+            } else if empty {
+                // "rules:", "rules: {}" or another value which is not a mapping: it becomes a block mapping
+                let line = lines[kl];
+                let colon = line.find(':').unwrap_or(line.len());
+                out[kl] = Some(format!("{}:", &line[..colon]));
+                for o in out.iter_mut().take(ignore_target_end(&lines, kl)).skip(kl + 1) {
+                    if o.as_deref().is_some_and(|l| !is_comment_or_blank(l).0 && !is_comment_or_blank(l).1) {
+                        *o = None;
+                    }
+                }
+                let indent = " ".repeat(lines[kl].len() - lines[kl].trim_start().len() + 2);
+                let mut block: Vec<String> = comment.iter().map(|c| format!("{indent}{c}")).collect();
+                block.extend(new_entries.iter().map(|e| format!("{indent}{e}")));
+                inserts.push((kl + 1, block));
+            } else {
+                // A block mapping: the entries go after its last one, at the column of its keys
+                let first = &v.content[0];
+                let indent = " ".repeat(first.column - 1);
+                let end = ignore_target_end(&lines, kl);
+                inserts.push((end, new_entries.iter().map(|e| format!("{indent}{e}")).collect()));
+                if !comment.is_empty() {
+                    let fl = first.line - 1;
+                    inserts.push((
+                        head_comment_start(&lines, fl),
+                        comment.iter().map(|c| format!("{indent}{c}")).collect(),
+                    ));
+                }
+            }
+        }
+    }
+    if profile_value.is_some() {
+        migrated.push("profile".to_string());
+    }
+
+    // Blank lines between two removed keys go with them
+    for i in 0..lines.len() {
+        if out[i].is_none() || !lines[i].trim().is_empty() {
+            continue;
+        }
+        let prev = (0..i).rev().find(|&j| !lines[j].trim().is_empty());
+        let next = (i + 1..lines.len()).find(|&j| !lines[j].trim().is_empty());
+        if let (Some(p), Some(n)) = (prev, next)
+            && out[p].is_none()
+            && out[n].is_none()
+        {
+            out[i] = None;
+        }
+    }
+
+    inserts.sort_by_key(|(at, _)| *at);
+    let mut result: Vec<String> = Vec::new();
+    let mut ins = inserts.into_iter().peekable();
+    for (i, l) in out.into_iter().enumerate() {
+        while let Some((_, block)) = ins.next_if(|(at, _)| *at == i) {
+            result.extend(block);
+        }
+        if let Some(l) = l {
+            result.push(l);
+        }
+    }
+    for (_, block) in ins {
+        // after the last line, which is empty when the file ends with a newline
+        let last = result.pop();
+        result.extend(block);
+        result.extend(last);
+    }
+    let mut text = result.join("\n");
+    if !text.ends_with('\n') && src.ends_with('\n') {
+        text.push('\n');
+    }
+    parse_config_inner(text.as_bytes()).map_err(|e| format!("the migrated config is invalid: {e}"))?;
+    Ok((text, migrated))
+}
+
+/// `MigrateConfigFile`: migrates the config file in place. The file is not written when nothing was migrated.
+pub fn migrate_config_file(path: &str) -> Result<Vec<String>, String> {
+    let b =
+        gopath::read_file(path).map_err(|(_, msg)| format!("could not read config file {}: {msg}", go_quote(path)))?;
+    let src = String::from_utf8_lossy(&b);
+    let (out, migrated) =
+        migrate_config(&src).map_err(|e| format!("could not migrate config file {}: {e}", go_quote(path)))?;
+    if migrated.is_empty() {
+        return Ok(Vec::new());
+    }
+    std::fs::write(path, out).map_err(|e| {
+        format!("could not write config file {}: {}", go_quote(path), gopath::path_error("open", path, &e))
+    })?;
+    Ok(migrated)
+}
+
+/// The line `Linter.MigrateConfig` prints after migrating the file.
+pub fn migrate_config_message(path: &str, migrated: &[String]) -> String {
+    if migrated.is_empty() {
+        format!("Config file {} has no deprecated key. Nothing was changed\n", go_quote(path))
+    } else {
+        format!(
+            "Config file {} was migrated. Replaced the deprecated keys with \"rules\": {}\n",
+            go_quote(path),
+            migrated.join(", ")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::parse_config;
+    use crate::registry::rules;
+
+    const IN: &str = "# Labels of my runners
+self-hosted-runner:
+  labels: [mine] # keep
+
+# Pin everything
+require-commit-hash: true
+
+# Keep the shell explicit
+require-shell: true
+check-falsy-ternary: false
+max-run-lines: 30
+timeout-minutes:
+  required: true
+  max: 45.5
+paths:
+  a.yaml:
+    ignore: [x]
+";
+
+    #[test]
+    fn migrate() {
+        let (out, migrated) = migrate_config(IN).unwrap();
+        assert_eq!(
+            migrated,
+            ["require-commit-hash", "require-shell", "check-falsy-ternary", "max-run-lines", "timeout-minutes"]
+        );
+        // the entries and their order are v2's
+        assert_eq!(
+            out,
+            "# Labels of my runners
+self-hosted-runner:
+  labels: [mine] # keep
+
+# Pin everything
+# Keep the shell explicit
+rules:
+  unpinned-uses: error
+  unsound-ternary: off
+  require-shell: error
+  max-run-lines: {level: error, max: 30}
+  missing-timeout: error
+  timeout-too-long: {level: error, max: 45.5}
+paths:
+  a.yaml:
+    ignore: [x]
+"
+        );
+        for key in LEGACY_CONFIG_KEYS {
+            assert!(!out.lines().any(|l| l.starts_with(&format!("{key}:"))), "{key}");
+        }
+        let before = parse_config(IN.as_bytes()).unwrap();
+        let after = parse_config(out.as_bytes()).unwrap();
+        assert!(after.deprecations.is_empty());
+        for r in rules() {
+            assert_eq!(before.rule_level(r.id), after.rule_level(r.id), "{}", r.id);
+        }
+        for (id, opt) in [("max-run-lines", "max"), ("timeout-too-long", "max")] {
+            assert_eq!(before.rule_option(id, opt), after.rule_option(id, opt));
+        }
+        assert_eq!(before.self_hosted_runner.labels, after.self_hosted_runner.labels);
+        let (again, migrated) = migrate_config(&out).unwrap();
+        assert!(migrated.is_empty());
+        assert_eq!(again, out);
+    }
+
+    #[test]
+    fn places_rules_where_the_first_key_was() {
+        let (out, _) = migrate_config("config-variables: [A]\nrequire-shell: true\nconfig-secrets: [B]\n").unwrap();
+        assert_eq!(out, "config-variables: [A]\nrules:\n  require-shell: error\nconfig-secrets: [B]\n");
+    }
+
+    #[test]
+    fn merges_into_existing_rules() {
+        let src =
+            "rules:\n  unpinned-uses: warn\n  require-shell: info\nrequire-shell: true\nrequire-permissions: true\n";
+        let (out, migrated) = migrate_config(src).unwrap();
+        assert_eq!(migrated.len(), 2);
+        assert_eq!(out, "rules:\n  unpinned-uses: warn\n  require-shell: info\n  missing-permissions: error\n");
+        let c = parse_config(out.as_bytes()).unwrap();
+        use jactionlint_core::Severity;
+        assert_eq!(c.rule_level("require-shell"), Severity::Info);
+        assert_eq!(c.rule_level("missing-permissions"), Severity::Error);
+        assert_eq!(c.rule_level("unpinned-uses"), Severity::Warn);
+
+        let (out, _) = migrate_config("rules: {unpinned-uses: warn}\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "rules: {unpinned-uses: warn, require-shell: error}\n");
+        let (out, _) = migrate_config("rules:\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "rules:\n  require-shell: error\n");
+        let (out, _) = migrate_config("rules: {}\n# shell\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "rules:\n  # shell\n  require-shell: error\n");
+    }
+
+    #[test]
+    fn profile() {
+        let (out, migrated) = migrate_config("profile: strict # x\nrules:\n  \"unpinned-uses\": warn\n").unwrap();
+        assert_eq!(migrated, ["profile"]);
+        assert_eq!(out, "profile: pedantic # x\nrules:\n  \"unpinned-uses\": warn\n");
+        let (out, _) = migrate_config("profile: 'all'\n").unwrap();
+        assert_eq!(out, "profile: pedantic\n");
+    }
+
+    #[test]
+    fn nothing_to_migrate() {
+        for src in ["", "profile: pedantic\n", "# only a comment\n", "rules:\n  require-shell: error\n"] {
+            let (out, migrated) = migrate_config(src).unwrap();
+            assert!(migrated.is_empty());
+            assert_eq!(out, src);
+        }
+    }
+
+    #[test]
+    fn errors() {
+        for src in ["unknown-key: 1\n", "rules: [\n", "max-run-lines: -1\n", "rules:\n  nope: error\n"] {
+            assert!(migrate_config(src).is_err(), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn file() {
+        let dir = std::env::temp_dir().join(format!("jal-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("jactionlint.yaml");
+        let p = p.to_str().unwrap();
+        std::fs::write(p, "require-shell: true\n").unwrap();
+        assert_eq!(migrate_config_file(p).unwrap(), ["require-shell"]);
+        assert_eq!(std::fs::read_to_string(p).unwrap(), "rules:\n  require-shell: error\n");
+        assert!(migrate_config_file(p).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            migrate_config_message("m.yml", &["a".to_string(), "b".to_string()]),
+            "Config file \"m.yml\" was migrated. Replaced the deprecated keys with \"rules\": a, b\n"
+        );
+    }
+}

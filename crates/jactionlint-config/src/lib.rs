@@ -11,6 +11,7 @@ pub mod gopath;
 pub mod goregex;
 pub mod ignores;
 pub mod inline_ignore;
+pub mod migrate;
 pub mod online;
 pub mod registry;
 pub mod required;
