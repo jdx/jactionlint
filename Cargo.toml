@@ -1,0 +1,22 @@
+[package]
+name = "jactionlint"
+version = "3.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.90"
+description = "A linter for GitHub Actions workflow files and Dependabot configuration"
+license = "MIT"
+repository = "https://github.com/jdx/jactionlint"
+# The Rust port is not released until it reaches parity with the Go implementation (docs/rust-port.md)
+publish = false
+
+[[bin]]
+name = "jactionlint"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+saphyr-parser = "0.4"
+
+[dev-dependencies]
+regex = "1"
+pretty_assertions = "1"
