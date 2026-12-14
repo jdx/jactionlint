@@ -39,6 +39,16 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   memory.
 - **No arguments.** Until the port finds the workflows of the repository by itself, the command requires files or
   `-` and exits 2 without them, instead of checking nothing and succeeding.
+- **Templates.** `--format` templates are Tera (decision 2 below), so everything about them differs: the template
+  sees `findings`, whose fields have the names of `--format json` (a field which the JSON omits has Go's zero value,
+  `none` for no fix); `getVersion()`, `allRules()` and `allKinds()` are functions and `json` and `toPascalCase`
+  filters; `replace` is Tera's own filter, `replace(from=..., to=...)`, one pair per call where v2 took several
+  pairs at once; the fields of `allRules()` are `id`, `name`, `description`, `group`, `default_level`, `profile`
+  and `url`. A format with `{% %}` and no `{{ }}` is a template too, so the message of a wrong format says "a Tera
+  template which has at least one {{ }} or {% %} placeholder". A v2 template (`{{range`, `{{.Field}}`, `{{json .}}`,
+  `$x`, a function with its arguments after a space) is refused before Tera parses it, with a message that shows the
+  Tera version of a v2 template. The unit tests of `jactionlint::format` list the templates of docs/output.md with
+  their Tera versions, which print the same bytes as v2.
 
 Two known differences are not on purpose, both about a file with more than one YAML document:
 
@@ -49,6 +59,9 @@ Two known differences are not on purpose, both about a file with more than one Y
   error run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
 - An error of libyaml's scanner in those two tokens of the next document, such as `mapping keys are not allowed in
   this context` for `&a ? b`, is the YAML error of the file in v2. The port only checks the first document.
+
+On Windows, go-runewidth takes East Asian widths from the code page of the console; the port takes the default
+widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
 
 ## What v3 drops
 
@@ -66,8 +79,8 @@ Two known differences are not on purpose, both about a file with more than one Y
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
 | mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` | decided, see below |
 | bmatcuk/doublestar | globset | |
-| fatih/color, mattn/go-colorable, go-isatty | anstream / owo-colors | |
-| mattn/go-runewidth | unicode-width | |
+| fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `jactionlint::format`; when to color is for the command (step 7) | escapes done |
+| mattn/go-runewidth | the widths of go-runewidth as a table (`TestRustRuneWidthTable` writes it), and unicode-segmentation for its grapheme clusters | done |
 | mattn/go-shellwords | shell-words | |
 | robfig/cron | croner, or a port of the few functions used | |
 | yuin/goldmark | pulldown-cmark | |
@@ -168,7 +181,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 1. YAML node tree | (yaml.v4) | | done |
 | 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`jactionlint-workflow`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
-| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | |
+| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
