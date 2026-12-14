@@ -3,8 +3,9 @@
 use std::fmt;
 
 /// How serious a finding is. [`Severity::Off`] means that a rule is turned off; it never reaches a finding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
+    #[default]
     Off,
     Info,
     Warn,
