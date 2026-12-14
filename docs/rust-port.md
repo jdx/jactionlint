@@ -24,6 +24,19 @@ tracks where it stands. It is for contributors; users keep using the Go releases
   are the ones of v2, byte for byte, because the golden files say so. Intentional changes for v3 are listed in
   [v3.md](../v3.md) and made after the port reaches parity, not during it.
 
+## Where the port differs from v2 on purpose
+
+Only on input where v2 crashes, runs out of memory or takes minutes. Each limit is far above real workflows:
+
+- **Expression nesting.** An expression nested deeper than 128 levels (parentheses, `!`, arguments, indexes, chains
+  of operators or of `.a` and `[0]`) is an `expression-syntax` error. Go's stacks grow, Rust's do not, and GitHub
+  itself rejects expressions deeper than 50.
+- **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
+  excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
+  memory.
+- **No arguments.** Until the port finds the workflows of the repository by itself, the command requires files or
+  `-` and exits 2 without them, instead of checking nothing and succeeding.
+
 ## What v3 drops
 
 - **The Go library.** `github.com/jdx/jactionlint/v2` has no v3 successor. This replaces the "Go library" section

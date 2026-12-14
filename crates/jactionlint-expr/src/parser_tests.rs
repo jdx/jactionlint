@@ -414,6 +414,10 @@ fn deep_nesting_is_an_error() {
         ("call", |n| format!("{}1{} }}}}", "toJSON(".repeat(n), ")".repeat(n))),
         ("index", |n| format!("{}0{} }}}}", "github[".repeat(n), "]".repeat(n))),
         ("mixed", |n| format!("{}true{} }}}}", "!(".repeat(n), ")".repeat(n))),
+        ("property chain", |n| format!("github{} }}}}", ".a".repeat(n))),
+        ("index chain", |n| format!("github{} }}}}", "[0]".repeat(n))),
+        ("deref chain", |n| format!("github{} }}}}", ".*".repeat(n))),
+        ("chain in index", |n| format!("{}0{} }}}}", "github.a.a.a[".repeat(n), "]".repeat(n))),
     ];
     std::thread::Builder::new()
         .spawn(move || {
@@ -429,7 +433,8 @@ fn deep_nesting_is_an_error() {
                     let mid = (lo + hi) / 2;
                     if parse_expression(&make(mid)).is_ok() { lo = mid } else { hi = mid }
                 }
-                assert!(lo > MAX_NESTING / 4, "{name} accepts only {lo} levels");
+                // A repetition of a shape takes up to five levels (`github.a.a.a[`)
+                assert!(lo >= MAX_NESTING / 8, "{name} accepts only {lo} levels");
                 let (node, _) = parse_expression(&make(lo)).unwrap();
                 let mut checker = crate::ExprSemanticsChecker::new(true, None, None);
                 checker.set_context_availability(&["github"]);

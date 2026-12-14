@@ -9,6 +9,10 @@ use clap::Parser;
 #[command(name = "jactionlint", version)]
 struct Cli {
     /// Workflow files to check. '-' reads stdin
+    ///
+    /// Required until the port finds the workflows of the repository by itself, as v2 does without arguments: an
+    /// invocation without files would otherwise check nothing and succeed.
+    #[arg(required = true)]
     files: Vec<String>,
     /// File name used in the output when reading stdin
     #[arg(long, default_value = "<stdin>")]
