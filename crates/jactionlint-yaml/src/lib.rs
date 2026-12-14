@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use saphyr_parser::{Event, Input, Parser, ScalarStyle, Span, Tag};
+use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
 
 /// The kind of a node, as `yaml.Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -534,7 +534,7 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
     if reading && let Some(end) = doc_end {
         // The scanner of yaml.v4 has read on into the next document by then
         let chars: Vec<char> = src.chars().collect();
-        read_next_tokens(&mut parser, &chars, end, &mut mark);
+        mark(scanned_after(&chars, end.end.index()));
     }
 
     let root = root.or_else(|| stack.into_iter().next().map(|f| f.node));
@@ -669,106 +669,299 @@ fn push_child(stack: &mut [Frame], node: NodeRef) {
     }
 }
 
-/// Marks how far yaml.v4's scanner has read into the next document when the first one ends at `end`: the token
-/// which ended it (`---`, or `...`) and [`SCANNER_LOOKAHEAD_TOKENS`] more tokens of libyaml, counted from the events.
-/// Some tokens have no event of their own (directives, anchors, tags) and some events stand for two tokens (a block
-/// collection starts with its start and its first entry or key). The key of a block mapping is read whole with its
-/// `:` before its tokens count, since only the `:` makes it a key.
-fn read_next_tokens<I: Input>(parser: &mut Parser<'_, I>, chars: &[char], end: Span, mark: &mut impl FnMut(usize)) {
-    let at = |i: usize| chars.get(i).copied();
-    let blank = |c: Option<char>| c.is_none_or(|c| c.is_whitespace());
-    // An implicit end is at the `---` of the next document, the token which the parser looked at; an explicit one is
-    // the `...` itself
-    let mut head_pending = (0..3).all(|k| at(end.start.index() + k) == Some('-'));
+/// How far yaml.v4's scanner has read when the first document ends with the token which ends at `start` (`---`,
+/// `...`, or the end of the stream): it fetches tokens until it holds [`SCANNER_LOOKAHEAD_TOKENS`] more
+/// (`fetchMoreTokens` in internal/libyaml/scanner.go). This follows libyaml's scanner over those few tokens: what
+/// each kind of token reads, and the tokens it inserts, which count too: the start of a block collection, its end
+/// when the indentation goes back, and the KEY of a simple key, which only the `:` after the key confirms. Returns
+/// the index of the character after the last one read, or the length of the text when the scanner reaches its end.
+fn scanned_after(chars: &[char], start: usize) -> usize {
+    let column = chars[..start.min(chars.len())].iter().rev().take_while(|&&c| c != '\n' && c != '\r').count();
+    let mut c = Cursor { chars, i: start, column, line: 0 };
+    let mut flow = 0usize;
+    // The columns of the open block collections; none is the indentation -1 of the document
+    let mut indents: Vec<usize> = Vec::new();
+    // The line and column of a possible simple key: a scalar, a flow collection, an alias, or the anchor or tag
+    // before one
+    let mut key: Option<(usize, usize)> = None;
     let mut tokens = 0;
-    let mut last = end.end.index();
-    fn next<'a, I: Input>(
-        parser: &mut Parser<'a, I>,
-        chars: &[char],
-        mark: &mut impl FnMut(usize),
-    ) -> Option<(Event<'a>, Span)> {
-        match parser.next_event() {
-            Some(Ok(e)) => Some(e),
-            Some(Err(e)) => {
-                // The end of the text which decodes is where the bytes which do not are. Other errors, such as a
-                // key longer than 1024 characters, stop the scanner where they are.
-                mark(if e.info().contains("end of stream") { chars.len() } else { e.marker().index() + 1 });
-                None
+    // BLOCK-SEQUENCE-START or BLOCK-MAPPING-START when a collection starts at a column past the indentation
+    let roll = |indents: &mut Vec<usize>, column: usize| {
+        if indents.last().is_none_or(|&i| column > i) {
+            indents.push(column);
+            1
+        } else {
+            0
+        }
+    };
+    while tokens < SCANNER_LOOKAHEAD_TOKENS {
+        // Blanks, comments and line breaks before the next token
+        loop {
+            while c.is_blank(0) {
+                c.bump();
             }
-            None => None,
+            if c.at(0) == Some('#') {
+                while !c.is_breakz(0) {
+                    c.bump();
+                }
+            }
+            if !c.is_break(0) {
+                break;
+            }
+            c.bump();
+        }
+        if c.at(0).is_none() {
+            // STREAM-END: the scanner has read to the end
+            return chars.len();
+        }
+        if flow == 0 {
+            // A simple key is on one line, and BLOCK-END closes each collection indented past this token
+            if key.is_some_and(|(line, _)| line != c.line) {
+                key = None;
+            }
+            while indents.last().is_some_and(|&i| i > c.column) {
+                indents.pop();
+                tokens += 1;
+            }
+        }
+        match c.at(0) {
+            Some('%') if c.column == 0 => {
+                while !c.is_breakz(0) {
+                    c.bump();
+                }
+            }
+            Some('-' | '.') if c.document_marker() => {
+                tokens += indents.len();
+                indents.clear();
+                key = None;
+                for _ in 0..3 {
+                    c.bump();
+                }
+            }
+            Some('[' | '{') => {
+                key.get_or_insert((c.line, c.column));
+                flow += 1;
+                c.bump();
+            }
+            Some(']' | '}') => {
+                flow = flow.saturating_sub(1);
+                c.bump();
+            }
+            Some(',') => {
+                key = None;
+                c.bump();
+            }
+            Some('-') if flow == 0 && c.is_blankz(1) => {
+                key = None;
+                tokens += roll(&mut indents, c.column);
+                c.bump();
+            }
+            Some('?') if c.is_blankz(1) => {
+                key = None;
+                if flow == 0 {
+                    tokens += roll(&mut indents, c.column);
+                }
+                c.bump();
+            }
+            Some(':') if c.is_blankz(1) || (flow > 0 && c.is_flow_indicator(1)) => {
+                match key.take() {
+                    Some((_, column)) => {
+                        tokens += 1;
+                        if flow == 0 {
+                            tokens += roll(&mut indents, column);
+                        }
+                    }
+                    None if flow == 0 => tokens += roll(&mut indents, c.column),
+                    None => {}
+                }
+                c.bump();
+            }
+            Some('&' | '*' | '!') => {
+                key.get_or_insert((c.line, c.column));
+                let verbatim = c.at(0) == Some('!') && c.at(1) == Some('<');
+                c.bump();
+                if verbatim {
+                    while !c.is_breakz(0) && c.at(0) != Some('>') {
+                        c.bump();
+                    }
+                    c.bump();
+                } else {
+                    while !c.is_blankz(0) && !(flow > 0 && c.is_flow_indicator(0)) {
+                        c.bump();
+                    }
+                }
+            }
+            Some('|' | '>') if flow == 0 => {
+                key = None;
+                c.block_scalar(indents.last().map_or(0, |&i| i + 1));
+            }
+            Some(q @ ('\'' | '"')) => {
+                key.get_or_insert((c.line, c.column));
+                c.quoted(q);
+            }
+            _ => {
+                key.get_or_insert((c.line, c.column));
+                c.plain(flow > 0, indents.last().map_or(0, |&i| i + 1));
+            }
+        }
+        tokens += 1;
+    }
+    c.i
+}
+
+/// A position in the text for [`scanned_after`], with libyaml's line and column.
+struct Cursor<'a> {
+    chars: &'a [char],
+    i: usize,
+    column: usize,
+    line: usize,
+}
+
+impl Cursor<'_> {
+    fn at(&self, k: usize) -> Option<char> {
+        self.chars.get(self.i + k).copied()
+    }
+
+    fn is_blank(&self, k: usize) -> bool {
+        matches!(self.at(k), Some(' ' | '\t'))
+    }
+
+    fn is_break(&self, k: usize) -> bool {
+        matches!(self.at(k), Some('\n' | '\r'))
+    }
+
+    fn is_breakz(&self, k: usize) -> bool {
+        self.at(k).is_none() || self.is_break(k)
+    }
+
+    fn is_blankz(&self, k: usize) -> bool {
+        self.is_blank(k) || self.is_breakz(k)
+    }
+
+    fn is_flow_indicator(&self, k: usize) -> bool {
+        matches!(self.at(k), Some(',' | '[' | ']' | '{' | '}'))
+    }
+
+    fn document_marker(&self) -> bool {
+        self.column == 0
+            && matches!(self.at(0), Some('-' | '.'))
+            && self.at(1) == self.at(0)
+            && self.at(2) == self.at(0)
+            && self.is_blankz(3)
+    }
+
+    fn bump(&mut self) {
+        match self.at(0) {
+            Some('\r') if self.at(1) == Some('\n') => {
+                self.i += 2;
+                self.line += 1;
+                self.column = 0;
+            }
+            Some('\n' | '\r') => {
+                self.i += 1;
+                self.line += 1;
+                self.column = 0;
+            }
+            Some(_) => {
+                self.i += 1;
+                self.column += 1;
+            }
+            None => {}
         }
     }
-    while tokens < SCANNER_LOOKAHEAD_TOKENS {
-        let Some((event, span)) = next(parser, chars, mark) else { return };
-        let (start, stop) = (span.start.index(), span.end.index());
-        let properties = |anchor_id: usize, tag: bool| usize::from(anchor_id > 0) + usize::from(tag);
-        match event {
-            Event::StreamStart | Event::Nothing | Event::DocumentEnd => {}
-            Event::StreamEnd => {
-                // The scanner has reached the end of the text which decodes, and the bytes after it
-                mark(chars.len());
+
+    /// `yaml_parser_scan_plain_scalar`: the scalar goes on over lines, past the blanks and breaks which it reads,
+    /// until `: `, ` #`, a document marker, a line indented less than `indent`, or a flow indicator in a flow.
+    fn plain(&mut self, flow: bool, indent: usize) {
+        loop {
+            if self.document_marker() || self.at(0) == Some('#') {
                 return;
             }
-            Event::DocumentStart(explicit) => {
-                // Directives are tokens of their own: a `%` at the start of a line before the `---`
-                let mut line_start = true;
-                for i in last..start.min(chars.len()) {
-                    if line_start && at(i) == Some('%') {
-                        tokens += 1;
-                        mark(i + 1);
-                    }
-                    line_start = matches!(at(i), Some('\n' | '\r'));
+            while !self.is_blankz(0) {
+                if self.at(0) == Some(':') && (self.is_blankz(1) || (flow && self.is_flow_indicator(1))) {
+                    return;
                 }
-                if explicit {
-                    if head_pending {
-                        head_pending = false;
-                    } else {
-                        tokens += 1;
-                    }
-                    mark(stop);
+                if flow && self.is_flow_indicator(0) {
+                    return;
                 }
+                self.bump();
             }
-            Event::SequenceStart(anchor_id, ref tag) | Event::MappingStart(anchor_id, ref tag)
-                if matches!(at(start), Some('[' | '{')) =>
-            {
-                tokens += properties(anchor_id, tag.is_some()) + 1;
-                mark(stop);
+            if !(self.is_blank(0) || self.is_break(0)) {
+                return;
             }
-            Event::SequenceStart(..) => {
-                // BLOCK-SEQUENCE-START and BLOCK-ENTRY
-                tokens += 2;
-                mark(stop + 1);
+            while self.is_blank(0) || self.is_break(0) {
+                self.bump();
             }
-            Event::MappingStart(..) => {
-                let first = (start..chars.len()).find(|&i| !blank(at(i)));
-                if first.is_some_and(|i| at(i) == Some('?') && blank(at(i + 1))) {
-                    // BLOCK-MAPPING-START and KEY
-                    tokens += 2;
-                    mark(first.unwrap_or(start) + 1);
-                } else {
-                    // The key, then its `:`, make BLOCK-MAPPING-START and KEY
-                    let Some((_, key)) = next(parser, chars, mark) else { return };
-                    tokens += 3;
-                    mark(key.end.index() + 1);
-                }
-            }
-            Event::Scalar(ref value, style, anchor_id, ref tag) => {
-                let props = properties(anchor_id, tag.is_some());
-                if tokens + props >= SCANNER_LOOKAHEAD_TOKENS {
-                    tokens += props;
-                    mark(start);
-                } else if !(value.is_empty() && style == ScalarStyle::Plain) {
-                    // An empty plain scalar, such as the null of an empty document, is not a token
-                    tokens += props + 1;
-                    mark(stop);
-                }
-            }
-            Event::Alias(_) | Event::SequenceEnd | Event::MappingEnd => {
-                tokens += 1;
-                mark(stop);
+            if !flow && self.column < indent {
+                return;
             }
         }
-        last = stop.max(last);
+    }
+
+    /// A single or double quoted scalar, to its closing quote.
+    fn quoted(&mut self, quote: char) {
+        self.bump();
+        while let Some(c) = self.at(0) {
+            if c == quote && quote == '\'' && self.at(1) == Some('\'') {
+                self.bump();
+            } else if c == quote {
+                self.bump();
+                return;
+            } else if c == '\\' && quote == '"' {
+                self.bump();
+            }
+            self.bump();
+        }
+    }
+
+    /// `yaml_parser_scan_block_scalar`: the header, then the lines indented at least as much as the first line with
+    /// content (at least `indent`, and 1), with the empty lines among them.
+    fn block_scalar(&mut self, indent: usize) {
+        self.bump();
+        let mut increment = 0;
+        while let Some(c @ ('+' | '-' | '0'..='9')) = self.at(0) {
+            increment = c.to_digit(10).map_or(increment, |d| d as usize);
+            self.bump();
+        }
+        while self.is_blank(0) {
+            self.bump();
+        }
+        if self.at(0) == Some('#') {
+            while !self.is_breakz(0) {
+                self.bump();
+            }
+        }
+        if !self.is_break(0) {
+            return;
+        }
+        self.bump();
+        let mut content = if increment > 0 { indent.saturating_sub(1) + increment } else { 0 };
+        let mut max = 0;
+        // The empty lines before the content, and the indentation of the first line with content
+        let breaks = |c: &mut Self, content: usize, max: &mut usize| loop {
+            while (content == 0 || c.column < content) && c.at(0) == Some(' ') {
+                c.bump();
+            }
+            *max = (*max).max(c.column);
+            if !c.is_break(0) {
+                return;
+            }
+            c.bump();
+        };
+        breaks(self, content, &mut max);
+        if content == 0 {
+            content = max.max(indent).max(1);
+        }
+        while self.column == content && self.at(0).is_some() {
+            while !self.is_breakz(0) {
+                self.bump();
+            }
+            if self.at(0).is_none() {
+                return;
+            }
+            self.bump();
+            breaks(self, content, &mut max);
+        }
     }
 }
 
@@ -1223,6 +1416,18 @@ d: e
         assert!(!next(long("---\nK@\n").as_bytes()));
         // A comment is read to its end while the scanner looks for the next token
         assert!(!next(long("# K@\n").as_bytes()));
+        // An anchor or a tag is a token of its own, read whole, before a flow collection or a scalar
+        assert!(next(long("&a {K@: v}\n").as_bytes()));
+        assert!(next(long("!!map {K@: v}\n").as_bytes()));
+        assert!(next(long("&a !!str K@\n").as_bytes()));
+        assert!(!next(long("&K@ x\n").as_bytes()));
+        assert!(next(long("&a\n---\nK@\n").as_bytes()));
+        // `...` ends the next document too
+        assert!(next(long("b\n...\n---\nK@\n").as_bytes()));
+        // The `:` of a key is read past the blanks before it
+        assert!(!next(format!("{}{}: v@\n", "k".repeat(480), " ".repeat(400)).as_bytes()));
+        // A block scalar is one token: the line after it is the next one
+        assert!(!next(long("|\n  a\nK@\n").as_bytes()));
         let mut directive = b"on: push\n...\n%YAML 1.2\n---\n".to_vec();
         directive.extend(long("K@\n").as_bytes().iter().map(|&c| if c == b'@' { 0xff } else { c }));
         // A directive is a token before the `---`
