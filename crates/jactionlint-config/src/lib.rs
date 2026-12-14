@@ -2,6 +2,7 @@
 //!
 //! It has no stability promise: everything here may change in any release.
 
+pub mod baseline;
 mod config;
 mod construct;
 pub mod glob;
