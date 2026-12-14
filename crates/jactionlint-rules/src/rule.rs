@@ -1,0 +1,317 @@
+//! The interface of the rules (rule.go) and their registry (the factories of rule_registry.go and the action scopes
+//! of rule_action_scope.go).
+//!
+//! A rule is a [`Pass`] over the syntax tree of one file which collects findings in its [`RuleBase`]. The linter
+//! creates the rules of each file anew with the [`RuleFactory`] of every rule implementation, in the order of
+//! [`factories`]. The metadata of each rule ID (level, profile, group, options) is in
+//! [`jactionlint_config::registry`]; a factory lists the IDs it reports in [`RuleFactory::ids`].
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
+
+use jactionlint_config::Config;
+use jactionlint_config::registry::rule_factory_order;
+use jactionlint_core::Error;
+use jactionlint_workflow::ast::Pos;
+use jactionlint_workflow::graph::CallGraph;
+
+use crate::pass::{DebugLog, Pass};
+
+/// The state every rule has (`RuleBase`): its name and description, the findings it reported, the configuration and
+/// the debug log. A rule embeds it and returns it from [`Rule::base`] and [`Rule::base_mut`].
+#[derive(Default)]
+pub struct RuleBase {
+    name: &'static str,
+    desc: &'static str,
+    errs: Vec<Error>,
+    dbg: Option<DebugLog>,
+    config: Option<Arc<Config>>,
+}
+
+impl RuleBase {
+    /// `NewRuleBase`: the name is the kind of the findings, usually the name of the factory.
+    pub fn new(name: &'static str, desc: &'static str) -> RuleBase {
+        RuleBase { name, desc, ..Default::default() }
+    }
+
+    /// `Error`: a finding at the position whose ID is the name of the rule.
+    pub fn error(&mut self, pos: Pos, msg: impl Into<String>) {
+        self.report_id(self.name, pos, msg);
+    }
+
+    /// `ReportID` (and `ReportIDf` with `format!`): a finding with the stable rule ID. One rule can report several IDs.
+    pub fn report_id(&mut self, id: &str, pos: Pos, msg: impl Into<String>) {
+        self.errs.push(Error::new(self.name, id, pos.line, pos.col, msg));
+    }
+
+    /// `ReportRange`: like [`RuleBase::report_id`], with the end of the region, which is exclusive (the position just
+    /// after its last character).
+    pub fn report_range(&mut self, id: &str, pos: Pos, end: Pos, msg: impl Into<String>) {
+        let mut e = Error::new(self.name, id, pos.line, pos.col, msg);
+        e.end_line = end.line;
+        e.end_column = end.col;
+        self.errs.push(e);
+    }
+
+    /// Adds a finding which the rule built itself (with a fix, for example). Its kind is set to the name of the rule.
+    pub fn push(&mut self, mut e: Error) {
+        e.kind = self.name.to_string();
+        self.errs.push(e);
+    }
+
+    /// `Debug`: writes a line to the debug log, prefixed with the name of the rule. Nothing happens without
+    /// `--debug`, so callers build the message only when [`RuleBase::debug_enabled`] says so if it is costly.
+    pub fn debug(&self, msg: &str) {
+        if let Some(d) = &self.dbg {
+            d(&format!("[{}] {msg}\n", self.name));
+        }
+    }
+
+    pub fn debug_enabled(&self) -> bool {
+        self.dbg.is_some()
+    }
+
+    /// `Errs`: the findings reported so far.
+    pub fn errs(&self) -> &[Error] {
+        &self.errs
+    }
+
+    /// The findings, which the rule hands over to the linter after the traversal.
+    pub fn take_errs(&mut self) -> Vec<Error> {
+        std::mem::take(&mut self.errs)
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    pub fn description(&self) -> &'static str {
+        self.desc
+    }
+
+    /// `EnableDebug`.
+    pub fn enable_debug(&mut self, log: Option<DebugLog>) {
+        self.dbg = log;
+    }
+
+    /// `SetConfig`: the configuration of the file. Rules behave as with the default configuration without one.
+    pub fn set_config(&mut self, cfg: Arc<Config>) {
+        self.config = Some(cfg);
+    }
+
+    /// `Config`: the configuration given with [`RuleBase::set_config`], if any.
+    pub fn config(&self) -> Option<&Config> {
+        self.config.as_deref()
+    }
+}
+
+/// A rule (`Rule`): a pass over the syntax tree which reports findings into its [`RuleBase`].
+pub trait Rule: Pass {
+    fn base(&self) -> &RuleBase;
+    fn base_mut(&mut self) -> &mut RuleBase;
+
+    /// `sharedErrs`: the findings about a thing which many files share (a local action with a broken metadata file),
+    /// of which the linter keeps only the first in the order of the files. Most rules have none.
+    fn shared_errs(&self) -> Vec<Error> {
+        Vec::new()
+    }
+}
+
+/// Whether a rule applies to the metadata of an action (action.yml) and how (`actionScope`). The steps of a composite
+/// action are checked like the steps of a job, but the triggers, permissions, runners and settings of a job belong
+/// to the workflow which calls the action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionScope {
+    /// The rule is about something an action does not have, or that only the caller decides. It does not run for
+    /// action.yml files.
+    NotApplicable,
+    /// The rule checks the steps (or other parts of the metadata) of an action as it checks a workflow.
+    Applies,
+    /// The rule applies, and its result depends on the events of the workflows which call the action (see
+    /// `ActionCallers`).
+    CallerDependent,
+}
+
+/// What a factory needs to create the rules for one file (`RuleEnv`). The linter fills it for each file.
+pub struct RuleEnv<'a> {
+    /// The path of the file as it is shown, relative to the working directory when possible.
+    pub path: &'a str,
+    /// The content of the file. A rule which attaches a fix needs it to turn positions into byte offsets.
+    pub src: &'a [u8],
+    /// The file is the metadata of an action (action.yml).
+    pub action: bool,
+    /// The root of the repository of the file, if it is in one.
+    pub project_root: Option<&'a str>,
+    /// The call graph of the repository, if the file is in one.
+    pub graph: Option<&'a CallGraph>,
+    /// The configuration of the file; `None` behaves as the default configuration.
+    pub config: Option<Arc<Config>>,
+    /// The working directory of the linter.
+    pub cwd: &'a str,
+    /// `LinterOptions.Now`; `None` is the clock.
+    pub now: Option<SystemTime>,
+    /// The rules whose factory could not create them for the file (a missing external command), see
+    /// [`RuleEnv::skip`]. An ignore of such a rule is not unused, since the rule did not run.
+    pub skipped: BTreeSet<String>,
+    /// Passes which watch the syntax tree along with the rules but are no rules: they report nothing.
+    pub observers: Vec<Box<dyn Pass>>,
+    /// A configuration error which a factory found. The file is not checked and the run fails with it.
+    pub err: Option<String>,
+    /// The verbose log of the linter, if it is on.
+    pub log: Option<&'a dyn Fn(&str)>,
+    /// The factory being run.
+    name: &'static str,
+}
+
+impl<'a> RuleEnv<'a> {
+    pub fn new(path: &'a str, src: &'a [u8], cwd: &'a str) -> RuleEnv<'a> {
+        RuleEnv {
+            path,
+            src,
+            action: false,
+            project_root: None,
+            graph: None,
+            config: None,
+            cwd,
+            now: None,
+            skipped: BTreeSet::new(),
+            observers: Vec::new(),
+            err: None,
+            log: None,
+            name: "",
+        }
+    }
+
+    /// `Now`: the current time, which a rule that depends on a date reads.
+    pub fn now(&self) -> SystemTime {
+        self.now.unwrap_or_else(SystemTime::now)
+    }
+
+    /// `Skip`: the rule being created is disabled for the reason (an external command is missing, for example).
+    /// The factory then returns no rule.
+    pub fn skip(&mut self, reason: &str) {
+        self.skipped.insert(self.name.to_string());
+        if let Some(log) = self.log {
+            log(&format!("Rule \"{}\" was disabled: {reason}", self.name));
+        }
+    }
+
+    /// `observe`: a pass which visits the syntax tree along with the rules without being one of them.
+    pub fn observe(&mut self, p: Box<dyn Pass>) {
+        self.observers.push(p);
+    }
+}
+
+/// The constructor of one rule implementation (`ruleFactory` with its entry of `actionRuleScope`).
+pub struct RuleFactory {
+    /// The name of the rule: the kind of its findings and the key of the order of the rules.
+    pub name: &'static str,
+    /// The rule IDs the rule reports. Each must be in the registry of jactionlint-config.
+    pub ids: &'static [&'static str],
+    /// How the rule treats action.yml files.
+    pub action: ActionScope,
+    /// The IDs of the rule which are not reported for action.yml files although the rule runs for them.
+    pub action_except: &'static [&'static str],
+    /// Creates the rules for one file. It returns nothing when the rule is not needed for the file.
+    pub new: fn(&mut RuleEnv<'_>) -> Vec<Box<dyn Rule>>,
+}
+
+impl RuleFactory {
+    /// `runsOnActions`.
+    pub fn runs_on_actions(&self) -> bool {
+        self.action != ActionScope::NotApplicable
+    }
+
+    /// `dropsOnActions`: the ID is not reported for action.yml files.
+    pub fn drops_on_actions(&self, id: &str) -> bool {
+        self.action_except.contains(&id)
+    }
+}
+
+/// The kind of the findings of the parsers of workflows and actions, which the linter reports with those of the rules.
+pub const SYNTAX_CHECK_KIND: &str = jactionlint_workflow::parse::SYNTAX_CHECK_KIND;
+
+/// The rule IDs which the parsers of workflows and actions report.
+pub const SYNTAX_CHECK_IDS: &[&str] = &[
+    "action-syntax",
+    "duplicate-key",
+    "merge-key",
+    "recursive-alias",
+    "unused-anchor",
+    "workflow-syntax",
+    "yaml-syntax",
+];
+
+/// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
+/// when it is ported (docs/rust-port.md, "How to port a rule").
+static PORTED: &[&RuleFactory] = &[&crate::rules::env_var::FACTORY];
+
+/// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
+/// decides which of two findings at the same position comes first.
+pub fn factories() -> &'static [&'static RuleFactory] {
+    static SORTED: OnceLock<Vec<&'static RuleFactory>> = OnceLock::new();
+    SORTED.get_or_init(|| {
+        let mut v = PORTED.to_vec();
+        v.sort_by(|a, b| rule_factory_order(a.name, b.name));
+        v
+    })
+}
+
+/// `newBuiltinRules`: the rules for one file. A factory which cannot create its rule calls [`RuleEnv::skip`].
+pub fn new_builtin_rules(env: &mut RuleEnv<'_>) -> Vec<(&'static RuleFactory, Box<dyn Rule>)> {
+    let mut rules = Vec::new();
+    for f in factories() {
+        env.name = f.name;
+        if env.action && !f.runs_on_actions() {
+            continue;
+        }
+        for r in (f.new)(env) {
+            rules.push((*f, r));
+        }
+    }
+    rules
+}
+
+/// The kinds of the findings which the port reports like v2: the kind of the parsers and the names of the ported
+/// rules. The golden tests compare the findings of these kinds.
+pub fn ported_kinds() -> BTreeSet<&'static str> {
+    let mut s: BTreeSet<&'static str> = factories().iter().map(|f| f.name).collect();
+    s.insert(SYNTAX_CHECK_KIND);
+    s
+}
+
+/// The rule IDs which the parsers and the ported rules report.
+pub fn ported_rule_ids() -> BTreeSet<&'static str> {
+    let mut s: BTreeSet<&'static str> = SYNTAX_CHECK_IDS.iter().copied().collect();
+    for f in factories() {
+        s.extend(f.ids.iter().copied());
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jactionlint_config::registry::lookup_rule;
+
+    #[test]
+    fn factories_are_unique_and_their_ids_are_registered() {
+        let mut names = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        for f in factories() {
+            assert!(names.insert(f.name), "factory {:?} is registered twice", f.name);
+            assert!(!f.ids.is_empty(), "factory {:?} reports no ID", f.name);
+            for id in f.ids {
+                assert!(lookup_rule(id).is_some(), "{id:?} of {:?} is not in the registry", f.name);
+                assert!(ids.insert(*id), "{id:?} is reported by two factories");
+            }
+            for id in f.action_except {
+                assert!(f.ids.contains(id), "{id:?} of the action exceptions of {:?} is not its ID", f.name);
+            }
+        }
+        for id in SYNTAX_CHECK_IDS {
+            assert!(lookup_rule(id).is_some(), "{id:?}");
+        }
+    }
+}
