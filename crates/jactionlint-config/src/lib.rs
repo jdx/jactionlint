@@ -10,6 +10,7 @@ pub mod gojson;
 pub mod gopath;
 pub mod goregex;
 pub mod ignores;
+pub mod inline_ignore;
 pub mod online;
 pub mod registry;
 pub mod required;
@@ -21,6 +22,7 @@ pub mod select;
 pub mod shellcheck;
 pub mod update;
 pub mod uses;
+pub mod zizmor;
 
 pub use config::*;
 pub use registry::{RuleGroup, RuleInfo, lookup_rule, rules};
