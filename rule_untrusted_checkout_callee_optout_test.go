@@ -101,6 +101,14 @@ func TestRuleUntrustedCheckoutCalleeOptOut(t *testing.T) {
 			map[string]string{".github/workflows/mid.yml": caller("workflow_call", "main")}, "reusable workflow"},
 		{"a composite action with a caller that is known and one that is not", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n",
 			map[string]string{".github/workflows/ci.yml": user("push", "main"), ".github/workflows/mid.yml": user("workflow_call", "main")}, "composite action"},
+		{"a reusable workflow with a caller that is known and one that is not", workflow, reusable + "    steps:\n" + checkout + optOut,
+			map[string]string{".github/workflows/ci.yml": caller("push", "main"), ".github/workflows/mid.yml": caller("workflow_call", "main")}, "reusable workflow"},
+		// the input does nothing for a comment, so a caller that a comment starts says nothing about the one that is not known
+		{"a composite action with an issue_comment caller and one that is not known", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n",
+			map[string]string{".github/workflows/c.yml": user("issue_comment", "main"), ".github/workflows/mid.yml": user("workflow_call", "main")}, "composite action"},
+		{"a reusable workflow with an issue_comment caller and one that is not known", workflow, reusable + "    steps:\n" + checkout + optOut,
+			map[string]string{".github/workflows/c.yml": caller("issue_comment", "main"), ".github/workflows/mid.yml": caller("workflow_call", "main")}, "reusable workflow"},
+		{"a reusable workflow that a comment also starts, without a caller", workflow, strings.Replace(reusable, "on:\n", "on:\n  issue_comment:\n", 1) + "    steps:\n" + checkout + optOut, nil, "reusable workflow"},
 		{"a constant ref beside a repository that is an expression", workflow, reusable + "    steps:\n      - uses: actions/checkout@v7\n        with:\n          ref: main\n          repository: ${{ inputs.ref }}\n" + optOut, nil, "reusable workflow"},
 		{"a composite action that only a reusable workflow without a caller uses", actionFile, action + actionCheckout + "        allow-unsafe-pr-checkout: true # want\n",
 			map[string]string{".github/workflows/mid.yml": user("workflow_call", "main")}, "composite action"},
@@ -130,6 +138,26 @@ func TestRuleUntrustedCheckoutCalleeOptOut(t *testing.T) {
 			if strings.Contains(e.Message, "are not known") {
 				t.Errorf("the caller is known: %v", e)
 			}
+		}
+	})
+	// A caller that the protection covers beside one that is not known: the input is reported once, as the one of a workflow.
+	t.Run("a pull_request_target caller beside a caller that is not known", func(t *testing.T) {
+		src := reusable + "    steps:\n" + checkout + "          allow-unsafe-pr-checkout: true\n"
+		errs := lintFileInProject(t, workflow, src, map[string]string{
+			".github/workflows/caller.yml": caller("pull_request_target", "${{ github.event.pull_request.head.sha }}"),
+			".github/workflows/mid.yml":    caller("workflow_call", "main"),
+		})
+		n := 0
+		for _, e := range errs {
+			if strings.Contains(e.Message, "are not known") {
+				t.Errorf("a caller that the protection covers is known: %v", e)
+			}
+			if strings.HasPrefix(e.Message, `this step sets "allow-unsafe-pr-checkout"`) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("want the input reported once, got %d: %v", n, errs)
 		}
 	})
 	t.Run("a composite action that a pull_request_target workflow uses", func(t *testing.T) {

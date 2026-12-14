@@ -34,8 +34,8 @@ type RuleUntrustedCheckout struct {
 	envJob bool
 	// guard is which events of the workflow the protection of actions/checkout covers, see untrusted_checkout_guard.go.
 	guard checkoutEvents
-	// callee is what the file is ("reusable workflow" or "composite action") when it is one that no privileged event of
-	// its own starts and whose callers are not known: no workflow with an event of its own calls it. It is "" otherwise.
+	// callee is what the file is ("reusable workflow" or "composite action") when its callers are not all known and no
+	// event that is known is one that the protection of actions/checkout covers. It is "" otherwise.
 	callee string
 	// path is the file being linted. calls are the calls of it as a reusable workflow or composite action that reach it with a
 	// privileged event, inputTaint the inputs that they fill with the head of a pull request.
@@ -231,16 +231,19 @@ func (rule *RuleUntrustedCheckout) VisitWorkflowPre(n *Workflow) error {
 			}
 		}
 	}
+	rule.allPrivileged = rule.privileged
+	rule.guard = checkoutGuardEvents(n, rule.privileged, rule.project, rule.siblings, calleeKnown)
+	// An event that is known says nothing about the callers that are not, unless the protection covers it: then the
+	// input is reported as the one of a workflow (reportOptOut), and once is enough. A caller that a comment starts is
+	// not such an event, because the input does nothing for it.
 	rule.callee = ""
-	if len(rule.privileged) == 0 && !callersKnown {
+	if !callersKnown && !rule.guard.applies {
 		if n.Action != nil {
 			rule.callee = "composite action"
 		} else if _, reusable := n.FindWorkflowCallEvent(); reusable {
 			rule.callee = "reusable workflow"
 		}
 	}
-	rule.allPrivileged = rule.privileged
-	rule.guard = checkoutGuardEvents(n, rule.privileged, rule.project, rule.siblings, calleeKnown)
 	rule.loose = rule.pedantic("untrusted-checkout")
 	rule.anyCheckout = anyCheckoutOption(rule.Config())
 	rule.labelRerun = rule.labelRerun || rerunsOnPush(n)
@@ -628,6 +631,11 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 	if len(found) == 0 {
 		return
 	}
+	// the jobs it needs before its own environment, as for the job of a workflow: a needed job that holds the job back
+	// makes the answer about the environment one that nothing depends on
+	if rule.neededGates(rule.wf, n, events, false, map[*Job]bool{}).gated() {
+		return
+	}
 	// The reviewers of an environment decide, as in a workflow (environmentGate): only an environment that the online
 	// checks find to be no gate brings the finding back, and the message says so.
 	env := ""
@@ -637,9 +645,6 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 			return
 		}
 		env = ". " + note
-	}
-	if rule.neededGates(rule.wf, n, events, false, map[*Job]bool{}).gated() {
-		return
 	}
 	for _, opt := range found {
 		rule.ReportIDf(

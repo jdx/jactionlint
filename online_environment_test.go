@@ -492,3 +492,26 @@ func TestEnvironmentGateOfACalleeWithoutTheOptOutIsNotLookedUp(t *testing.T) {
 		t.Errorf("%d lookups of the environment for a job without the input\n%s%s", n, stdout, stderr)
 	}
 }
+
+// A needed job that holds the job back decides before the environment of the job is asked about, as in a workflow.
+func TestEnvironmentGateOfACalleeBehindANeededJobIsNotLookedUp(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"no"}`)
+	})
+	setOnlineEnv(t, f, "tok")
+	t.Setenv("GITHUB_REPOSITORY", "o/r")
+	wf := strings.Replace(calleeOptOutWorkflow, "  deploy:\n", "  gate:\n    if: github.actor == 'trusted'\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  deploy:\n    needs: gate\n", 1)
+	if wf == calleeOptOutWorkflow {
+		t.Fatal("the workflow has no needed job")
+	}
+	_, path := onlineProject(t, wf, environmentConfig)
+	_, stdout, stderr := runOnlineCommand(t, "--online", path)
+	if n := f.count("/repos/o/r/environments/release"); n != 0 {
+		t.Errorf("%d lookups of the environment behind a needed job that holds the job back\n%s%s", n, stdout, stderr)
+	}
+	if strings.Contains(stdout, `"allow-unsafe-pr-checkout"`) {
+		t.Errorf("the needed job holds the job back, so nothing is reported:\n%s", stdout)
+	}
+}
