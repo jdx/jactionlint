@@ -796,7 +796,10 @@ fn scanned_after(chars: &[char], start: usize) -> usize {
             }
             Some(q @ ('\'' | '"')) => {
                 key.get_or_insert((c.line, c.column));
-                c.quoted(q);
+                if !c.quoted(q) {
+                    // A scanner error: the scanner reads no further
+                    return need.max(c.seen.get());
+                }
             }
             _ => {
                 key.get_or_insert((c.line, c.column));
@@ -914,13 +917,14 @@ impl Cursor<'_> {
 
     /// `scanFlowScalar`: a single or double quoted scalar, to its closing quote, with the buffer fills of yaml.v4's
     /// scanner: four characters at the start of each run, two after each character in it, three for an escaped line
-    /// break, and the digits of a `\x`, `\u` or `\U` escape.
-    fn quoted(&mut self, quote: char) {
+    /// break, and the digits of a `\x`, `\u` or `\U` escape. False where yaml.v4 stops with a scanner error: an
+    /// unknown escape, a digit which is not hex, or an escape of no Unicode character.
+    fn quoted(&mut self, quote: char) -> bool {
         self.bump();
         loop {
             self.need(4);
             if self.at(0).is_none() {
-                return;
+                return true;
             }
             while !self.is_blankz(0) {
                 match self.at(0) {
@@ -941,13 +945,27 @@ impl Cursor<'_> {
                             Some('x') => 2,
                             Some('u') => 4,
                             Some('U') => 8,
-                            _ => 0,
+                            Some(
+                                '0' | 'a' | 'b' | 't' | '\t' | 'n' | 'v' | 'f' | 'r' | 'e' | ' ' | '"' | '\'' | '\\'
+                                | 'N' | '_' | 'L' | 'P',
+                            ) => 0,
+                            _ => return false,
                         };
                         self.bump();
                         self.bump();
-                        self.need(digits);
-                        for _ in 0..digits {
-                            self.bump();
+                        if digits > 0 {
+                            self.need(digits);
+                            let mut value = 0u32;
+                            for k in 0..digits {
+                                let Some(d) = self.at(k).and_then(|c| c.to_digit(16)) else { return false };
+                                value = (value << 4) | d;
+                            }
+                            if (0xD800..=0xDFFF).contains(&value) || value > 0x10FFFF {
+                                return false;
+                            }
+                            for _ in 0..digits {
+                                self.bump();
+                            }
                         }
                     }
                     _ => self.bump(),
@@ -957,7 +975,7 @@ impl Cursor<'_> {
             self.need(1);
             if self.at(0) == Some(quote) {
                 self.bump();
-                return;
+                return true;
             }
             self.blanks();
         }
@@ -1530,6 +1548,12 @@ d: e
         };
         assert!(escaped_break(509));
         assert!(!escaped_break(510));
+        // An escape which is not valid stops the scanner, which does not read the rest of the text
+        for escape in [r"\x4", r"\u00", r"\q", r"\uD800", r"\U00110000"] {
+            let mut b = format!("on: push\n---\n&a \"{escape}\" {}", "a".repeat(700)).into_bytes();
+            b.extend(b"\xff\n");
+            assert!(first(&b).is_ok(), "{escape}");
+        }
         // NEL, LS and PS are line breaks to the scanner, like LF: the `---` after them ends the scalar
         for line_break in ["\n", "\u{85}", "\u{2028}", "\u{2029}"] {
             let mut b = format!("on: push\n---\nx{line_break}---\n{}", "a".repeat(600)).into_bytes();
