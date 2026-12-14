@@ -36,6 +36,7 @@ tracks where it stands. It is for contributors; users keep using the Go releases
 | --- | --- | --- |
 | go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `src/yaml.rs` | done: positions, tags and error messages match yaml.v4 on the goldens |
 | spf13/pflag | clap | started |
+| strconv, fmt `%q` `%v` | `src/gofmt.rs` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser |
 | mvdan.cc/sh/v3 (shell parser) | to decide, see below | |
 | bmatcuk/doublestar | globset | |
 | fatih/color, mattn/go-colorable, go-isatty | anstream / owo-colors | |
@@ -55,7 +56,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | Step | Go files | Go lines | Status |
 | --- | --- | ---: | --- |
 | 1. YAML node tree | (yaml.v4) | | done |
-| 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | in progress |
+| 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`src/parse.rs`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | in progress |
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | |
