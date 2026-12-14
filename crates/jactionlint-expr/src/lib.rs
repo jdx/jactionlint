@@ -39,6 +39,8 @@ mod lexer_tests;
 #[cfg(test)]
 mod parser_tests;
 #[cfg(test)]
+mod payload_data_tests;
+#[cfg(test)]
 mod sema_tests;
 #[cfg(test)]
 mod types_tests;
