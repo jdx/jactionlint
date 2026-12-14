@@ -17,6 +17,7 @@ readme = "README.md"
 # depends on it.
 [workspace.dependencies]
 jactionlint-core = { path = "crates/jactionlint-core", version = "0.0.1" }
+jactionlint-data = { path = "crates/jactionlint-data", version = "0.0.1" }
 jactionlint-workflow = { path = "crates/jactionlint-workflow", version = "0.0.1" }
 jactionlint-yaml = { path = "crates/jactionlint-yaml", version = "0.0.1" }
 
@@ -24,6 +25,8 @@ clap = { version = "4", features = ["derive"] }
 indexmap = "2"
 regex = "1"
 saphyr-parser = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 unicode-general-category = "1"
 
 [profile.dev]

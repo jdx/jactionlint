@@ -11,4 +11,7 @@ keywords = ["github-actions", "linter"]
 categories = ["development-tools"]
 
 [dependencies]
+jactionlint-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
