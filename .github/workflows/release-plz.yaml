@@ -27,9 +27,12 @@ permissions: {}
 # One run at a time, for the whole workflow: two runs would both publish, a run that is cancelled half-way through
 # leaves some crates released and others not, and the release job of one run must not race the release-pr job of the
 # next, which rewrites the branch being released. A queued run is correct on its own: it finds the work done.
+# `queue: max` keeps every waiting run: by default a newer waiting run replaces an older one, and release-plz releases
+# only for the merge of a release PR, so a merge right after one would drop its release.
 concurrency:
   group: release-plz-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:

@@ -13,9 +13,10 @@ use jactionlint_workflow::parse;
 pub const PORTED_KINDS: &[&str] = &["syntax-check"];
 
 /// Checks the bytes of one workflow file, like [`lint`]. Bytes that are not text which YAML reads (see
-/// [`jactionlint_yaml::decode`]) are one YAML syntax finding, as in the Go implementation.
+/// [`jactionlint_yaml::decode_first_document`]) are one YAML syntax finding, as in the Go implementation, unless
+/// they are past the first document, which is all that is checked.
 pub fn lint_bytes(path: &str, src: &[u8]) -> Vec<Error> {
-    match jactionlint_yaml::decode(src) {
+    match jactionlint_yaml::decode_first_document(src) {
         Ok(s) => lint(path, &s),
         Err(e) => {
             let mut err = Error::new(

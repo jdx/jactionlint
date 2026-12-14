@@ -70,11 +70,7 @@
         "docs/.vitepress/version.ts"
       ],
       "exclude-paths": [
-        "crates",
-        "Cargo.toml",
-        "Cargo.lock",
-        "release-plz.toml",
-        "rustfmt.toml"
+        "crates"
       ]
     }
   }

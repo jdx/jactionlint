@@ -12,7 +12,7 @@ pub struct Error {
     pub line: usize,
     /// 1-based column, in Unicode code points.
     pub column: usize,
-    /// The legacy group of the finding, usually the name of the rule which found it. The text output prints it.
+    /// The legacy group of the finding, usually the name of the rule which found it. The golden files print it.
     pub kind: String,
     /// The stable identifier of the diagnostic, such as `unpinned-uses`.
     pub id: String,
@@ -28,6 +28,12 @@ impl Error {
             id: id.to_string(),
             ..Default::default()
         }
+    }
+
+    /// The name which the command prints in brackets (`label` in error.go): the rule ID, which the configuration,
+    /// `--ignore` and the ignore comments accept, or the kind for a finding without one.
+    pub fn label(&self) -> &str {
+        if self.id.is_empty() { &self.kind } else { &self.id }
     }
 }
 

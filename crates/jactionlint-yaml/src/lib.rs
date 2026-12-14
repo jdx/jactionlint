@@ -144,18 +144,42 @@ pub struct YamlError {
 /// sequence that does not decode, or a character that YAML does not allow, is an error. The error has no position
 /// (line and column 0), as yaml.v4 reports it.
 pub fn decode(b: &[u8]) -> Result<String, YamlError> {
-    let err = |message: String| YamlError { message, line: 0, column: 0 };
+    match decode_partial(b) {
+        (text, None) => Ok(text),
+        (_, Some(bad)) => Err(bad.error),
+    }
+}
+
+/// Where [`decode_partial`] stopped.
+struct BadInput {
+    error: YamlError,
+    /// The offset of the first byte which does not decode.
+    offset: usize,
+    utf16: bool,
+    /// The length of the byte order mark.
+    bom: usize,
+}
+
+/// Decodes like [`decode`], and returns the text before the first error with the error.
+fn decode_partial(b: &[u8]) -> (String, Option<BadInput>) {
     let mut out = String::with_capacity(b.len());
     let utf16 = match b {
         [0xff, 0xfe, ..] => Some(false),
         [0xfe, 0xff, ..] => Some(true),
         _ => None,
     };
-    let mut i = match (utf16, b) {
+    let bom = match (utf16, b) {
         (Some(_), _) => 2,
         (None, [0xef, 0xbb, 0xbf, ..]) => 3,
         _ => 0,
     };
+    let mut i = bom;
+    macro_rules! fail {
+        ($message:expr) => {{
+            let error = YamlError { message: $message, line: 0, column: 0 };
+            return (out, Some(BadInput { error, offset: i, utf16: utf16.is_some(), bom }));
+        }};
+    }
     while i < b.len() {
         let (value, width) = match utf16 {
             None => {
@@ -165,10 +189,10 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
                     o if o & 0xe0 == 0xc0 => 2,
                     o if o & 0xf0 == 0xe0 => 3,
                     o if o & 0xf8 == 0xf0 => 4,
-                    o => return Err(err(format!("invalid leading UTF-8 octet (value: {o})"))),
+                    o => fail!(format!("invalid leading UTF-8 octet (value: {o})")),
                 };
                 if i + width > b.len() {
-                    return Err(err("incomplete UTF-8 octet sequence".to_string()));
+                    fail!("incomplete UTF-8 octet sequence".to_string());
                 }
                 let mut value = u32::from(match width {
                     1 => octet & 0x7f,
@@ -178,7 +202,7 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
                 });
                 for &o in &b[i + 1..i + width] {
                     if o & 0xc0 != 0x80 {
-                        return Err(err(format!("invalid trailing UTF-8 octet (value: {o})")));
+                        fail!(format!("invalid trailing UTF-8 octet (value: {o})"));
                     }
                     value = (value << 6) + u32::from(o & 0x3f);
                 }
@@ -189,10 +213,10 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
                     _ => value >= 0x10000,
                 };
                 if !shortest {
-                    return Err(err("invalid length of a UTF-8 sequence".to_string()));
+                    fail!("invalid length of a UTF-8 sequence".to_string());
                 }
                 if (0xd800..=0xdfff).contains(&value) || value > 0x10ffff {
-                    return Err(err(format!("invalid Unicode character (value: {value})")));
+                    fail!(format!("invalid Unicode character (value: {value})"));
                 }
                 (value, width)
             }
@@ -202,19 +226,19 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
                     u32::from(lo) + (u32::from(hi) << 8)
                 };
                 if i + 2 > b.len() {
-                    return Err(err("incomplete UTF-16 character".to_string()));
+                    fail!("incomplete UTF-16 character".to_string());
                 }
                 let value = unit(i);
                 if value & 0xfc00 == 0xdc00 {
-                    return Err(err(format!("unexpected low surrogate area (value: {value})")));
+                    fail!(format!("unexpected low surrogate area (value: {value})"));
                 }
                 if value & 0xfc00 == 0xd800 {
                     if i + 4 > b.len() {
-                        return Err(err("incomplete UTF-16 surrogate pair".to_string()));
+                        fail!("incomplete UTF-16 surrogate pair".to_string());
                     }
                     let value2 = unit(i + 2);
                     if value2 & 0xfc00 != 0xdc00 {
-                        return Err(err(format!("expected low surrogate area (value: {value2})")));
+                        fail!(format!("expected low surrogate area (value: {value2})"));
                     }
                     (0x10000 + ((value & 0x3ff) << 10) + (value2 & 0x3ff), 4)
                 } else {
@@ -225,13 +249,13 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
         // The character set of YAML 1.2, with DEL and the C1 controls that JSON allows in quoted scalars
         let allowed = matches!(value, 0x09 | 0x0a | 0x0d | 0x20..=0x7e | 0x7f..=0x9f | 0xa0..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff);
         if !allowed {
-            return Err(err(format!("control characters are not allowed (value: {value})")));
+            fail!(format!("control characters are not allowed (value: {value})"));
         }
         // The checks above leave only valid scalar values
         out.push(char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER));
         i += width;
     }
-    Ok(out)
+    (out, None)
 }
 
 /// The lines of the source as the YAML parser counts them, decoded into characters once so that positions can be
@@ -263,6 +287,9 @@ struct Frame {
     anchor_id: usize,
     /// The number of nodes of the document before this one, see [`MAX_ALIASED_NODES`].
     start: u64,
+    /// A mapping which saphyr opens for a `key: value` (or `? key`) entry of a flow sequence. libyaml reads the pair
+    /// as an entry of the sequence, which has no `}` of its own.
+    implicit_pair: bool,
 }
 
 enum AnchorState {
@@ -279,6 +306,57 @@ pub const MAX_ALIASED_NODES: u64 = 1_000_000;
 
 /// Reads the first document of the source.
 pub fn load(src: &str) -> Result<Document, YamlError> {
+    load_reading(src, None)
+}
+
+/// How many tokens past the one which the parser looks at yaml.v4's scanner has read: its comments need two
+/// (`fetchMoreTokens` in internal/libyaml/scanner.go). After the first document, that is the start of the next one.
+const SCANNER_LOOKAHEAD_TOKENS: usize = 2;
+
+/// How many characters past a token the scanner looks: `---` and `...` are recognized by the character after them.
+const SCANNER_LOOKAHEAD: usize = 4;
+
+/// The size of the chunks in which yaml.v4 reads and decodes its input (`input_raw_buffer_size`).
+const READ_CHUNK: usize = 512;
+
+/// Decodes the bytes of a file for reading its first document, as yaml.v4 does. Like [`decode`], except for bytes
+/// which the parse of the first document never reads: yaml.v4 decodes its input in chunks of 512 bytes as the scanner
+/// needs more characters, so an error in a later chunk than the one where the first document ends (or has a syntax
+/// error) is not seen. The source returned then ends before the bytes which do not decode.
+pub fn decode_first_document(b: &[u8]) -> Result<String, YamlError> {
+    let (text, bad) = decode_partial(b);
+    let Some(bad) = bad else { return Ok(text) };
+    let mut read = 0;
+    // The result is the one of the source returned: parsing it again gives the same document or syntax error
+    let _ = load_reading(&text, Some(&mut read));
+    // The offset of the byte after the last character the scanner needed
+    let mut offset = bad.bom;
+    let mut needed = None;
+    for (k, c) in text.chars().enumerate() {
+        offset += match (bad.utf16, c.len_utf16()) {
+            (true, n) => 2 * n,
+            (false, _) => c.len_utf8(),
+        };
+        if k == read + SCANNER_LOOKAHEAD {
+            needed = Some(offset);
+            break;
+        }
+    }
+    match needed {
+        Some(n) if bad.offset >= n.div_ceil(READ_CHUNK) * READ_CHUNK => Ok(text),
+        _ => Err(bad.error),
+    }
+}
+
+/// [`load`], which also sets `read` to the index of the character after the last token which yaml.v4's scanner has
+/// read when it is done with the first document.
+fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, YamlError> {
+    let reading = read.is_some();
+    let mut mark = |i: usize| {
+        if let Some(r) = read.as_deref_mut() {
+            *r = (*r).max(i);
+        }
+    };
     // Positions are in characters, so each line is decoded once and indexed, not rescanned for every node
     let lines = yaml_lines(src);
     let mut parser = Parser::new_from_str(src);
@@ -297,6 +375,7 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
             None => break,
             Some(Ok(e)) => e,
             Some(Err(e)) => {
+                mark(e.marker().index());
                 let line = e.marker().line();
                 let column = e.marker().col() + 1;
                 let mut message = error_message(e.info(), &lines, line, column);
@@ -308,12 +387,18 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 return Err(YamlError { message, line, column });
             }
         };
+        mark(span.end.index());
         let (line, column) = position(&span);
         match event {
             Event::StreamStart | Event::Nothing => {}
             Event::StreamEnd => done = true,
             Event::DocumentStart(_) => {
-                stack.push(Frame { node: Node::new(Kind::Document, line, column), anchor_id: 0, start: nodes });
+                stack.push(Frame {
+                    node: Node::new(Kind::Document, line, column),
+                    anchor_id: 0,
+                    start: nodes,
+                    implicit_pair: false,
+                });
             }
             Event::DocumentEnd => {
                 if let Some(f) = stack.pop() {
@@ -335,6 +420,8 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                         n.clone()
                     }
                     Some(AnchorState::InProgress(i)) => {
+                        // The placeholder is a node of the anchor's value: a later alias of it stands for it too
+                        nodes += 1;
                         let a = &mut anchors[*i];
                         a.used = true;
                         recursive_aliases.push(RecursiveAlias {
@@ -405,6 +492,12 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
             }
             Event::MappingStart(anchor_id, tag) => {
                 nodes += 1;
+                // The mapping of a pair starts at the Key token: zero-width before a key, or the `?` of an explicit
+                // one. The `{` of a flow mapping is its own token, also when the mapping is the key of a pair.
+                let implicit_pair =
+                    stack.last().is_some_and(|f| f.node.kind == Kind::Sequence && f.node.style == Style::Flow)
+                        && (span.start.index() == span.end.index()
+                            || lines.get(line - 1).and_then(|l| l.get(column - 1)) == Some(&'?'));
                 start_collection(
                     nodes - 1,
                     &mut stack,
@@ -418,6 +511,9 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                     tag,
                     "!!map",
                 );
+                if let Some(f) = stack.last_mut() {
+                    f.implicit_pair = implicit_pair;
+                }
             }
             Event::SequenceEnd | Event::MappingEnd => {
                 let f = stack.pop().expect("collection end without start");
@@ -430,6 +526,19 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                     by_id.insert(id, AnchorState::Done(rc.clone(), i, nodes - f.start));
                 }
                 push_child(&mut stack, rc);
+            }
+        }
+    }
+    if reading {
+        // The scanner of yaml.v4 has read on into the next document by then
+        for _ in 0..SCANNER_LOOKAHEAD_TOKENS {
+            match parser.next_event() {
+                Some(Ok((_, span))) => mark(span.end.index()),
+                Some(Err(e)) => {
+                    mark(e.marker().index());
+                    break;
+                }
+                None => break,
             }
         }
     }
@@ -463,7 +572,7 @@ fn start_collection(
         by_id.insert(anchor_id, AnchorState::InProgress(anchors.len()));
         anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
     }
-    stack.push(Frame { node: n, anchor_id, start });
+    stack.push(Frame { node: n, anchor_id, start, implicit_pair: false });
 }
 
 /// The properties of the node at the position, read in order: its anchor (`&name`), and the first character of its
@@ -597,14 +706,10 @@ fn error_message(info: &str, lines: &[Vec<char>], line: usize, column: usize) ->
 }
 
 /// Whether the innermost open collection is the mapping which saphyr makes of a single `key: value` pair in a flow
-/// sequence (`[a, b: c]`). Its content does not start with `{`, which [`start_collection`] records as the flow style,
-/// so tags and anchors before either collection do not matter.
+/// sequence (`[a, b: c]`, `[[a]: b`, `[{a: b}: c`), recorded from the event that opened it, so neither the key nor
+/// tags and anchors before either collection matter.
 fn in_implicit_pair(stack: &[Frame]) -> bool {
-    let [.., outer, inner] = stack else { return false };
-    inner.node.kind == Kind::Mapping
-        && inner.node.style != Style::Flow
-        && outer.node.kind == Kind::Sequence
-        && outer.node.style == Style::Flow
+    stack.last().is_some_and(|f| f.implicit_pair)
 }
 
 /// Reads the name of an anchor (`&name`) or an alias (`*name`) at the position. A node with an anchor starts at the
@@ -945,6 +1050,79 @@ mod tests {
         assert_eq!(msg("caf\u{e9} \u{7f}\u{85}".as_bytes()), Ok("caf\u{e9} \u{7f}\u{85}".to_string()));
     }
 
+    /// Bytes which do not decode are an error only when yaml.v4 reads them for the first document. It reads its
+    /// input in chunks of 512 bytes, and two tokens into the next document. Each case is what v2 reports.
+    #[test]
+    fn decode_first_document_like_yaml_v4() {
+        let first = |b: &[u8]| decode_first_document(b).map(|s| s.len()).map_err(|e| e.message);
+        let invalid = Err("invalid leading UTF-8 octet (value: 255)".to_string());
+        let mut lines = b"on: push
+---
+"
+        .to_vec();
+        lines.extend(
+            b"b: c
+"
+            .repeat(100_000),
+        );
+        lines.extend(b"\xff\n");
+        assert_eq!(first(&lines), Ok(13 + 5 * 100_000));
+        let mut explicit = b"on: push
+...
+---
+"
+        .to_vec();
+        explicit.extend(
+            b"b: c
+"
+            .repeat(200),
+        );
+        explicit.extend(b"\xff\n");
+        assert_eq!(first(&explicit), Ok(17 + 5 * 200));
+        // In the chunk which the first document ends in
+        assert_eq!(
+            first(
+                b"on: push
+---
+b: c
+d: e
+\xff\n"
+            ),
+            invalid
+        );
+        // In the first token of the next document, which the scanner reads whole
+        let mut scalar = b"on: push
+---
+"
+        .to_vec();
+        scalar.extend(b"x".repeat(5000));
+        scalar.extend(b"\xff\n");
+        assert_eq!(first(&scalar), invalid);
+        // In the first document
+        let mut inner = b"on: push
+"
+        .to_vec();
+        inner.extend(b"#".repeat(5000));
+        inner.extend(b"\nx: \xff\n");
+        assert_eq!(first(&inner), invalid);
+        // The UTF-16 byte offsets count two bytes for each character
+        let mut utf16 = vec![0xff, 0xfe];
+        for c in "on: push
+---
+"
+        .chars()
+        .chain(
+            "b: c
+"
+            .repeat(200)
+            .chars(),
+        ) {
+            utf16.extend([c as u8, 0]);
+        }
+        utf16.extend([0x00, 0xdc]);
+        assert_eq!(first(&utf16), Ok(13 + 5 * 200));
+    }
+
     /// Unclosed flow collections, with the messages and positions of yaml.v4.
     #[test]
     fn unclosed_flow_collections_like_yaml_v4() {
@@ -957,6 +1135,16 @@ mod tests {
             ("a: [b, {c: d]\n", "did not find expected ',' or '}'", 1, 13),
             ("a: [[x: y\n", "did not find expected ',' or ']'", 2, 1),
             ("a: {b: [c: d\n", "did not find expected ',' or ']'", 2, 1),
+            // A pair whose key is a collection, or an explicit key, is still an entry of the sequence
+            ("on: [[a]: b\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [{a: b}: c\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [a, {b: c}: d, [e]: f\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [? a : b\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [? [a]\n", "did not find expected ',' or ']'", 2, 1),
+            // A flow mapping in the sequence is left open itself, also after a tag or an anchor
+            ("on: [{a: b\n", "did not find expected ',' or '}'", 2, 1),
+            ("on: [!!map {b: c\n", "did not find expected ',' or '}'", 2, 1),
+            ("on: [&m {b: c\n", "did not find expected ',' or '}'", 2, 1),
         ] {
             let e = load(src).expect_err(src);
             assert_eq!((e.message.as_str(), e.line, e.column), (msg, line, column), "{src:?}");
@@ -981,6 +1169,16 @@ mod tests {
             src.push_str(&format!("  j{i}: *base\n"));
         }
         assert!(load(&src).is_ok());
+    }
+
+    /// The alias of an anchor whose value aliases itself stands for the alias in it too: `*r` is two nodes, so
+    /// 500 aliases of a sequence of 1,000 of them pass the limit.
+    #[test]
+    fn excessive_aliasing_counts_recursive_aliases() {
+        let refs = vec!["*r"; 1000].join(", ");
+        let b = vec!["*b"; 500].join(", ");
+        let e = load(&format!("r: &r [*r]\nb: &b [{refs}]\nc: [{b}]\n")).expect_err("over a million nodes");
+        assert_eq!((e.message.as_str(), e.line), ("document contains excessive aliasing", 3));
     }
 
     /// The tags of yaml.v4 rc.6 for these plain scalars, printed by a Go program calling `yaml.Unmarshal`.
