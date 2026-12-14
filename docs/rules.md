@@ -161,6 +161,7 @@ rules:
 | [unknown-workflow-input](#unknown-workflow-input) | An input which the reusable workflow does not define is specified. | correctness | error | correctness | no |
 | [unknown-workflow-secret](#unknown-workflow-secret) | A secret which the reusable workflow does not define is passed. | correctness | error | correctness | no |
 | [unlocked-install](#unlocked-install) | cargo install runs without --locked, or npm, yarn or pnpm install without freezing a lock file that the repository has. With the option pedantic, also installs without a lock file, npm, Yarn and bun installs that run the lifecycle scripts of the dependencies (and aube installs that allow every build), and installs without a release-age cooldown. | security | error | default | yes |
+| [unmatched-branch-filter](#unmatched-branch-filter) | The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported. | correctness | error | default | no |
 | [unmatched-paths-filter](#unmatched-paths-filter) | An entry of paths or paths-ignore matches no file of the repository. | correctness | warn | pedantic | no |
 | [unpinnable-action](#unpinnable-action) | A hash-pinned action pulls in an action or a Docker image by a tag or a branch, so its pin does not freeze what runs. Only with the option pedantic. | security | warn | only with `--online` | no |
 | [unpinned-images](#unpinned-images) | A container or service image is not pinned by a digest. | security | error | default | yes |
@@ -1472,6 +1473,16 @@ cargo install runs without --locked, or npm, yarn or pnpm install without freezi
 - Fixable: yes
 - Option `pedantic` (bool, no default): Also report the pedantic checks, which are noisier. Unset, they run under the pedantic profile.
 - [Details and examples](./checks.md#check-unlocked-install)
+
+## unmatched-branch-filter
+
+The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported.
+
+- Group: correctness
+- Default level: error
+- Profile: default
+- Option `pedantic` (bool, no default): Also report the pedantic checks, which are noisier. Unset, they run under the pedantic profile.
+- [Details and examples](./checks.md#check-unmatched-branch-filter)
 
 ## unmatched-paths-filter
 

@@ -133,6 +133,7 @@ unknown-runner-label correctness correctness error
 unknown-workflow-input correctness correctness error
 unknown-workflow-secret correctness correctness error
 unlocked-install default security error
+unmatched-branch-filter default correctness error
 unmatched-paths-filter pedantic correctness warn
 unpinnable-action online security warn
 unpinned-images default security error

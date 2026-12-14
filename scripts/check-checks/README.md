@@ -113,6 +113,7 @@ An example that shows a rule the example configuration turns off, a pedantic or 
 | `# select: id[,id]` | Report only the findings of these rules, as `--select` does. A rule that is off in the configuration runs at its default level. Use it when the output of the section shows one rule (or a few) and other rules of the example would add findings. An unknown ID fails the tool. |
 | `# profile: pedantic` | Run the profile, as `--profile` does. |
 | `# file: .github/workflows/ci.yml` | Name the example. Findings print this path instead of `test.yaml`, and the project has the file, so a rule that reads the workflows of the repository sees it. |
+| `# branches: main, develop` | Make the repository of the example a `git clone` of a new repository with these branches. The first is the default branch of `origin`. Use it for a rule that reads the branches of the clone. It needs `git` on `PATH`. |
 
 **`Example config:`.** The line, a blank line and a fence of exactly ```` ```yaml ````, after the input. The block is the configuration file the example runs with. It is merged over the [example configuration](#the-example-configuration): a key of the block replaces the same key, and an entry of `rules` replaces the entry of the same rule, so every other rule keeps its level. To turn on an opt-in rule write `rules: {my-rule: warn}`. A section has one `Example config:` per example, the block is not empty and the configuration must be valid.
 
@@ -192,7 +193,7 @@ Skip the link whenever the example runs with a configuration, a marker or files.
 
 1. The tool parses the page with a small state machine: anchor, heading, example input, output header, output block and link.
 2. For every example input it lints the text with the `jactionlint` package of the working tree, not an installed binary, under the configuration of `internal/exampleconfig` (with the `Example config:` block merged over it) and with these settings:
-   - The example runs in a new temporary directory that is a repository: it has `.git`, `.github/workflows` and the `Example file:` blocks, and the tool changes into it. A file of the jactionlint repository is never seen, so a message about a missing file is the same on every machine.
+   - The example runs in a new temporary directory that is a repository: it has `.git`, `.github/workflows` and the `Example file:` blocks, and the tool changes into it. With `# branches:` the directory is a real clone, and `.git` is its git directory. A file of the jactionlint repository is never seen, so a message about a missing file is the same on every machine.
    - The file has the name of its kind (see above), or the path of `# file:`, so findings read `test.yaml:5:14`.
    - The markers `# select:` and `# profile:` set the options `--select` and `--profile`.
    - Color is off.

@@ -237,6 +237,7 @@
               "unknown-workflow-input",
               "unknown-workflow-secret",
               "unlocked-install",
+              "unmatched-branch-filter",
               "unmatched-paths-filter",
               "unpinnable-action",
               "unpinned-images",
@@ -478,6 +479,7 @@
                   "unknown-workflow-input",
                   "unknown-workflow-secret",
                   "unlocked-install",
+                  "unmatched-branch-filter",
                   "unmatched-paths-filter",
                   "unpinnable-action",
                   "unpinned-images",
@@ -646,6 +648,7 @@
                     "unknown-workflow-input",
                     "unknown-workflow-secret",
                     "unlocked-install",
+                    "unmatched-branch-filter",
                     "unmatched-paths-filter",
                     "unpinnable-action",
                     "unpinned-images",
@@ -4103,6 +4106,32 @@
         },
         "unlocked-install": {
           "description": "cargo install runs without --locked, or npm, yarn or pnpm install without freezing a lock file that the repository has. With the option pedantic, also installs without a lock file, npm, Yarn and bun installs that run the lifecycle scripts of the dependencies (and aube installs that allow every build), and installs without a release-age cooldown. Group: security. Profile: default. Default level: error. https://jactionlint.jdx.dev/rules#unlocked-install",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/level"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/severity"
+                    }
+                  ],
+                  "description": "The level of the rule: error, warn, info or off."
+                },
+                "pedantic": {
+                  "description": "Also report the pedantic checks, which are noisier. Unset, they run under the pedantic profile.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "unmatched-branch-filter": {
+          "description": "The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported. Group: correctness. Profile: default. Default level: error. https://jactionlint.jdx.dev/rules#unmatched-branch-filter",
           "oneOf": [
             {
               "$ref": "#/definitions/level"

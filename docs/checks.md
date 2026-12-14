@@ -49,6 +49,7 @@ jactionlint reports every finding with the ID of the rule that found it at the e
 - [Workflow dispatch event validation](#check-workflow-dispatch-events)
 - [Glob filter pattern syntax validation](#check-glob-pattern)
 - [Path filters that match no file (pedantic)](#check-unmatched-paths-filter)
+- [Branch filters that name no branch](#check-unmatched-branch-filter)
 - [CRON syntax and IANA timezone string at `on.schedule`](#check-cron-syntax-and-timezone)
 - [Workflow names of `workflow_run` event](#check-workflow-run-names)
 - [Duplicate triggers](#check-duplicate-triggers)
@@ -2208,7 +2209,7 @@ For filtering branches, tags and paths in webhook events, the [glob syntax](http
 
 The most common mistake is a regular expression such as `^foo-`: filters are globs, not regular expressions, and the message says so.
 
-**Related.** [Path filters that match no file (pedantic)](#check-unmatched-paths-filter) reports a valid `paths` entry that matches no file.
+**Related.** [Path filters that match no file (pedantic)](#check-unmatched-paths-filter) reports a valid `paths` entry that matches no file. [Branch filters that name no branch](#check-unmatched-branch-filter) reports a `branches` entry that names no branch of the repository.
 
 <a id="check-unmatched-paths-filter"></a>
 ## Path filters that match no file (pedantic)
@@ -2288,6 +2289,68 @@ The rule matches the files that `git ls-files` lists in the project: the tracked
 **Fix.** Correct the path in the entry or remove the entry. The rule cannot know the right path.
 
 **Configure.** `generated-files` is a key of the [configuration file](config.md#configuration-file), not an option of the rule.
+
+<a id="check-unmatched-branch-filter"></a>
+## Branch filters that name no branch
+
+The rule `unmatched-branch-filter` (in the `default` profile, at the level `error`) reports a `branches` entry of `master` in a repository whose default branch is `main`, or of `main` where it is `master`, when the repository has no branch of that name. GitHub then never starts the workflow for the default branch, and nothing turns red.
+
+Example input:
+
+```yaml
+# select: unmatched-branch-filter
+# file: .github/workflows/ci.yml
+# branches: main
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo test
+```
+
+Output:
+
+```
+.github/workflows/ci.yml:6:16: the entry "master" of "branches" names no branch of the repository, whose default branch is "main", so "push" never starts the workflow for "main". replace "master" with "main" [unmatched-branch-filter]
+  |
+6 |     branches: [master]
+  |                ^~~~~~~
+.github/workflows/ci.yml:8:16: the entry "master" of "branches" names no branch of the repository, whose default branch is "main", so "pull_request" never starts the workflow for "main". replace "master" with "main" [unmatched-branch-filter]
+  |
+8 |     branches: [master]
+  |                ^~~~~~~
+```
+
+<!-- Skip playground link -->
+
+The example is linted in a clone of a repository whose only branch, and default branch, is `main`. The playground has no repository, so it has no link.
+
+A workflow copied from a project whose default branch is `master`, or a repository whose default branch was renamed, keeps `branches: [master]`. Every push to `main` and every pull request to `main` is then filtered out, and the checks of the workflow never report. The rule looks at the `branches` filters of `push`, `pull_request`, `pull_request_target` and `merge_group`. The filter of `workflow_run` is about the branches of other runs, which can be the branches of forks, so it is not looked at.
+
+#### Which branches the entries are matched against
+
+The rule reads the branches of the git clone: the local branches and the remote-tracking branches of every remote. The default branch is the one that `refs/remotes/origin/HEAD` names, which `git clone` sets. The rule says nothing when the clone may not know every branch of the repository:
+
+- The workflow is not directly in `.github/workflows` of the root of a git repository, or the file is generated (unless `generated-files: report` is set).
+- The remote `origin` does not fetch every branch (`+refs/heads/*:refs/remotes/origin/*`), as in a clone with `--single-branch` or `--depth`, or a negative refspec (`^refs/heads/...`) leaves some out.
+- `refs/remotes/origin/HEAD` is not set, or names a branch that the clone no longer has. The checkout of `actions/checkout` does not set it, so the rule is quiet in most CI jobs and reports on a developer's clone, in an editor or a pre-commit hook. `git remote set-head origin --auto` sets it in another clone.
+
+**What is not reported.** Without the option `pedantic`, the rule reports only `master` and `main`, and only when no other entry of the filter can match the default branch: `branches: [main, master]` runs for `main`, so the leftover `master` is harmless. An entry with a wildcard, a negation (`!`) or an expression is never reported, because it can be meant for branches that do not exist yet, such as `release/**`. When another entry is a negation or an expression, the rule cannot tell whether the filter matches the default branch, and it says nothing.
+
+**Fix.** Replace the entry with the name of the default branch.
+
+**Configure.** With the option `pedantic` (on in the `pedantic` profile), the rule reports every plain branch name of `branches` and `branches-ignore` that names no branch of the clone, such as a `develop` that was deleted or a typo. A branch that was created after the last `git fetch` is reported too, so the option is off by default.
+
+```yaml
+rules:
+  unmatched-branch-filter:
+    pedantic: true
+```
 
 <a id="check-cron-syntax-and-timezone"></a>
 ## CRON syntax and IANA timezone string at `on.schedule`
@@ -10378,7 +10441,7 @@ When no local workflow calls the action (it is published for other repositories,
 
 - **Applies** to the steps (and the metadata) of an action: `action-release-cooldown`, `action-syntax`, `actions-lock`, `actions-lock-drift`, `adhoc-packages`, `archived-uses`, `argument-injection`, `artipacked`, `background-step-not-waited`, `checkout-static-credentials`, `command-injection`, `conflicting-action-inputs`, `constant-condition`, `context-availability`, `continue-on-error`, `deprecated-action-input`, `deprecated-commands`, `deprecated-node-runtime`, `duplicate-key`, `duplicate-step-id`, `environment-file-redirect`, `expired-ignore`, `expression-syntax`, `expression-type`, `fail-fast-action-inputs`, `forbidden-uses`, `github-app`, `github-script-syntax`, `if-always-true`, `impostor-commit`, `insecure-commands`, `insecure-ssh-keyscan`, `insecure-url-scheme`, `invalid-env-var-name`, `invalid-function-call`, `invalid-id`, `invalid-ignore-comment`, `invalid-local-action`, `invalid-parallel-step`, `invalid-shell-name`, `invalid-uses`, `invisible-characters`, `known-vulnerable-actions`, `malformed-expression-delimiters`, `max-run-lines`, `merge-key`, `misfeature`, `missing-action-input`, `missing-version-comment`, `multiline-plain-run`, `obfuscation`, `outdated-action-runner`, `output-clobbering`, `pipeline-without-pipefail`, `pyflakes`, `recursive-alias`, `ref-confusion`, `ref-version-mismatch`, `repojacking`, `require-expression-wrapping`, `self-repository`, `shell-syntax`, `shellcheck`, `stale-action-refs`, `superfluous-actions`, `template-injection`, `typosquat-uses`, `undefined-function`, `undefined-property`, `unknown-action-input`, `unlocked-install`, `unpinnable-action`, `unpinned-images`, `unpinned-tools`, `unpinned-uses`, `unsound-contains`, `unsound-prefix-match`, `unsound-ternary`, `unused-anchor`, `unused-ignore`, `unverified-download`, `use-trusted-publishing`, `yaml-syntax`.
 - **Caller-dependent**: `agentic-actions`, `bot-conditions`, `cache-poisoning`, `github-env` (its findings about untrusted input do not depend on the caller), `untrusted-artifact` and `untrusted-checkout`.
-- **Not applicable** because an action does not have what the rule checks, or because only the calling job can decide (`unused-baseline-entry` is about the baseline file, not about a workflow or an action): `anonymous-definition`, `comment-trigger-authorization`, `concurrency-cancels-prs`, `concurrency-cancels-release`, `concurrency-deadlock`, `concurrency-limits`, `conflicting-runner-labels`, `cron-too-frequent`, `cyclic-job-needs`, `dangerous-triggers`, `dependabot-cooldown`, `dependabot-execution`, `dependabot-missing-actions-update`, `dependabot-syntax`, `deprecated-runner-label`, `duplicate-job-id`, `duplicate-job-needs`, `duplicate-triggers`, `event-name-never-received`, `excessive-permissions`, `gate-job-skipped-on-failure`, `gh-without-token`, `hardcoded-container-credentials`, `hardcoded-registry-credentials`, `insufficient-permissions`, `invalid-activity-type`, `invalid-cron`, `invalid-event-config`, `invalid-event-filter`, `invalid-glob`, `invalid-label-pattern`, `invalid-local-workflow`, `invalid-permissions`, `invalid-timezone`, `invalid-workflow-call`, `invalid-workflow-call-input`, `invalid-workflow-dispatch-input`, `local-action-checkout`, `macos-gnu-flags`, `matrix-duplicate-value`, `matrix-invalid-exclude`, `missing-permissions`, `missing-timeout`, `missing-workflow-input`, `missing-workflow-secret`, `mutable-runner-label`, `overprovisioned-secrets`, `require-shell`, `required-actions`, `secrets-inherit`, `secrets-outside-env`, `self-hosted-runner`, `timeout-too-long`, `ubuntu-slim-limits`, `undefined-job-needs`, `undocumented-permissions`, `unknown-event`, `unknown-runner-label`, `unknown-workflow-input`, `unknown-workflow-secret`, `unmatched-paths-filter`, `unreachable-required-check`, `unredacted-secrets`, `unused-baseline-entry`, `unused-job-output`, `unused-needs`, `unused-workflow-input`, `unused-workflow-secret`, `workflow-call-permissions`, `workflow-input-type`, `workflow-run-names`, `workflow-secret-scope`, `workflow-syntax`.
+- **Not applicable** because an action does not have what the rule checks, or because only the calling job can decide (`unused-baseline-entry` is about the baseline file, not about a workflow or an action): `anonymous-definition`, `comment-trigger-authorization`, `concurrency-cancels-prs`, `concurrency-cancels-release`, `concurrency-deadlock`, `concurrency-limits`, `conflicting-runner-labels`, `cron-too-frequent`, `cyclic-job-needs`, `dangerous-triggers`, `dependabot-cooldown`, `dependabot-execution`, `dependabot-missing-actions-update`, `dependabot-syntax`, `deprecated-runner-label`, `duplicate-job-id`, `duplicate-job-needs`, `duplicate-triggers`, `event-name-never-received`, `excessive-permissions`, `gate-job-skipped-on-failure`, `gh-without-token`, `hardcoded-container-credentials`, `hardcoded-registry-credentials`, `insufficient-permissions`, `invalid-activity-type`, `invalid-cron`, `invalid-event-config`, `invalid-event-filter`, `invalid-glob`, `invalid-label-pattern`, `invalid-local-workflow`, `invalid-permissions`, `invalid-timezone`, `invalid-workflow-call`, `invalid-workflow-call-input`, `invalid-workflow-dispatch-input`, `local-action-checkout`, `macos-gnu-flags`, `matrix-duplicate-value`, `matrix-invalid-exclude`, `missing-permissions`, `missing-timeout`, `missing-workflow-input`, `missing-workflow-secret`, `mutable-runner-label`, `overprovisioned-secrets`, `require-shell`, `required-actions`, `secrets-inherit`, `secrets-outside-env`, `self-hosted-runner`, `timeout-too-long`, `ubuntu-slim-limits`, `undefined-job-needs`, `undocumented-permissions`, `unknown-event`, `unknown-runner-label`, `unknown-workflow-input`, `unknown-workflow-secret`, `unmatched-branch-filter`, `unmatched-paths-filter`, `unreachable-required-check`, `unredacted-secrets`, `unused-baseline-entry`, `unused-job-output`, `unused-needs`, `unused-workflow-input`, `unused-workflow-secret`, `workflow-call-permissions`, `workflow-input-type`, `workflow-run-names`, `workflow-secret-scope`, `workflow-syntax`.
 
 Example input:
 
