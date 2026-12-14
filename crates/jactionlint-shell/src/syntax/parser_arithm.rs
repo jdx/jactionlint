@@ -301,7 +301,7 @@ impl<'a> Parser<'a> {
         next_op: fn(&mut Parser<'a>, bool) -> Option<ArithmExpr>,
         operators: &[BinAritOperator],
     ) -> Option<ArithmExpr> {
-        self.chain(|p| p.arithm_expr_binary_nested(compact, next_op, operators))
+        self.nested(0, |p| p.arithm_expr_binary_nested(compact, next_op, operators))
     }
 
     fn arithm_expr_binary_nested(
@@ -322,7 +322,7 @@ impl<'a> Parser<'a> {
             if value.is_none() {
                 self.cur_err(format!("{} must follow an expression", qt(self.tok)));
             }
-            if !self.link() {
+            if !self.deeper(NESTING_CHAIN) {
                 return value;
             }
             let pos = self.pos;
