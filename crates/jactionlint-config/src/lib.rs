@@ -15,6 +15,8 @@ pub mod required;
 #[rustfmt::skip]
 mod rule_table;
 pub mod rules;
+pub mod schema;
+pub mod select;
 pub mod shellcheck;
 pub mod update;
 pub mod uses;
