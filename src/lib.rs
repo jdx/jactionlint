@@ -3,7 +3,10 @@
 //! This crate is the Rust port of the Go implementation, which it replaces in v3. See docs/rust-port.md for the plan
 //! and what is ported so far.
 
+pub mod ast;
 pub mod error;
+pub mod gofmt;
+pub mod parse;
 pub mod yaml;
 
 pub use error::Error;
@@ -12,20 +15,17 @@ pub use error::Error;
 /// golden files. Add a kind when its rule is ported.
 pub const PORTED_KINDS: &[&str] = &["syntax-check"];
 
-/// Checks one workflow file and returns its findings, with `filepath` set to `path`.
+/// Checks one workflow file and returns its findings, with `filepath` set to `path`, sorted and without duplicates.
 pub fn lint(path: &str, src: &str) -> Vec<Error> {
-    let mut errors = match yaml::load(src) {
-        Ok(_) => Vec::new(),
-        Err(e) => vec![Error::new(
-            "syntax-check",
-            "yaml-syntax",
-            e.line,
-            e.column,
-            format!("could not parse as YAML: {}", e.message),
-        )],
-    };
+    // TODO: run the rules on the workflow
+    let (_workflow, mut errors) = parse::parse(src);
     for e in &mut errors {
         e.filepath = path.to_string();
     }
+    // An alias may duplicate errors: the parser reads the node of an anchor once for each alias to it
+    errors.sort_by(error::compare);
+    errors.dedup_by(|a, b| {
+        a.filepath == b.filepath && a.line == b.line && a.column == b.column && a.message == b.message
+    });
     errors
 }

@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+indexmap = "2"
 saphyr-parser = "0.4"
+unicode-general-category = "1"
 
 [dev-dependencies]
 regex = "1"
