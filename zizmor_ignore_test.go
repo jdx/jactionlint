@@ -164,6 +164,7 @@ func TestZizmorAliases(t *testing.T) {
 		"excessive-permissions": "missing-permissions",
 		"unpinned-images":       "unpinned-uses",
 		"unpinned-uses":         "unpinned-uses",
+		"unsafe-checkout":       "untrusted-checkout",
 	} {
 		found := false
 		for _, a := range zizmorTargets(name) {

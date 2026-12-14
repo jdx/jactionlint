@@ -550,8 +550,8 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <article class="jh-card">
           <h3>From zizmor</h3>
           <p>
-            Each audit of <a href="https://github.com/zizmorcore/zizmor">zizmor</a> 1.30.1 has a rule, under the same
-            ID in every case but one. <code># zizmor: ignore[...]</code> comments keep working, and
+            Each audit of <a href="https://github.com/zizmorcore/zizmor">zizmor</a> 1.33.1 has a rule, under the same
+            ID in every case but two. <code># zizmor: ignore[...]</code> comments keep working, and
             <code>--migrate-ignores</code> rewrites them.
           </p>
           <a class="jh-card-link" href="/zizmor-parity">jactionlint and zizmor →</a>

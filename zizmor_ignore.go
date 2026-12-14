@@ -36,6 +36,8 @@ type zizmorAlias struct {
 var zizmorAliases = map[string][]zizmorAlias{
 	// jactionlint reports a missing permissions block, which is one case of excessive-permissions
 	"excessive-permissions": {{ID: "missing-permissions"}},
+	// the input that turns off the protection of actions/checkout is one of the findings of untrusted-checkout
+	"unsafe-checkout": {{ID: "untrusted-checkout", MessageContains: "allow-unsafe-pr-checkout"}},
 	// Docker images are checked by unpinned-uses
 	"unpinned-images": {{ID: "unpinned-uses", MessageContains: "docker image"}},
 }

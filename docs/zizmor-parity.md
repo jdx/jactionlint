@@ -1,10 +1,10 @@
 # jactionlint and zizmor
 
-jactionlint has a rule for each audit of zizmor 1.30.1, under the same ID in every case but one, and adds rules of its own. This page is for people who run zizmor and want to run jactionlint beside it or in its place: what maps, what differs on purpose and what is missing. It does not claim identical results: `scripts/zizmor-diff` compares jactionlint with the zizmor version that `mise.toml` pins, now 1.33.1, and the dated figures are in [the measurements ledger](./zizmor-measurements.md), each with the version of its run.
+jactionlint has a rule for each audit of zizmor 1.33.1, under the same ID in every case but two, and adds rules of its own. This page is for people who run zizmor and want to run jactionlint beside it or in its place: what maps, what differs on purpose and what is missing. It does not claim identical results: `scripts/zizmor-diff` compares jactionlint with the zizmor version that `mise.toml` pins, now 1.33.1, and the dated figures are in [the measurements ledger](./zizmor-measurements.md), each with the version of its run.
 
 ## At a glance
 
-- Every audit of zizmor has a rule. All keep the ID except `unsound-condition`, which `if-always-true` reports. [Audit by audit](#audit-by-audit) says where the results differ.
+- Every audit of zizmor has a rule. All keep the ID except `unsound-condition`, which `if-always-true` reports, and `unsafe-checkout`, which is a finding of `untrusted-checkout`. [Audit by audit](#audit-by-audit) says where the results differ.
 - A rule has one level (`error`, `warn` or `info`), where zizmor grades a finding by severity, confidence and persona. The personas become [profiles](#profiles-and-personas), and the noisier findings of an audit are the option `pedantic` of the same rule.
 - Nothing uses the network unless you ask. zizmor runs its online audits whenever it finds a token. jactionlint needs `--online`, `online: true` or `JACTIONLINT_ONLINE` (see [online checks compared with zizmor](#online-checks-compared-with-zizmor)).
 - `# zizmor: ignore[...]` comments carry over. `zizmor.yml` does not (see [move from zizmor](#move-from-zizmor-to-jactionlint)).
@@ -178,6 +178,7 @@ The last column holds the difference that matters most; [where a rule differs on
 | `unpinned-tools` | [`unpinned-tools`](./rules.md#unpinned-tools) | differs | Same for the actions zizmor knows; an input that is an expression is not reported; the option `pedantic` adds more. |
 | `unpinned-uses` | [`unpinned-uses`](./rules.md#unpinned-uses) | differs | Skipped in generated files; adds the policy `immutable-release` and the Actions lock file (the option `actions-lock`, see [the check](./checks.md#check-actions-lock)). |
 | `unredacted-secrets` | [`unredacted-secrets`](./rules.md#unredacted-secrets) | same | The option `pedantic` adds a printed value cut from a secret; zizmor has no counterpart. |
+| `unsafe-checkout` | [`untrusted-checkout`](./rules.md#untrusted-checkout) | differs | The rule has another ID and reports more: the audit is its finding about `allow-unsafe-pr-checkout`. jactionlint reports the input where it lets the code of a fork in: with a `ref` or `repository` that is an expression or names `refs/pull/`, in a workflow that the protection of `actions/checkout` covers, or in a reusable workflow or composite action that no workflow of the repository calls. zizmor reports the input wherever it is written, also without a `ref`, with a constant one, or in a workflow that no pull request reaches. See [the check](./checks.md#check-untrusted-checkout). |
 | `unsound-condition` | [`if-always-true`](./rules.md#if-always-true) | differs | The rule has another ID; composite action steps are checked too. A block scalar (`if: \|`) with one expression is not reported, because GitHub trims its trailing newline, where zizmor reports `if: >` and `if: \|` for it; see [the check](./checks.md#if-cond-constant). |
 | `unsound-contains` | [`unsound-contains`](./rules.md#unsound-contains) | same | |
 | `unsound-ternary` | [`unsound-ternary`](./rules.md#unsound-ternary) | same | Reported at the same positions. |
@@ -296,7 +297,7 @@ The online client is built differently from the one of zizmor. Its tests cover t
 
 ### Ignore comments
 
-jactionlint honors `# zizmor: ignore[...]` comments for the audits that map to one of its rules, so a repository that has triaged its zizmor findings keeps them triaged. The comment has to be spelled `# zizmor: ignore[rule-a,rule-b]`; a name with no rule in jactionlint is skipped, and `# zizmor: ignore` without a list does nothing, as in zizmor. Two audits are reported under another ID: `excessive-permissions` also covers `missing-permissions`, and `unpinned-images` also covers the Docker image findings of `unpinned-uses`. [The alias table](./ignore.md#audit-names-that-differ) has the details.
+jactionlint honors `# zizmor: ignore[...]` comments for the audits that map to one of its rules, so a repository that has triaged its zizmor findings keeps them triaged. The comment has to be spelled `# zizmor: ignore[rule-a,rule-b]`; a name with no rule in jactionlint is skipped, and `# zizmor: ignore` without a list does nothing, as in zizmor. Three audits are reported under another ID: `excessive-permissions` also covers `missing-permissions`, `unpinned-images` also covers the Docker image findings of `unpinned-uses`, and `unsafe-checkout` is the finding of `untrusted-checkout` about `allow-unsafe-pr-checkout`. [The alias table](./ignore.md#audit-names-that-differ) has the details.
 
 `unused-ignore` does not report zizmor comments unless its option `zizmor` is on, because zizmor may still run on the repository and decide what its comments suppress. The `impostor-commit` comments take effect only with `--online`.
 
@@ -342,7 +343,7 @@ jactionlint does not do these things that zizmor does or proposes:
 
 These rules do not cover every case:
 
-- **`untrusted-checkout`** follows `actions/checkout`, `gh pr checkout` and `git` commands with a literal reference. It does not follow a ref from the output of an earlier step or a head passed through a composite action that calls another one. A gate that holds at one moment in front of a branch the author can still push to is a time-of-check finding of the same rule (zizmor#935), and `allow-unsafe-pr-checkout: true` is a finding of its own (zizmor#2134). See [the check](./checks.md#check-untrusted-checkout).
+- **`untrusted-checkout`** follows `actions/checkout`, `gh pr checkout` and `git` commands with a literal reference. It does not follow a ref from the output of an earlier step or a head passed through a composite action that calls another one. A gate that holds at one moment in front of a branch the author can still push to is a time-of-check finding of the same rule (zizmor#935), and `allow-unsafe-pr-checkout: true` is a finding of its own, which zizmor reports as `unsafe-checkout` since 1.33.0 (zizmor#2134). See [the check](./checks.md#check-untrusted-checkout).
 - **`untrusted-artifact`** links the use to the download by the `path` of the artifact or its `name`, and takes any `=~`, numeric test or checksum as validation. See [the check](./checks.md#check-untrusted-artifact).
 - **`concurrency-cancels-release`** knows a fixed list of publish and deploy actions and commands. A release done by a script of the repository (`./scripts/release.sh`) is not recognized, so only tag pushes and `release` events are reported then.
 - **`unused-needs`** finds only the entries that another needed job makes redundant, because a forgotten entry that is not redundant looks like one that sets the order.

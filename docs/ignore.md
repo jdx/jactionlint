@@ -334,7 +334,7 @@ A zizmor finding has more than the line it points at: it also belongs to the ste
 | --- | --- |
 | The line of the finding, or any line of a finding that spans several lines | That finding |
 | The line that opens a value, such as `permissions:` or a `run:` block scalar, with the comment after the opening | Every finding inside that value |
-| Any line of a step: its `name:`, a line between two keys, `env:` | The findings of `template-injection`, `artipacked`, `unpinned-uses`, `ref-version-mismatch`, `superfluous-actions` and `adhoc-packages` in that step |
+| Any line of a step: its `name:`, a line between two keys, `env:` | The findings of `template-injection`, `artipacked`, `unpinned-uses`, `ref-version-mismatch`, `superfluous-actions`, `adhoc-packages` and `unsafe-checkout` in that step |
 | Any line of a job | The `secrets-outside-env` finding of the job. For a job that calls a reusable workflow, also its `unpinned-uses` and `ref-version-mismatch` findings |
 | The `uses:` or the `secrets:` of a job that calls a reusable workflow | The `secrets-inherit` finding of the job |
 | Any line of `on:` | The `dangerous-triggers` finding |
@@ -348,6 +348,7 @@ A name stands for the rule of the same ID. These audit names of zizmor are repor
 | zizmor audit | Applies to | Note |
 | --- | --- | --- |
 | `excessive-permissions` | The rules `excessive-permissions` and `missing-permissions` | zizmor reports a missing `permissions:` block as `excessive-permissions`, and jactionlint reports it as `missing-permissions` |
+| `unsafe-checkout` | The finding of `untrusted-checkout` about the input `allow-unsafe-pr-checkout` | zizmor reports the input as an audit of its own. A comment does not apply to the finding of `untrusted-checkout` about the code that the step checks out |
 | `unpinned-images` | The rule `unpinned-images` and the Docker image findings of `unpinned-uses` | A comment on a `uses: docker://...` line applies to the Docker finding. It does not apply to the other findings of `unpinned-uses` |
 
 ### Migrate the comments

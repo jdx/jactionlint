@@ -1,6 +1,8 @@
 package jactionlint
 
 import (
+	"strings"
+
 	"go.yaml.in/yaml/v4"
 )
 
@@ -21,6 +23,11 @@ var zizmorStepRules = map[string]bool{
 	"adhoc-packages":       true,
 }
 
+// zizmorStepAudits are the audits with a finding that spans the whole step which jactionlint reports as some of the
+// findings of another rule (see zizmorAliases). The key is the name of the audit, because the scope is the one of the
+// comment that names it: it covers the findings the audit stands for, not the other findings of the rule.
+var zizmorStepAudits = map[string]bool{"unsafe-checkout": true}
+
 // zizmorJobRules are the audits whose findings span the whole job, with the steps in it.
 var zizmorJobRules = map[string]bool{"secrets-outside-env": true}
 
@@ -35,8 +42,16 @@ func (r zizmorRegion) has(line int) bool { return r.start <= line && line <= r.e
 
 // zizmorScope is a range of lines in which the findings of the rules are ignored by a comment.
 type zizmorScope struct {
-	rules      map[string]bool
+	// rules has the IDs of the rules. The value narrows the scope to the findings of the rule whose message contains it,
+	// and is empty when every finding of the rule is meant.
+	rules      map[string]string
 	start, end int
+}
+
+// covers returns whether the error is one that the scope ignores.
+func (sc zizmorScope) covers(err *Error) bool {
+	part, ok := sc.rules[err.ID]
+	return ok && strings.Contains(err.Message, part) && sc.start <= err.Line && err.Line <= sc.end
 }
 
 type zizmorJob struct {
@@ -175,11 +190,11 @@ func zizmorScopesOf(st *zizmorStructure, line int, entries []*inlineIgnoreEntry)
 	}
 	var ret []zizmorScope
 	add := func(set map[string]bool, r zizmorRegion) {
-		rules := map[string]bool{}
+		rules := map[string]string{}
 		for _, e := range entries {
 			for _, t := range e.targets {
 				if set[t.ID] {
-					rules[t.ID] = true
+					rules[t.ID] = ""
 				}
 			}
 		}
@@ -187,9 +202,21 @@ func zizmorScopesOf(st *zizmorStructure, line int, entries []*inlineIgnoreEntry)
 			ret = append(ret, zizmorScope{rules, r.start, r.end})
 		}
 	}
+	// the audits that stand for some findings of a rule get a scope for those findings only
+	addAudits := func(r zizmorRegion) {
+		for _, e := range entries {
+			if !zizmorStepAudits[e.zizmor] {
+				continue
+			}
+			for _, t := range e.targets {
+				ret = append(ret, zizmorScope{map[string]string{t.ID: t.MessageContains}, r.start, r.end})
+			}
+		}
+	}
 	for _, s := range st.steps {
 		if s.has(line) {
 			add(zizmorStepRules, s)
+			addAudits(s)
 		}
 	}
 	for _, j := range st.jobs {
@@ -199,6 +226,7 @@ func zizmorScopesOf(st *zizmorStructure, line int, entries []*inlineIgnoreEntry)
 		for _, s := range j.steps {
 			if s.has(line) {
 				add(zizmorStepRules, s)
+				addAudits(s)
 			}
 		}
 		add(zizmorJobRules, j.zizmorRegion)

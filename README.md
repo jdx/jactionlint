@@ -294,7 +294,7 @@ Silence a finding that you accept with a comment such as `# jactionlint ignore=u
 ## Coming from actionlint or zizmor
 
 - **From actionlint.** jactionlint reads the config file of actionlint. `--profile correctness` keeps the checks that you have, and the default profile adds the security and policy rules when you are ready for them. [Coming from actionlint](https://jactionlint.jdx.dev/actionlint) lists the renamed options and the differences.
-- **From zizmor.** Each audit of zizmor 1.30.1 has a rule, under the same ID in every case but one, and `# zizmor: ignore[...]` comments keep working. [jactionlint and zizmor](https://jactionlint.jdx.dev/zizmor-parity) maps the audits, the personas and the settings of `zizmor.yml`.
+- **From zizmor.** Each audit of zizmor 1.33.1 has a rule, under the same ID in every case but two, and `# zizmor: ignore[...]` comments keep working. [jactionlint and zizmor](https://jactionlint.jdx.dev/zizmor-parity) maps the audits, the personas and the settings of `zizmor.yml`.
 
 <a id="documents"></a>
 ## Documentation

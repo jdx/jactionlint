@@ -288,7 +288,7 @@ func (ig inlineIgnore) covers(err *Error) bool {
 		return true
 	}
 	for _, sc := range ig.scopes {
-		if sc.rules[err.ID] && sc.start <= err.Line && err.Line <= sc.end {
+		if sc.covers(err) {
 			return true
 		}
 	}
