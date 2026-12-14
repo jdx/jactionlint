@@ -20,6 +20,7 @@ path = "src/main.rs"
 clap.workspace = true
 jactionlint-core.workspace = true
 jactionlint-workflow.workspace = true
+jactionlint-yaml.workspace = true
 
 [dev-dependencies]
 regex.workspace = true

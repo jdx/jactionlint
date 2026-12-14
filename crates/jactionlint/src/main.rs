@@ -19,23 +19,24 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let mut errors = Vec::new();
     for path in &cli.files {
+        // Bytes, not a string: the linter reports a file which is not valid text as a YAML syntax error, as v2 does
         let (name, src) = if path == "-" {
-            let mut s = String::new();
-            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+            let mut b = Vec::new();
+            if let Err(e) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut b) {
                 eprintln!("could not read stdin: {e}");
                 return ExitCode::from(3);
             }
-            (cli.stdin_filename.clone(), s)
+            (cli.stdin_filename.clone(), b)
         } else {
-            match std::fs::read_to_string(path) {
-                Ok(s) => (path.clone(), s),
+            match std::fs::read(path) {
+                Ok(b) => (path.clone(), b),
                 Err(e) => {
                     eprintln!("could not read {path:?}: {e}");
                     return ExitCode::from(3);
                 }
             }
         };
-        errors.extend(jactionlint::lint(&name, &src));
+        errors.extend(jactionlint::lint_bytes(&name, &src));
     }
     errors.sort_by(jactionlint::error::compare);
     for e in &errors {

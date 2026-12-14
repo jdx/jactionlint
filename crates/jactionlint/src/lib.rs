@@ -10,6 +10,25 @@ use jactionlint_workflow::parse;
 /// golden files. Add a kind when its rule is ported.
 pub const PORTED_KINDS: &[&str] = &["syntax-check"];
 
+/// Checks the bytes of one workflow file, like [`lint`]. Bytes that are not text which YAML reads (see
+/// [`jactionlint_yaml::decode`]) are one YAML syntax finding, as in the Go implementation.
+pub fn lint_bytes(path: &str, src: &[u8]) -> Vec<Error> {
+    match jactionlint_yaml::decode(src) {
+        Ok(s) => lint(path, &s),
+        Err(e) => {
+            let mut err = Error::new(
+                "syntax-check",
+                "yaml-syntax",
+                e.line,
+                e.column,
+                format!("could not parse as YAML: {}", e.message),
+            );
+            err.filepath = path.to_string();
+            vec![err]
+        }
+    }
+}
+
 /// Checks one workflow file and returns its findings, with `filepath` set to `path`, sorted and without duplicates.
 pub fn lint(path: &str, src: &str) -> Vec<Error> {
     // TODO: run the rules on the workflow

@@ -18,7 +18,7 @@ impl ExprParser {
     /// marker `}}`, so [`ExprLexer::offset`] is the length of the expression.
     pub fn parse(&mut self, lexer: &mut ExprLexer) -> Result<ExprNode, ExprError> {
         let cur = lexer.next_token();
-        let mut p = Parser { cur, lexer, err: None };
+        let mut p = Parser { cur, lexer, err: None, depth: 0 };
 
         let root = p.parse_logical_or();
         if let Some(e) = p.take_err() {
@@ -58,10 +58,19 @@ pub fn parse_expression(src: &str) -> Result<(ExprNode, usize), ExprError> {
     Ok((n, l.offset()))
 }
 
+/// How deeply an expression may nest: parentheses, `!`, arguments, indexes and the operands of a chain of binary
+/// operators, which the parser reads by recursion. Go has no limit, because its stacks grow; here a deeper
+/// expression is an error instead of overflowing the stack of the thread, in the parser or later in the checker
+/// which walks the tree. GitHub itself rejects expressions deeper than 50 (`ExpressionConstants.MaxDepth` in
+/// actions/runner), so the limit only changes what is reported about input that cannot run anyway.
+pub const MAX_NESTING: usize = 128;
+
 pub(super) struct Parser<'l, 's> {
     pub(super) cur: Token,
     pub(super) lexer: &'l mut ExprLexer<'s>,
     pub(super) err: Option<ExprError>,
+    /// The current depth of recursion, see [`MAX_NESTING`].
+    pub(super) depth: usize,
 }
 
 impl Parser<'_, '_> {
@@ -92,6 +101,18 @@ impl Parser<'_, '_> {
             return Some(e.clone());
         }
         self.err.take()
+    }
+
+    /// Runs one level of recursion of the parser, or fails when the expression nests deeper than [`MAX_NESTING`].
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.depth >= MAX_NESTING {
+            self.error(format!("expression is nested too deeply. it can nest at most {MAX_NESTING} levels"));
+            return None;
+        }
+        self.depth += 1;
+        let r = f(self);
+        self.depth -= 1;
+        r
     }
 
     fn next(&mut self) -> Token {
@@ -270,7 +291,7 @@ impl Parser<'_, '_> {
             return self.parse_postfix_op();
         }
         let t = self.next(); // eat '!'
-        let o = self.parse_prefix_op()?;
+        let o = self.nested(Self::parse_prefix_op)?;
         Some(ExprNode::NotOp { operand: Box::new(o), tok: t })
     }
 
@@ -286,7 +307,7 @@ impl Parser<'_, '_> {
             _ => return Some(l),
         };
         self.next(); // eat the operator
-        let r = self.parse_compare_bin_op()?;
+        let r = self.nested(Self::parse_compare_bin_op)?;
         Some(ExprNode::CompareOp { kind, left: Box::new(l), right: Box::new(r) })
     }
 
@@ -296,11 +317,16 @@ impl Parser<'_, '_> {
             return Some(l);
         }
         self.next(); // eat &&
-        let r = self.parse_logical_and()?;
+        let r = self.nested(Self::parse_logical_and)?;
         Some(ExprNode::LogicalOp { kind: LogicalOpKind::And, left: Box::new(l), right: Box::new(r) })
     }
 
+    /// Every nested expression (in parentheses, an argument, an index) starts here, so this counts one level.
     fn parse_logical_or(&mut self) -> Option<ExprNode> {
+        self.nested(Self::parse_logical_or_inner)
+    }
+
+    fn parse_logical_or_inner(&mut self) -> Option<ExprNode> {
         let l = self.parse_logical_and()?;
         if self.cur.kind != TokenKind::Or {
             return Some(l);

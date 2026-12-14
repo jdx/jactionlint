@@ -299,7 +299,7 @@ fn test_parse_expression_number_literals_error() {
         // token never fails. To check the error handling, an invalid token is injected.
         let mut lexer = ExprLexer::new("}}");
         let cur = Token { kind, value: "abc".to_string(), offset: 0, line: 0, column: 0 };
-        let mut p = Parser { cur, lexer: &mut lexer, err: None };
+        let mut p = Parser { cur, lexer: &mut lexer, err: None, depth: 0 };
         parse(&mut p);
         let Some(err) = &p.err else {
             panic!("{what}: Parse error did not occur: abc");
@@ -391,9 +391,53 @@ fn test_parse_return_first_error_on_multiple_errors() {
 
     let mut lexer = ExprLexer::new(".}}");
     let cur = lexer.next_token();
-    let mut p = Parser { cur, lexer: &mut lexer, err: Some(want.clone()) };
+    let mut p = Parser { cur, lexer: &mut lexer, err: Some(want.clone()), depth: 0 };
     p.error("foo".to_string());
     p.parse_int(); // fails on the '.' token
     let have = p.take_err();
     assert_eq!(have.as_ref(), Some(&want), "first error {want} was expected but got {have:?}");
+}
+
+/// Each way of nesting is limited by one counter: deeper input is an error, not a stack overflow. The test runs on a
+/// thread with the default stack of a spawned thread (2 MiB), smaller than the one of the main thread, and also checks
+/// and drops the deepest tree the parser accepts. In a debug build 256 levels of parentheses overflowed this stack,
+/// which is why the limit is 128.
+#[test]
+fn deep_nesting_is_an_error() {
+    type Shape = (&'static str, fn(usize) -> String);
+    let shapes: Vec<Shape> = vec![
+        ("not", |n| format!("{}true }}}}", "!".repeat(n))),
+        ("parens", |n| format!("{}true{} }}}}", "(".repeat(n), ")".repeat(n))),
+        ("or", |n| format!("{}true }}}}", "true || ".repeat(n))),
+        ("and", |n| format!("{}true }}}}", "true && ".repeat(n))),
+        ("compare", |n| format!("{}1 }}}}", "1 == ".repeat(n))),
+        ("call", |n| format!("{}1{} }}}}", "toJSON(".repeat(n), ")".repeat(n))),
+        ("index", |n| format!("{}0{} }}}}", "github[".repeat(n), "]".repeat(n))),
+        ("mixed", |n| format!("{}true{} }}}}", "!(".repeat(n), ")".repeat(n))),
+    ];
+    std::thread::Builder::new()
+        .spawn(move || {
+            for (name, make) in &shapes {
+                let deep = make(MAX_NESTING * 4);
+                let err = parse_expression(&deep).expect_err(name);
+                assert_eq!(err.id, "expression-syntax", "{name}");
+                assert!(err.message.contains("nested too deeply"), "{name}: {}", err.message);
+
+                // The deepest accepted input: the levels each shape takes per repetition differ, so find it by search
+                let (mut lo, mut hi) = (0, MAX_NESTING * 4);
+                while lo + 1 < hi {
+                    let mid = (lo + hi) / 2;
+                    if parse_expression(&make(mid)).is_ok() { lo = mid } else { hi = mid }
+                }
+                assert!(lo > MAX_NESTING / 4, "{name} accepts only {lo} levels");
+                let (node, _) = parse_expression(&make(lo)).unwrap();
+                let mut checker = crate::ExprSemanticsChecker::new(true, None, None);
+                checker.set_context_availability(&["github"]);
+                let _ = checker.check(&node);
+                drop(node);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
