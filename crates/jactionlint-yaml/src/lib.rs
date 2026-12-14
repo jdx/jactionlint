@@ -904,18 +904,17 @@ impl Cursor<'_> {
             if !(self.is_blank(0) || self.is_break(0)) {
                 return;
             }
-            while self.is_blank(0) || self.is_break(0) {
-                self.bump();
-                self.need(2);
-            }
+            self.need(1);
+            self.blanks();
             if !flow && self.column < indent {
                 return;
             }
         }
     }
 
-    /// `yaml_parser_scan_flow_scalar`: a single or double quoted scalar, to its closing quote. Like libyaml, it
-    /// fills the buffer to four characters at the start of each line of the scalar and to two after each character.
+    /// `scanFlowScalar`: a single or double quoted scalar, to its closing quote, with the buffer fills of yaml.v4's
+    /// scanner: four characters at the start of each run, two after each character in it, three for an escaped line
+    /// break, and the digits of a `\x`, `\u` or `\U` escape.
     fn quoted(&mut self, quote: char) {
         self.bump();
         loop {
@@ -930,24 +929,49 @@ impl Cursor<'_> {
                         self.bump();
                     }
                     Some(c) if c == quote => break,
-                    // An escaped line break ends the run; an escape takes the character after it
-                    Some('\\') if quote == '"' && self.is_break(1) => self.bump(),
+                    // An escaped line break ends the run
+                    Some('\\') if quote == '"' && self.is_break(1) => {
+                        self.need(3);
+                        self.bump();
+                        self.bump();
+                        break;
+                    }
                     Some('\\') if quote == '"' => {
+                        let digits = match self.at(1) {
+                            Some('x') => 2,
+                            Some('u') => 4,
+                            Some('U') => 8,
+                            _ => 0,
+                        };
                         self.bump();
                         self.bump();
+                        self.need(digits);
+                        for _ in 0..digits {
+                            self.bump();
+                        }
                     }
                     _ => self.bump(),
                 }
                 self.need(2);
             }
+            self.need(1);
             if self.at(0) == Some(quote) {
                 self.bump();
                 return;
             }
-            while self.is_blank(0) || self.is_break(0) {
-                self.bump();
+            self.blanks();
+        }
+    }
+
+    /// The blanks and line breaks between the runs of a quoted or plain scalar, with the buffer fills of yaml.v4's
+    /// scanner: two before a line break, one after each.
+    fn blanks(&mut self) {
+        while self.is_blank(0) || self.is_break(0) {
+            if self.is_break(0) {
                 self.need(2);
             }
+            self.bump();
+            self.need(1);
         }
     }
 
@@ -1494,6 +1518,18 @@ d: e
         };
         assert!(quoted(510));
         assert!(!quoted(511));
+        // An escaped line break asks for three characters and ends the run without asking for more: with the
+        // backslash at offset 509 the closing quote after the break needs the first chunk only, at 510 the next
+        let escaped_break = |at: usize| {
+            let mut b = b"on: push\n---\n&a \"".to_vec();
+            b.extend(b"a".repeat(at - b.len()));
+            b.extend(b"\\\n\"");
+            b.extend(b" ".repeat(512usize.saturating_sub(b.len())));
+            b.extend(b"\xff\n");
+            first(&b).is_ok()
+        };
+        assert!(escaped_break(509));
+        assert!(!escaped_break(510));
         // NEL, LS and PS are line breaks to the scanner, like LF: the `---` after them ends the scalar
         for line_break in ["\n", "\u{85}", "\u{2028}", "\u{2029}"] {
             let mut b = format!("on: push\n---\nx{line_break}---\n{}", "a".repeat(600)).into_bytes();
