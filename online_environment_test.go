@@ -470,3 +470,25 @@ func TestEnvironmentGateForTheOptOutOfACallee(t *testing.T) {
 		})
 	}
 }
+
+// The environment of a job is looked up only for a finding that depends on the answer: a reusable workflow whose
+// callers are not known and that has no step with the input makes no request, so a token that cannot read the
+// environment does not fail --online=strict there.
+func TestEnvironmentGateOfACalleeWithoutTheOptOutIsNotLookedUp(t *testing.T) {
+	f := newFakeGitHub(t)
+	f.handle("/repos/o/r/environments/release", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"no"}`)
+	})
+	setOnlineEnv(t, f, "tok")
+	t.Setenv("GITHUB_REPOSITORY", "o/r")
+	wf := strings.Replace(calleeOptOutWorkflow, "          allow-unsafe-pr-checkout: true\n", "", 1)
+	if wf == calleeOptOutWorkflow {
+		t.Fatal("the workflow still has the input")
+	}
+	_, path := onlineProject(t, wf, environmentConfig)
+	_, stdout, stderr := runOnlineCommand(t, "--online", path)
+	if n := f.count("/repos/o/r/environments/release"); n != 0 {
+		t.Errorf("%d lookups of the environment for a job without the input\n%s%s", n, stdout, stderr)
+	}
+}

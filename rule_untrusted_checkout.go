@@ -604,19 +604,11 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 	if len(events) == 0 || conditionRequiresMerged(n.If) {
 		return
 	}
-	// The reviewers of an environment decide, as in a workflow (environmentGate): only an environment that the online
-	// checks find to be no gate brings the finding back, and the message says so.
-	env := ""
-	if n.Environment != nil && n.Environment.Name != nil {
-		note, none := rule.gates.noGate(n)
-		if !none {
-			return
-		}
-		env = ". " + note
-	}
-	if rule.ownGates(n, false, false).merge(rule.neededGates(rule.wf, n, events, false, map[*Job]bool{})).gated() {
+	if rule.ownGates(n, false, false).gated() {
 		return
 	}
+	// the steps first: what follows can ask GitHub about an environment, which only a finding is worth
+	var found []*Input
 	var gate permissionGateState
 	steps, groups := flattenStepsGroup(n.Steps)
 	for i, s := range steps {
@@ -631,6 +623,25 @@ func (rule *RuleUntrustedCheckout) reportCalleeOptOuts(n *Job) {
 		if conditionIsGuard(s.If) || (gate.holds(groups[i]) && !stepRunsAfterFailure(s)) {
 			continue
 		}
+		found = append(found, opt)
+	}
+	if len(found) == 0 {
+		return
+	}
+	// The reviewers of an environment decide, as in a workflow (environmentGate): only an environment that the online
+	// checks find to be no gate brings the finding back, and the message says so.
+	env := ""
+	if n.Environment != nil && n.Environment.Name != nil {
+		note, none := rule.gates.noGate(n)
+		if !none {
+			return
+		}
+		env = ". " + note
+	}
+	if rule.neededGates(rule.wf, n, events, false, map[*Job]bool{}).gated() {
+		return
+	}
+	for _, opt := range found {
 		rule.ReportIDf(
 			"untrusted-checkout",
 			opt.Value.Pos,
