@@ -109,6 +109,20 @@ func TestObfuscationOfExpressions(t *testing.T) {
 	}{
 		{"format('{0}', 'a')", 1},
 		{"'literal'", 1},
+		// the only way to write the characters that start an expression
+		{"'${{'", 0},
+		{"'${{ github.sha }}'", 0},
+		{"format('{0}{1}', '$', '{{ github.sha }}')", 0},
+		{"format('${{{{ {0} }}}}', 'github.sha')", 0},
+		{"'x' && '${{'", 0},
+		{"toJSON('${{ a }}')", 0},
+		{"'$'", 0},
+		{"'${'", 0},
+		{"'$x'", 1},
+		{"'{{'", 1},
+		{"format('{0}', '$a')", 1},
+		// a constant part is replaced by a literal inside the expression, where the characters are harmless
+		{"github.x || toJSON('${{')", 1},
 		{"1 == 1", 1},
 		{"fromJSON(toJSON('[1]'))", 1},
 		{"fromJSON(toJSON(github.event))", 0},

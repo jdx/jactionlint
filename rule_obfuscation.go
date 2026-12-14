@@ -153,9 +153,15 @@ func (rule *RuleExpression) checkObfuscation(expr ExprNode, line, col int, workf
 		tok := expr.Token()
 		if call, ok := expr.(*FuncCallNode); ok && strings.EqualFold(call.Callee, "format") {
 			if res, ok := formatOfLiterals(call.Args); ok {
+				if opensExpression(res) {
+					return
+				}
 				rule.ReportIDf("obfuscation", rule.exprPos(tok.Line, tok.Column, line, col), "format() is called with literal arguments only so its result is the constant %q. write the string itself", res)
 				return
 			}
+		}
+		if constantOpensExpression(expr) {
+			return
 		}
 		rule.ReportIDf("obfuscation", rule.exprPos(tok.Line, tok.Column, line, col), "the expression is constant so it can be replaced by its value. write the value itself")
 		return
@@ -219,6 +225,30 @@ func (rule *RuleExpression) checkObfuscation(expr ExprNode, line, col int, workf
 			}
 		}
 	})
+}
+
+// opensExpression reports whether the text cannot stand in the file in place of the expression that makes it. GitHub
+// reads `${{` as the start of an expression wherever it is, so a constant is the only way to write these characters
+// (`${{ '${{' }} x }}`). A text that ends with the first characters of `${{` is the same case when the file goes on
+// with the rest, as in `${{ '$' }}{{ x }}`.
+func opensExpression(s string) bool {
+	return strings.Contains(s, "${{") || strings.HasSuffix(s, "$") || strings.HasSuffix(s, "${")
+}
+
+// constantOpensExpression is opensExpression for the value of a constant expression. The value is known for a
+// string. For another constant (`'x' && '${{'`, `toJSON('${{')`) it is not computed, so a string in it that holds
+// `${{` counts.
+func constantOpensExpression(expr ExprNode) bool {
+	if s, ok := expr.(*StringNode); ok {
+		return opensExpression(s.Value)
+	}
+	found := false
+	VisitExprNode(expr, func(n, _ ExprNode, entering bool) {
+		if s, ok := n.(*StringNode); ok && entering && strings.Contains(s.Value, "${{") {
+			found = true
+		}
+	})
+	return found
 }
 
 // reducibleOperation reports whether the node is an operation, not a plain literal, whose result is constant: a
