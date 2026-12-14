@@ -816,7 +816,7 @@ fn parse_time(b: &[u8], sep: Option<u8>) -> bool {
         if !v.is_empty() {
             return None;
         }
-        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
         let days = match month {
             2 if leap => 29,
             2 => 28,
