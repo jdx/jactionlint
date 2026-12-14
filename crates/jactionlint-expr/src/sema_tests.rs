@@ -771,13 +771,21 @@ fn expr_semantics_check_error() {
             ));
             continue;
         }
+        // Go only checks that each error matches some expected message. Each expected message is matched once
+        // here, so that a duplicated error cannot hide a missing one.
+        let mut unused: Vec<&str> = tc.expected.to_vec();
         for msg in &msgs {
-            if !tc.expected.iter().any(|want| msg.contains(want)) {
-                failures.push(format!(
-                    "{}: error {msg:?} did not match any expected error messages {:?}",
-                    tc.what, tc.expected
-                ));
-                break;
+            match unused.iter().position(|want| msg.contains(want)) {
+                Some(i) => {
+                    unused.remove(i);
+                }
+                None => {
+                    failures.push(format!(
+                        "{}: error {msg:?} did not match any unmatched expected error messages {unused:?}",
+                        tc.what
+                    ));
+                    break;
+                }
             }
         }
     }
@@ -1303,7 +1311,7 @@ fn expr_is_constant() {
         ("success()", false),
         ("failure()", false),
         ("hashFiles('foo', 'bar')", false),
-        ("conains(fromJSON('[\"foo\"]'), 'foo')", false),
+        ("contains(fromJSON('[\"foo\"]'), 'foo')", false),
         ("unknownFunc(1, 2, 3)", false),
     ];
 
