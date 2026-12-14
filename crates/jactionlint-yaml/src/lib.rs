@@ -1,7 +1,8 @@
 //! Internal crate of [jactionlint](https://github.com/jdx/jactionlint), with no stability promise: a YAML node tree with the positions, tags and styles that the workflow parser needs.
 //!
 //! The Go implementation reads every file into a `yaml.Node` tree of go.yaml.in/yaml/v4. This module builds the
-//! same tree from the events of `saphyr-parser`, so that the parser and the rules see the same values:
+//! same tree with a port of the scanner and the parser of yaml.v4 (the `libyaml` module), so that the parser and the
+//! rules see the same values, and the same syntax errors at the same positions:
 //!
 //! - `line` and `column` are 1-based and count characters. A node with an anchor or a tag starts at the anchor or
 //!   the tag, as in libyaml.
@@ -10,17 +11,13 @@
 //! - An alias is replaced by the node of its anchor, like `resolveAliases` in parse.go does. An alias to an anchor
 //!   whose node is not finished (a recursive alias) stays an [`Kind::Alias`] node and is listed in
 //!   [`Document::recursive_aliases`].
-//! - Only the first document of the stream is read, like `yaml.Unmarshal`.
-//! - Tabs are accepted and rejected as libyaml does, with its messages (see the `tabs` module).
+//! - Only the first document of the stream is read, like `yaml.Unmarshal`: what follows it is read only as far as
+//!   the scanner of yaml.v4 reads ahead.
 
-use std::borrow::Cow;
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
-
-mod tabs;
+mod libyaml;
 
 /// The kind of a node, as `yaml.Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,25 +259,6 @@ fn decode_partial(b: &[u8]) -> (String, Option<BadInput>) {
     (out, None)
 }
 
-/// The lines of the source as the YAML parser counts them, decoded into characters once so that positions can be
-/// indexed: a line ends at `\r\n`, `\r` or `\n`. Positions of saphyr-parser count a bare `\r` as a line break too.
-fn yaml_lines(src: &str) -> Vec<Vec<char>> {
-    let mut lines = vec![Vec::new()];
-    let mut chars = src.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' | '\n' => {
-                if c == '\r' && chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                lines.push(Vec::new());
-            }
-            c => lines.last_mut().expect("starts with a line").push(c),
-        }
-    }
-    lines
-}
-
 /// Splits the source into lines the way the Go parser does (`strings.Split(src, "\n")`).
 pub fn source_lines(src: &str) -> Vec<&str> {
     src.split('\n').collect()
@@ -288,12 +266,10 @@ pub fn source_lines(src: &str) -> Vec<&str> {
 
 struct Frame {
     node: Node,
-    anchor_id: usize,
+    /// The name of the anchor of the node and its index in [`Document::anchors`].
+    anchor: Option<(String, usize)>,
     /// The number of nodes of the document before this one, see [`MAX_ALIASED_NODES`].
     start: u64,
-    /// A mapping which saphyr opens for a `key: value` (or `? key`) entry of a flow sequence. libyaml reads the pair
-    /// as an entry of the sequence, which has no `}` of its own.
-    implicit_pair: bool,
 }
 
 enum AnchorState {
@@ -310,16 +286,8 @@ pub const MAX_ALIASED_NODES: u64 = 1_000_000;
 
 /// Reads the first document of the source.
 pub fn load(src: &str) -> Result<Document, YamlError> {
-    load_reading(src, None)
+    load_reading(src)
 }
-
-/// How many tokens past the one which the parser looks at yaml.v4's scanner has read: its comments need two
-/// (`fetchMoreTokens` in internal/libyaml/scanner.go). After the first document, that is the start of the next one.
-const SCANNER_LOOKAHEAD_TOKENS: usize = 2;
-
-/// How many characters the scanner makes sure it has at the start of each token (`fetchNextToken`): `---` and `...`
-/// are recognized by the character after them.
-const SCANNER_LOOKAHEAD: usize = 4;
 
 /// The size of the chunks in which yaml.v4 reads and decodes its input (`input_raw_buffer_size`).
 const READ_CHUNK: usize = 512;
@@ -331,113 +299,134 @@ const READ_CHUNK: usize = 512;
 pub fn decode_first_document(b: &[u8]) -> Result<String, YamlError> {
     let (text, bad) = decode_partial(b);
     let Some(bad) = bad else { return Ok(text) };
-    let mut read = 0;
+    // The requests of the scanner for characters, while it reads the first document of the text which decodes
+    let chars: Vec<char> = text.chars().collect();
+    let mut parser = libyaml::Parser::new(&chars);
+    parser.record_requests();
     // The result is the one of the source returned: parsing it again gives the same document or syntax error
-    let _ = load_reading(&text, Some(&mut read));
-    // The offset of the byte after the last character the scanner needed. Needing one past the text which decodes
-    // is needing the bytes which do not.
+    let _ = compose(&mut parser);
+    // The byte offset of the end of the first n characters, from the start of the input
+    let mut ends = Vec::with_capacity(chars.len() + 1);
     let mut offset = bad.bom;
-    let mut chars = text.chars();
-    for _ in 0..read {
-        let Some(c) = chars.next() else { return Err(bad.error) };
+    ends.push(offset);
+    for c in &chars {
         offset += match (bad.utf16, c.len_utf16()) {
             (true, n) => 2 * n,
             (false, _) => c.len_utf8(),
         };
+        ends.push(offset);
     }
-    if bad.offset >= offset.max(1).div_ceil(READ_CHUNK) * READ_CHUNK { Ok(text) } else { Err(bad.error) }
-}
-
-/// [`load`], which also sets `read` to the index of the character after the last one which yaml.v4's scanner has
-/// needed when it is done with the first document.
-fn load_reading(src: &str, read: Option<&mut usize>) -> Result<Document, YamlError> {
-    if !src.contains('\t') {
-        return load_events(src, read);
-    }
-    // saphyr-parser treats tabs unlike libyaml: follow libyaml's scanner for them (see the tabs module)
-    let scan = tabs::scan(src);
-    let text = scan.text.as_deref().unwrap_or(src);
-    let Some(tab) = scan.error else { return load_events(text, read) };
-    // What saphyr makes of the source up to the tab decides which error yaml.v4 reports first: the parser's, or
-    // the scanner's at the tab, which the scanner reaches when it reads ahead of the parser
-    let end = text.char_indices().nth(tab.index).map_or(text.len(), |(i, _)| i);
-    let result = load_events(&text[..end], None);
-    if tab.wins_over(result.as_ref().err().map(|e| (e.line, e.column))) {
-        if let Some(r) = read {
-            *r = (*r).max(tab.index + SCANNER_LOOKAHEAD);
+    // The bytes which yaml.v4 needs in its buffer to decode the bad character, and so to fail: fewer at the end of
+    // the buffer make it wait for the next chunk, or fail as incomplete at the end of the input
+    let rest = &b[bad.offset..];
+    let width = match (bad.utf16, rest) {
+        (false, [o, ..]) if o & 0xe0 == 0xc0 => 2,
+        (false, [o, ..]) if o & 0xf0 == 0xe0 => 3,
+        (false, [o, ..]) if o & 0xf8 == 0xf0 => 4,
+        (false, _) => 1,
+        (true, [x, y, ..]) => {
+            let high = if b[0] == 0xff { *y } else { *x };
+            if high & 0xfc == 0xd8 { 4 } else { 2 }
         }
-        let (line, column) = (tab.line, tab.column);
-        return Err(YamlError { message: tab.message.to_string(), line, column });
-    }
-    match result {
-        Err(_) => load_events(&text[..end], read),
-        // The first document ends before the scanner reaches the tab
-        Ok(doc) => Ok(load_events(text, read).unwrap_or(doc)),
-    }
-}
-
-/// [`load_reading`] with the events of saphyr-parser.
-fn load_events(src: &str, mut read: Option<&mut usize>) -> Result<Document, YamlError> {
-    let reading = read.is_some();
-    let mut mark = |i: usize| {
-        if let Some(r) = read.as_deref_mut() {
-            *r = (*r).max(i);
+        (true, _) => 2,
+    };
+    // The reader (`updateBuffer`, `updateRawBuffer`, `determineEncoding`) reads the input in chunks of 512 bytes,
+    // the next one starting at the first byte which is not decoded yet, and decodes each chunk whole, but for a
+    // character cut at its end. A request of the scanner for more characters than are decoded reads the next chunk
+    // (at the end of the input, the first read after the last byte sets EOF and gives NULs). Decoding the bad
+    // character is the error, unless the scanner only peeks for comments: it then stops peeking, with the
+    // characters before it.
+    let len = b.len();
+    let (mut raw_end, mut eof, mut pos, mut decoded) = (0, false, 0, 0);
+    let refill = |pos: usize, raw_end: &mut usize, eof: &mut bool| {
+        if *eof {
+        } else if *raw_end == len {
+            *eof = true;
+        } else {
+            *raw_end = len.min(pos + READ_CHUNK);
         }
     };
-    // Positions are in characters, so each line is decoded once and indexed, not rescanned for every node
-    let lines = yaml_lines(src);
-    let mut parser = Parser::new_from_str(src);
+    let mut encoding = false;
+    for (n, must) in parser.requests() {
+        if decoded >= n {
+            continue;
+        }
+        if !encoding {
+            while !eof && raw_end - pos < 3 {
+                refill(pos, &mut raw_end, &mut eof);
+            }
+            pos = bad.bom;
+            encoding = true;
+        }
+        let mut first = true;
+        let mut failed = false;
+        'outer: while decoded < n {
+            if !first || pos == raw_end {
+                refill(pos, &mut raw_end, &mut eof);
+            }
+            first = false;
+            while pos != raw_end {
+                if decoded == chars.len() {
+                    if width > raw_end - pos && !eof {
+                        break;
+                    }
+                    failed = true;
+                    break 'outer;
+                }
+                if ends[decoded + 1] > raw_end {
+                    break;
+                }
+                decoded += 1;
+                pos = ends[decoded];
+            }
+            if eof {
+                break;
+            }
+        }
+        if failed && must {
+            return Err(bad.error);
+        }
+    }
+    Ok(text)
+}
+
+/// [`load`] with the parser of yaml.v4.
+fn load_reading(src: &str) -> Result<Document, YamlError> {
+    let chars: Vec<char> = src.chars().collect();
+    compose(&mut libyaml::Parser::new(&chars))
+}
+
+/// Builds the tree of the first document from the events of the parser, like the composer and the resolver of
+/// yaml.v4 (internal/libyaml/composer.go, resolver.go). The composer stops at the end of the first document; the
+/// parser has read on as far as it needed to end it.
+fn compose(parser: &mut libyaml::Parser) -> Result<Document, YamlError> {
+    use libyaml::EventType as E;
+    let error = |e: libyaml::Error| YamlError { message: e.message, line: e.mark.line, column: e.mark.column };
     let mut stack: Vec<Frame> = Vec::new();
     let mut anchors: Vec<Anchor> = Vec::new();
-    let mut by_id: HashMap<usize, AnchorState> = HashMap::new();
+    // By name: a later anchor of the same name replaces the earlier one for the aliases after it
+    let mut by_name: HashMap<String, AnchorState> = HashMap::new();
     let mut recursive_aliases = Vec::new();
     let mut root: Option<Node> = None;
-    let mut done = false;
-    let mut doc_end: Option<Span> = None;
     // The number of nodes of the document so far, with an alias counted as all the nodes it stands for
     let mut nodes: u64 = 0;
     let mut aliased: u64 = 0;
-
-    while !done {
-        let (event, span) = match parser.next_event() {
-            None => break,
-            Some(Ok(e)) => e,
-            Some(Err(e)) => {
-                mark(e.marker().index() + SCANNER_LOOKAHEAD);
-                let line = e.marker().line();
-                let column = e.marker().col() + 1;
-                let mut message = error_message(e.info(), &lines, line, column);
-                if message == "did not find expected ',' or '}'" && in_implicit_pair(&stack) {
-                    // saphyr opens a mapping for a `key: value` pair in a flow sequence; libyaml reads it as an
-                    // entry of the sequence, so the sequence is what is left unclosed
-                    message = "did not find expected ',' or ']'".to_string();
-                }
-                return Err(YamlError { message, line, column });
+    loop {
+        let event = parser.parse().map_err(error)?;
+        let (line, column) = (event.start.line, event.start.column);
+        match event.typ {
+            E::StreamStart => {}
+            E::StreamEnd => break,
+            E::DocumentStart => {
+                stack.push(Frame { node: Node::new(Kind::Document, line, column), anchor: None, start: nodes });
             }
-        };
-        mark(span.end.index().max(span.start.index() + SCANNER_LOOKAHEAD));
-        let (line, column) = position(&span);
-        match event {
-            Event::StreamStart | Event::Nothing => {}
-            Event::StreamEnd => done = true,
-            Event::DocumentStart(_) => {
-                stack.push(Frame {
-                    node: Node::new(Kind::Document, line, column),
-                    anchor_id: 0,
-                    start: nodes,
-                    implicit_pair: false,
-                });
-            }
-            Event::DocumentEnd => {
-                if let Some(f) = stack.pop() {
-                    root = Some(f.node);
-                }
-                doc_end = Some(span);
+            E::DocumentEnd => {
+                root = stack.pop().map(|f| f.node);
                 // Only the first document is read, like yaml.Unmarshal
-                done = true;
+                break;
             }
-            Event::Alias(id) => {
-                let node = match by_id.get(&id) {
+            E::Alias => {
+                let node = match by_name.get(&event.anchor) {
                     Some(AnchorState::Done(n, i, size)) => {
                         anchors[*i].used = true;
                         nodes = nodes.saturating_add(*size);
@@ -465,229 +454,72 @@ fn load_events(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yaml
                         Rc::new(n)
                     }
                     None => {
-                        let name = name_after(&lines, line, column, '*');
-                        return Err(YamlError { message: format!("unknown anchor '{name}' referenced"), line, column });
+                        let message = format!("unknown anchor '{}' referenced", event.anchor);
+                        return Err(YamlError { message, line, column });
                     }
                 };
                 push_child(&mut stack, node);
             }
-            Event::Scalar(value, style, anchor_id, tag) => {
+            E::Scalar => {
                 nodes += 1;
-                let (line, column) = if value.is_empty() && anchor_id == 0 && tag.is_none() && span.start == span.end {
-                    empty_scalar_position(&stack, &lines, line, column)
-                } else {
-                    (line, column)
-                };
                 let mut n = Node::new(Kind::Scalar, line, column);
-                n.style = match style {
-                    ScalarStyle::Plain => Style::Plain,
-                    ScalarStyle::SingleQuoted => Style::SingleQuoted,
-                    ScalarStyle::DoubleQuoted => Style::DoubleQuoted,
-                    ScalarStyle::Literal => Style::Literal,
-                    ScalarStyle::Folded => Style::Folded,
+                n.style = match event.style {
+                    libyaml::ScalarStyle::Plain => Style::Plain,
+                    libyaml::ScalarStyle::SingleQuoted => Style::SingleQuoted,
+                    libyaml::ScalarStyle::DoubleQuoted => Style::DoubleQuoted,
+                    libyaml::ScalarStyle::Literal => Style::Literal,
+                    libyaml::ScalarStyle::Folded => Style::Folded,
                 };
-                n.value = value.into_owned();
-                n.tag = match tag {
-                    Some(t) => short_tag(&t),
+                n.value = event.value;
+                n.tag = match short_tag(&event.tag) {
+                    Some(t) => t,
                     None if n.style != Style::Plain => "!!str".to_string(),
                     None => resolve(&n.value).to_string(),
                 };
-                if anchor_id > 0 {
-                    n.anchor = anchor_name(&lines, line, column);
+                if event.anchor.is_empty() {
+                    push_child(&mut stack, Rc::new(n));
+                } else {
+                    n.anchor = event.anchor;
                     let i = anchors.len();
                     anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
                     let rc = Rc::new(n);
-                    by_id.insert(anchor_id, AnchorState::Done(rc.clone(), i, 1));
+                    by_name.insert(rc.anchor.clone(), AnchorState::Done(rc.clone(), i, 1));
                     push_child(&mut stack, rc);
-                } else {
-                    push_child(&mut stack, Rc::new(n));
                 }
             }
-            Event::SequenceStart(anchor_id, tag) => {
-                nodes += 1;
-                start_collection(
-                    nodes - 1,
-                    &mut stack,
-                    &mut anchors,
-                    &mut by_id,
-                    &lines,
-                    Kind::Sequence,
-                    line,
-                    column,
-                    anchor_id,
-                    tag,
-                    "!!seq",
-                );
-            }
-            Event::MappingStart(anchor_id, tag) => {
-                nodes += 1;
-                // The mapping of a pair starts at the Key token: zero-width before a key, or the `?` of an explicit
-                // one. The `{` of a flow mapping is its own token, also when the mapping is the key of a pair.
-                let implicit_pair =
-                    stack.last().is_some_and(|f| f.node.kind == Kind::Sequence && f.node.style == Style::Flow)
-                        && (span.start.index() == span.end.index()
-                            || lines.get(line - 1).and_then(|l| l.get(column - 1)) == Some(&'?'));
-                start_collection(
-                    nodes - 1,
-                    &mut stack,
-                    &mut anchors,
-                    &mut by_id,
-                    &lines,
-                    Kind::Mapping,
-                    line,
-                    column,
-                    anchor_id,
-                    tag,
-                    "!!map",
-                );
-                if let Some(f) = stack.last_mut() {
-                    f.implicit_pair = implicit_pair;
+            E::SequenceStart | E::MappingStart => {
+                let (kind, default_tag) =
+                    if event.typ == E::SequenceStart { (Kind::Sequence, "!!seq") } else { (Kind::Mapping, "!!map") };
+                let mut n = Node::new(kind, line, column);
+                n.tag = short_tag(&event.tag).unwrap_or_else(|| default_tag.to_string());
+                if event.flow {
+                    n.style = Style::Flow;
                 }
+                let mut anchor = None;
+                if !event.anchor.is_empty() {
+                    let i = anchors.len();
+                    anchors.push(Anchor { name: event.anchor.clone(), line, column, used: false });
+                    by_name.insert(event.anchor.clone(), AnchorState::InProgress(i));
+                    n.anchor = event.anchor.clone();
+                    anchor = Some((event.anchor, i));
+                }
+                stack.push(Frame { node: n, anchor, start: nodes });
+                nodes += 1;
             }
-            Event::SequenceEnd | Event::MappingEnd => {
+            E::SequenceEnd | E::MappingEnd => {
                 let f = stack.pop().expect("collection end without start");
-                let id = f.anchor_id;
                 let rc = Rc::new(f.node);
-                if id > 0
-                    && let Some(AnchorState::InProgress(i)) = by_id.get(&id)
+                if let Some((name, i)) = f.anchor
+                    && matches!(by_name.get(&name), Some(AnchorState::InProgress(j)) if *j == i)
                 {
-                    let i = *i;
-                    by_id.insert(id, AnchorState::Done(rc.clone(), i, nodes - f.start));
+                    by_name.insert(name, AnchorState::Done(rc.clone(), i, nodes - f.start));
                 }
                 push_child(&mut stack, rc);
             }
         }
     }
-    if reading && let Some(end) = doc_end {
-        // The scanner of yaml.v4 has read on into the next document by then
-        let chars: Vec<char> = src.chars().collect();
-        mark(scanned_after(&chars, end.end.index()));
-    }
-
-    let root = root.or_else(|| stack.into_iter().next().map(|f| f.node));
     let root = root.unwrap_or_else(|| Node::new(Kind::Document, 1, 1));
     Ok(Document { root: Rc::new(root), anchors, recursive_aliases })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn start_collection(
-    start: u64,
-    stack: &mut Vec<Frame>,
-    anchors: &mut Vec<Anchor>,
-    by_id: &mut HashMap<usize, AnchorState>,
-    lines: &[Vec<char>],
-    kind: Kind,
-    line: usize,
-    column: usize,
-    anchor_id: usize,
-    tag: Option<Cow<'_, Tag>>,
-    default_tag: &str,
-) {
-    let mut n = Node::new(kind, line, column);
-    n.tag = tag.map(|t| short_tag(&t)).unwrap_or_else(|| default_tag.to_string());
-    if first_content_char(lines, line, column).is_some_and(|c| c == '[' || c == '{') {
-        n.style = Style::Flow;
-    }
-    if anchor_id > 0 {
-        n.anchor = anchor_name(lines, line, column);
-        by_id.insert(anchor_id, AnchorState::InProgress(anchors.len()));
-        anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
-    }
-    stack.push(Frame { node: n, anchor_id, start, implicit_pair: false });
-}
-
-/// The properties of the node at the position, read in order: its anchor (`&name`), and the first character of its
-/// content after the anchor and the tag (`!tag`, `!<uri>`). Properties may continue on the following lines, with
-/// comments between them.
-fn node_properties(lines: &[Vec<char>], line: usize, column: usize) -> (Option<String>, Option<char>) {
-    let mut anchor = None;
-    let mut l = line.wrapping_sub(1);
-    let mut i = column.saturating_sub(1);
-    let ends_token = |c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '{' | '}');
-    while let Some(text) = lines.get(l) {
-        let Some(&c) = text.get(i) else {
-            l += 1;
-            i = 0;
-            continue;
-        };
-        match c {
-            ' ' | '\t' => i += 1,
-            '#' if i == 0 || matches!(text[i - 1], ' ' | '\t') => i = text.len(),
-            '&' => {
-                let len = text[i + 1..].iter().take_while(|&&c| !ends_token(c)).count();
-                if anchor.is_none() {
-                    anchor = Some(text[i + 1..i + 1 + len].iter().collect());
-                }
-                i += 1 + len;
-            }
-            '!' if text.get(i + 1) == Some(&'<') => {
-                // A verbatim tag ends at `>`, and may contain any of the characters which end other tokens
-                i += text[i..].iter().position(|&c| c == '>').map_or(text.len() - i, |p| p + 1);
-            }
-            '!' => i += 1 + text[i + 1..].iter().take_while(|&&c| !ends_token(c)).count(),
-            c => return (anchor, Some(c)),
-        }
-    }
-    (anchor, None)
-}
-
-fn first_content_char(lines: &[Vec<char>], line: usize, column: usize) -> Option<char> {
-    node_properties(lines, line, column).1
-}
-
-/// The position of an empty scalar which no text makes, such as the value of `key:` or the entry of `- `, as libyaml
-/// reports it. saphyr-parser puts such a value at the start of the `:` token, or after the spaces which follow `-`.
-/// libyaml puts it at the end of the `:` or `-` token, and in a flow mapping (`{a: }`) at the start of the token
-/// after the `:`.
-fn empty_scalar_position(stack: &[Frame], lines: &[Vec<char>], line: usize, column: usize) -> (usize, usize) {
-    let Some(top) = stack.last() else { return (line, column) };
-    let chars: &[char] = lines.get(line.wrapping_sub(1)).map_or(&[], Vec::as_slice);
-    let at = |i: usize| chars.get(i).copied();
-    match top.node.kind {
-        // A value: the key is already in the content
-        Kind::Mapping if top.node.content.len() % 2 == 1 && at(column - 1) == Some(':') => {
-            if top.node.style == Style::Flow {
-                next_token_position(lines, line, column + 1)
-            } else if stack.iter().any(|f| f.node.style == Style::Flow) {
-                // The single pair mapping of a flow sequence (`[a: ]`) keeps the position of the `:`
-                (line, column)
-            } else {
-                (line, column + 1)
-            }
-        }
-        Kind::Sequence if top.node.style != Style::Flow => {
-            // `column - 1` is the 0-based index of the position. Go back over the spaces after the `-`
-            let mut i = column - 1;
-            while i > 0 && matches!(at(i - 1), Some(' ' | '\t')) {
-                i -= 1;
-            }
-            if i > 0 && at(i - 1) == Some('-') { (line, i + 1) } else { (line, column) }
-        }
-        _ => (line, column),
-    }
-}
-
-/// The position of the first character from the position which is not a space, a line break or in a comment.
-fn next_token_position(lines: &[Vec<char>], line: usize, column: usize) -> (usize, usize) {
-    let mut col = column;
-    for (l, text) in lines.iter().enumerate().skip(line.saturating_sub(1)) {
-        let start = (col - 1).min(text.len());
-        for (i, c) in text[start..].iter().enumerate() {
-            match c {
-                ' ' | '\t' | '\r' => {}
-                '#' => break,
-                _ => return (l + 1, start + i + 1),
-            }
-        }
-        col = 1;
-    }
-    (line, column)
-}
-
-/// The characters of the line from the 1-based column on.
-fn rest(lines: &[Vec<char>], line: usize, column: usize) -> &[char] {
-    let Some(text) = lines.get(line.wrapping_sub(1)) else { return &[] };
-    &text[column.saturating_sub(1).min(text.len())..]
 }
 
 fn push_child(stack: &mut [Frame], node: NodeRef) {
@@ -696,431 +528,13 @@ fn push_child(stack: &mut [Frame], node: NodeRef) {
     }
 }
 
-/// How far yaml.v4's scanner has read when the first document ends with the token which ends at `start` (`---`,
-/// `...`, or the end of the stream): it fetches tokens until it holds [`SCANNER_LOOKAHEAD_TOKENS`] more
-/// (`fetchMoreTokens` in internal/libyaml/scanner.go). This follows libyaml's scanner over those few tokens: what
-/// each kind of token reads, and the tokens it inserts, which count too: the start of a block collection, its end
-/// when the indentation goes back, and the KEY of a simple key, which only the `:` after the key confirms. Returns
-/// the index of the character after the last one read, or the length of the text when the scanner reaches its end.
-fn scanned_after(chars: &[char], start: usize) -> usize {
-    let column = chars[..start.min(chars.len())].iter().rev().take_while(|&&c| !is_line_break(c)).count();
-    let mut c = Cursor { chars, i: start, column, line: 0, seen: Cell::new(start) };
-    let mut need = start;
-    let mut flow = 0usize;
-    // The columns of the open block collections; none is the indentation -1 of the document
-    let mut indents: Vec<usize> = Vec::new();
-    // The line and column of a possible simple key: a scalar, a flow collection, an alias, or the anchor or tag
-    // before one
-    let mut key: Option<(usize, usize)> = None;
-    let mut tokens = 0;
-    // BLOCK-SEQUENCE-START or BLOCK-MAPPING-START when a collection starts at a column past the indentation
-    let roll = |indents: &mut Vec<usize>, column: usize| {
-        if indents.last().is_none_or(|&i| column > i) {
-            indents.push(column);
-            1
-        } else {
-            0
-        }
-    };
-    while tokens < SCANNER_LOOKAHEAD_TOKENS {
-        // Blanks, comments and line breaks before the next token
-        loop {
-            while c.is_blank(0) {
-                c.bump();
-            }
-            if c.at(0) == Some('#') {
-                while !c.is_breakz(0) {
-                    c.bump();
-                }
-            }
-            if !c.is_break(0) {
-                break;
-            }
-            c.bump();
-        }
-        if c.at(0).is_none() {
-            // STREAM-END: the scanner has looked past the end
-            return chars.len() + 1;
-        }
-        need = need.max(c.i + SCANNER_LOOKAHEAD);
-        if flow == 0 {
-            // A simple key is on one line, and BLOCK-END closes each collection indented past this token
-            if key.is_some_and(|(line, _)| line != c.line) {
-                key = None;
-            }
-            while indents.last().is_some_and(|&i| i > c.column) {
-                indents.pop();
-                tokens += 1;
-            }
-        }
-        match c.at(0) {
-            Some('%') if c.column == 0 => {
-                while !c.is_breakz(0) {
-                    c.bump();
-                }
-            }
-            Some('-' | '.') if c.document_marker() => {
-                tokens += indents.len();
-                indents.clear();
-                key = None;
-                for _ in 0..3 {
-                    c.bump();
-                }
-            }
-            Some('[' | '{') => {
-                key.get_or_insert((c.line, c.column));
-                flow += 1;
-                c.bump();
-            }
-            Some(']' | '}') => {
-                flow = flow.saturating_sub(1);
-                c.bump();
-            }
-            Some(',') => {
-                key = None;
-                c.bump();
-            }
-            Some('-') if flow == 0 && c.is_blankz(1) => {
-                key = None;
-                tokens += roll(&mut indents, c.column);
-                c.bump();
-            }
-            Some('?') if c.is_blankz(1) => {
-                key = None;
-                if flow == 0 {
-                    tokens += roll(&mut indents, c.column);
-                }
-                c.bump();
-            }
-            Some(':') if c.is_blankz(1) || (flow > 0 && c.is_flow_indicator(1)) => {
-                match key.take() {
-                    Some((_, column)) => {
-                        tokens += 1;
-                        if flow == 0 {
-                            tokens += roll(&mut indents, column);
-                        }
-                    }
-                    None if flow == 0 => tokens += roll(&mut indents, c.column),
-                    None => {}
-                }
-                c.bump();
-            }
-            Some('&' | '*' | '!') => {
-                key.get_or_insert((c.line, c.column));
-                let verbatim = c.at(0) == Some('!') && c.at(1) == Some('<');
-                c.bump();
-                if verbatim {
-                    while !c.is_breakz(0) && c.at(0) != Some('>') {
-                        c.bump();
-                    }
-                    c.bump();
-                } else {
-                    while !c.is_blankz(0) && !(flow > 0 && c.is_flow_indicator(0)) {
-                        c.bump();
-                    }
-                }
-            }
-            Some('|' | '>') if flow == 0 => {
-                key = None;
-                c.block_scalar(indents.last().map_or(0, |&i| i + 1));
-            }
-            Some(q @ ('\'' | '"')) => {
-                key.get_or_insert((c.line, c.column));
-                if !c.quoted(q) {
-                    // A scanner error: the scanner reads no further
-                    return need.max(c.seen.get());
-                }
-            }
-            _ => {
-                key.get_or_insert((c.line, c.column));
-                c.plain(flow > 0, indents.last().map_or(0, |&i| i + 1));
-            }
-        }
-        tokens += 1;
+/// The tag of a node as yaml.v4 keeps it: `tag:yaml.org,2002:str` is `!!str`, and the non-specific tag `!` stays as
+/// it is. None for no tag, which the resolver fills in.
+fn short_tag(tag: &str) -> Option<String> {
+    match tag {
+        "" => None,
+        t => Some(t.strip_prefix("tag:yaml.org,2002:").map_or_else(|| t.to_string(), |rest| format!("!!{rest}"))),
     }
-    need.max(c.seen.get())
-}
-
-/// The line breaks of libyaml (`is_break`): LF, CR, NEL, LS and PS.
-fn is_line_break(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
-}
-
-/// A position in the text for [`scanned_after`], with libyaml's line and column.
-struct Cursor<'a> {
-    chars: &'a [char],
-    i: usize,
-    column: usize,
-    line: usize,
-    /// The index after the last character looked at
-    seen: Cell<usize>,
-}
-
-impl Cursor<'_> {
-    fn at(&self, k: usize) -> Option<char> {
-        self.seen.set(self.seen.get().max(self.i + k + 1));
-        self.chars.get(self.i + k).copied()
-    }
-
-    /// The scanner fills its buffer to `k` characters from here (`cache` in libyaml).
-    fn need(&self, k: usize) {
-        self.seen.set(self.seen.get().max(self.i + k));
-    }
-
-    fn is_blank(&self, k: usize) -> bool {
-        matches!(self.at(k), Some(' ' | '\t'))
-    }
-
-    fn is_break(&self, k: usize) -> bool {
-        self.at(k).is_some_and(is_line_break)
-    }
-
-    fn is_breakz(&self, k: usize) -> bool {
-        self.at(k).is_none() || self.is_break(k)
-    }
-
-    fn is_blankz(&self, k: usize) -> bool {
-        self.is_blank(k) || self.is_breakz(k)
-    }
-
-    fn is_flow_indicator(&self, k: usize) -> bool {
-        matches!(self.at(k), Some(',' | '[' | ']' | '{' | '}'))
-    }
-
-    fn document_marker(&self) -> bool {
-        self.column == 0
-            && matches!(self.at(0), Some('-' | '.'))
-            && self.at(1) == self.at(0)
-            && self.at(2) == self.at(0)
-            && self.is_blankz(3)
-    }
-
-    fn bump(&mut self) {
-        match self.at(0) {
-            Some('\r') if self.at(1) == Some('\n') => {
-                self.i += 2;
-                self.line += 1;
-                self.column = 0;
-            }
-            Some(c) if is_line_break(c) => {
-                self.i += 1;
-                self.line += 1;
-                self.column = 0;
-            }
-            Some(_) => {
-                self.i += 1;
-                self.column += 1;
-            }
-            None => {}
-        }
-    }
-
-    /// `yaml_parser_scan_plain_scalar`: the scalar goes on over lines, past the blanks and breaks which it reads,
-    /// until `: `, ` #`, a document marker, a line indented less than `indent`, or a flow indicator in a flow. The
-    /// buffer is filled like in [`Cursor::quoted`].
-    fn plain(&mut self, flow: bool, indent: usize) {
-        loop {
-            self.need(4);
-            if self.document_marker() || self.at(0) == Some('#') {
-                return;
-            }
-            while !self.is_blankz(0) {
-                if self.at(0) == Some(':') && (self.is_blankz(1) || (flow && self.is_flow_indicator(1))) {
-                    return;
-                }
-                if flow && self.is_flow_indicator(0) {
-                    return;
-                }
-                self.bump();
-                self.need(2);
-            }
-            if !(self.is_blank(0) || self.is_break(0)) {
-                return;
-            }
-            self.need(1);
-            self.blanks();
-            if !flow && self.column < indent {
-                return;
-            }
-        }
-    }
-
-    /// `scanFlowScalar`: a single or double quoted scalar, to its closing quote, with the buffer fills of yaml.v4's
-    /// scanner: four characters at the start of each run, two after each character in it, three for an escaped line
-    /// break, and the digits of a `\x`, `\u` or `\U` escape. False where yaml.v4 stops with a scanner error: an
-    /// unknown escape, a digit which is not hex, or an escape of no Unicode character.
-    fn quoted(&mut self, quote: char) -> bool {
-        self.bump();
-        loop {
-            self.need(4);
-            if self.at(0).is_none() {
-                return true;
-            }
-            while !self.is_blankz(0) {
-                match self.at(0) {
-                    Some('\'') if quote == '\'' && self.at(1) == Some('\'') => {
-                        self.bump();
-                        self.bump();
-                    }
-                    Some(c) if c == quote => break,
-                    // An escaped line break ends the run
-                    Some('\\') if quote == '"' && self.is_break(1) => {
-                        self.need(3);
-                        self.bump();
-                        self.bump();
-                        break;
-                    }
-                    Some('\\') if quote == '"' => {
-                        let digits = match self.at(1) {
-                            Some('x') => 2,
-                            Some('u') => 4,
-                            Some('U') => 8,
-                            Some(
-                                '0' | 'a' | 'b' | 't' | '\t' | 'n' | 'v' | 'f' | 'r' | 'e' | ' ' | '"' | '\'' | '\\'
-                                | 'N' | '_' | 'L' | 'P',
-                            ) => 0,
-                            _ => return false,
-                        };
-                        self.bump();
-                        self.bump();
-                        if digits > 0 {
-                            self.need(digits);
-                            let mut value = 0u32;
-                            for k in 0..digits {
-                                let Some(d) = self.at(k).and_then(|c| c.to_digit(16)) else { return false };
-                                value = (value << 4) | d;
-                            }
-                            if (0xD800..=0xDFFF).contains(&value) || value > 0x10FFFF {
-                                return false;
-                            }
-                            for _ in 0..digits {
-                                self.bump();
-                            }
-                        }
-                    }
-                    _ => self.bump(),
-                }
-                self.need(2);
-            }
-            self.need(1);
-            if self.at(0) == Some(quote) {
-                self.bump();
-                return true;
-            }
-            self.blanks();
-        }
-    }
-
-    /// The blanks and line breaks between the runs of a quoted or plain scalar, with the buffer fills of yaml.v4's
-    /// scanner: two before a line break, one after each.
-    fn blanks(&mut self) {
-        while self.is_blank(0) || self.is_break(0) {
-            if self.is_break(0) {
-                self.need(2);
-            }
-            self.bump();
-            self.need(1);
-        }
-    }
-
-    /// `yaml_parser_scan_block_scalar`: the header, then the lines indented at least as much as the first line with
-    /// content (at least `indent`, and 1), with the empty lines among them.
-    fn block_scalar(&mut self, indent: usize) {
-        self.bump();
-        let mut increment = 0;
-        while let Some(c @ ('+' | '-' | '0'..='9')) = self.at(0) {
-            increment = c.to_digit(10).map_or(increment, |d| d as usize);
-            self.bump();
-        }
-        while self.is_blank(0) {
-            self.bump();
-        }
-        if self.at(0) == Some('#') {
-            while !self.is_breakz(0) {
-                self.bump();
-            }
-        }
-        if !self.is_break(0) {
-            return;
-        }
-        self.bump();
-        let mut content = if increment > 0 { indent.saturating_sub(1) + increment } else { 0 };
-        let mut max = 0;
-        // The empty lines before the content, and the indentation of the first line with content
-        let breaks = |c: &mut Self, content: usize, max: &mut usize| loop {
-            while (content == 0 || c.column < content) && c.at(0) == Some(' ') {
-                c.bump();
-            }
-            *max = (*max).max(c.column);
-            if !c.is_break(0) {
-                return;
-            }
-            c.bump();
-        };
-        breaks(self, content, &mut max);
-        if content == 0 {
-            content = max.max(indent).max(1);
-        }
-        while self.column == content && self.at(0).is_some() {
-            while !self.is_breakz(0) {
-                self.bump();
-            }
-            if self.at(0).is_none() {
-                return;
-            }
-            self.bump();
-            breaks(self, content, &mut max);
-        }
-    }
-}
-
-fn position(span: &Span) -> (usize, usize) {
-    (span.start.line(), span.start.col() + 1)
-}
-
-fn short_tag(t: &Tag) -> String {
-    if t.handle == "tag:yaml.org,2002:" || t.handle == "!!" {
-        format!("!!{}", t.suffix)
-    } else {
-        format!("{}{}", t.handle, t.suffix)
-    }
-}
-
-/// Turns a message of saphyr-parser into the message of libyaml that yaml.v4 reports. Both describe the problem
-/// after the context: "while parsing a block mapping, did not find expected key" is "did not find expected key".
-fn error_message(info: &str, lines: &[Vec<char>], line: usize, column: usize) -> String {
-    let m = info.trim();
-    if m.ends_with("found unknown anchor") {
-        return format!("unknown anchor '{}' referenced", name_after(lines, line, column, '*'));
-    }
-    let m = match m.find(", ") {
-        Some(i) if m.starts_with("while ") => &m[i + 2..],
-        _ => m,
-    };
-    // libyaml words the end of a flow sequence like the one of a flow mapping
-    if m == "expected ',' or ']'" {
-        return "did not find expected ',' or ']'".to_string();
-    }
-    m.to_string()
-}
-
-/// Whether the innermost open collection is the mapping which saphyr makes of a single `key: value` pair in a flow
-/// sequence (`[a, b: c]`, `[[a]: b`, `[{a: b}: c`), recorded from the event that opened it, so neither the key nor
-/// tags and anchors before either collection matter.
-fn in_implicit_pair(stack: &[Frame]) -> bool {
-    stack.last().is_some_and(|f| f.implicit_pair)
-}
-
-/// Reads the name of an anchor (`&name`) or an alias (`*name`) at the position. A node with an anchor starts at the
-/// anchor, or at its tag when the tag comes first.
-fn name_after(lines: &[Vec<char>], line: usize, column: usize, sigil: char) -> String {
-    let rest = rest(lines, line, column);
-    let Some(start) = rest.iter().position(|&c| c == sigil) else { return String::new() };
-    rest[start + 1..].iter().take_while(|c| !c.is_whitespace() && !matches!(c, ',' | '[' | ']' | '{' | '}')).collect()
-}
-
-fn anchor_name(lines: &[Vec<char>], line: usize, column: usize) -> String {
-    node_properties(lines, line, column).0.unwrap_or_default()
 }
 
 /// Resolves the tag of a plain scalar like yaml.v4 does (`resolve` in internal/libyaml/resolver.go).
@@ -1419,6 +833,12 @@ mod tests {
         assert_eq!(pos("[a: ]", &[0, 1]), (1, 3));
         // An anchor or a tag is the start of the node
         assert_eq!(pos("a: &x\nb: *x\n", &[1]), (1, 4));
+        // The value of an explicit key without one is at the end of the block, which yaml.v4 moves back to the
+        // comments indented like the block; their column is one past the `#`
+        assert_eq!(pos("? a\n", &[1]), (2, 1));
+        assert_eq!(pos("? a\n# c\n", &[1]), (2, 2));
+        assert_eq!(pos("x:\n  ? a\n  # c\nb: c\n", &[1, 1]), (3, 4));
+        assert_eq!(pos("x:\n  ? a\n# c\nb: c\n", &[1, 1]), (3, 1));
     }
 
     #[test]
@@ -1633,6 +1053,63 @@ d: e
         ] {
             let e = load(src).expect_err(src);
             assert_eq!((e.message.as_str(), e.line, e.column), (msg, line, column), "{src:?}");
+        }
+    }
+
+    /// Syntax errors with the messages and positions of yaml.v4 (go.yaml.in/yaml/v4 v4.0.0-rc.6, as jactionlint v2
+    /// reports them), or None where it reads the document.
+    #[test]
+    fn syntax_errors_like_yaml_v4() {
+        for (src, want) in [
+            // At the character where the scanner stops in an anchor, a tag or the header of a block scalar, not at the
+            // start of the token
+            ("a: & x\n", Some(("did not find expected alphabetic or numeric character", 1, 5))),
+            ("a: *\n", Some(("did not find expected alphabetic or numeric character", 1, 5))),
+            ("a: &a@ b\n", None),
+            ("a: !<x\n", Some(("did not find the expected '>'", 1, 7))),
+            ("a: !x{y}\n", Some(("found character '{' that is not allowed in a YAML tag", 1, 6))),
+            ("a: !! x\n", Some(("did not find expected tag URI", 1, 6))),
+            ("a: !e!x y\n", Some(("found undefined tag handle", 1, 4))),
+            ("a: |0\n", Some(("found an indentation indicator equal to 0", 1, 5))),
+            ("a: |x\n", Some(("did not find expected comment or line break", 1, 5))),
+            ("a: >-2 x\n", Some(("did not find expected comment or line break", 1, 8))),
+            ("a: \"\\q\"\n", Some(("found unknown escape character", 1, 5))),
+            ("a: \"\\x4g\"\n", Some(("did not find expected hexadecimal number", 1, 7))),
+            // A simple key without its `:`, and indicators where the scanner does not allow them
+            ("a: b\nc\nd: e\n", Some(("could not find expected ':'", 3, 1))),
+            ("on:\n  push\n  x: y\n", Some(("mapping values are not allowed in this context", 3, 4))),
+            ("a: b: c\n", Some(("mapping values are not allowed in this context", 1, 5))),
+            ("a: b\n- c\n", Some(("did not find expected key", 2, 1))),
+            ("key: \"v\" x: y\n", Some(("mapping values are not allowed in this context", 1, 11))),
+            // A quoted scalar followed by more content is a scalar: what comes after it is the parser's error, or the
+            // next document
+            ("\"a\" \"b\"\n", None),
+            ("a: \"b\" \"c\"\n", Some(("did not find expected key", 1, 8))),
+            ("- \"a\" b\n", Some(("did not find expected '-' indicator", 1, 7))),
+            // An unclosed flow collection, also when a `key: value` pair in it is the last entry
+            ("a: [b: c\n", Some(("did not find expected ',' or ']'", 2, 1))),
+            ("a: [b\nc: d\n", Some(("did not find expected ',' or ']'", 2, 2))),
+            ("a: {b: [c}\n", Some(("did not find expected ',' or ']'", 1, 10))),
+            ("[a, b\n", Some(("did not find expected ',' or ']'", 2, 1))),
+            // What saphyr-parser rejected: a plain scalar with `- ` in it, a continuation line of a quoted scalar or a
+            // flow collection indented less than its block, a comment right after a quoted scalar, a comment between
+            // the lines of a plain scalar, and what comes after the first document
+            ("-- - # c\n", None),
+            ("on:\n  schedule:\n    - cron: '0\n 6 * * 1'\njobs: {}\n", None),
+            ("on:\n  pull_request:\n    types: [opened,\n synchronize]\njobs: {}\n", None),
+            ("name: 'x'# c\njobs: {}\n", None),
+            ("#\n issue #232\non: push\n", None),
+            ("on: push\n---\n\"a\" \"b\"\n", None),
+            ("on: push\n--- [\n", None),
+            ("a: |2\n  x\n   y\n", None),
+            ("%YAML 1.1\n---\na: b\n", None),
+            // Directives: only %YAML 1.1 and %TAG, as in yaml.v4
+            ("%YAML 1.2\n---\na: b\n", Some(("found incompatible YAML document", 1, 1))),
+            ("%FOO\n---\na: b\n", Some(("found unknown directive name", 1, 5))),
+            ("a: b\n--- x\n...\n%\n", None),
+        ] {
+            let got = load(src).err();
+            assert_eq!(got.as_ref().map(|e| (e.message.as_str(), e.line, e.column)), want, "{src:?}");
         }
     }
 

@@ -78,27 +78,28 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
 
-Two known differences are not on purpose, both about a file with more than one YAML document:
+YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
+jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
+error, message and position of v2: libyaml's rules for tabs, simple keys, flow collections and indentation, how far
+its scanner reads ahead of the parser (two tokens, and on to the `:` of a possible simple key, into the next
+document too), the marks of the comments which move the end of a block, and the reader, which decodes the input in
+chunks of 512 bytes, so bytes which are not valid text are an error only in a chunk the scanner reaches. An earlier
+version built the tree from saphyr-parser and mapped its errors; saphyr rejects files which libyaml reads
+(`-- - # c`, a quoted scalar continued at a lower indentation) and reads others which libyaml rejects, which no
+mapping fixes. The port was checked against v2 on the 919 YAML files of testdata, about 115,000 files made from them
+(characters of `-?:,[]{}#&*!|>'"%@`, line breaks and tabs inserted or deleted, truncations, duplicated lines,
+invalid UTF-8 and UTF-16 near the ends of chunks) and from random YAML fragments, by the first YAML error, and on
+100,000 of them by the whole `yaml.Node` tree (kinds, styles, tags, anchors, values and positions); all match. What
+is left of libyaml, on purpose:
 
-- yaml.v4 decodes the file in chunks of 512 bytes as its scanner reads on, so bytes which are not valid text are an
-  error only in a chunk that the scanner reaches; past it, v2 checks the first document as usual. The scanner reads
-  two tokens into the next document, which `scanned_after` in jactionlint-yaml follows with libyaml's rules for
-  them. After a YAML syntax error in the first document the port does not follow it: when the tokens after the
-  error run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
-- An error of libyaml's scanner in those two tokens of the next document, such as `mapping keys are not allowed in
-  this context` for `&a ? b`, is the YAML error of the file in v2. The port only checks the first document, except
-  for the tabs which libyaml rejects (below).
-
-Tabs are where saphyr-parser and libyaml differ most: libyaml skips a tab between tokens only in a flow collection or
-where no simple key may start, and rejects one in the indentation of a plain or block scalar; saphyr rejects other
-tabs, with other messages. The `tabs` module of jactionlint-yaml follows libyaml's scanner over the file (flow level,
-indentation, simple keys, the comments it reads ahead) to the first tab it rejects, with yaml.v4's message and
-position. Whether v2 reports that error or one of its parser first depends on how far the scanner reads ahead of the
-parser (two tokens, and on to the `:` of a possible simple key), which the module follows too: saphyr parses the text
-before the tab, and the tab wins unless saphyr's error is at a token which the parser reaches before the scanner
-reaches the tab. The tabs which libyaml skips as separation are given to saphyr as spaces. On a few thousand files of
-testdata with tabs placed at line starts, after `-`, `?` and `:`, in flow collections, scalars and comments, the port
-reports what v2 reports, except where it already differs with spaces in place of the tabs.
+- **Comments.** The port keeps the marks of comments, not their text: the tree has no `HeadComment`,
+  `LineComment` or `FootComment`. v2 reads them only in `--migrate-config`, which the port does on the text
+  (above); the comment index of the workflow parser reads the source.
+- **The token queue of Go.** yaml.v4 drops consumed tokens from its queue only when the slice is full, and a
+  comment after `,` belongs to the token before the `,` only when that token is still in the slice. The port always
+  takes the token before. The token only decides when the parser moves past the comment, which no difference in a
+  tree or an error was found for.
+- **Errors.** The port keeps the problem and its mark, not libyaml's context (see the config files below).
 
 On Windows, go-runewidth takes East Asian widths from the code page of the console; the port takes the default
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
@@ -116,7 +117,7 @@ scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not 
 
 | Go dependency | Rust crate | Status |
 | --- | --- | --- |
-| go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `jactionlint-yaml` | done: positions, tags and error messages match yaml.v4 on the goldens, and for tabs |
+| go.yaml.in/yaml/v4 (`yaml.Node`) | a port of its scanner and parser, with our own node tree, in `jactionlint-yaml` | done: trees, positions and syntax errors match yaml.v4 on testdata and on about 115,000 broken files |
 | spf13/pflag | a parser written for the port, `jactionlint::cli::options`, which accepts what pflag accepts and gives its errors (clap's differ) | done |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
