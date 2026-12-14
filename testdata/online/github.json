@@ -111,6 +111,70 @@
         }
       }
     },
+    "example/branch-filter": {
+      "repo": {
+        "archived": false,
+        "default_branch": "main"
+      },
+      "branches": {
+        "branches": [
+          {
+            "name": "develop",
+            "sha": "1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "main",
+            "sha": "2222222222222222222222222222222222222222"
+          },
+          {
+            "name": "pushed-after-fetch",
+            "sha": "3333333333333333333333333333333333333333"
+          }
+        ]
+      }
+    },
+    "example/branch-filter-many": {
+      "repo": {
+        "archived": false,
+        "default_branch": "master"
+      },
+      "branches": {
+        "branches": [
+          {
+            "name": "develop",
+            "sha": "4444444444444444444444444444444444444444"
+          }
+        ],
+        "truncated": true
+      },
+      "refs": {
+        "heads/main": {
+          "found": false
+        },
+        "heads/release/v9": {
+          "sha": "5555555555555555555555555555555555555555",
+          "found": true
+        },
+        "heads/relase/v9": {
+          "found": false
+        }
+      }
+    },
+    "example/branch-filter-unknown": {
+      "repo": {
+        "archived": false,
+        "default_branch": "main"
+      },
+      "branches": {
+        "branches": [
+          {
+            "name": "develop",
+            "sha": "6666666666666666666666666666666666666666"
+          }
+        ],
+        "truncated": true
+      }
+    },
     "ghost-owner/deploy": {
       "missing": true
     },

@@ -44,6 +44,19 @@ func gitRun(t *testing.T, dir string, args ...string) {
 // rule.
 func lintBranchFilter(t *testing.T, root, rel, cfg, workflow string) []string {
 	t.Helper()
+	return lintBranchFilterWith(t, &LinterOptions{WorkingDir: root}, root, rel, cfg, workflow)
+}
+
+// lintBranchFilterOnline is lintBranchFilter with the online checks, which answer with testdata/online/github.json, for
+// the repository of GITHUB_REPOSITORY.
+func lintBranchFilterOnline(t *testing.T, repo, root, rel, cfg, workflow string) []string {
+	t.Helper()
+	t.Setenv("GITHUB_REPOSITORY", repo)
+	return lintBranchFilterWith(t, &LinterOptions{WorkingDir: root, Online: true, GitHubClient: onlineFixtureClient(t)}, root, rel, cfg, workflow)
+}
+
+func lintBranchFilterWith(t *testing.T, opts *LinterOptions, root, rel, cfg, workflow string) []string {
+	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
@@ -51,7 +64,7 @@ func lintBranchFilter(t *testing.T, root, rel, cfg, workflow string) []string {
 	if err := os.WriteFile(p, []byte(workflow), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	l, err := NewLinter(io.Discard, &LinterOptions{WorkingDir: root})
+	l, err := NewLinter(io.Discard, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,8 +259,13 @@ func TestUnmatchedBranchFilterNeedsEveryBranch(t *testing.T) {
 func TestUnmatchedBranchFilterIgnoreSurvivesAClone(t *testing.T) {
 	const on = "on:\n  push:\n    branches: [master] # jactionlint ignore=unmatched-branch-filter\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"
 	const cfg = "profile: default\nrules:\n  unused-ignore: error\n"
-	unused := func(root string) []string {
+	unused := func(root string, online ...string) []string {
 		t.Helper()
+		opts := &LinterOptions{WorkingDir: root}
+		if len(online) > 0 {
+			t.Setenv("GITHUB_REPOSITORY", online[0])
+			opts.Online, opts.GitHubClient = true, onlineFixtureClient(t)
+		}
 		p := filepath.Join(root, ".github", "workflows", "ci.yaml")
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -255,7 +273,7 @@ func TestUnmatchedBranchFilterIgnoreSurvivesAClone(t *testing.T) {
 		if err := os.WriteFile(p, []byte(on), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		l, err := NewLinter(io.Discard, &LinterOptions{WorkingDir: root})
+		l, err := NewLinter(io.Discard, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -281,4 +299,113 @@ func TestUnmatchedBranchFilterIgnoreSurvivesAClone(t *testing.T) {
 	if got := unused(ci); len(got) != 0 {
 		t.Errorf("clone without origin/HEAD: %q", got)
 	}
+	// With the online checks: GitHub answers, or it does not know the repository and the clone cannot say
+	if got := unused(ci, "example/branch-filter"); len(got) != 0 {
+		t.Errorf("online: %q", got)
+	}
+	if got := unused(ci, "ghost-owner/deploy"); len(got) != 0 {
+		t.Errorf("online, GitHub does not know the repository, clone without origin/HEAD: %q", got)
+	}
+	// The list of GitHub is cut short and the lookup of the branch fails: the branch may exist
+	if got := unused(full, "example/branch-filter-unknown"); len(got) != 0 {
+		t.Errorf("online, the branch was not looked up: %q", got)
+	}
+}
+
+// TestUnmatchedBranchFilterOnline checks that with the online checks the branches and the default branch are the ones
+// of the repository on GitHub, with the local branches of the clone, and that the rule falls back to the clone when
+// GitHub does not know the repository.
+func TestUnmatchedBranchFilterOnline(t *testing.T) {
+	const wf = ".github/workflows/ci.yaml"
+	const jobs = "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"
+	check := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %d messages, want %d: %q", len(got), len(want), got)
+		}
+		for i, w := range want {
+			if !strings.Contains(got[i], w) {
+				t.Errorf("message %d is %q, want it to contain %q", i, got[i], w)
+			}
+		}
+	}
+
+	t.Run("a branch pushed after the last fetch", func(t *testing.T) {
+		root := branchRepo(t, "main", []string{"develop"})
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [develop, pushed-after-fetch, gone]\n"+jobs)
+		check(t, got, []string{`the entry "gone" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of example/branch-filter on GitHub and the local branches of the clone`})
+	})
+	t.Run("a checkout without refs/remotes/origin/HEAD", func(t *testing.T) {
+		root := branchRepo(t, "main", nil, "--single-branch")
+		gitRun(t, root, "remote", "set-head", "origin", "-d")
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterDefault, "on:\n  push:\n    branches: [master]\n"+jobs)
+		check(t, got, []string{`the entry "master" of "branches" names no branch of the repository, whose default branch is "main", so "push" never starts the workflow for "main"`})
+	})
+	t.Run("a remote-tracking branch that GitHub no longer has", func(t *testing.T) {
+		root := branchRepo(t, "main", []string{"master"})
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterDefault, "on:\n  push:\n    branches: [master]\n"+jobs)
+		check(t, got, []string{`whose default branch is "main"`})
+	})
+	t.Run("a local branch that is not pushed yet", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		gitRun(t, root, "branch", "wip")
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [wip]\n"+jobs)
+		check(t, got, nil)
+	})
+	t.Run("the default branch of GitHub wins over the one of the clone", func(t *testing.T) {
+		root := branchRepo(t, "master", []string{"main"})
+		got := lintBranchFilterOnline(t, "example/branch-filter-many", root, wf, branchFilterDefault, "on:\n  push:\n    branches: [main]\n"+jobs)
+		check(t, got, []string{`the entry "main" of "branches" names no branch of the repository, whose default branch is "master"`})
+	})
+	t.Run("a cut list asks for the other names one by one", func(t *testing.T) {
+		root := branchRepo(t, "master", nil)
+		got := lintBranchFilterOnline(t, "example/branch-filter-many", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [develop, release/v9, relase/v9]\n"+jobs)
+		check(t, got, []string{`the entry "relase/v9" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of example/branch-filter-many on GitHub`})
+	})
+	t.Run("no lookup for a filter that cannot be reported", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		t.Setenv("GITHUB_REPOSITORY", "example/branch-filter")
+		c := onlineFixtureClient(t)
+		on := "on:\n  push:\n    branches: [main, master]\n  pull_request:\n    branches: ['ma*', master]\n  pull_request_target:\n    branches-ignore: [master]\n"
+		got := lintBranchFilterWith(t, &LinterOptions{WorkingDir: root, Online: true, GitHubClient: c}, root, wf, branchFilterDefault, on+jobs)
+		check(t, got, nil)
+		if n := c.Calls(); n != 0 {
+			t.Errorf("%d lookups, want none", n)
+		}
+		got = lintBranchFilterWith(t, &LinterOptions{WorkingDir: root, Online: true, GitHubClient: c}, root, wf, branchFilterDefault, "on:\n  push:\n    branches: [master, develop]\n"+jobs)
+		check(t, got, []string{`whose default branch is "main"`})
+		if n := c.Calls(); n == 0 {
+			t.Error("GitHub was not asked for a filter that can be reported")
+		}
+	})
+	t.Run("the local branches cannot be listed", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		gitRun(t, root, "branch", "wip")
+		gitRun(t, root, "pack-refs", "--all")
+		f, err := os.OpenFile(filepath.Join(root, ".git", "packed-refs"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("this is not a valid packed-refs line\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [wip]\n"+jobs)
+		check(t, got, nil)
+	})
+	t.Run("GitHub does not know the repository: the clone", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		got := lintBranchFilterOnline(t, "ghost-owner/deploy", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [master]\n"+jobs)
+		check(t, got, []string{`whose default branch is "main"`})
+		got = lintBranchFilterOnline(t, "ghost-owner/deploy", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [main, gone]\n"+jobs)
+		check(t, got, []string{`the entry "gone" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of the clone, which "git fetch" updates`})
+	})
+	t.Run("GitHub does not know the repository and the clone does not know every branch", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		gitRun(t, root, "remote", "set-head", "origin", "-d")
+		got := lintBranchFilterOnline(t, "ghost-owner/deploy", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [master]\n"+jobs)
+		check(t, got, nil)
+	})
 }
