@@ -217,6 +217,11 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 push_child(&mut stack, node);
             }
             Event::Scalar(value, style, anchor_id, tag) => {
+                let (line, column) = if value.is_empty() && anchor_id == 0 && tag.is_none() && span.start == span.end {
+                    empty_scalar_position(&stack, &lines, line, column)
+                } else {
+                    (line, column)
+                };
                 let mut n = Node::new(Kind::Scalar, line, column);
                 n.style = match style {
                     ScalarStyle::Plain => Style::Plain,
@@ -333,6 +338,54 @@ fn first_content_char(lines: &[&str], line: usize, column: usize) -> Option<char
             c => return Some(*c),
         }
     }
+}
+
+/// The position of an empty scalar which no text makes, such as the value of `key:` or the entry of `- `, as libyaml
+/// reports it. saphyr-parser puts such a value at the start of the `:` token, or after the spaces which follow `-`.
+/// libyaml puts it at the end of the `:` or `-` token, and in a flow mapping (`{a: }`) at the start of the token
+/// after the `:`.
+fn empty_scalar_position(stack: &[Frame], lines: &[&str], line: usize, column: usize) -> (usize, usize) {
+    let Some(top) = stack.last() else { return (line, column) };
+    let chars: Vec<char> = lines.get(line.wrapping_sub(1)).map(|l| l.chars().collect()).unwrap_or_default();
+    let at = |i: usize| chars.get(i).copied();
+    match top.node.kind {
+        // A value: the key is already in the content
+        Kind::Mapping if top.node.content.len() % 2 == 1 && at(column - 1) == Some(':') => {
+            if top.node.style == Style::Flow {
+                next_token_position(lines, line, column + 1)
+            } else if stack.iter().any(|f| f.node.style == Style::Flow) {
+                // The single pair mapping of a flow sequence (`[a: ]`) keeps the position of the `:`
+                (line, column)
+            } else {
+                (line, column + 1)
+            }
+        }
+        Kind::Sequence if top.node.style != Style::Flow => {
+            // `column - 1` is the 0-based index of the position. Go back over the spaces after the `-`
+            let mut i = column - 1;
+            while i > 0 && matches!(at(i - 1), Some(' ' | '\t')) {
+                i -= 1;
+            }
+            if i > 0 && at(i - 1) == Some('-') { (line, i + 1) } else { (line, column) }
+        }
+        _ => (line, column),
+    }
+}
+
+/// The position of the first character from the position which is not a space, a line break or in a comment.
+fn next_token_position(lines: &[&str], line: usize, column: usize) -> (usize, usize) {
+    let mut col = column;
+    for (l, text) in lines.iter().enumerate().skip(line.saturating_sub(1)) {
+        for (i, c) in text.chars().enumerate().skip(col - 1) {
+            match c {
+                ' ' | '\t' | '\r' => {}
+                '#' => break,
+                _ => return (l + 1, i + 1),
+            }
+        }
+        col = 1;
+    }
+    (line, column)
 }
 
 fn push_child(stack: &mut [Frame], node: NodeRef) {
@@ -624,6 +677,36 @@ mod tests {
         let e = load("a: *nope\n").unwrap_err();
         assert_eq!(e.message, "unknown anchor 'nope' referenced");
         assert_eq!((e.line, e.column), (1, 4));
+    }
+
+    #[test]
+    fn empty_scalars_like_libyaml() {
+        let pos = |src: &str, path: &[usize]| {
+            let d = load(src).unwrap();
+            let mut n = d.root.content[0].clone();
+            for &i in path {
+                n = n.content[i].clone();
+            }
+            assert!(n.is_null(), "{src:?} {n:?}");
+            (n.line, n.column)
+        };
+        // At the end of the `:` or `-`, wherever the comments and spaces after it are
+        assert_eq!(pos("a:\n", &[1]), (1, 3));
+        assert_eq!(pos("a:   # c\nb: 1\n", &[1]), (1, 3));
+        assert_eq!(pos("  '': \n", &[1]), (1, 6));
+        assert_eq!(pos("- \n- x\n", &[0]), (1, 2));
+        assert_eq!(pos("-\n- x\n", &[0]), (1, 2));
+        assert_eq!(pos("x:\n  -\n  - \n", &[1, 1]), (3, 4));
+        assert_eq!(pos("x:\n- \n- y\n", &[1, 0]), (2, 2));
+        assert_eq!(pos("- a:\n", &[0, 1]), (1, 5));
+        // At the token after the `:` in a flow mapping
+        assert_eq!(pos("{a: }", &[1]), (1, 5));
+        assert_eq!(pos("{a: , b: 1}", &[1]), (1, 5));
+        assert_eq!(pos("{a: # c\n }", &[1]), (2, 2));
+        assert_eq!(pos("{a}", &[1]), (1, 3));
+        assert_eq!(pos("[a: ]", &[0, 1]), (1, 3));
+        // An anchor or a tag is the start of the node
+        assert_eq!(pos("a: &x\nb: *x\n", &[1]), (1, 4));
     }
 
     #[test]
