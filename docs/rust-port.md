@@ -89,7 +89,23 @@ and share one 0.x version.
 While v2 is released from Go, release-please owns the tags, the GitHub releases and the changelog, so release-plz
 only uploads crates: bump the versions in the manifests, merge, and run the workflow by hand on main. A new crate
 cannot be created through trusted publishing: publish its first version by hand with a token that has the
-`publish-new` scope, then add its Trusted Publisher.
+`publish-new` scope, then add its Trusted Publisher (crate settings on crates.io, or `POST
+/api/v1/trusted_publishing/github_configs` with a token that has the `trusted-publishing` scope).
+
+Two things bit the first publish:
+
+- crates.io limits how many new crates an account creates in a short time (five, then one every ten minutes or so).
+  `cargo publish --workspace` stops at the limit with a 429 that says when to try again; publish the rest one by one
+  in dependency order.
+- `cargo publish` verifies each crate against the packaged versions of the others, and treats a packaged version as
+  immutable, as if it came from crates.io. A dry run before a change to a dependency leaves a stale build of that
+  version in `target/`, and the next run fails to compile against it. Run `cargo clean -p <crate>` for the internal
+  crates, and remove `target/package`, before publishing again.
+
+The repository needs no secret for any of this: the token comes from OIDC, and the GitHub token of the run is enough
+for release-plz while it makes no tags or releases. When v3 lets release-plz open release pull requests, it needs a
+`RELEASE_PLZ_TOKEN` secret (a token with `contents: write` and `pull-requests: write`) because pull requests made with
+the token of the run do not run CI, as in mr-boxington.
 
 ## Order of work
 
