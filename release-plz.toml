@@ -1,17 +1,23 @@
-# release-plz publishes the crates of the Rust port (crates/) to crates.io. See docs/rust-port.md.
+# release-plz releases the crates of the Rust port (crates/). See docs/rust-port.md.
 #
-# v2 is still released from the Go code by release-please, which owns the `v*` tags, the GitHub releases and
-# CHANGELOG.md. Until v3 switches the release to Rust, release-plz only publishes crates: it creates no tag, no
-# GitHub release, no changelog and no release pull request (.github/workflows/release-plz.yaml runs `release`
-# by hand, never `release-pr`). Versions are bumped by hand in the manifests meanwhile.
+# On every push to main it opens or updates a release pull request that bumps the versions and writes the changelogs
+# (crates/*/CHANGELOG.md). Merging it publishes to crates.io with trusted publishing, tags, and drafts a GitHub
+# pre-release of `jactionlint`, which communique rewrites and .github/workflows/release-plz.yaml then publishes.
+#
+# v2 is still released from the Go code by release-please, which owns the `v*` tags, the "Latest" GitHub release and
+# CHANGELOG.md. Nothing here may touch those until v3 switches the release to Rust:
+# - the Rust tags start with the crate name (`jactionlint-v3.0.0-alpha.1`), so release.yaml, which builds the Go
+#   release on `v*.*.*`, does not run for them
+# - the release of `jactionlint` is a pre-release and never "Latest"
+# - release-please-config.json excludes the paths of the port from the v2 changelog
 [workspace]
-git_tag_enable = false
-git_release_enable = false
-changelog_update = false
 pr_labels = ["release"]
+# Releases happen by merging a release PR, not by any push that happens to carry a version bump
 release_always = false
 # The library targets have no stability promise (every crate says so), so their public API is not a semver contract
 semver_check = false
+# A library: crates.io is its distribution. Only the command has a GitHub release (see below).
+git_release_enable = false
 
 # Two version tiers, as in mr-boxington:
 #
@@ -24,6 +30,16 @@ semver_check = false
 [[package]]
 name = "jactionlint"
 publish = true
+git_release_enable = true
+# Drafted so that communique rewrites the notes before anyone sees them; release-plz.yaml publishes it afterwards
+git_release_draft = true
+# A SemVer pre-release (3.0.0-alpha.1) is a GitHub pre-release
+git_release_type = "auto"
+# The latest v2 release stays "Latest" until v3 ships
+git_release_latest = false
+# The default for a workspace, spelled out because the `v{{ version }}` of the Go releases must not be used yet.
+# Switch to it when v3 replaces v2.
+git_tag_name = "jactionlint-v{{ version }}"
 
 [[package]]
 name = "jactionlint-config"

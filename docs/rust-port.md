@@ -86,10 +86,25 @@ Versions come in two tiers (see release-plz.toml). `jactionlint` continues the v
 pre-release (3.0.0-alpha.N) until the port reaches parity. The other crates are internals with no stability promise
 and share one 0.x version.
 
-While v2 is released from Go, release-please owns the tags, the GitHub releases and the changelog, so release-plz
-only uploads crates: bump the versions in the manifests, merge, and run the workflow by hand on main. A new crate
-cannot be created through trusted publishing: publish its first version by hand with a token that has the
-`publish-new` scope, then add its Trusted Publisher (crate settings on crates.io, or `POST
+Releases work as in mr-boxington. On every push to main, release-plz opens or updates a release pull request that
+bumps the versions and writes `crates/*/CHANGELOG.md`. Merging it publishes the new versions, tags every crate
+(`jactionlint-v3.0.0-alpha.1`, `jactionlint-core-v0.0.2`, ...) and drafts a GitHub pre-release of `jactionlint` only.
+communique rewrites the notes of the draft from the commits of the port (the `rust` package in communique.toml:
+`crates/`, `Cargo.toml`, `Cargo.lock`, compared with the previous `jactionlint-v*` tag), then the workflow publishes
+it. A communique failure keeps the release-plz notes and does not stop the release.
+
+v2 is still released from Go by release-please, which owns the `v*` tags, the "Latest" release and CHANGELOG.md. The
+two do not meet:
+
+- the Rust tags start with the crate name, so release.yaml, which builds the Go release on `v*.*.*`, ignores them
+- the Rust release is a pre-release and is never marked "Latest"
+- release-please-config.json excludes `crates/`, `Cargo.toml`, `Cargo.lock`, release-plz.toml and rustfmt.toml from
+  the v2 changelog, and the auto-merge of releases only merges the release-please branch
+
+When v3 replaces v2, `jactionlint` takes the `v{{ version }}` tags and "Latest", and release-please is retired.
+
+A new crate cannot be created through trusted publishing: publish its first version by hand with a token that has
+the `publish-new` scope, then add its Trusted Publisher (crate settings on crates.io, or `POST
 /api/v1/trusted_publishing/github_configs` with a token that has the `trusted-publishing` scope).
 
 Two things bit the first publish:
@@ -102,10 +117,13 @@ Two things bit the first publish:
   version in `target/`, and the next run fails to compile against it. Run `cargo clean -p <crate>` for the internal
   crates, and remove `target/package`, before publishing again.
 
-The repository needs no secret for any of this: the token comes from OIDC, and the GitHub token of the run is enough
-for release-plz while it makes no tags or releases. When v3 lets release-plz open release pull requests, it needs a
-`RELEASE_PLZ_TOKEN` secret (a token with `contents: write` and `pull-requests: write`) because pull requests made with
-the token of the run do not run CI, as in mr-boxington.
+Secrets of the repository used by release-plz.yaml, both shared with the v2 release:
+
+- `RELEASE_PLZ_TOKEN`: a token with `contents: write` and `pull-requests: write`. Release pull requests made with the
+  token of the run would not run CI, and communique cannot find a draft release by its tag with that token.
+- `ANTHROPIC_API_KEY`: for communique.
+
+No crates.io token is stored: the token comes from OIDC.
 
 ## Order of work
 
@@ -147,8 +165,10 @@ These need the maintainer's call before the step that depends on them starts:
    syntax with a Rust implementation of it (for example the `gtmpl` crate), or switch to another template language
    in v3 and say so in [v3.md](../v3.md).
 3. **`jactionlint run` (step 13).** Port it for v3.0, or ship v3.0 without it and port it in a minor release.
-4. **Release tooling (step 14).** Keep GoReleaser (it builds Rust too) or move to the cargo-based release of the
-   other projects; release-please changes from `release-type: go` to `rust` either way.
+4. **Release binaries (step 14).** release-plz already versions, tags and drafts the Rust releases, and communique
+   writes their notes (see Publishing). Still open: build the v3 binaries, packages and the container image with
+   GoReleaser (it builds Rust too) or with a workflow like the release.yml of mr-boxington that release-plz.yaml
+   calls before it publishes the draft.
 
 ## Working on the port
 

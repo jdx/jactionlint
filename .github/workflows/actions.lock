@@ -42,6 +42,7 @@ workflows:
         - 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7'
     '.github/workflows/release-plz.yaml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c'
         - 'release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b'
         - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
     '.github/workflows/release.yaml':

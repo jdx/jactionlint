@@ -1,29 +1,39 @@
 name: release-plz
 
-# Publishes the crates of the Rust port (crates/) to crates.io with trusted publishing. See docs/rust-port.md and
-# release-plz.toml.
+# Releases the crates of the Rust port (crates/). See release-plz.toml and docs/rust-port.md.
 #
-# It runs by hand only while v2 is released from the Go code: release-please owns the tags and the GitHub releases,
-# and this workflow only uploads the crate versions that crates.io does not have yet. Bump the versions in the
-# manifests first, merge, then run it on main.
+# On every push to main, release-plz opens or updates a release pull request that bumps the versions and writes the
+# changelogs. Merging it runs the release job: it publishes the crates to crates.io with trusted publishing, tags
+# them and drafts a GitHub pre-release of `jactionlint`. communique then rewrites the notes of the draft and the
+# last job publishes it.
+#
+# v2 is still released from the Go code by release-please (release-please.yaml and release.yaml). The Rust tags
+# (`jactionlint-v3.0.0-alpha.1`) do not match the `v*.*.*` that starts the Go release, and the Rust release is never
+# "Latest".
 #
 # Each crate has a Trusted Publisher on crates.io naming this repository and this file, release-plz.yaml. Renaming
 # the file breaks publishing until the publishers are updated. There is no CARGO_REGISTRY_TOKEN secret.
+#
+# RELEASE_PLZ_TOKEN is a token of jdx with contents and pull requests write. A release pull request opened with
+# the token of the run would not start CI, and the draft release is not visible to that token by its tag.
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
 
-# Two runs would both publish, and one that is cancelled half-way through leaves some crates released and others
-# not. A queued run is correct on its own: it finds the versions already published.
+# One run at a time, for the whole workflow: two runs would both publish, a run that is cancelled half-way through
+# leaves some crates released and others not, and the release job of one run must not race the release-pr job of the
+# next, which rewrites the branch being released. A queued run is correct on its own: it finds the work done.
 concurrency:
   group: release-plz-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
-    name: Publish crates
+    name: Release
     # Forks never publish, and neither does a run on another branch
     if: ${{ github.repository_owner == 'jdx' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
@@ -32,6 +42,8 @@ jobs:
       contents: read
       # Trusted publishing: the OIDC token proves that this workflow, in this repository, is the configured publisher
       id-token: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +53,103 @@ jobs:
       - name: Authenticate with crates.io
         id: crates-io-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: Publish with release-plz
+      # Publishes the versions crates.io does not have yet, tags them and drafts the release of `jactionlint`. Without
+      # a merged release pull request there is nothing new, and it does nothing.
+      - name: Run release-plz
+        id: release-plz
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
+      # A run can release any of the crates, in any order, so the tag of the command is picked by name
+      - name: Find the tag of jactionlint
+        id: tag
+        env:
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          tag=""
+          if [[ -n "$RELEASES" ]]; then
+            tag=$(jq -r '[.[] | select(.package_name == "jactionlint")][0].tag // ""' <<<"$RELEASES")
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "jactionlint tag: ${tag:-<not released>}"
+
+  # release-plz drafts the release with its changelog. communique replaces that with notes written from the commits,
+  # pull requests and diffs of the port (the `rust` package of communique.toml: crates/ and the `jactionlint-v*`
+  # tags). It improves the release and does not gate it: when it fails, the release-plz notes stay.
+  enhance-release:
+    name: Enhance release notes
+    needs: release
+    if: ${{ needs.release.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # communique compares the tag with the previous one
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          cache: false
+          mise_toml: |
+            [tools]
+            communique = "latest"
+      # The token of jdx: a draft release is not found by its tag, so communique lists the releases, which needs
+      # write access
+      - name: Rewrite the notes of the draft with communique
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          # communique writes the review report before it updates the release,
+          # so add the report to the summary even when that update fails.
+          append_coverage() {
+            if [[ -f "$RUNNER_TEMP/communique-coverage.md" ]]; then
+              cat "$RUNNER_TEMP/communique-coverage.md" >> "$GITHUB_STEP_SUMMARY" ||
+                echo "::warning::could not add the communique coverage report to the job summary"
+            fi
+          }
+          trap append_coverage EXIT
+          communique generate "$TAG" --package rust --github-release --review-report "$RUNNER_TEMP/communique-coverage.md"
+
+  publish-release:
+    name: Publish release
+    needs: [release, enhance-release]
+    if: ${{ needs.release.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  release-pr:
+    name: Release PR
+    if: ${{ github.repository_owner == 'jdx' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Opens or updates the pull request with the token of jdx, so that CI runs on it
+      - name: Run release-plz
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
