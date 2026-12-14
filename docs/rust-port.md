@@ -74,7 +74,7 @@ widths there, so the `^~~~` indicator of ambiguous-width characters can be short
 | spf13/pflag | clap | started |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
-| mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` | decided, see below |
+| mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` (`syntax::parse`, `syntax::walk`) | done: trees, positions and errors match mvdan.cc/sh on every `run:` script of `testdata` |
 | bmatcuk/doublestar | globset | |
 | fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `jactionlint::format`; when to color is for the command (step 7) | escapes done |
 | mattn/go-runewidth | the widths of go-runewidth as a table (`TestRustRuneWidthTable` writes it), and unicode-segmentation for its grapheme clusters | done |
@@ -183,7 +183,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`); the rules are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
@@ -237,6 +237,15 @@ The maintainer decided these on 2026-12-14:
 1. **Shell parser (step 9): a port of mvdan.cc/sh.** v2 uses only the `syntax` package of mvdan.cc/sh v3.14.1
    (its lexer, parser and nodes, about 5,900 lines of Go, 58 of its types). The port keeps its positions and parse
    errors, so the shell goldens can match byte for byte, and needs no C code for the wasm playground.
+   Done in `jactionlint_shell::syntax`, under mvdan.cc/sh's BSD-3-Clause license (`LICENSE-mvdan-sh` in the
+   crate). It ports what jactionlint uses: `NewParser(Variant(LangBash))` and `Parse`, the nodes, `Walk` and
+   `ParseError`/`LangError`, with mvdan's positions, error texts and order of checks, down to its 1024-byte read
+   buffer, which decides some errors. On purpose, it does not port what jactionlint never calls: the other
+   variants (their syntax is the same `LangError` as in v2), comments (v2 never keeps them), error recovery,
+   `StopAt`, the printer and the other entry points. `parse` takes a `&str`, as scripts come from YAML. The tree
+   owns its nodes, so a here-document body is attached to its redirect when the parse ends. TestRustShellAST in
+   `rust_shell_ast_test.go` writes mvdan's dump of each script to `crates/jactionlint-shell/tests/data`, and
+   `tests/syntax_differential.rs` compares; how to run the whole corpus is in that test.
 2. **`--format` templates (step 4): Tera 2.** The template language of mise, hk, tak, fnox and pitchfork. A v2
    template (Go `text/template`, which actionlint also takes) does not work in v3: [v3.md](../v3.md) says so, and a
    value that looks like one (`{{range`, `{{.Field}}`, `{{json .}}`) exits with status 2 and a message which points
