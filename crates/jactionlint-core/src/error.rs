@@ -1,7 +1,10 @@
 //! Findings, as `Error` in error.go.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::fmt;
+
+use crate::Severity;
 
 /// A finding of the parser or a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -12,10 +15,124 @@ pub struct Error {
     pub line: usize,
     /// 1-based column, in Unicode code points.
     pub column: usize,
+    /// The line of the end of the region; the same as `line` unless the region spans several lines.
+    pub end_line: usize,
+    /// The column just after the end of the region on `end_line`, in code points: one character at column 5 ends
+    /// at 6. When a rule does not say where the region ends, the linter fills in the end of the token at `line` and
+    /// `column`.
+    pub end_column: usize,
     /// The legacy group of the finding, usually the name of the rule which found it. The golden files print it.
     pub kind: String,
     /// The stable identifier of the diagnostic, such as `unpinned-uses`.
     pub id: String,
+    /// How serious the finding is: the level of the rule in the configuration, or its default level.
+    pub severity: Severity,
+    /// The URL of the documentation of the diagnostic; empty for custom rules.
+    pub doc_url: String,
+    /// An automatic correction, when the finding can be fixed mechanically.
+    pub fix: Option<Fix>,
+    /// Why a finding which the rule could fix has no fix. `None` when `fix` is set and for advice-only findings.
+    pub no_fix: Option<NoFix>,
+    /// Whether the baseline accepts the finding. Only the SARIF log (as suppressed results) and the summary format
+    /// see such findings.
+    pub baselined: bool,
+    /// The events which trigger the workflow of the finding, sorted. Set only with the finding context.
+    pub events: Vec<String>,
+    /// The permissions of the token of the job of the finding: scope to `read`, `write` or `none`, `*` for
+    /// `read-all` and `write-all`, and `*` at `none` for an empty mapping. Set only with the finding context.
+    pub permissions: BTreeMap<String, String>,
+    /// The rule ID of the finding before its audit was merged into `id` (see the renamed rules), which ignores
+    /// written with the old ID match.
+    pub retired_id: String,
+}
+
+/// An automatic correction for an [`Error`]: edits to a single file which do not overlap.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Fix {
+    /// What applying the fix does, such as "Add timeout-minutes".
+    pub description: String,
+    /// Whether the fix may change the behavior of the workflow. Unsafe fixes are applied only on request and are
+    /// not in the SARIF log.
+    pub unsafe_: bool,
+    pub edits: Vec<TextEdit>,
+}
+
+impl Fix {
+    /// `validFor`: whether every edit is inside the source and none overlap.
+    pub fn valid_for(&self, src: &[u8]) -> bool {
+        if self.edits.is_empty() {
+            return false;
+        }
+        let mut edits = self.edits.clone();
+        edits.sort_by_key(|e| (e.start, e.end));
+        let mut prev_end = 0;
+        for (i, e) in edits.iter().enumerate() {
+            if e.end < e.start || e.end > src.len() || (i > 0 && e.start < prev_end) {
+                return false;
+            }
+            prev_end = e.end;
+        }
+        true
+    }
+}
+
+/// Replaces the bytes in `start..end` of a file with `new_text`. `start == end` inserts, and an empty `new_text`
+/// deletes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextEdit {
+    pub start: usize,
+    pub end: usize,
+    pub new_text: String,
+}
+
+/// Why a finding has no [`Fix`] although its rule can fix such findings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoFix {
+    pub code: NoFixCode,
+    /// The explanation, such as "set the missing-timeout option default-minutes to enable the fix"
+    pub reason: String,
+    /// The rule option to configure, as `rule-id.option`, for [`NoFixCode::OptionRequired`] and
+    /// [`NoFixCode::OptionInvalid`]
+    pub option: String,
+}
+
+/// The machine-readable reason of a [`NoFix`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoFixCode {
+    /// A rule option must be configured first
+    OptionRequired,
+    /// The option has a value which the fix cannot use
+    OptionInvalid,
+    /// The fix needs a lookup on GitHub and the online checks are off
+    OnlineRequired,
+    /// The online checks are on but the lookup failed
+    LookupFailed,
+    /// The fix cannot edit the source the way it is written
+    UnsupportedShape,
+    /// The right change needs a decision of a person, or an automatic change would not be safe
+    NeedsJudgment,
+    /// A fix exists but may change the behavior of the workflow (the SARIF log has no unsafe fixes)
+    UnsafeEdit,
+    /// A fix exists but overlaps the fix of another finding of the same SARIF log
+    EditConflict,
+    /// A fix is attached but its edits do not fit the source
+    InvalidEdit,
+}
+
+impl NoFixCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NoFixCode::OptionRequired => "option-required",
+            NoFixCode::OptionInvalid => "option-invalid",
+            NoFixCode::OnlineRequired => "online-required",
+            NoFixCode::LookupFailed => "lookup-failed",
+            NoFixCode::UnsupportedShape => "unsupported-shape",
+            NoFixCode::NeedsJudgment => "needs-judgment",
+            NoFixCode::UnsafeEdit => "unsafe-edit",
+            NoFixCode::EditConflict => "edit-conflict",
+            NoFixCode::InvalidEdit => "invalid-edit",
+        }
+    }
 }
 
 impl Error {
