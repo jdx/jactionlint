@@ -49,7 +49,7 @@ use std::fmt;
 
 pub use ast::{CompareOpKind, ExprNode, LogicalOpKind, visit_expr_node};
 pub use lexer::{ExprLexer, Token, TokenKind, lex_expression};
-pub use parser::{ExprParser, parse_expression};
+pub use parser::{ExprParser, MAX_NESTING, parse_expression};
 pub use payload::{EventPayload, did_you_mean, payload_of_webhook_events};
 pub use sema::{
     ExprSemanticsChecker, FuncSignature, FuncTable, builtin_func_signatures, builtin_global_variable_types,

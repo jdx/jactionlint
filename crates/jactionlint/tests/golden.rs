@@ -40,9 +40,20 @@ fn fixtures() -> Vec<PathBuf> {
 /// The kind in the brackets at the end of a line of a golden file.
 fn kind_of(line: &str) -> Option<&str> {
     let l = line.trim_end_matches('/').trim_end_matches('$');
-    let l = l.strip_suffix(']').or_else(|| l.strip_suffix(r"\]"))?;
+    // A regular expression escapes the brackets (`\[expression\]/`), so the escaped form must be tried first
+    let l = l.strip_suffix(r"\]").or_else(|| l.strip_suffix(']'))?;
     let i = l.rfind('[')?;
     Some(l[i + 1..].trim_start_matches('\\'))
+}
+
+#[test]
+fn kind_of_plain_and_regex_lines() {
+    assert_eq!(kind_of("test.yaml:1:2: message [syntax-check]"), Some("syntax-check"));
+    // From testdata/err/*.out: the kind of a regular expression line is escaped
+    assert_eq!(kind_of(r"/test\.yaml:3:5: property .+ \[expression\]/"), Some("expression"));
+    assert_eq!(kind_of(r"/runner label .+ config file \[runner-label\]/"), Some("runner-label"));
+    assert_eq!(kind_of(r"/.+ \[expression\]$/"), Some("expression"));
+    assert_eq!(kind_of("no kind here"), None);
 }
 
 fn matches(want: &str, have: &str) -> bool {
@@ -55,7 +66,7 @@ fn matches(want: &str, have: &str) -> bool {
 
 /// Compares the ported findings of one fixture. Returns a description of the difference.
 fn check(path: &Path) -> Option<String> {
-    let src = std::fs::read_to_string(path).unwrap();
+    let src = std::fs::read(path).unwrap();
     let out = path.with_extension("out");
     let expected: Vec<String> = std::fs::read_to_string(&out)
         .unwrap_or_default()
@@ -63,7 +74,7 @@ fn check(path: &Path) -> Option<String> {
         .filter(|l| kind_of(l).is_some_and(|k| jactionlint::PORTED_KINDS.contains(&k)))
         .map(str::to_string)
         .collect();
-    let mut errs = jactionlint::lint("test.yaml", &src);
+    let mut errs = jactionlint::lint_bytes("test.yaml", &src);
     errs.sort_by(jactionlint::error::compare);
     let actual: Vec<String> =
         errs.iter().filter(|e| jactionlint::PORTED_KINDS.contains(&e.kind.as_str())).map(|e| e.to_string()).collect();

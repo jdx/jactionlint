@@ -139,6 +139,101 @@ pub struct YamlError {
     pub column: usize,
 }
 
+/// Decodes the bytes of a file the way the reader of yaml.v4 does (internal/libyaml/reader.go): a byte order mark
+/// selects UTF-16LE or UTF-16BE and is skipped, like the one of UTF-8; without one the input is UTF-8. A byte
+/// sequence that does not decode, or a character that YAML does not allow, is an error. The error has no position
+/// (line and column 0), as yaml.v4 reports it.
+pub fn decode(b: &[u8]) -> Result<String, YamlError> {
+    let err = |message: String| YamlError { message, line: 0, column: 0 };
+    let mut out = String::with_capacity(b.len());
+    let utf16 = match b {
+        [0xff, 0xfe, ..] => Some(false),
+        [0xfe, 0xff, ..] => Some(true),
+        _ => None,
+    };
+    let mut i = match (utf16, b) {
+        (Some(_), _) => 2,
+        (None, [0xef, 0xbb, 0xbf, ..]) => 3,
+        _ => 0,
+    };
+    while i < b.len() {
+        let (value, width) = match utf16 {
+            None => {
+                let octet = b[i];
+                let width = match octet {
+                    o if o & 0x80 == 0x00 => 1,
+                    o if o & 0xe0 == 0xc0 => 2,
+                    o if o & 0xf0 == 0xe0 => 3,
+                    o if o & 0xf8 == 0xf0 => 4,
+                    o => return Err(err(format!("invalid leading UTF-8 octet (value: {o})"))),
+                };
+                if i + width > b.len() {
+                    return Err(err("incomplete UTF-8 octet sequence".to_string()));
+                }
+                let mut value = u32::from(match width {
+                    1 => octet & 0x7f,
+                    2 => octet & 0x1f,
+                    3 => octet & 0x0f,
+                    _ => octet & 0x07,
+                });
+                for &o in &b[i + 1..i + width] {
+                    if o & 0xc0 != 0x80 {
+                        return Err(err(format!("invalid trailing UTF-8 octet (value: {o})")));
+                    }
+                    value = (value << 6) + u32::from(o & 0x3f);
+                }
+                let shortest = match width {
+                    1 => true,
+                    2 => value >= 0x80,
+                    3 => value >= 0x800,
+                    _ => value >= 0x10000,
+                };
+                if !shortest {
+                    return Err(err("invalid length of a UTF-8 sequence".to_string()));
+                }
+                if (0xd800..=0xdfff).contains(&value) || value > 0x10ffff {
+                    return Err(err(format!("invalid Unicode character (value: {value})")));
+                }
+                (value, width)
+            }
+            Some(big_endian) => {
+                let unit = |j: usize| {
+                    let (lo, hi) = if big_endian { (b[j + 1], b[j]) } else { (b[j], b[j + 1]) };
+                    u32::from(lo) + (u32::from(hi) << 8)
+                };
+                if i + 2 > b.len() {
+                    return Err(err("incomplete UTF-16 character".to_string()));
+                }
+                let value = unit(i);
+                if value & 0xfc00 == 0xdc00 {
+                    return Err(err(format!("unexpected low surrogate area (value: {value})")));
+                }
+                if value & 0xfc00 == 0xd800 {
+                    if i + 4 > b.len() {
+                        return Err(err("incomplete UTF-16 surrogate pair".to_string()));
+                    }
+                    let value2 = unit(i + 2);
+                    if value2 & 0xfc00 != 0xdc00 {
+                        return Err(err(format!("expected low surrogate area (value: {value2})")));
+                    }
+                    (0x10000 + ((value & 0x3ff) << 10) + (value2 & 0x3ff), 4)
+                } else {
+                    (value, 2)
+                }
+            }
+        };
+        // The character set of YAML 1.2, with DEL and the C1 controls that JSON allows in quoted scalars
+        let allowed = matches!(value, 0x09 | 0x0a | 0x0d | 0x20..=0x7e | 0x7f..=0x9f | 0xa0..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff);
+        if !allowed {
+            return Err(err(format!("control characters are not allowed (value: {value})")));
+        }
+        // The checks above leave only valid scalar values
+        out.push(char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER));
+        i += width;
+    }
+    Ok(out)
+}
+
 /// Splits the source into lines the way the Go parser does (`strings.Split(src, "\n")`).
 pub fn source_lines(src: &str) -> Vec<&str> {
     src.split('\n').collect()
@@ -172,7 +267,13 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
             Some(Err(e)) => {
                 let line = e.marker().line();
                 let column = e.marker().col() + 1;
-                return Err(YamlError { message: error_message(e.info(), &lines, line, column), line, column });
+                let mut message = error_message(e.info(), &lines, line, column);
+                if message == "did not find expected ',' or '}'" && in_implicit_pair(&stack, &lines) {
+                    // saphyr opens a mapping for a `key: value` pair in a flow sequence; libyaml reads it as an
+                    // entry of the sequence, so the sequence is what is left unclosed
+                    message = "did not find expected ',' or ']'".to_string();
+                }
+                return Err(YamlError { message, line, column });
             }
         };
         let (line, column) = position(&span);
@@ -413,12 +514,25 @@ fn error_message(info: &str, lines: &[&str], line: usize, column: usize) -> Stri
     if m.ends_with("found unknown anchor") {
         return format!("unknown anchor '{}' referenced", name_after(lines, line, column, '*'));
     }
-    if m.starts_with("while ")
-        && let Some(i) = m.find(", ")
-    {
-        return m[i + 2..].to_string();
+    let m = match m.find(", ") {
+        Some(i) if m.starts_with("while ") => &m[i + 2..],
+        _ => m,
+    };
+    // libyaml words the end of a flow sequence like the one of a flow mapping
+    if m == "expected ',' or ']'" {
+        return "did not find expected ',' or ']'".to_string();
     }
     m.to_string()
+}
+
+/// Whether the innermost open collection is the mapping which saphyr makes of a single `key: value` pair in a flow
+/// sequence (`[a, b: c]`). It starts at its key, where a mapping in braces starts at `{`.
+fn in_implicit_pair(stack: &[Frame], lines: &[&str]) -> bool {
+    let [.., outer, inner] = stack else { return false };
+    let opens_with = |n: &Node, c: char| {
+        lines.get(n.line.wrapping_sub(1)).and_then(|l| l.chars().nth(n.column.wrapping_sub(1))) == Some(c)
+    };
+    inner.node.kind == Kind::Mapping && !opens_with(&inner.node, '{') && opens_with(&outer.node, '[')
 }
 
 /// Reads the name of an anchor (`&name`) or an alias (`*name`) at the position. A node with an anchor starts at the
@@ -714,5 +828,44 @@ mod tests {
         let d = load("a: &x\n  b: *x\n").unwrap();
         assert_eq!(d.recursive_aliases.len(), 1);
         assert_eq!(d.recursive_aliases[0].anchor, "x");
+    }
+
+    /// The messages are the ones of yaml.v4 on the same bytes (`jactionlint` v2 reports them at 0:0).
+    #[test]
+    fn decode_like_yaml_v4() {
+        let msg = |b: &[u8]| decode(b).map_err(|e| (e.message, e.line, e.column));
+        assert_eq!(msg(b"run: echo \xff\xfe\n"), Err(("invalid leading UTF-8 octet (value: 255)".into(), 0, 0)));
+        assert_eq!(msg(b"on: push\n\xc3"), Err(("incomplete UTF-8 octet sequence".into(), 0, 0)));
+        assert_eq!(
+            msg(b"on: push # caf\xe9\njobs: {}\n"),
+            Err(("invalid trailing UTF-8 octet (value: 10)".into(), 0, 0))
+        );
+        assert_eq!(msg(b"on: push\x00\n"), Err(("control characters are not allowed (value: 0)".into(), 0, 0)));
+        assert_eq!(msg(b"a: \xc0\x80"), Err(("invalid length of a UTF-8 sequence".into(), 0, 0)));
+        assert_eq!(msg(b"a: \xed\xa0\x80"), Err(("invalid Unicode character (value: 55296)".into(), 0, 0)));
+        assert_eq!(msg(b"\xef\xbb\xbfon: push"), Ok("on: push".to_string()));
+        assert_eq!(msg(b"\xff\xfeo\x00n\x00:\x00"), Ok("on:".to_string()));
+        assert_eq!(msg(b"\xfe\xff\x00o\x00n"), Ok("on".to_string()));
+        assert_eq!(msg(b"\xff\xfeo"), Err(("incomplete UTF-16 character".into(), 0, 0)));
+        assert_eq!(msg(b"\xff\xfe\x00\xdc"), Err(("unexpected low surrogate area (value: 56320)".into(), 0, 0)));
+        assert_eq!(msg("caf\u{e9} \u{7f}\u{85}".as_bytes()), Ok("caf\u{e9} \u{7f}\u{85}".to_string()));
+    }
+
+    /// Unclosed flow collections, with the messages and positions of yaml.v4.
+    #[test]
+    fn unclosed_flow_collections_like_yaml_v4() {
+        for (src, msg, line, column) in [
+            ("on: [push, foo: bar\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [push, foo\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: [push\n", "did not find expected ',' or ']'", 2, 1),
+            ("on: {a: b\n", "did not find expected ',' or '}'", 2, 1),
+            ("a: [x: y, z\n", "did not find expected ',' or ']'", 2, 1),
+            ("a: [b, {c: d]\n", "did not find expected ',' or '}'", 1, 13),
+            ("a: [[x: y\n", "did not find expected ',' or ']'", 2, 1),
+            ("a: {b: [c: d\n", "did not find expected ',' or ']'", 2, 1),
+        ] {
+            let e = load(src).expect_err(src);
+            assert_eq!((e.message.as_str(), e.line, e.column), (msg, line, column), "{src:?}");
+        }
     }
 }

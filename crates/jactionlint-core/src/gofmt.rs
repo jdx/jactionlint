@@ -111,11 +111,7 @@ pub fn go_parse_float(s: &str) -> Result<f64, String> {
             text.parse::<f64>().map_err(|_| syntax())?
         }
         FloatLit::Hex { neg, mantissa, exp } => {
-            let mut f = 0.0f64;
-            for d in mantissa.chars() {
-                f = f * 16.0 + f64::from(d.to_digit(16).unwrap_or(0));
-            }
-            let f = f * 2f64.powi(exp.clamp(-100_000, 100_000) as i32);
+            let f = hex_float(&mantissa, exp);
             if neg { -f } else { f }
         }
     };
@@ -123,6 +119,65 @@ pub fn go_parse_float(s: &str) -> Result<f64, String> {
         return Err(format!("strconv.ParseFloat: parsing {}: value out of range", go_quote(s)));
     }
     Ok(f)
+}
+
+/// The value of the hexadecimal digits as an integer times 2^`exp`, rounded once to the nearest `f64` (ties to even),
+/// like `atofHex` in strconv/atof.go. It is infinite when the value is too large; a value too small rounds to zero.
+fn hex_float(digits: &str, exp: i64) -> f64 {
+    // The digits beyond what fits in the mantissa only matter as a sticky bit for the rounding
+    let mut m: u64 = 0;
+    let mut e = exp;
+    let mut sticky = false;
+    for d in digits.chars().filter_map(|c| c.to_digit(16)) {
+        if m >> 60 == 0 {
+            m = m * 16 + u64::from(d);
+        } else {
+            sticky |= d != 0;
+            e += 4;
+        }
+    }
+    if m == 0 {
+        return 0.0;
+    }
+    let bits = i64::from(64 - m.leading_zeros());
+    // The exponent of the last bit kept: 53 significant bits, but not below the smallest subnormal
+    let mut q = (e + bits - 53).max(-1074);
+    let shift = q - e;
+    let mut mant: u64 = if shift <= 0 {
+        m << -shift
+    } else if shift >= 128 {
+        0
+    } else {
+        let wide = u128::from(m);
+        let kept = (wide >> shift) as u64;
+        let rest = wide & ((1u128 << shift) - 1);
+        let half = 1u128 << (shift - 1);
+        let up = rest > half || (rest == half && (sticky || kept & 1 == 1));
+        kept + u64::from(up)
+    };
+    if mant == 1 << 53 {
+        mant >>= 1;
+        q += 1;
+    }
+    if q + i64::from(64 - mant.leading_zeros()) - 1 > 1023 {
+        return f64::INFINITY;
+    }
+    // Scale by exact powers of two, so that only the rounding above happens
+    let mut f = mant as f64;
+    while q > 1000 {
+        f *= pow2(1000);
+        q -= 1000;
+    }
+    while q < -1000 {
+        f *= pow2(-1000);
+        q += 1000;
+    }
+    f * pow2(q as i32)
+}
+
+/// 2^`k` for a normal exponent `k` in [-1022, 1023].
+fn pow2(k: i32) -> f64 {
+    f64::from_bits(((k + 1023) as u64) << 52)
 }
 
 /// `special` in strconv/atof.go: signed infinities and an unsigned NaN, in any case.
@@ -492,5 +547,43 @@ mod tests {
         assert!(go_equal_fold("\u{17f}", "S"));
         assert!(!go_equal_fold("a", "ab"));
         assert!(!go_equal_fold("a", "b"));
+    }
+
+    /// Hexadecimal floats round once, like atofHex. The expected bits are the ones of strconv.ParseFloat in Go 1.27.
+    #[test]
+    fn parse_hex_float_rounds_like_go() {
+        for (s, bits, out_of_range) in [
+            ("0x10p-1075", 0x0000000000000008u64, false),
+            ("0x1p-1074", 0x0000000000000001u64, false),
+            ("0x1p-1075", 0x0000000000000000u64, false),
+            ("0x3p-1076", 0x0000000000000001u64, false),
+            ("0x1p-1076", 0x0000000000000000u64, false),
+            ("0x1.8p-1075", 0x0000000000000001u64, false),
+            ("0x1.00000000000008p0", 0x3ff0000000000000u64, false),
+            ("0x1.00000000000008000001p0", 0x3ff0000000000001u64, false),
+            ("0x1.00000000000018p0", 0x3ff0000000000002u64, false),
+            ("0x1.fffffffffffff8p0", 0x4000000000000000u64, false),
+            ("0x1.fffffffffffffp1023", 0x7fefffffffffffffu64, false),
+            ("0x1.fffffffffffff8p1023", 0x7ff0000000000000u64, true),
+            ("0x1p1024", 0x7ff0000000000000u64, true),
+            ("0x1p-2000", 0x0000000000000000u64, false),
+            ("0xffffffffffffffffffffp0", 0x44f0000000000000u64, false),
+            ("0xffffffffffffffffffffp-1200", 0x0000000000000000u64, false),
+            ("0x.8p1", 0x3ff0000000000000u64, false),
+            ("0x1_0p0", 0x4030000000000000u64, false),
+            ("-0x1.8p3", 0xc028000000000000u64, false),
+            ("0x0p0", 0x0000000000000000u64, false),
+            ("0x123456789abcdef0123456789p-100", 0x3fb23456789abcdfu64, false),
+            ("0x1p+1023", 0x7fe0000000000000u64, false),
+            ("0xfffffffffffffp-1074", 0x000fffffffffffffu64, false),
+            ("0xfffffffffffff8p-1078", 0x0010000000000000u64, false),
+        ] {
+            let got = go_parse_float(s);
+            if out_of_range {
+                assert_eq!(got, Err(format!("strconv.ParseFloat: parsing {}: value out of range", go_quote(s))), "{s}");
+            } else {
+                assert_eq!(got.map(f64::to_bits), Ok(bits), "{s}");
+            }
+        }
     }
 }
