@@ -1,0 +1,5996 @@
+context 2323
+{
+  "github": {
+    "event_name": "push", "ref": "refs/heads/Main", "actor": "Octocat", "sha": "0123abcd", "repository": "jdx/jactionlint",
+    "ref_name": "Main", "head_ref": "", "base_ref": "", "run_number": "7", "run_attempt": 1, "token": "***",
+    "workspace": "/work", "server_url": "https://github.com", "repository_owner": "jdx",
+    "event": {
+      "commits": [{"message": "first", "id": "a1"}, {"message": "second", "id": "b2"}, {"id": "c3"}],
+      "labels": {"b": "bug", "a": "area"},
+      "head_commit": {"message": "fix: <b> & \"quotes\"\nsecond line", "author": {"name": "Mona", "email": "m@x.y"}},
+      "pull_request": {"number": 42, "title": "Add ${{ x }}", "draft": false, "head": {"ref": "feature", "sha": "f00"},
+        "labels": [{"name": "bug"}, {"name": "Area/CI"}], "merged": null},
+      "inputs": {"debug": "true", "level": 3, "list": "[\"a\",\"b\"]"},
+      "issue": {"number": 7, "title": "It's broken", "body": ""},
+      "release": {"tag_name": "v1.2.3", "prerelease": true},
+      "forced": false, "size": 0, "ratio": 0.5, "big": 1e21, "tiny": 1e-7, "neg": -3
+    }
+  },
+  "env": {"MODE": "fast", "EMPTY": "", "NUM": "12", "Mixed_Case": "yes", "SPACE": " 1 ", "HEX": "0x10"},
+  "matrix": {"os": "ubuntu", "node": 20, "cfg": {"go": "1.23"}, "list": ["x", "y", 3], "empty": [], "obj": {},
+    "include": [{"os": "linux", "arch": "amd64"}, {"os": "mac", "arch": "arm64"}], "flag": true, "zero": 0, "version": "3.10"},
+  "needs": {
+    "build": {"result": "success", "outputs": {"matrix": "{\"include\":[{\"os\":\"linux\"}]}", "list": "[1, 2, 3]", "flag": "true", "num": "1.50"}},
+    "test": {"result": "failure", "outputs": {}}
+  },
+  "steps": {"meta": {"outputs": {"tags": "a,b", "json": "{\"a\": [1, 2]}", "version": "1.0"}, "outcome": "success", "conclusion": "success"},
+    "skip": {"outputs": {}, "outcome": "skipped", "conclusion": "skipped"}},
+  "inputs": {"name": "World", "count": 2, "enabled": true, "empty": "", "ref": "refs/tags/v1"},
+  "vars": {"NAME": "value", "REGION": "eu"},
+  "secrets": {"GITHUB_TOKEN": "***", "TOKEN": "s3cr3t"},
+  "runner": {"os": "Linux", "arch": "X64", "temp": "/tmp/runner", "debug": "1"},
+  "job": {"status": "success", "container": {"id": ""}, "services": {}},
+  "strategy": {"fail-fast": true, "job-index": 0, "job-total": 2, "max-parallel": 2}
+}
+=== expr 1
+0
+eval "0" "0" false
+cond "false" "false" false
+=== expr 2
+-0
+eval "0" "0" false
+cond "false" "false" false
+=== expr 1
+1
+eval "1" "1" true
+cond "true" "true" true
+=== expr 2
+-1
+eval "-1" "-1" true
+cond "true" "true" true
+=== expr 3
+0.1
+eval "0.1" "0.1" true
+cond "true" "true" true
+=== expr 3
+1.0
+eval "1" "1" true
+cond "true" "true" true
+=== expr 4
+1.50
+eval "1.5" "1.5" true
+cond "true" "true" true
+=== expr 4
+3.10
+eval "3.1" "3.1" true
+cond "true" "true" true
+=== expr 3
+1e2
+eval "100" "100" true
+cond "true" "true" true
+=== expr 3
+1E2
+eval "100" "100" true
+cond "true" "true" true
+=== expr 4
+1e+2
+eval "100" "100" true
+cond "true" "true" true
+=== expr 4
+1e-2
+eval "0.01" "0.01" true
+cond "true" "true" true
+=== expr 4
+0x10
+eval "16" "16" true
+cond "true" "true" true
+=== expr 4
+0xFF
+eval "255" "255" true
+cond "true" "true" true
+=== expr 4
+0o17
+eval error "expression \"0o17\": got unexpected character 'o' while lexing character following number 0, expecting ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"0o17\": got unexpected character 'o' while lexing character following number 0, expecting ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 3
+0b1
+eval error "expression \"0b1\": got unexpected character 'b' while lexing character following number 0, expecting ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"0b1\": got unexpected character 'b' while lexing character following number 0, expecting ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 16
+9007199254740993
+eval "9007199254740992" "9.007199254740992E+15" true
+cond "true" "true" true
+=== expr 18
+123456789012345678
+eval "123456789012345680" "1.2345678901234568E+17" true
+cond "true" "true" true
+=== expr 20
+18446744073709551616
+eval "18446744073709552000" "1.8446744073709552E+19" true
+cond "true" "true" true
+=== expr 4
+1e15
+eval "1000000000000000" "1E+15" true
+cond "true" "true" true
+=== expr 4
+1e14
+eval "100000000000000" "100000000000000" true
+cond "true" "true" true
+=== expr 15
+999999999999999
+eval "999999999999999" "999999999999999" true
+cond "true" "true" true
+=== expr 18
+1234567890123456.7
+eval "1234567890123456.8" "1.2345678901234568E+15" true
+cond "true" "true" true
+=== expr 7
+0.00001
+eval "0.00001" "0.00001" true
+cond "true" "true" true
+=== expr 8
+0.000001
+eval "0.000001" "1E-06" true
+cond "true" "true" true
+=== expr 9
+0.0000123
+eval "0.0000123" "0.0000123" true
+cond "true" "true" true
+=== expr 4
+1e-5
+eval "0.00001" "0.00001" true
+cond "true" "true" true
+=== expr 8
+9.999e-6
+eval "0.000009999" "9.999E-06" true
+cond "true" "true" true
+=== expr 4
+1e-7
+eval "1e-7" "1E-07" true
+cond "true" "true" true
+=== expr 6
+1.5e-7
+eval "1.5e-7" "1.5E-07" true
+cond "true" "true" true
+=== expr 4
+1e21
+eval "1e+21" "1E+21" true
+cond "true" "true" true
+=== expr 4
+1e20
+eval "100000000000000000000" "1E+20" true
+cond "true" "true" true
+=== expr 22
+1.7976931348623157e308
+eval "1.7976931348623157e+308" "1.7976931348623157E+308" true
+cond "true" "true" true
+=== expr 6
+5e-324
+eval "5e-324" "5E-324" true
+cond "true" "true" true
+=== expr 23
+2.2250738585072014e-308
+eval "2.2250738585072014e-308" "2.2250738585072014E-308" true
+cond "true" "true" true
+=== expr 5
+0.1e1
+eval "1" "1" true
+cond "true" "true" true
+=== expr 6
+100000
+eval "100000" "100000" true
+cond "true" "true" true
+=== expr 3
+1e6
+eval "1000000" "1000000" true
+cond "true" "true" true
+=== expr 7
+123.456
+eval "123.456" "123.456" true
+cond "true" "true" true
+=== expr 19
+1000000000000000.25
+eval "1000000000000000.2" "1.0000000000000002E+15" true
+cond "true" "true" true
+=== expr 19
+0.30000000000000004
+eval "0.30000000000000004" "0.30000000000000004" true
+cond "true" "true" true
+=== expr 5
+1e400
+eval error "expression \"1e400\": parsing invalid float literal \"1e400\": strconv.ParseFloat: parsing \"1e400\": value out of range"
+cond error "expression \"1e400\": parsing invalid float literal \"1e400\": strconv.ParseFloat: parsing \"1e400\": value out of range"
+=== expr 2
+.5
+eval error "expression \".5\": unexpected token \".\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \".5\": unexpected token \".\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 2
+5.
+eval error "expression \"5.\": got unexpected character '}' while lexing fraction part of float number, expecting '0'..'9'"
+cond error "expression \"5.\": got unexpected character '}' while lexing fraction part of float number, expecting '0'..'9'"
+=== expr 5
+1_000
+eval error "expression \"1_000\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+cond error "expression \"1_000\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+=== expr 3
+- 1
+eval error "expression \"- 1\": got unexpected character ' ' while lexing integer part of number, expecting '0'..'9'"
+cond error "expression \"- 1\": got unexpected character ' ' while lexing integer part of number, expecting '0'..'9'"
+=== expr 3
+--1
+eval error "expression \"--1\": got unexpected character '-' while lexing integer part of number, expecting '0'..'9'"
+cond error "expression \"--1\": got unexpected character '-' while lexing integer part of number, expecting '0'..'9'"
+=== expr 2
++1
+eval error "expression \"+1\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"+1\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 19
+format('{0}', 1e15)
+eval "\"1E+15\"" "1E+15" true
+cond "true" "true" true
+=== expr 19
+format('{0}', 1e14)
+eval "\"100000000000000\"" "100000000000000" true
+cond "true" "true" true
+=== expr 22
+format('{0}', 0.00001)
+eval "\"0.00001\"" "0.00001" true
+cond "true" "true" true
+=== expr 23
+format('{0}', 0.000001)
+eval "\"1E-06\"" "1E-06" true
+cond "true" "true" true
+=== expr 19
+format('{0}', 1e-7)
+eval "\"1E-07\"" "1E-07" true
+cond "true" "true" true
+=== expr 21
+format('{0}', 1.5e-7)
+eval "\"1.5E-07\"" "1.5E-07" true
+cond "true" "true" true
+=== expr 33
+format('{0}', 123456789012345678)
+eval "\"1.2345678901234568E+17\"" "1.2345678901234568E+17" true
+cond "true" "true" true
+=== expr 17
+format('{0}', -0)
+eval "\"0\"" "0" true
+cond "true" "true" true
+=== expr 21
+format('{0}', 5e-324)
+eval "\"5E-324\"" "5E-324" true
+cond "true" "true" true
+=== expr 37
+format('{0}', 1.7976931348623157e308)
+eval "\"1.7976931348623157E+308\"" "1.7976931348623157E+308" true
+cond "true" "true" true
+=== expr 20
+format('{0}', 1e100)
+eval "\"1E+100\"" "1E+100" true
+cond "true" "true" true
+=== expr 21
+format('{0}', 1e-100)
+eval "\"1E-100\"" "1E-100" true
+cond "true" "true" true
+=== expr 33
+format('{0}', 1234567890123456.7)
+eval "\"1.2345678901234568E+15\"" "1.2345678901234568E+15" true
+cond "true" "true" true
+=== expr 34
+format('{0}', 0.30000000000000004)
+eval "\"0.30000000000000004\"" "0.30000000000000004" true
+cond "true" "true" true
+=== expr 32
+format('{0}', fromJSON('1e400'))
+eval "\"Infinity\"" "Infinity" true
+cond "true" "true" true
+=== expr 33
+format('{0}', fromJSON('-1e400'))
+eval "\"-Infinity\"" "-Infinity" true
+cond "true" "true" true
+=== expr 23
+format('{0}', 'x' == 1)
+eval "\"false\"" "false" true
+cond "true" "true" true
+=== expr 34
+format('{0}', 1000000000000000.25)
+eval "\"1.0000000000000002E+15\"" "1.0000000000000002E+15" true
+cond "true" "true" true
+=== expr 12
+toJSON(1e15)
+eval "\"1000000000000000\"" "1000000000000000" true
+cond "true" "true" true
+=== expr 12
+toJSON(1e21)
+eval "\"1e+21\"" "1e+21" true
+cond "true" "true" true
+=== expr 12
+toJSON(1e20)
+eval "\"100000000000000000000\"" "100000000000000000000" true
+cond "true" "true" true
+=== expr 12
+toJSON(1e-6)
+eval "\"0.000001\"" "0.000001" true
+cond "true" "true" true
+=== expr 12
+toJSON(1e-7)
+eval "\"1e-7\"" "1e-7" true
+cond "true" "true" true
+=== expr 14
+toJSON(1.5e-7)
+eval "\"1.5e-7\"" "1.5e-7" true
+cond "true" "true" true
+=== expr 10
+toJSON(-0)
+eval "\"0\"" "0" true
+cond "true" "true" true
+=== expr 22
+toJSON(fromJSON('-0'))
+eval "\"-0\"" "-0" true
+cond "true" "true" true
+=== expr 14
+toJSON(5e-324)
+eval "\"5e-324\"" "5e-324" true
+cond "true" "true" true
+=== expr 30
+toJSON(1.7976931348623157e308)
+eval "\"1.7976931348623157e+308\"" "1.7976931348623157e+308" true
+cond "true" "true" true
+=== expr 13
+toJSON(1e100)
+eval "\"1e+100\"" "1e+100" true
+cond "true" "true" true
+=== expr 14
+toJSON(1e-100)
+eval "\"1e-100\"" "1e-100" true
+cond "true" "true" true
+=== expr 25
+toJSON(fromJSON('1e400'))
+eval "\"null\"" "null" true
+cond "true" "true" true
+=== expr 11
+toJSON(0.1)
+eval "\"0.1\"" "0.1" true
+cond "true" "true" true
+=== expr 21
+toJSON(123456789.125)
+eval "\"123456789.125\"" "123456789.125" true
+cond "true" "true" true
+=== expr 27
+toJSON(1000000000000000.25)
+eval "\"1000000000000000.2\"" "1000000000000000.2" true
+cond "true" "true" true
+=== expr 14
+' 0x1F ' == 31
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+'0o17' == 15
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+'1e3' == 1000
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+'.5' == 0.5
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+'5.' == 5
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+'+-1' == -1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+'-+1' == -1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 18
+'Infinity' > 1e308
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+'-Infinity' < -1e308
+eval "true" "true" true
+cond "true" "true" true
+=== expr 32
+'+Infinity' == fromJSON('1e400')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 15
+'infinity' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'inf' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 15
+'1_000' == 1000
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'0b101' == 5
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'	12
+' == 12
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+'١' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+' 12' == 12
+eval "true" "true" true
+cond "true" "true" true
+=== expr 15
+' 12　' == 12
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+'0x' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'0X1f' == 31
+eval "true" "true" true
+cond "true" "true" true
+=== expr 14
+'-0x10' == -16
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+'+0x10' == 16
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+'0x-1' == -1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+'0x+1' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+'0x_1' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 44
+'0xffffffffffffffff' == 18446744073709551615
+eval "true" "true" true
+cond "true" "true" true
+=== expr 26
+'0x10000000000000000' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'0o8' == 8
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+'1e400' > 1
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+'1e-400' == 0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 8
+'.' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 7
+'' == 0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 8
+'e' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 9
+'1e' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+'NaN' == 'NaN'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'1,5' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'1 2' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'0x1p3' == 8
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'1.5.5' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+'+' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+'-' == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+' ' == 0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+'0' == false
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+'1' == true
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+'2' == true
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+'true' == true
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+true == 'true'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 16
+'false' == false
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+'' == false
+eval "true" "true" true
+cond "true" "true" true
+=== expr 14
+'abc' == 'ABC'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+'ß' == 'SS'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'ǅ' == 'ǆ'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'K' == 'k'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+'ı' == 'I'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+'σ' == 'ς'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+'Σ' == 'ς'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 4
+!'0'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+!'false'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 15
+!fromJSON('[]')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 15
+!fromJSON('{}')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+!fromJSON('0')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 3
+!-0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 15
+!fromJSON('-0')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+!(1 < 'x')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+!matrix.empty
+eval "false" "false" false
+cond "false" "false" false
+=== expr 11
+!matrix.obj
+eval "false" "false" false
+cond "false" "false" false
+=== expr 9
+!'x' == 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 9
+null && 1
+eval "null" "" false
+cond "false" "false" false
+=== expr 9
+0 || null
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+'' || fromJSON('[]')
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 24
+matrix.zero || 'default'
+eval "\"default\"" "default" true
+cond "true" "true" true
+=== expr 24
+matrix.flag && matrix.os
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 11
+1 && 2 && 3
+eval "3" "3" true
+cond "true" "true" true
+=== expr 15
+0 || '' || null
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+!!matrix.list
+eval "true" "true" true
+cond "true" "true" true
+=== expr 50
+github.event.forced || github.event.size || 'none'
+eval "\"none\"" "none" true
+cond "true" "true" true
+=== expr 9
+'a' < 'b'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+'B' < 'a'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 9
+'b' < 'A'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'ß' < 'z'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'é' > 'E'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'é' > 'z'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'a' <= 'A'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'a' >= 'A'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+'10' < '9'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 8
+'10' < 9
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+10 < '9'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+null < 'a'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+null <= null
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+null < null
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+true < 2
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+false < true
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+'abc' < 'abd'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 8
+'' < 'a'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 18
+fromJSON('[]') < 1
+eval "false" "false" false
+cond "false" "false" false
+=== expr 21
+1 < fromJSON('1e400')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+'x' < 'x'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+'İ' < 'i'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 12
+null == null
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+null == false
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+null != 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 19
+fromJSON('[]') == 0
+eval "false" "false" false
+cond "false" "false" false
+=== expr 20
+fromJSON('[]') == ''
+eval "false" "false" false
+cond "false" "false" false
+=== expr 18
+matrix.list == 'x'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 28
+matrix.empty == matrix.empty
+eval "true" "true" true
+cond "true" "true" true
+=== expr 30
+matrix.empty == fromJSON('[]')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 24
+matrix.obj == matrix.obj
+eval "true" "true" true
+cond "true" "true" true
+=== expr 28
+matrix.obj == fromJSON('{}')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 32
+fromJSON('{}') == fromJSON('{}')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 32
+fromJSON('[]') == fromJSON('[]')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 34
+fromJSON('[1]') == fromJSON('[1]')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 30
+matrix.list.* == matrix.list.*
+eval "false" "false" false
+cond "false" "false" false
+=== expr 22
+nothing.* == nothing.*
+eval "true" "true" true
+cond "true" "true" true
+=== expr 34
+fromJSON('[]').* == fromJSON('[]')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 36
+fromJSON('[]').* == fromJSON('[]').*
+eval "true" "true" true
+cond "true" "true" true
+=== expr 30
+matrix.empty.* == matrix.obj.*
+eval "false" "false" false
+cond "false" "false" false
+=== expr 28
+matrix.obj.* == matrix.empty
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+matrix.list[0] == 'X'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 19
+matrix.node == 20.0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+matrix.node == '2e1'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+matrix.version == 3.1
+eval "true" "true" true
+cond "true" "true" true
+=== expr 23
+matrix.version == '3.1'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+1 == 1.0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+0.1 == '0.1'
+eval "true" "true" true
+cond "true" "true" true
+=== expr 7
+-0 == 0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 19
+fromJSON('-0') == 0
+eval "true" "true" true
+cond "true" "true" true
+=== expr 38
+fromJSON('1e400') == fromJSON('1e400')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 14
+'NaN' != 'nan'
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+'x' != 1
+eval "true" "true" true
+cond "true" "true" true
+=== expr 16
+matrix.list[1.5]
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+matrix.list[-1]
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+matrix.list[true]
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+matrix.list['1.0']
+eval "\"y\"" "y" true
+cond "true" "true" true
+=== expr 18
+matrix.list[' 1 ']
+eval "\"y\"" "y" true
+cond "true" "true" true
+=== expr 16
+matrix.list[1e0]
+eval "\"y\"" "y" true
+cond "true" "true" true
+=== expr 17
+matrix.list[null]
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+matrix.list['0x1']
+eval "\"y\"" "y" true
+cond "true" "true" true
+=== expr 15
+matrix.list[-0]
+eval "\"x\"" "x" true
+cond "true" "true" true
+=== expr 14
+matrix.list[3]
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+matrix.list['']
+eval "\"x\"" "x" true
+cond "true" "true" true
+=== expr 16
+matrix.cfg['GO']
+eval "\"1.23\"" "1.23" true
+cond "true" "true" true
+=== expr 13
+matrix.cfg[0]
+eval "null" "" false
+cond "false" "false" false
+=== expr 8
+'abc'[0]
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+github['EVENT_NAME']
+eval "\"push\"" "push" true
+cond "true" "true" true
+=== expr 28
+matrix['include'][1]['ARCH']
+eval "\"arm64\"" "arm64" true
+cond "true" "true" true
+=== expr 20
+matrix.include[0].os
+eval "\"linux\"" "linux" true
+cond "true" "true" true
+=== expr 22
+matrix.include['0'].os
+eval "\"linux\"" "linux" true
+cond "true" "true" true
+=== expr 8
+env.mode
+eval "\"fast\"" "fast" true
+cond "true" "true" true
+=== expr 14
+env.MIXED_CASE
+eval "\"yes\"" "yes" true
+cond "true" "true" true
+=== expr 17
+env['mixed_case']
+eval "\"yes\"" "yes" true
+cond "true" "true" true
+=== expr 9
+MATRIX.OS
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 12
+Matrix['OS']
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 25
+github.event.inputs.level
+eval "3" "3" true
+cond "true" "true" true
+=== expr 12
+inputs.count
+eval "2" "2" true
+cond "true" "true" true
+=== expr 22
+fromJSON('[1,2,3]')[2]
+eval "3" "3" true
+cond "true" "true" true
+=== expr 47
+fromJSON('{"a":{"b":[1,{"c":true}]}}').a.b[1].c
+eval "true" "true" true
+cond "true" "true" true
+=== expr 27
+fromJSON('{"A":1,"a":2}').a
+eval "2" "2" true
+cond "true" "true" true
+=== expr 27
+fromJSON('{"A":1,"a":2}').A
+eval "2" "2" true
+cond "true" "true" true
+=== expr 21
+fromJSON('{"B":1}').b
+eval "1" "1" true
+cond "true" "true" true
+=== expr 24
+fromJSON('{"a":1}')['A']
+eval "1" "1" true
+cond "true" "true" true
+=== expr 25
+github.event.commits.*.id
+eval "[\n  \"a1\",\n  \"b2\",\n  \"c3\"\n]" "[\n  \"a1\",\n  \"b2\",\n  \"c3\"\n]" true
+cond "true" "true" true
+=== expr 22
+github.event.commits.*
+eval "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" true
+cond "true" "true" true
+=== expr 24
+github.event.commits.*.*
+eval "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" true
+cond "true" "true" true
+=== expr 23
+github.event.labels.*.x
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 25
+github.event.commits.*[0]
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 28
+github.event.commits.*['id']
+eval "[\n  \"a1\",\n  \"b2\",\n  \"c3\"\n]" "[\n  \"a1\",\n  \"b2\",\n  \"c3\"\n]" true
+cond "true" "true" true
+=== expr 8
+matrix.*
+eval "[\n  {\n    \"go\": \"1.23\"\n  },\n  [],\n  true,\n  [\n    {\n      \"arch\": \"amd64\",\n      \"os\": \"linux\"\n    },\n    {\n      \"arch\": \"arm64\",\n      \"os\": \"mac\"\n    }\n  ],\n  [\n    \"x\",\n    \"y\",\n    3\n  ],\n  20,\n  {},\n  \"ubuntu\",\n  \"3.10\",\n  0\n]" "[\n  {\n    \"go\": \"1.23\"\n  },\n  [],\n  true,\n  [\n    {\n      \"arch\": \"amd64\",\n      \"os\": \"linux\"\n    },\n    {\n      \"arch\": \"arm64\",\n      \"os\": \"mac\"\n    }\n  ],\n  [\n    \"x\",\n    \"y\",\n    3\n  ],\n  20,\n  {},\n  \"ubuntu\",\n  \"3.10\",\n  0\n]" true
+cond "true" "true" true
+=== expr 13
+matrix.list.*
+eval "[\n  \"x\",\n  \"y\",\n  3\n]" "[\n  \"x\",\n  \"y\",\n  3\n]" true
+cond "true" "true" true
+=== expr 14
+matrix.empty.*
+eval "null" "null" true
+cond "true" "true" true
+=== expr 12
+matrix.obj.*
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 28
+fromJSON('[[1,2],[3]]').*[0]
+eval "[\n  1,\n  3\n]" "[\n  1,\n  3\n]" true
+cond "true" "true" true
+=== expr 27
+fromJSON('[[1,2],[3]]').*.*
+eval "[\n  [\n    1,\n    2\n  ],\n  [\n    3\n  ]\n]" "[\n  [\n    1,\n    2\n  ],\n  [\n    3\n  ]\n]" true
+cond "true" "true" true
+=== expr 30
+fromJSON('[[1,2],[3]]').*.*[1]
+eval "[\n  2\n]" "[\n  2\n]" true
+cond "true" "true" true
+=== expr 3
+x.*
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 5
+x.*.y
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 11
+toJSON(x.*)
+eval "\"[]\"" "[]" true
+cond "true" "true" true
+=== expr 38
+toJSON(github.event.commits.*.message)
+eval "\"[\\n  \\\"first\\\",\\n  \\\"second\\\"\\n]\"" "[\n  \"first\",\n  \"second\"\n]" true
+cond "true" "true" true
+=== expr 41
+contains(github.event.commits.*.id, 'B2')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 39
+github.event.pull_request.labels.*.name
+eval "[\n  \"bug\",\n  \"Area/CI\"\n]" "[\n  \"bug\",\n  \"Area/CI\"\n]" true
+cond "true" "true" true
+=== expr 60
+contains(github.event.pull_request.labels.*.name, 'area/ci')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 45
+join(github.event.pull_request.labels.*.name)
+eval "\"bug,Area/CI\"" "bug,Area/CI" true
+cond "true" "true" true
+=== expr 33
+github.event.commits.*.message[0]
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 19
+matrix.include.*.os
+eval "[\n  \"linux\",\n  \"mac\"\n]" "[\n  \"linux\",\n  \"mac\"\n]" true
+cond "true" "true" true
+=== expr 44
+fromJSON('[{"a":null},{"b":1},{"a":2}]').*.a
+eval "[\n  null,\n  2\n]" "[\n  null,\n  2\n]" true
+cond "true" "true" true
+=== expr 29
+fromJSON('[[null],[1]]').*[0]
+eval "[\n  1\n]" "[\n  1\n]" true
+cond "true" "true" true
+=== expr 7
+'abc'.*
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 24
+github.event.labels.*[0]
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 14
+needs.*.result
+eval "[\n  \"success\",\n  \"failure\"\n]" "[\n  \"success\",\n  \"failure\"\n]" true
+cond "true" "true" true
+=== expr 15
+steps.*.outcome
+eval "[\n  \"success\",\n  \"skipped\"\n]" "[\n  \"success\",\n  \"skipped\"\n]" true
+cond "true" "true" true
+=== expr 23
+toJSON(needs.*.outputs)
+eval "\"[\\n  {\\n    \\\"flag\\\": \\\"true\\\",\\n    \\\"list\\\": \\\"[1, 2, 3]\\\",\\n    \\\"matrix\\\": \\\"{\\\\\\\"include\\\\\\\":[{\\\\\\\"os\\\\\\\":\\\\\\\"linux\\\\\\\"}]}\\\",\\n    \\\"num\\\": \\\"1.50\\\"\\n  },\\n  {}\\n]\"" "[\n  {\n    \"flag\": \"true\",\n    \"list\": \"[1, 2, 3]\",\n    \"matrix\": \"{\\\"include\\\":[{\\\"os\\\":\\\"linux\\\"}]}\",\n    \"num\": \"1.50\"\n  },\n  {}\n]" true
+cond "true" "true" true
+=== expr 21
+fromJSON('[1e400]').*
+eval "null" "null" true
+cond "true" "true" true
+=== expr 29
+fromJSON('[{"a":[1e400]}]').*
+eval "null" "null" true
+cond "true" "true" true
+=== expr 25
+fromJSON('{"a":1e400}').*
+eval "null" "null" true
+cond "true" "true" true
+=== expr 29
+toJSON(fromJSON('[1e400]').*)
+eval "\"[\\n  null\\n]\"" "[\n  null\n]" true
+cond "true" "true" true
+=== expr 27
+fromJSON('[1e400, 2]').*[0]
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 29
+fromJSON('[[1e400], 2]').*[0]
+eval "null" "null" true
+cond "true" "true" true
+=== expr 30
+fromJSON('[{"a":-1e400}]').*.a
+eval "null" "null" true
+cond "true" "true" true
+=== expr 17
+!fromJSON('[]').*
+eval "false" "false" false
+cond "false" "false" false
+=== expr 20
+contains(1.5, '1.5')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+contains(true, 'RU')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 18
+contains(null, '')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 16
+contains('', '')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+contains('abc', null)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 26
+contains(matrix.list, '3')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 26
+contains(matrix.list, 'X')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 34
+contains(matrix.list, matrix.list)
+eval "false" "false" false
+cond "false" "false" false
+=== expr 43
+contains(matrix.include, matrix.include[0])
+eval "true" "true" true
+cond "true" "true" true
+=== expr 26
+contains(matrix.cfg, 'go')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 28
+contains('ŞEKER', 'şeker')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 30
+contains('İstanbul', 'i̇st')
+eval "false" "false" false
+cond "false" "false" false
+=== expr 34
+contains(fromJSON('[null]'), null)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 31
+contains(fromJSON('[null]'), 0)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+startsWith(1.50, 1.5)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+endsWith(true, 'UE')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 18
+startsWith('', '')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 22
+startsWith(null, null)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 26
+endsWith(matrix.list, ']')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 27
+startsWith(matrix.cfg, '{')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 22
+startswith('Abc', 'a')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+ENDSWITH('Abc', 'C')
+eval "true" "true" true
+cond "true" "true" true
+=== expr 40
+join(fromJSON('[1,null,true,[1]]'), '-')
+eval "\"1--true-[\\n  1\\n]\"" "1--true-[\n  1\n]" true
+cond "true" "true" true
+=== expr 16
+join(matrix.cfg)
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 10
+join(null)
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 10
+join(1, 2)
+eval "\"1\"" "1" true
+cond "true" "true" true
+=== expr 23
+join(matrix.list, null)
+eval "\"xy3\"" "xy3" true
+cond "true" "true" true
+=== expr 22
+join(matrix.list, 1.0)
+eval "\"x1y13\"" "x1y13" true
+cond "true" "true" true
+=== expr 23
+join(matrix.empty, ',')
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 29
+join(fromJSON('["a"]'), ', ')
+eval "\"a\"" "a" true
+cond "true" "true" true
+=== expr 22
+join('a', matrix.list)
+eval "\"a\"" "a" true
+cond "true" "true" true
+=== expr 91
+format('{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 'ten')
+eval "\"0 1 2 3 4 5 6 7 8 9 ten\"" "0 1 2 3 4 5 6 7 8 9 ten" true
+cond "true" "true" true
+=== expr 12
+format('{0')
+eval error "expression \"format('{0')\": format: unterminated { in the format string"
+cond error "expression \"format('{0')\": format: unterminated { in the format string"
+=== expr 17
+format('{-1}', 1)
+eval error "expression \"format('{-1}', 1)\": format: invalid placeholder {-1}"
+cond error "expression \"format('{-1}', 1)\": format: invalid placeholder {-1}"
+=== expr 17
+format('{+0}', 1)
+eval "\"1\"" "1" true
+cond "true" "true" true
+=== expr 17
+format('{00}', 1)
+eval "\"1\"" "1" true
+cond "true" "true" true
+=== expr 17
+format('{ 0}', 1)
+eval error "expression \"format('{ 0}', 1)\": format: invalid placeholder { 0}"
+cond error "expression \"format('{ 0}', 1)\": format: invalid placeholder { 0}"
+=== expr 17
+format('{0}}', 1)
+eval error "expression \"format('{0}}', 1)\": format: unmatched } in the format string"
+cond error "expression \"format('{0}}', 1)\": format: unmatched } in the format string"
+=== expr 14
+format('}}{{')
+eval "\"}{\"" "}{" true
+cond "true" "true" true
+=== expr 10
+format('')
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 9
+format(1)
+eval "\"1\"" "1" true
+cond "true" "true" true
+=== expr 12
+format(null)
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 30
+format('{0}', fromJSON('[1]'))
+eval "\"[\\n  1\\n]\"" "[\n  1\n]" true
+cond "true" "true" true
+=== expr 25
+format('{0}', matrix.cfg)
+eval "\"{\\n  \\\"go\\\": \\\"1.23\\\"\\n}\"" "{\n  \"go\": \"1.23\"\n}" true
+cond "true" "true" true
+=== expr 21
+format('{0}{1}', 'a')
+eval error "expression \"format('{0}{1}', 'a')\": format: the format string uses {1} but has only 1 argument(s)"
+cond error "expression \"format('{0}{1}', 'a')\": format: the format string uses {1} but has only 1 argument(s)"
+=== expr 23
+format('{1}', 'a', 'b')
+eval "\"b\"" "b" true
+cond "true" "true" true
+=== expr 35
+format('{99999999999999999999}', 1)
+eval error "expression \"format('{99999999999999999999}', 1)\": format: invalid placeholder {99999999999999999999}"
+cond error "expression \"format('{99999999999999999999}', 1)\": format: invalid placeholder {99999999999999999999}"
+=== expr 27
+format('{0}', 'é{1}', 'x')
+eval "\"é{1}\"" "é{1}" true
+cond "true" "true" true
+=== expr 23
+format('é{0}ü', 'ö')
+eval "\"éöü\"" "éöü" true
+cond "true" "true" true
+=== expr 18
+format('{{0}}', 1)
+eval "\"{0}\"" "{0}" true
+cond "true" "true" true
+=== expr 20
+format('{{{0}}}', 1)
+eval "\"{1}\"" "{1}" true
+cond "true" "true" true
+=== expr 15
+format('{}', 1)
+eval error "expression \"format('{}', 1)\": format: invalid placeholder {}"
+cond error "expression \"format('{}', 1)\": format: invalid placeholder {}"
+=== expr 17
+format('{0}{', 1)
+eval error "expression \"format('{0}{', 1)\": format: unterminated { in the format string"
+cond error "expression \"format('{0}{', 1)\": format: unterminated { in the format string"
+=== expr 13
+format('a}b')
+eval error "expression \"format('a}b')\": format: unmatched } in the format string"
+cond error "expression \"format('a}b')\": format: unmatched } in the format string"
+=== expr 19
+format(matrix.list)
+eval "\"[\\n  \\\"x\\\",\\n  \\\"y\\\",\\n  3\\n]\"" "[\n  \"x\",\n  \"y\",\n  3\n]" true
+cond "true" "true" true
+=== expr 30
+format('{0}', fromJSON('0.1'))
+eval "\"0.1\"" "0.1" true
+cond "true" "true" true
+=== expr 16
+FORMAT('{0}', 1)
+eval "\"1\"" "1" true
+cond "true" "true" true
+=== expr 13
+toJSON('<&>')
+eval "\"\\\"\\\\u003c\\\\u0026\\\\u003e\\\"\"" "\"\\u003c\\u0026\\u003e\"" true
+cond "true" "true" true
+=== expr 16
+toJSON('  ')
+eval "\"\\\"\\\\u2028\\\\u2029\\\"\"" "\"\\u2028\\u2029\"" true
+cond "true" "true" true
+=== expr 18
+toJSON('
+	 ')
+eval error "expression \"toJSON('\\b\\f\\n\\r\\t\\x00\\x1f\\x7f')\": scan error while lexing expression: invalid character NUL"
+cond error "expression \"toJSON('\\b\\f\\n\\r\\t\\x00\\x1f\\x7f')\": scan error while lexing expression: invalid character NUL"
+=== expr 19
+toJSON('é😀/\"')
+eval "\"\\\"é😀/\\\\\\\\\\\\\\\"\\\"\"" "\"é😀/\\\\\\\"\"" true
+cond "true" "true" true
+=== expr 14
+toJSON(matrix)
+eval "\"{\\n  \\\"cfg\\\": {\\n    \\\"go\\\": \\\"1.23\\\"\\n  },\\n  \\\"empty\\\": [],\\n  \\\"flag\\\": true,\\n  \\\"include\\\": [\\n    {\\n      \\\"arch\\\": \\\"amd64\\\",\\n      \\\"os\\\": \\\"linux\\\"\\n    },\\n    {\\n      \\\"arch\\\": \\\"arm64\\\",\\n      \\\"os\\\": \\\"mac\\\"\\n    }\\n  ],\\n  \\\"list\\\": [\\n    \\\"x\\\",\\n    \\\"y\\\",\\n    3\\n  ],\\n  \\\"node\\\": 20,\\n  \\\"obj\\\": {},\\n  \\\"os\\\": \\\"ubuntu\\\",\\n  \\\"version\\\": \\\"3.10\\\",\\n  \\\"zero\\\": 0\\n}\"" "{\n  \"cfg\": {\n    \"go\": \"1.23\"\n  },\n  \"empty\": [],\n  \"flag\": true,\n  \"include\": [\n    {\n      \"arch\": \"amd64\",\n      \"os\": \"linux\"\n    },\n    {\n      \"arch\": \"arm64\",\n      \"os\": \"mac\"\n    }\n  ],\n  \"list\": [\n    \"x\",\n    \"y\",\n    3\n  ],\n  \"node\": 20,\n  \"obj\": {},\n  \"os\": \"ubuntu\",\n  \"version\": \"3.10\",\n  \"zero\": 0\n}" true
+cond "true" "true" true
+=== expr 20
+toJSON(github.event)
+eval "\"{\\n  \\\"big\\\": 1e+21,\\n  \\\"commits\\\": [\\n    {\\n      \\\"id\\\": \\\"a1\\\",\\n      \\\"message\\\": \\\"first\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"b2\\\",\\n      \\\"message\\\": \\\"second\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"c3\\\"\\n    }\\n  ],\\n  \\\"forced\\\": false,\\n  \\\"head_commit\\\": {\\n    \\\"author\\\": {\\n      \\\"email\\\": \\\"m@x.y\\\",\\n      \\\"name\\\": \\\"Mona\\\"\\n    },\\n    \\\"message\\\": \\\"fix: \\\\u003cb\\\\u003e \\\\u0026 \\\\\\\"quotes\\\\\\\"\\\\nsecond line\\\"\\n  },\\n  \\\"inputs\\\": {\\n    \\\"debug\\\": \\\"true\\\",\\n    \\\"level\\\": 3,\\n    \\\"list\\\": \\\"[\\\\\\\"a\\\\\\\",\\\\\\\"b\\\\\\\"]\\\"\\n  },\\n  \\\"issue\\\": {\\n    \\\"body\\\": \\\"\\\",\\n    \\\"number\\\": 7,\\n    \\\"title\\\": \\\"It's broken\\\"\\n  },\\n  \\\"labels\\\": {\\n    \\\"a\\\": \\\"area\\\",\\n    \\\"b\\\": \\\"bug\\\"\\n  },\\n  \\\"neg\\\": -3,\\n  \\\"pull_request\\\": {\\n    \\\"draft\\\": false,\\n    \\\"head\\\": {\\n      \\\"ref\\\": \\\"feature\\\",\\n      \\\"sha\\\": \\\"f00\\\"\\n    },\\n    \\\"labels\\\": [\\n      {\\n        \\\"name\\\": \\\"bug\\\"\\n      },\\n      {\\n        \\\"name\\\": \\\"Area/CI\\\"\\n      }\\n    ],\\n    \\\"merged\\\": null,\\n    \\\"number\\\": 42,\\n    \\\"title\\\": \\\"Add ${{ x }}\\\"\\n  },\\n  \\\"ratio\\\": 0.5,\\n  \\\"release\\\": {\\n    \\\"prerelease\\\": true,\\n    \\\"tag_name\\\": \\\"v1.2.3\\\"\\n  },\\n  \\\"size\\\": 0,\\n  \\\"tiny\\\": 1e-7\\n}\"" "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" true
+cond "true" "true" true
+=== expr 12
+toJSON(true)
+eval "\"true\"" "true" true
+cond "true" "true" true
+=== expr 20
+toJSON(matrix.empty)
+eval "\"[]\"" "[]" true
+cond "true" "true" true
+=== expr 18
+toJSON(matrix.obj)
+eval "\"{}\"" "{}" true
+cond "true" "true" true
+=== expr 47
+toJSON(fromJSON('{"b":1,"a":{"d":[],"c":{}}}'))
+eval "\"{\\n  \\\"a\\\": {\\n    \\\"c\\\": {},\\n    \\\"d\\\": []\\n  },\\n  \\\"b\\\": 1\\n}\"" "{\n  \"a\": {\n    \"c\": {},\n    \"d\": []\n  },\n  \"b\": 1\n}" true
+cond "true" "true" true
+=== expr 46
+toJSON(fromJSON('{"é":1,"Z":2,"a":3,"_":4}'))
+eval "\"{\\n  \\\"Z\\\": 2,\\n  \\\"_\\\": 4,\\n  \\\"a\\\": 3,\\n  \\\"é\\\": 1\\n}\"" "{\n  \"Z\": 2,\n  \"_\": 4,\n  \"a\": 3,\n  \"é\": 1\n}" true
+cond "true" "true" true
+=== expr 12
+toJSON(1, 2)
+eval error "expression \"toJSON(1, 2)\": wrong number of arguments for toJSON(): got 2"
+cond error "expression \"toJSON(1, 2)\": wrong number of arguments for toJSON(): got 2"
+=== expr 12
+tojson(null)
+eval "\"null\"" "null" true
+cond "true" "true" true
+=== expr 34
+fromJSON(toJSON(matrix)) == matrix
+eval "false" "false" false
+cond "false" "false" false
+=== expr 31
+fromJSON(toJSON(matrix)).cfg.go
+eval "\"1.23\"" "1.23" true
+cond "true" "true" true
+=== expr 17
+fromJSON('  1  ')
+eval "1" "1" true
+cond "true" "true" true
+=== expr 15
+fromJSON('1 ]')
+eval "1" "1" true
+cond "true" "true" true
+=== expr 15
+fromJSON('1 }')
+eval "1" "1" true
+cond "true" "true" true
+=== expr 20
+fromJSON('{"a":1}}')
+eval "{\n  \"a\": 1\n}" "{\n  \"a\": 1\n}" true
+cond "true" "true" true
+=== expr 16
+fromJSON('[1,]')
+eval error "expression \"fromJSON('[1,]')\": fromJSON: invalid JSON: invalid character ']' looking for beginning of value"
+cond error "expression \"fromJSON('[1,]')\": fromJSON: invalid JSON: invalid character ']' looking for beginning of value"
+=== expr 14
+fromJSON('01')
+eval error "expression \"fromJSON('01')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('01')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 15
+fromJSON('-01')
+eval error "expression \"fromJSON('-01')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('-01')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 17
+fromJSON('1.5.5')
+eval error "expression \"fromJSON('1.5.5')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('1.5.5')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 17
+fromJSON('truex')
+eval error "expression \"fromJSON('truex')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('truex')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 17
+fromJSON('nullx')
+eval error "expression \"fromJSON('nullx')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('nullx')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 14
+fromJSON('1x')
+eval error "expression \"fromJSON('1x')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('1x')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 20
+fromJSON('"\ud800"')
+eval "\"�\"" "�" true
+cond "true" "true" true
+=== expr 26
+fromJSON('"\ud83d\ude00"')
+eval "\"😀\"" "😀" true
+cond "true" "true" true
+=== expr 25
+fromJSON('{"a":1,"a":2}')
+eval "{\n  \"a\": 2\n}" "{\n  \"a\": 2\n}" true
+cond "true" "true" true
+=== expr 20
+fromJSON('"\u00e9"')
+eval "\"é\"" "é" true
+cond "true" "true" true
+=== expr 13
+fromJSON(' ')
+eval error "expression \"fromJSON(' ')\": fromJSON: empty input"
+cond error "expression \"fromJSON(' ')\": fromJSON: empty input"
+=== expr 14
+fromJSON(' ')
+eval error "expression \"fromJSON('\\u00a0')\": fromJSON: empty input"
+cond error "expression \"fromJSON('\\u00a0')\": fromJSON: empty input"
+=== expr 15
+fromJSON(' 1')
+eval error "expression \"fromJSON('\\u00a01')\": fromJSON: invalid JSON: invalid character '\\u00a0' looking for beginning of value"
+cond error "expression \"fromJSON('\\u00a01')\": fromJSON: invalid JSON: invalid character '\\u00a0' looking for beginning of value"
+=== expr 17
+fromJSON('1e400')
+eval "null" "Infinity" true
+cond "true" "true" true
+=== expr 19
+fromJSON('[1e400]')
+eval "[\n  null\n]" "[\n  null\n]" true
+cond "true" "true" true
+=== expr 18
+fromJSON('1e-400')
+eval "0" "0" false
+cond "false" "false" false
+=== expr 25
+fromJSON('{"b":1,"a":2}')
+eval "{\n  \"a\": 2,\n  \"b\": 1\n}" "{\n  \"a\": 2,\n  \"b\": 1\n}" true
+cond "true" "true" true
+=== expr 15
+fromJSON('nul')
+eval error "expression \"fromJSON('nul')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('nul')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 14
+fromJSON('tx')
+eval error "expression \"fromJSON('tx')\": fromJSON: invalid JSON: invalid character 'x' in literal true (expecting 'r')"
+cond error "expression \"fromJSON('tx')\": fromJSON: invalid JSON: invalid character 'x' in literal true (expecting 'r')"
+=== expr 16
+fromJSON('[tx]')
+eval error "expression \"fromJSON('[tx]')\": fromJSON: invalid JSON: invalid character 'x' in literal true (expecting 'r')"
+cond error "expression \"fromJSON('[tx]')\": fromJSON: invalid JSON: invalid character 'x' in literal true (expecting 'r')"
+=== expr 16
+fromJSON('"abc')
+eval error "expression \"fromJSON('\\\"abc')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('\\\"abc')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 13
+fromJSON('[')
+eval error "expression \"fromJSON('[')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('[')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 13
+fromJSON('{')
+eval error "expression \"fromJSON('{')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('{')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 19
+fromJSON('{"a" 1}')
+eval error "expression \"fromJSON('{\\\"a\\\" 1}')\": fromJSON: invalid JSON: invalid character '1' after object key"
+cond error "expression \"fromJSON('{\\\"a\\\" 1}')\": fromJSON: invalid JSON: invalid character '1' after object key"
+=== expr 15
+fromJSON('{,}')
+eval error "expression \"fromJSON('{,}')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of object key string"
+cond error "expression \"fromJSON('{,}')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of object key string"
+=== expr 15
+fromJSON('[,]')
+eval error "expression \"fromJSON('[,]')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of value"
+cond error "expression \"fromJSON('[,]')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of value"
+=== expr 14
+fromJSON('1')
+eval error "expression \"fromJSON('\\v1')\": fromJSON: invalid JSON: invalid character '\\v' looking for beginning of value"
+cond error "expression \"fromJSON('\\v1')\": fromJSON: invalid JSON: invalid character '\\v' looking for beginning of value"
+=== expr 16
+fromJSON('"a"')
+eval error "expression \"fromJSON('\\\"a\\x01\\\"')\": fromJSON: invalid JSON: invalid character '\\x01' in string"
+cond error "expression \"fromJSON('\\\"a\\x01\\\"')\": fromJSON: invalid JSON: invalid character '\\x01' in string"
+=== expr 16
+fromJSON('"\x"')
+eval error "expression \"fromJSON('\\\"\\\\x\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\x` in string"
+cond error "expression \"fromJSON('\\\"\\\\x\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\x` in string"
+=== expr 18
+fromJSON('"\u12"')
+eval error "expression \"fromJSON('\\\"\\\\u12\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\u12\"` in string"
+cond error "expression \"fromJSON('\\\"\\\\u12\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\u12\"` in string"
+=== expr 20
+fromJSON('"\u12g4"')
+eval error "expression \"fromJSON('\\\"\\\\u12g4\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\u12g4` in string"
+cond error "expression \"fromJSON('\\\"\\\\u12g4\\\"')\": fromJSON: invalid JSON: invalid escape sequence `\\u12g4` in string"
+=== expr 15
+fromJSON('[-]')
+eval error "expression \"fromJSON('[-]')\": fromJSON: invalid JSON: invalid character ']' in numeric literal"
+cond error "expression \"fromJSON('[-]')\": fromJSON: invalid JSON: invalid character ']' in numeric literal"
+=== expr 13
+fromJSON('-')
+eval error "expression \"fromJSON('-')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('-')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 14
+fromJSON('1.')
+eval error "expression \"fromJSON('1.')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('1.')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 14
+fromJSON('1e')
+eval error "expression \"fromJSON('1e')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('1e')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 13
+fromJSON(',')
+eval error "expression \"fromJSON(',')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of value"
+cond error "expression \"fromJSON(',')\": fromJSON: invalid JSON: invalid character ',' looking for beginning of value"
+=== expr 13
+fromJSON(':')
+eval error "expression \"fromJSON(':')\": fromJSON: invalid JSON: invalid character ':' looking for beginning of value"
+cond error "expression \"fromJSON(':')\": fromJSON: invalid JSON: invalid character ':' looking for beginning of value"
+=== expr 17
+fromJSON('[1 2]')
+eval error "expression \"fromJSON('[1 2]')\": fromJSON: invalid JSON: invalid character '2' after array element"
+cond error "expression \"fromJSON('[1 2]')\": fromJSON: invalid JSON: invalid character '2' after array element"
+=== expr 23
+fromJSON('{"a":1 "b"}')
+eval error "expression \"fromJSON('{\\\"a\\\":1 \\\"b\\\"}')\": fromJSON: invalid JSON: invalid character '\"' after object key:value pair"
+cond error "expression \"fromJSON('{\\\"a\\\":1 \\\"b\\\"}')\": fromJSON: invalid JSON: invalid character '\"' after object key:value pair"
+=== expr 18
+fromJSON('{"a":}')
+eval error "expression \"fromJSON('{\\\"a\\\":}')\": fromJSON: invalid JSON: invalid character '}' looking for beginning of value"
+cond error "expression \"fromJSON('{\\\"a\\\":}')\": fromJSON: invalid JSON: invalid character '}' looking for beginning of value"
+=== expr 17
+fromJSON('{1:2}')
+eval error "expression \"fromJSON('{1:2}')\": fromJSON: invalid JSON: invalid character '1' looking for beginning of object key string"
+cond error "expression \"fromJSON('{1:2}')\": fromJSON: invalid JSON: invalid character '1' looking for beginning of object key string"
+=== expr 15
+fromJSON('[1}')
+eval error "expression \"fromJSON('[1}')\": fromJSON: invalid JSON: invalid character '}' after array element"
+cond error "expression \"fromJSON('[1}')\": fromJSON: invalid JSON: invalid character '}' after array element"
+=== expr 14
+fromJSON('é')
+eval error "expression \"fromJSON('é')\": fromJSON: invalid JSON: invalid character 'é' looking for beginning of value"
+cond error "expression \"fromJSON('é')\": fromJSON: invalid JSON: invalid character 'é' looking for beginning of value"
+=== expr 16
+fromJSON('nulx')
+eval error "expression \"fromJSON('nulx')\": fromJSON: invalid JSON: invalid character 'x' in literal null (expecting 'l')"
+cond error "expression \"fromJSON('nulx')\": fromJSON: invalid JSON: invalid character 'x' in literal null (expecting 'l')"
+=== expr 14
+fromJSON('-a')
+eval error "expression \"fromJSON('-a')\": fromJSON: invalid JSON: invalid character 'a' in numeric literal"
+cond error "expression \"fromJSON('-a')\": fromJSON: invalid JSON: invalid character 'a' in numeric literal"
+=== expr 21
+fromJSON('{"X":12x}')
+eval error "expression \"fromJSON('{\\\"X\\\":12x}')\": fromJSON: invalid JSON: invalid character 'x' after object key:value pair"
+cond error "expression \"fromJSON('{\\\"X\\\":12x}')\": fromJSON: invalid JSON: invalid character 'x' after object key:value pair"
+=== expr 17
+fromJSON('[] []')
+eval error "expression \"fromJSON('[] []')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('[] []')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 15
+fromJSON('{}{')
+eval error "expression \"fromJSON('{}{')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('{}{')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 15
+fromJSON('1 /')
+eval error "expression \"fromJSON('1 /')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('1 /')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 14
+fromJSON('1,')
+eval error "expression \"fromJSON('1,')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON('1,')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 18
+fromJSON(' 1 , 2')
+eval error "expression \"fromJSON(' 1 , 2')\": fromJSON: invalid JSON: unexpected data after the value"
+cond error "expression \"fromJSON(' 1 , 2')\": fromJSON: invalid JSON: unexpected data after the value"
+=== expr 14
+fromJSON(null)
+eval error "expression \"fromJSON(null)\": fromJSON: empty input"
+cond error "expression \"fromJSON(null)\": fromJSON: empty input"
+=== expr 11
+fromJSON(1)
+eval "1" "1" true
+cond "true" "true" true
+=== expr 14
+fromJSON(true)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+fromJSON(matrix.list)
+eval "[\n  \"x\",\n  \"y\",\n  3\n]" "[\n  \"x\",\n  \"y\",\n  3\n]" true
+cond "true" "true" true
+=== expr 14
+fromJSON(1e21)
+eval "1e+21" "1E+21" true
+cond "true" "true" true
+=== expr 18
+fromJSON(0.000001)
+eval "0.000001" "1E-06" true
+cond "true" "true" true
+=== expr 37
+fromJSON(needs.build.outputs.list)[1]
+eval "2" "2" true
+cond "true" "true" true
+=== expr 34
+fromJSON(needs.build.outputs.flag)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 33
+fromJSON(needs.build.outputs.num)
+eval "1.5" "1.5" true
+cond "true" "true" true
+=== expr 35
+fromJSON(steps.meta.outputs.json).a
+eval "[\n  1,\n  2\n]" "[\n  1,\n  2\n]" true
+cond "true" "true" true
+=== expr 34
+fromJSON(github.event.inputs.list)
+eval "[\n  \"a\",\n  \"b\"\n]" "[\n  \"a\",\n  \"b\"\n]" true
+cond "true" "true" true
+=== expr 35
+fromJSON(github.event.inputs.debug)
+eval "true" "true" true
+cond "true" "true" true
+=== expr 19
+fromJSON('[' + ']')
+eval error "expression \"fromJSON('[' + ']')\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"fromJSON('[' + ']')\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 10
+fromJSON()
+eval error "expression \"fromJSON()\": wrong number of arguments for fromJSON(): got 0"
+cond error "expression \"fromJSON()\": wrong number of arguments for fromJSON(): got 0"
+=== expr 18
+fromJSON('1', '2')
+eval error "expression \"fromJSON('1', '2')\": wrong number of arguments for fromJSON(): got 2"
+cond error "expression \"fromJSON('1', '2')\": wrong number of arguments for fromJSON(): got 2"
+=== expr 22
+hashFiles('**/go.sum')
+eval "\"h:**/go.sum\"" "h:**/go.sum" true
+cond "true" "true" true
+=== expr 24
+hashFiles('a', 'b', 'c')
+eval "\"h:a,b,c\"" "h:a,b,c" true
+cond "true" "true" true
+=== expr 20
+hashFiles('missing')
+eval error "expression \"hashFiles('missing')\": hashFiles: no file matches \"missing\""
+cond error "expression \"hashFiles('missing')\": hashFiles: no file matches \"missing\""
+=== expr 24
+hashFiles(1, null, true)
+eval "\"h:1,,true\"" "h:1,,true" true
+cond "true" "true" true
+=== expr 11
+hashFiles()
+eval error "expression \"hashFiles()\": wrong number of arguments for hashFiles(): got 0"
+cond error "expression \"hashFiles()\": wrong number of arguments for hashFiles(): got 0"
+=== expr 14
+HASHFILES('x')
+eval "\"h:x\"" "h:x" true
+cond "true" "true" true
+=== expr 9
+success()
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+failure()
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+always()
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+cancelled()
+eval "false" "false" false
+cond "false" "false" false
+=== expr 8
+Always()
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+success(1)
+eval error "expression \"success(1)\": wrong number of arguments for success(): got 1"
+cond error "expression \"success(1)\": wrong number of arguments for success(): got 1"
+=== expr 12
+always(null)
+eval error "expression \"always(null)\": wrong number of arguments for always(): got 1"
+cond error "expression \"always(null)\": wrong number of arguments for always(): got 1"
+=== expr 6
+nope()
+eval error "expression \"nope()\": unknown function \"nope\""
+cond error "expression \"nope()\": unknown function \"nope\""
+=== expr 7
+Nope(1)
+eval error "expression \"Nope(1)\": unknown function \"Nope\""
+cond error "expression \"Nope(1)\": unknown function \"Nope\""
+=== expr 13
+contains('a')
+eval error "expression \"contains('a')\": wrong number of arguments for contains(): got 1"
+cond error "expression \"contains('a')\": wrong number of arguments for contains(): got 1"
+=== expr 13
+Contains('a')
+eval error "expression \"Contains('a')\": wrong number of arguments for Contains(): got 1"
+cond error "expression \"Contains('a')\": wrong number of arguments for Contains(): got 1"
+=== expr 12
+startsWith()
+eval error "expression \"startsWith()\": wrong number of arguments for startsWith(): got 0"
+cond error "expression \"startsWith()\": wrong number of arguments for startsWith(): got 0"
+=== expr 23
+endsWith('a', 'b', 'c')
+eval error "expression \"endsWith('a', 'b', 'c')\": wrong number of arguments for endsWith(): got 3"
+cond error "expression \"endsWith('a', 'b', 'c')\": wrong number of arguments for endsWith(): got 3"
+=== expr 6
+join()
+eval error "expression \"join()\": wrong number of arguments for join(): got 0"
+cond error "expression \"join()\": wrong number of arguments for join(): got 0"
+=== expr 8
+toJSON()
+eval error "expression \"toJSON()\": wrong number of arguments for toJSON(): got 0"
+cond error "expression \"toJSON()\": wrong number of arguments for toJSON(): got 0"
+=== expr 8
+format()
+eval error "expression \"format()\": wrong number of arguments for format(): got 0"
+cond error "expression \"format()\": wrong number of arguments for format(): got 0"
+=== expr 19
+nope(fromJSON('x'))
+eval error "expression \"nope(fromJSON('x'))\": fromJSON: invalid JSON: invalid character 'x' looking for beginning of value"
+cond error "expression \"nope(fromJSON('x'))\": fromJSON: invalid JSON: invalid character 'x' looking for beginning of value"
+=== expr 28
+contains(fromJSON('['), 'a')
+eval error "expression \"contains(fromJSON('['), 'a')\": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"contains(fromJSON('['), 'a')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 0
+
+eval error "expression \"\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond "true" "true" true
+=== expr 1
+ 
+eval error "expression \" \": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond "true" "true" true
+=== expr 3
+1 +
+eval error "expression \"1 +\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"1 +\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 2
+a.
+eval error "expression \"a.\": unexpected end of input while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+cond error "expression \"a.\": unexpected end of input while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+=== expr 2
+a[
+eval error "expression \"a[\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"a[\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 3
+a[0
+eval error "expression \"a[0\": unexpected end of input while parsing closing bracket ']' for index access. expecting \"]\""
+cond error "expression \"a[0\": unexpected end of input while parsing closing bracket ']' for index access. expecting \"]\""
+=== expr 13
+'unterminated
+eval error "expression \"'unterminated\": got unexpected EOF while lexing end of string literal, expecting '''"
+cond error "expression \"'unterminated\": got unexpected EOF while lexing end of string literal, expecting '''"
+=== expr 8
+fromjson
+eval "null" "" false
+cond "false" "false" false
+=== expr 9
+1 == == 2
+eval error "expression \"1 == == 2\": unexpected token \"==\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"1 == == 2\": unexpected token \"==\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 2
+(1
+eval error "expression \"(1\": unexpected end of input while parsing closing ')' of nested expression (...). expecting \")\""
+cond error "expression \"(1\": unexpected end of input while parsing closing ')' of nested expression (...). expecting \")\""
+=== expr 2
+1)
+eval error "expression \"1)\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \")\""
+cond error "expression \"1)\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \")\""
+=== expr 1
+!
+eval error "expression \"!\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"!\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 4
+a..b
+eval error "expression \"a..b\": unexpected token \".\" while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+cond error "expression \"a..b\": unexpected token \".\" while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+=== expr 4
+a.*b
+eval error "expression \"a.*b\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+cond error "expression \"a.*b\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+=== expr 3
+1 2
+eval error "expression \"1 2\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"INTEGER\""
+cond error "expression \"1 2\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"INTEGER\""
+=== expr 3
+a b
+eval error "expression \"a b\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+cond error "expression \"a b\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"IDENT\""
+=== expr 3
+[1]
+eval error "expression \"[1]\": unexpected token \"[\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"[1]\": unexpected token \"[\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 2
+{}
+eval error "expression \"{}\": got unexpected character '{' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"{}\": got unexpected character '{' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 3
+a.0
+eval error "expression \"a.0\": unexpected token \"INTEGER\" while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+cond error "expression \"a.0\": unexpected token \"INTEGER\" while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+=== expr 5
+a['b'
+eval error "expression \"a['b'\": unexpected end of input while parsing closing bracket ']' for index access. expecting \"]\""
+cond error "expression \"a['b'\": unexpected end of input while parsing closing bracket ']' for index access. expecting \"]\""
+=== expr 4
+f(,)
+eval error "expression \"f(,)\": unexpected token \",\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"f(,)\": unexpected token \",\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 5
+f(1,)
+eval error "expression \"f(1,)\": unexpected token \")\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"f(1,)\": unexpected token \")\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 2
+&&
+eval error "expression \"&&\": unexpected token \"&&\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"&&\": unexpected token \"&&\" while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 5
+a & b
+eval error "expression \"a & b\": got unexpected character ' ' while lexing && operator, expecting '&'"
+cond error "expression \"a & b\": got unexpected character ' ' while lexing && operator, expecting '&'"
+=== expr 5
+a | b
+eval error "expression \"a | b\": got unexpected character ' ' while lexing || operator, expecting '|'"
+cond error "expression \"a | b\": got unexpected character ' ' while lexing || operator, expecting '|'"
+=== expr 5
+a = b
+eval error "expression \"a = b\": got unexpected character ' ' while lexing == operator, expecting '='"
+cond error "expression \"a = b\": got unexpected character ' ' while lexing == operator, expecting '='"
+=== expr 7
+a === b
+eval error "expression \"a === b\": got unexpected character ' ' while lexing == operator, expecting '='"
+cond error "expression \"a === b\": got unexpected character ' ' while lexing == operator, expecting '='"
+=== expr 2
+$x
+eval error "expression \"$x\": got unexpected character '$' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"$x\": got unexpected character '$' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 5
+a.b-c
+eval "null" "" false
+cond "false" "false" false
+=== expr 3
+a-b
+eval "null" "" false
+cond "false" "false" false
+=== expr 44
+github.event.pull_request.head.ref == 'x' &&
+eval error "expression \"github.event.pull_request.head.ref == 'x' &&\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond error "expression \"github.event.pull_request.head.ref == 'x' &&\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+=== expr 2
+0x
+eval error "expression \"0x\": got unexpected character '}' while lexing hex integer, expecting '0'..'9', 'a'..'f', 'A'..'F'"
+cond error "expression \"0x\": got unexpected character '}' while lexing hex integer, expecting '0'..'9', 'a'..'f', 'A'..'F'"
+=== expr 3
+0xg
+eval error "expression \"0xg\": got unexpected character 'g' while lexing hex integer, expecting '0'..'9', 'a'..'f', 'A'..'F'"
+cond error "expression \"0xg\": got unexpected character 'g' while lexing hex integer, expecting '0'..'9', 'a'..'f', 'A'..'F'"
+=== expr 2
+1e
+eval error "expression \"1e\": got unexpected character '}' while lexing exponent part of float number, expecting '0'..'9'"
+cond error "expression \"1e\": got unexpected character '}' while lexing exponent part of float number, expecting '0'..'9'"
+=== expr 4
+1.e5
+eval error "expression \"1.e5\": got unexpected character 'e' while lexing fraction part of float number, expecting '0'..'9'"
+cond error "expression \"1.e5\": got unexpected character 'e' while lexing fraction part of float number, expecting '0'..'9'"
+=== expr 7
+'a' 'b'
+eval error "expression \"'a' 'b'\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"STRING\""
+cond error "expression \"'a' 'b'\": parser did not reach end of input after parsing the expression. 1 remaining token(s) in the input: \"STRING\""
+=== expr 3
+"x"
+eval error "expression \"\\\"x\\\"\": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+cond error "expression \"\\\"x\\\"\": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+=== expr 45
+
+              github.run_number
+            
+eval "\"7\"" "7" true
+cond "true" "true" true
+=== expr 21
+
+            baz.qux 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+
+            github.sha
+          
+eval "\"0123abcd\"" "0123abcd" true
+cond "true" "true" true
+=== expr 22
+
+          github.sha 
+eval "\"0123abcd\"" "0123abcd" true
+cond "true" "true" true
+=== expr 1
+ 
+eval error "expression \" \": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond "true" "true" true
+=== expr 40
+ ! startsWith(github.ref, 'refs/tags/') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 6
+ !!42 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 14
+ !cancelled() 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 293
+ !cancelled() && (needs.release-plz-release.result == 'success' || (needs.release-plz-release.result == 'skipped' && inputs.tag != '')) && needs.upload-assets.result == 'success' && needs.enhance-release.result == 'success' && (inputs.tag != '' || needs.release-plz-release.outputs.tag != '') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 34
+ !contains(github.actor, '[bot]') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 41
+ !inputs.ref && github.event_name != 'x' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 35
+ !startsWith(github.actor, 'evil') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 39
+ !startsWith(github.ref, 'refs/tags/') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 40
+ !startsWith(github.ref, 'refs/tags/v') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 9
+ "hello" 
+eval error "expression \" \\\"hello\\\" \": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+cond error "expression \"\\\"hello\\\"\": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+=== expr 4
+ '' 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 7
+ '...' 
+eval "\"...\"" "..." true
+cond "true" "true" true
+=== expr 19
+ '...' && 60 || 20 
+eval "60" "60" true
+cond "true" "true" true
+=== expr 13
+ '0' == null 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+ '1' == true 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+ '41' < 42 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 12
+ '42' == 42 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 7
+ 'bar' 
+eval "\"bar\"" "bar" true
+cond "true" "true" true
+=== expr 9
+ 'false' 
+eval "\"false\"" "false" true
+cond "true" "true" true
+=== expr 7
+ 'foo' 
+eval "\"foo\"" "foo" true
+cond "true" "true" true
+=== expr 19
+ 'foo' == matrix.o 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 19
+ 'foo' >= matrix.o 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 9
+ 'hello' 
+eval "\"hello\"" "hello" true
+cond "true" "true" true
+=== expr 6
+ 'hi' 
+eval "\"hi\"" "hi" true
+cond "true" "true" true
+=== expr 11
+ 'invalid' 
+eval "\"invalid\"" "invalid" true
+cond "true" "true" true
+=== expr 11
+ 'literal' 
+eval "\"literal\"" "literal" true
+cond "true" "true" true
+=== expr 7
+ 'max' 
+eval "\"max\"" "max" true
+cond "true" "true" true
+=== expr 8
+ 'null' 
+eval "\"null\"" "null" true
+cond "true" "true" true
+=== expr 10
+ 'oooops' 
+eval "\"oooops\"" "oooops" true
+cond "true" "true" true
+=== expr 9
+ 'redis' 
+eval "\"redis\"" "redis" true
+cond "true" "true" true
+=== expr 10
+ 'sh {0}' 
+eval "\"sh {0}\"" "sh {0}" true
+cond "true" "true" true
+=== expr 10
+ 'single' 
+eval "\"single\"" "single" true
+cond "true" "true" true
+=== expr 10
+ 'suffix' 
+eval "\"suffix\"" "suffix" true
+cond "true" "true" true
+=== expr 8
+ 'test' 
+eval "\"test\"" "test" true
+cond "true" "true" true
+=== expr 17
+ 'ubuntu-latest' 
+eval "\"ubuntu-latest\"" "ubuntu-latest" true
+cond "true" "true" true
+=== expr 21
+ 'username:password' 
+eval "\"username:password\"" "username:password" true
+cond "true" "true" true
+=== expr 21
+ ('...' || 60) && 20 
+eval "20" "20" true
+cond "true" "true" true
+=== expr 7
+ 1 + 1 
+eval error "expression \" 1 + 1 \": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"1 + 1\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+=== expr 10
+ 1 > null 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 5
+ 123 
+eval "123" "123" true
+cond "true" "true" true
+=== expr 4
+ 13 
+eval "13" "13" true
+cond "true" "true" true
+=== expr 3
+ 3 
+eval "3" "3" true
+cond "true" "true" true
+=== expr 5
+ 3.5 
+eval "3.5" "3.5" true
+cond "true" "true" true
+=== expr 4
+ 42 
+eval "42" "42" true
+cond "true" "true" true
+=== expr 16
+ 42 != matrix.a 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+ always() 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 106
+ always() && !cancelled() && needs.trusted.result != 'cancelled' && needs.untrusted.result != 'cancelled' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 79
+ always() && (inputs.tag != '' || needs.release-plz-release.outputs.tag != '') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 23
+ always() && failure() 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 5
+ bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 5
+ baz 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ cancelled() 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 53
+ contains('hello, world!', github.event.inputs.name) 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 33
+ contains('hello, world', 'lo,') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 74
+ contains('main develop', github.ref_name) && github.event_name == 'push' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 62
+ contains(format('{0} {1} {2}', 'foo', 'bar', 'piyo'), 'o b') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 48
+ contains(github.event.comment.body, '/deploy') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 59
+ contains(github.event.issue.labels.*.name, 'enhancement') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 41
+ contains(github.event.issue.title, 'x') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 53
+ contains(github.event.pull_request.title, '[SKIP]') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 72
+ contains(github.event.pull_request.user.login, 'jdx') && secrets.TOKEN 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 27
+ contains(github.ref, 'x') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 68
+ contains(github.repository, 'windows_exporter') && 'windows' || '' 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 39
+ contains(matrix.array, matrix.string) 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 29
+ contains(matrix.npm, '7.5') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 40
+ contains(matrix.object, matrix.string) 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 37
+ contains(needs.*.result, 'failure') 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 5
+ env 
+eval "{\n  \"EMPTY\": \"\",\n  \"HEX\": \"0x10\",\n  \"MODE\": \"fast\",\n  \"Mixed_Case\": \"yes\",\n  \"NUM\": \"12\",\n  \"SPACE\": \" 1 \"\n}" "{\n  \"EMPTY\": \"\",\n  \"HEX\": \"0x10\",\n  \"MODE\": \"fast\",\n  \"Mixed_Case\": \"yes\",\n  \"NUM\": \"12\",\n  \"SPACE\": \" 1 \"\n}" true
+cond "true" "true" true
+=== expr 9
+ env.BAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ env.BUILD_MODE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ env.CHANNEL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 9
+ env.FOO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ env.FOO == 'aaa' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 66
+ env.FOO == 'foo' && runner.name == 'foo' && secrets.FOO == 'foo' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+ env.FOO1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ env.FROM_EXPR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ env.GITHUB_ACTOR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ env.GITHUB_PACKAGES_REGISTRY_URL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ env.HELLO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ env.HOME 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ env.IMAGE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ env.IMAGE_NAME 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ env.LABEL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ env.LITERAL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ env.MAX_PAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ env.MY_PASSWORD 
+eval "null" "" false
+cond "false" "false" false
+=== expr 37
+ env.MY_PASSWORD == secrets.PASSWORD 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 10
+ env.NAME 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ env.NPM_REGISTRY_URL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 8
+ env.OS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ env.OS == "macos-latest" 
+eval error "expression \" env.OS == \\\"macos-latest\\\" \": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+cond error "expression \"env.OS == \\\"macos-latest\\\"\": got unexpected character '\"' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '. do you mean string literals? only single quotes are available for string delimiter"
+=== expr 9
+ env.OUT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ env.PASS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ env.PATH 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ env.PLATFORM_PAIR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 7
+ env.R 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ env.R == 'windows-latest' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+ env.REGISTRY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ env.SERVICE_COMMAND 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ env.SERVICE_ENTRYPOINT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ env.SHELL
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ env.SHELL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ env.SHOULD_FAIL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ env.SUFFIX 
+eval "null" "" false
+cond "false" "false" false
+=== expr 7
+ env.T 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ env.TIMEOUT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ env.TITLE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ env.USER 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ env.VERSION 
+eval "null" "" false
+cond "false" "false" false
+=== expr 9
+ env.XXX 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ env.password 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ env.username 
+eval "null" "" false
+cond "false" "false" false
+=== expr 8
+ env[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ env[inputs.age] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ env[inputs.verbose] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ failure() 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 7
+ false 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+ false < true 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 19
+ false <= matrix.a 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 5
+ foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 9
+ foo.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 37
+ format('prefix-{0}', secrets.TOKEN) 
+eval "\"prefix-s3cr3t\"" "prefix-s3cr3t" true
+cond "true" "true" true
+=== expr 21
+ format('x{0}', 'y') 
+eval "\"xy\"" "xy" true
+cond "true" "true" true
+=== expr 21
+ format('z{0}', 'w') 
+eval "\"zw\"" "zw" true
+cond "true" "true" true
+=== expr 35
+ format('{0} {{ github.sha }}', 1) 
+eval "\"1 { github.sha }\"" "1 { github.sha }" true
+cond "true" "true" true
+=== expr 39
+ format('{0}',
+            github.sha) 
+eval "\"0123abcd\"" "0123abcd" true
+cond "true" "true" true
+=== expr 20
+ format('{0}', 'a') 
+eval "\"a\"" "a" true
+cond "true" "true" true
+=== expr 36
+ format('{0}-{1}', 'a', github.sha) 
+eval "\"a-0123abcd\"" "a-0123abcd" true
+cond "true" "true" true
+=== expr 45
+ format('{0}/{1}', 'octocat', 'hello-world') 
+eval "\"octocat/hello-world\"" "octocat/hello-world" true
+cond "true" "true" true
+=== expr 27
+ format('{0}{1}', 1, 2, 3) 
+eval "\"12\"" "12" true
+cond "true" "true" true
+=== expr 27
+ format('{0}{1}{2}', 1, 2) 
+eval error "expression \" format('{0}{1}{2}', 1, 2) \": format: the format string uses {2} but has only 2 argument(s)"
+cond error "expression \"format('{0}{1}{2}', 1, 2)\": format: the format string uses {2} but has only 2 argument(s)"
+=== expr 22
+ format('{0}{{}}', 1) 
+eval "\"1{}\"" "1{}" true
+cond "true" "true" true
+=== expr 18
+ fromJSON('"foo') 
+eval error "expression \" fromJSON('\\\"foo') \": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('\\\"foo')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 21
+ fromJSON('"hello"') 
+eval "\"hello\"" "hello" true
+cond "true" "true" true
+=== expr 17
+ fromJSON('"x"') 
+eval "\"x\"" "x" true
+cond "true" "true" true
+=== expr 14
+ fromJSON('') 
+eval error "expression \" fromJSON('') \": fromJSON: empty input"
+cond error "expression \"fromJSON('')\": fromJSON: empty input"
+=== expr 16
+ fromJSON('10') 
+eval "10" "10" true
+cond "true" "true" true
+=== expr 17
+ fromJSON('999') 
+eval "999" "999" true
+cond "true" "true" true
+=== expr 24
+ fromJSON('["a", "b"]') 
+eval "[\n  \"a\",\n  \"b\"\n]" "[\n  \"a\",\n  \"b\"\n]" true
+cond "true" "true" true
+=== expr 20
+ fromJSON('["foo"') 
+eval error "expression \" fromJSON('[\\\"foo\\\"') \": fromJSON: invalid JSON: unexpected EOF"
+cond error "expression \"fromJSON('[\\\"foo\\\"')\": fromJSON: invalid JSON: unexpected EOF"
+=== expr 26
+ fromJSON('["foo", 1.2]') 
+eval "[\n  \"foo\",\n  1.2\n]" "[\n  \"foo\",\n  1.2\n]" true
+cond "true" "true" true
+=== expr 37
+ fromJSON('["ubuntu-24.04", "x64"]') 
+eval "[\n  \"ubuntu-24.04\",\n  \"x64\"\n]" "[\n  \"ubuntu-24.04\",\n  \"x64\"\n]" true
+cond "true" "true" true
+=== expr 19
+ fromJSON('["x"]') 
+eval "[\n  \"x\"\n]" "[\n  \"x\"\n]" true
+cond "true" "true" true
+=== expr 19
+ fromJSON('\"x\"') 
+eval error "expression \" fromJSON('\\\\\\\"x\\\\\\\"') \": fromJSON: invalid JSON: invalid character '\\\\' looking for beginning of value"
+cond error "expression \"fromJSON('\\\\\\\"x\\\\\\\"')\": fromJSON: invalid JSON: invalid character '\\\\' looking for beginning of value"
+=== expr 18
+ fromJSON('null') 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ fromJSON('{"FOO":"BAR"}') 
+eval "{\n  \"FOO\": \"BAR\"\n}" "{\n  \"FOO\": \"BAR\"\n}" true
+cond "true" "true" true
+=== expr 25
+ fromJSON('{"bar":"x"}') 
+eval "{\n  \"bar\": \"x\"\n}" "{\n  \"bar\": \"x\"\n}" true
+cond "true" "true" true
+=== expr 43
+ fromJSON('{"bool":true,"array":[false]}') 
+eval "{\n  \"array\": [\n    false\n  ],\n  \"bool\": true\n}" "{\n  \"array\": [\n    false\n  ],\n  \"bool\": true\n}" true
+cond "true" "true" true
+=== expr 24
+ fromJSON('{"foo":{}}') 
+eval "{\n  \"foo\": {}\n}" "{\n  \"foo\": {}\n}" true
+cond "true" "true" true
+=== expr 109
+ fromJSON('{"matrix":{"os":["ubuntu-latest","macos-latest"],"include":[{"os":"ubuntu-latest","node":20}]}}') 
+eval "{\n  \"matrix\": {\n    \"include\": [\n      {\n        \"node\": 20,\n        \"os\": \"ubuntu-latest\"\n      }\n    ],\n    \"os\": [\n      \"ubuntu-latest\",\n      \"macos-latest\"\n    ]\n  }\n}" "{\n  \"matrix\": {\n    \"include\": [\n      {\n        \"node\": 20,\n        \"os\": \"ubuntu-latest\"\n      }\n    ],\n    \"os\": [\n      \"ubuntu-latest\",\n      \"macos-latest\"\n    ]\n  }\n}" true
+cond "true" "true" true
+=== expr 70
+ fromJSON('{"win":"windows-latest","linux":"ubuntul-latest"}')['mac'] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ fromJSON('{}') 
+eval "{}" "{}" true
+cond "true" "true" true
+=== expr 13
+ fromJSON(2) 
+eval "2" "2" true
+cond "true" "true" true
+=== expr 30
+ fromJSON(env.SHELL_DEFAULTS) 
+eval error "expression \" fromJSON(env.SHELL_DEFAULTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(env.SHELL_DEFAULTS)\": fromJSON: empty input"
+=== expr 49
+ fromJSON(github.event.head_commit.message).name 
+eval error "expression \" fromJSON(github.event.head_commit.message).name \": fromJSON: invalid JSON: invalid character 'i' in literal false (expecting 'a')"
+cond error "expression \"fromJSON(github.event.head_commit.message).name\": fromJSON: invalid JSON: invalid character 'i' in literal false (expecting 'a')"
+=== expr 37
+ fromJSON(github.event.issue.labels) 
+eval error "expression \" fromJSON(github.event.issue.labels) \": fromJSON: empty input"
+cond error "expression \"fromJSON(github.event.issue.labels)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(hashFiles('...')) 
+eval error "expression \" fromJSON(hashFiles('...')) \": fromJSON: invalid JSON: invalid character 'h' looking for beginning of value"
+cond error "expression \"fromJSON(hashFiles('...'))\": fromJSON: invalid JSON: invalid character 'h' looking for beginning of value"
+=== expr 25
+ fromJSON(inputs.matrix) 
+eval error "expression \" fromJSON(inputs.matrix) \": fromJSON: empty input"
+cond error "expression \"fromJSON(inputs.matrix)\": fromJSON: empty input"
+=== expr 23
+ fromJSON(inputs.node) 
+eval error "expression \" fromJSON(inputs.node) \": fromJSON: empty input"
+cond error "expression \"fromJSON(inputs.node)\": fromJSON: empty input"
+=== expr 21
+ fromJSON(inputs.os) 
+eval error "expression \" fromJSON(inputs.os) \": fromJSON: empty input"
+cond error "expression \"fromJSON(inputs.os)\": fromJSON: empty input"
+=== expr 27
+ fromJSON(inputs.services) 
+eval error "expression \" fromJSON(inputs.services) \": fromJSON: empty input"
+cond error "expression \"fromJSON(inputs.services)\": fromJSON: empty input"
+=== expr 20
+ fromJSON(matrix.x) 
+eval error "expression \" fromJSON(matrix.x) \": fromJSON: empty input"
+cond error "expression \"fromJSON(matrix.x)\": fromJSON: empty input"
+=== expr 38
+ fromJSON(needs.build.outputs.matrix) 
+eval "{\n  \"include\": [\n    {\n      \"os\": \"linux\"\n    }\n  ]\n}" "{\n  \"include\": [\n    {\n      \"os\": \"linux\"\n    }\n  ]\n}" true
+cond "true" "true" true
+=== expr 49
+ fromJSON(needs.determine-matrix.outputs.matrix) 
+eval error "expression \" fromJSON(needs.determine-matrix.outputs.matrix) \": fromJSON: empty input"
+cond error "expression \"fromJSON(needs.determine-matrix.outputs.matrix)\": fromJSON: empty input"
+=== expr 37
+ fromJSON(needs.lint.outputs.matrix) 
+eval error "expression \" fromJSON(needs.lint.outputs.matrix) \": fromJSON: empty input"
+cond error "expression \"fromJSON(needs.lint.outputs.matrix)\": fromJSON: empty input"
+=== expr 38
+ fromJSON(needs.setup.outputs.matrix) 
+eval error "expression \" fromJSON(needs.setup.outputs.matrix) \": fromJSON: empty input"
+cond error "expression \"fromJSON(needs.setup.outputs.matrix)\": fromJSON: empty input"
+=== expr 40
+ fromJSON(needs.setup.outputs.strategy) 
+eval error "expression \" fromJSON(needs.setup.outputs.strategy) \": fromJSON: empty input"
+cond error "expression \"fromJSON(needs.setup.outputs.strategy)\": fromJSON: empty input"
+=== expr 41
+ fromJSON(needs.targets.outputs.include) 
+eval error "expression \" fromJSON(needs.targets.outputs.include) \": fromJSON: empty input"
+cond error "expression \"fromJSON(needs.targets.outputs.include)\": fromJSON: empty input"
+=== expr 31
+ fromJSON(secrets.CREDENTIALS) 
+eval error "expression \" fromJSON(secrets.CREDENTIALS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(secrets.CREDENTIALS)\": fromJSON: empty input"
+=== expr 40
+ fromJSON(secrets.CREDENTIALS).password 
+eval error "expression \" fromJSON(secrets.CREDENTIALS).password \": fromJSON: empty input"
+cond error "expression \"fromJSON(secrets.CREDENTIALS).password\": fromJSON: empty input"
+=== expr 40
+ fromJSON(secrets.CREDENTIALS).username 
+eval error "expression \" fromJSON(secrets.CREDENTIALS).username \": fromJSON: empty input"
+cond error "expression \"fromJSON(secrets.CREDENTIALS).username\": fromJSON: empty input"
+=== expr 43
+ fromJSON(secrets.CREDENTIALS)['password'] 
+eval error "expression \" fromJSON(secrets.CREDENTIALS)['password'] \": fromJSON: empty input"
+cond error "expression \"fromJSON(secrets.CREDENTIALS)['password']\": fromJSON: empty input"
+=== expr 26
+ fromJSON(secrets.INPUTS) 
+eval error "expression \" fromJSON(secrets.INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(secrets.INPUTS)\": fromJSON: empty input"
+=== expr 29
+ fromJSON(steps.x.outputs.y) 
+eval error "expression \" fromJSON(steps.x.outputs.y) \": fromJSON: empty input"
+cond error "expression \"fromJSON(steps.x.outputs.y)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(toJSON('[1]')) 
+eval "\"[1]\"" "[1]" true
+cond "true" "true" true
+=== expr 32
+ fromJSON(toJSON(github.event)) 
+eval "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" true
+cond "true" "true" true
+=== expr 22
+ fromJSON(vars.CACHE) 
+eval error "expression \" fromJSON(vars.CACHE) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CACHE)\": fromJSON: empty input"
+=== expr 29
+ fromJSON(vars.CACHE_INPUTS) 
+eval error "expression \" fromJSON(vars.CACHE_INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CACHE_INPUTS)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(vars.CHECKOUT) 
+eval error "expression \" fromJSON(vars.CHECKOUT) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CHECKOUT)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.CONCURRENCY) 
+eval error "expression \" fromJSON(vars.CONCURRENCY) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CONCURRENCY)\": fromJSON: empty input"
+=== expr 26
+ fromJSON(vars.CONTAINER) 
+eval error "expression \" fromJSON(vars.CONTAINER) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CONTAINER)\": fromJSON: empty input"
+=== expr 30
+ fromJSON(vars.CONTAINER_ENV) 
+eval error "expression \" fromJSON(vars.CONTAINER_ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CONTAINER_ENV)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.CREDENTIALS) 
+eval error "expression \" fromJSON(vars.CREDENTIALS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.CREDENTIALS)\": fromJSON: empty input"
+=== expr 30
+ fromJSON(vars.DOCKER_INPUTS) 
+eval error "expression \" fromJSON(vars.DOCKER_INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.DOCKER_INPUTS)\": fromJSON: empty input"
+=== expr 20
+ fromJSON(vars.ENV) 
+eval error "expression \" fromJSON(vars.ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.ENV)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.ENVIRONMENT) 
+eval error "expression \" fromJSON(vars.ENVIRONMENT) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.ENVIRONMENT)\": fromJSON: empty input"
+=== expr 23
+ fromJSON(vars.INPUTS) 
+eval error "expression \" fromJSON(vars.INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.INPUTS)\": fromJSON: empty input"
+=== expr 32
+ fromJSON(vars.JOB_CONCURRENCY) 
+eval error "expression \" fromJSON(vars.JOB_CONCURRENCY) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.JOB_CONCURRENCY)\": fromJSON: empty input"
+=== expr 24
+ fromJSON(vars.JOB_ENV) 
+eval error "expression \" fromJSON(vars.JOB_ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.JOB_ENV)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.MORE_INPUTS) 
+eval error "expression \" fromJSON(vars.MORE_INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.MORE_INPUTS)\": fromJSON: empty input"
+=== expr 22
+ fromJSON(vars.NODES) 
+eval error "expression \" fromJSON(vars.NODES) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.NODES)\": fromJSON: empty input"
+=== expr 19
+ fromJSON(vars.OS) 
+eval error "expression \" fromJSON(vars.OS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.OS)\": fromJSON: empty input"
+=== expr 22
+ fromJSON(vars.PORTS) 
+eval error "expression \" fromJSON(vars.PORTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.PORTS)\": fromJSON: empty input"
+=== expr 23
+ fromJSON(vars.RUNNER) 
+eval error "expression \" fromJSON(vars.RUNNER) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.RUNNER)\": fromJSON: empty input"
+=== expr 29
+ fromJSON(vars.RUN_DEFAULTS) 
+eval error "expression \" fromJSON(vars.RUN_DEFAULTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.RUN_DEFAULTS)\": fromJSON: empty input"
+=== expr 24
+ fromJSON(vars.SERVICE) 
+eval error "expression \" fromJSON(vars.SERVICE) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.SERVICE)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(vars.SERVICES) 
+eval error "expression \" fromJSON(vars.SERVICES) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.SERVICES)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.SERVICE_ENV) 
+eval error "expression \" fromJSON(vars.SERVICE_ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.SERVICE_ENV)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(vars.STEP_ENV) 
+eval error "expression \" fromJSON(vars.STEP_ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.STEP_ENV)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(vars.STRATEGY) 
+eval error "expression \" fromJSON(vars.STRATEGY) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.STRATEGY)\": fromJSON: empty input"
+=== expr 24
+ fromJSON(vars.TIMEOUT) 
+eval error "expression \" fromJSON(vars.TIMEOUT) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.TIMEOUT)\": fromJSON: empty input"
+=== expr 28
+ fromJSON(vars.TOOL_INPUTS) 
+eval error "expression \" fromJSON(vars.TOOL_INPUTS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.TOOL_INPUTS)\": fromJSON: empty input"
+=== expr 25
+ fromJSON(vars.VERSIONS) 
+eval error "expression \" fromJSON(vars.VERSIONS) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.VERSIONS)\": fromJSON: empty input"
+=== expr 24
+ fromJSON(vars.VOLUMES) 
+eval error "expression \" fromJSON(vars.VOLUMES) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.VOLUMES)\": fromJSON: empty input"
+=== expr 29
+ fromJSON(vars.WORKFLOW_ENV) 
+eval error "expression \" fromJSON(vars.WORKFLOW_ENV) \": fromJSON: empty input"
+cond error "expression \"fromJSON(vars.WORKFLOW_ENV)\": fromJSON: empty input"
+=== expr 36
+ fromJson('{"foo":{"bar":"test"}}') 
+eval "{\n  \"foo\": {\n    \"bar\": \"test\"\n  }\n}" "{\n  \"foo\": {\n    \"bar\": \"test\"\n  }\n}" true
+cond "true" "true" true
+=== expr 36
+ fromJson(inputs.custom-build-type) 
+eval error "expression \" fromJson(inputs.custom-build-type) \": fromJSON: empty input"
+cond error "expression \"fromJson(inputs.custom-build-type)\": fromJSON: empty input"
+=== expr 14
+ github.actor 
+eval "\"Octocat\"" "Octocat" true
+cond "true" "true" true
+=== expr 18
+ github.artifacts 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ github.artifacts_list 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ github.base_ref 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 14
+ github.event 
+eval "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" true
+cond "true" "true" true
+=== expr 33
+ github.event == 'workflow_call' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 15
+ github.event. 
+eval error "expression \" github.event. \": unexpected end of input while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+cond error "expression \"github.event.\": unexpected end of input while parsing object property dereference like 'a.b' or array element dereference like 'a.*'. expecting \"IDENT\", \"*\""
+=== expr 44
+ github.event.*[github.event.inputs.choice] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 49
+ github.event.*[github.event.inputs.environment] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 44
+ github.event.*[github.event.inputs.string] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 31
+ github.event.*[inputs.choice] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 36
+ github.event.*[inputs.environment] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 31
+ github.event.*[inputs.string] 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 38
+ github.event.WORKFLOW_RUN.Conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ github.event.action 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.changes.base.ref.from 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ github.event.changes.body.from 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.changes.head.ref.from 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ github.event.changes.title.from 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.client_payload.branch 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ github.event.client_payload.value 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ github.event.comment.body 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ github.event.comment.id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 41
+ github.event.commits[0].committer.email 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ github.event.head_commit.author.name 
+eval "\"Mona\"" "Mona" true
+cond "true" "true" true
+=== expr 41
+ github.event.head_commit.committer.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ github.event.head_commit.id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ github.event.head_commit.message 
+eval "\"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"" "fix: <b> & \"quotes\"\nsecond line" true
+cond "true" "true" true
+=== expr 29
+ github.event.inputs.dry-run 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ github.event.inputs.environment 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ github.event.inputs.level 
+eval "3" "3" true
+cond "true" "true" true
+=== expr 29
+ github.event.inputs.massage 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ github.event.inputs.message 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ github.event.inputs.my_input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ github.event.inputs.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ github.event.inputs.note 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ github.event.inputs.notification 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ github.event.inputs.number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ github.event.inputs.pi 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ github.event.inputs.select 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ github.event.inputs.submitter 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ github.event.inputs.title 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ github.event.inputs.type 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ github.event.inputs.verbose 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ github.event.issue.body 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 27
+ github.event.issue.number 
+eval "7" "7" true
+cond "true" "true" true
+=== expr 37
+ github.event.issue.pull_request.url 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ github.event.issue.title 
+eval "\"It's broken\"" "It's broken" true
+cond "true" "true" true
+=== expr 26
+ github.event.isue.number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 51
+ github.event.merge_group.head_commit.author.email 
+eval "null" "" false
+cond "false" "false" false
+=== expr 50
+ github.event.merge_group.head_commit.author.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 46
+ github.event.merge_group.head_commit.message 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ github.event.merge_group.head_ref 
+eval "null" "" false
+cond "false" "false" false
+=== expr 37
+ github.event.name != 'pull_request' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 21
+ github.event.number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ github.event.pages[0].title 
+eval "null" "" false
+cond "false" "false" false
+=== expr 90
+ github.event.pages[github.event.commits[github.event.issue.title].author.name].page_name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ github.event.pul_request.title 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.pull_request.base.ref 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.pull_request.base.sha 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ github.event.pull_request.body 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.pull_request.head.ref 
+eval "\"feature\"" "feature" true
+cond "true" "true" true
+=== expr 46
+ github.event.pull_request.head.repo.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 49
+ github.event.pull_request.head.repo.description 
+eval "null" "" false
+cond "false" "false" false
+=== expr 47
+ github.event.pull_request.head.repo.full_name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 46
+ github.event.pull_request.head.repo.homepage 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.pull_request.head.rfe 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.pull_request.head.sha 
+eval "\"f00\"" "f00" true
+cond "true" "true" true
+=== expr 44
+ github.event.pull_request.merge_commit_sha 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ github.event.pull_request.number 
+eval "42" "42" true
+cond "true" "true" true
+=== expr 71
+ github.event.pull_request.number || github.event.number || github.ref 
+eval "42" "42" true
+cond "true" "true" true
+=== expr 48
+ github.event.pull_request.number || github.ref 
+eval "42" "42" true
+cond "true" "true" true
+=== expr 48
+ github.event.pull_request.number || github.sha 
+eval "42" "42" true
+cond "true" "true" true
+=== expr 33
+ github.event.pull_request.title 
+eval "\"Add ${{ x }}\"" "Add ${{ x }}" true
+cond "true" "true" true
+=== expr 41
+ github.event.pull_request.user.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ github.event.pull_request.user.login 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ github.event.push.ref 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ github.event.release.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ github.event.release.tag_name 
+eval "\"v1.2.3\"" "v1.2.3" true
+cond "true" "true" true
+=== expr 45
+ github.event.release.tag_name || inputs.tag 
+eval "\"v1.2.3\"" "v1.2.3" true
+cond "true" "true" true
+=== expr 40
+ github.event.repository.default_branch 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ github.event.repository.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ github.event.sender.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ github.event.sender.login
+eval "null" "" false
+cond "false" "false" false
+=== expr 37
+ github.event.worflow_run.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ github.event.workflow.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ github.event.workflow_run.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 41
+ github.event.workflow_run.display_title 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ github.event.workflow_run.head_brach 
+eval "null" "" false
+cond "false" "false" false
+=== expr 39
+ github.event.workflow_run.head_branch 
+eval "null" "" false
+cond "false" "false" false
+=== expr 42
+ github.event.workflow_run.head_commit.id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 47
+ github.event.workflow_run.head_commit.message 
+eval "null" "" false
+cond "false" "false" false
+=== expr 55
+ github.event.workflow_run.head_repository.owner.login 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ github.event.workflow_run.head_sha 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ github.event.workflow_run.id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ github.event.workflow_run.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 50
+ github.event.workflow_run.pull_requests.*.number 
+eval "[]" "[]" true
+cond "true" "true" true
+=== expr 53
+ github.event.workflow_run.pull_requests[0].head.ref 
+eval "null" "" false
+cond "false" "false" false
+=== expr 51
+ github.event.workflow_run.pull_requests[0].number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 50
+ github.event.workflow_run.pull_requests[0].numbr 
+eval "null" "" false
+cond "false" "false" false
+=== expr 56
+ github.event.workflow_run.referenced_workflows[0].path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ github.event_name 
+eval "\"push\"" "push" true
+cond "true" "true" true
+=== expr 52
+ github.event_name != 'release' && inputs.tag == '' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 42
+ github.event_name != 'workflow_dispatch' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 31
+ github.event_name == 'issues' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 37
+ github.event_name == 'pull_request' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 68
+ github.event_name == 'pull_request' || github.event_name == 'push' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 29
+ github.event_name == 'push' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 61
+ github.event_name == 'push' && 'ubuntu-24.04' || 'macos-14' 
+eval "\"ubuntu-24.04\"" "ubuntu-24.04" true
+cond "true" "true" true
+=== expr 87
+ github.event_name == 'push' && fromJSON('["self-hosted", "linux"]') || 'ubuntu-24.04' 
+eval "[\n  \"self-hosted\",\n  \"linux\"\n]" "[\n  \"self-hosted\",\n  \"linux\"\n]" true
+cond "true" "true" true
+=== expr 58
+ github.event_name == 'push' && github.ref_name == 'main' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 65
+ github.event_name == 'push' && github.repository_owner == 'jdx' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 60
+ github.event_name == 'push' && matrix.os || 'ubuntu-24.04' 
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 52
+ github.event_name == 'release' || inputs.tag != '' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 42
+ github.event_name == 'workflow_dispatch' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 56
+ github.event_name == 'workflow_dispatch' && 'a' || 'b' 
+eval "\"b\"" "b" true
+cond "true" "true" true
+=== expr 58
+ github.event_name == 'workflow_dispatch' && inputs.force 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 19
+ github.event_path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ github.events 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ github.head_ref 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 34
+ github.head_ref || github.run_id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ github.job 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ github.ref 
+eval "\"refs/heads/Main\"" "refs/heads/Main" true
+cond "true" "true" true
+=== expr 37
+ github.ref != 'refs/heads/gh-pages' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 33
+ github.ref == 'refs/head/build' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 33
+ github.ref == 'refs/heads/main' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 23
+ github.ref == env.REF 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 17
+ github.ref_name 
+eval "\"Main\"" "Main" true
+cond "true" "true" true
+=== expr 27
+ github.ref_name == 'main' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 19
+ github.repository 
+eval "\"jdx/jactionlint\"" "jdx/jactionlint" true
+cond "true" "true" true
+=== expr 41
+ github.repository == 'rhysd/actionlint' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 25
+ github.repository.owner 
+eval "null" "" false
+cond "false" "false" false
+=== expr 45
+ github.repository.permissions.admin == true 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 25
+ github.repository_owner 
+eval "\"jdx\"" "jdx" true
+cond "true" "true" true
+=== expr 23
+ github.retention_days 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ github.run_id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ github.run_number 
+eval "\"7\"" "7" true
+cond "true" "true" true
+=== expr 12
+ github.sha 
+eval "\"0123abcd\"" "0123abcd" true
+cond "true" "true" true
+=== expr 14
+ github.token 
+eval "\"***\"" "***" true
+cond "true" "true" true
+=== expr 90
+ github.triggering_actor == 'renovate[bot]' && github.event_name == 'pull_request_target' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 17
+ github.workflow 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ github['event']['head_comit'] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ github['sha'] 
+eval "\"0123abcd\"" "0123abcd" true
+cond "true" "true" true
+=== expr 37
+ github[github.event.inputs.boolean] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ github[inputs.boolean] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ github[inputs.number] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ hashFiles('**/*.cache') 
+eval "\"h:**/*.cache\"" "h:**/*.cache" true
+cond "true" "true" true
+=== expr 24
+ hashFiles('**/*.lock') 
+eval "\"h:**/*.lock\"" "h:**/*.lock" true
+cond "true" "true" true
+=== expr 24
+ hashFiles('**/go.sum') 
+eval "\"h:**/go.sum\"" "h:**/go.sum" true
+cond "true" "true" true
+=== expr 35
+ hashFiles('**/package-lock.json') 
+eval "\"h:**/package-lock.json\"" "h:**/package-lock.json" true
+cond "true" "true" true
+=== expr 18
+ hashFiles('...') 
+eval "\"h:...\"" "h:..." true
+cond "true" "true" true
+=== expr 24
+ hashFiles('...') != '' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 18
+ hashfiles('...') 
+eval "\"h:...\"" "h:..." true
+cond "true" "true" true
+=== expr 6
+ hoge 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ inputs.LOGLEVEL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.OTHER 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.bool 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ inputs.bool || env.FOO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.count 
+eval "2" "2" true
+cond "true" "true" true
+=== expr 29
+ inputs.different-type-input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ inputs.enable-cache 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.flag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.flags 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.flavor 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ inputs.foo || env.FOO == '' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 13
+ inputs.host 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.image 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ inputs.image-name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ inputs.input-for-call 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ inputs.input-for-dispatch 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input0 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input10 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input11 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input12 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input13 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input14 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input15 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input16 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input17 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input18 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input19 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input20 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input21 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input22 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input23 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input24 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.input25 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input3 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input4 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input5 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input6 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input7 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input8 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.input9 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.level 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ inputs.logLevel 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ inputs.loglevel 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ inputs.lucky_number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.massage 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ inputs.my_input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ inputs.my_input_1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.node 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.num 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ inputs.ok-github 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ inputs.os 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.pick 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.port 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ inputs.property_name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.ref 
+eval "\"refs/tags/v1\"" "refs/tags/v1" true
+cond "true" "true" true
+=== expr 15
+ inputs.runner 
+eval "null" "" false
+cond "false" "false" false
+=== expr 88
+ inputs.runner_provider == 'github' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' 
+eval "\"blacksmith-4vcpu-ubuntu-2404\"" "blacksmith-4vcpu-ubuntu-2404" true
+cond "true" "true" true
+=== expr 24
+ inputs.same-type-input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.scheme 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.script 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.select 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ inputs.some_input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.str 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ inputs.suffix 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 73
+ inputs.tag != '' && inputs.tag || needs.release-plz-release.outputs.tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ inputs.tag || github.ref 
+eval "\"refs/heads/Main\"" "refs/heads/Main" true
+cond "true" "true" true
+=== expr 13
+ inputs.test 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ inputs.text 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ inputs.text || 'default' 
+eval "\"default\"" "default" true
+cond "true" "true" true
+=== expr 16
+ inputs.timeout 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ inputs.timeout > 60 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 14
+ inputs.title 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.tokan 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ inputs.token 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ inputs.undeclared 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.unknown 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ inputs.unknown_input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.uri 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ inputs.username 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ inputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ inputs.who 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ inputs['channel'] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 8
+ insert 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ job.container.id 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 18
+ job.container.os 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ job.status 
+eval "\"success\"" "success" true
+cond "true" "true" true
+=== expr 29
+ jobs.build.outputs.artifact 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ jobs.build.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ jobs.build.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ jobs.example_job.outputs.output1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 41
+ jobs.gen-image-version.outputs.imagetag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 46
+ jobs.generate-image-version.outputs.imagetag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ jobs.job0.outputs.some_output 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ jobs.job1.outputs.output1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ jobs.job1.outputs.output2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ jobs.job1.outputs.unknown_output 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ jobs.job2.outputs.output1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ jobs.run.outputs.message 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ jobs.test.output 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ jobs.test.outputs.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ join(github.event.commits.*.id) 
+eval "\"a1,b2,c3\"" "a1,b2,c3" true
+cond "true" "true" true
+=== expr 43
+ join(github.event.commits.*.mesage, ', ') 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 27
+ join(needs.*.result, ' ') 
+eval "\"success failure\"" "success failure" true
+cond "true" "true" true
+=== expr 11
+ matrix.PR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ matrix.a == matrix.a 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 23
+ matrix.a == matrix.a2 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 24
+ matrix.anything.at.all 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.arch 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.arch.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ matrix.array 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ matrix.array[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.bar[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ matrix.bg 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.bin 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.binary 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ matrix.build-tool 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ matrix.build-type 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ matrix.checkout || fromJSON('{}') 
+eval "{}" "{}" true
+cond "true" "true" true
+=== expr 16
+ matrix.cluster 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.component 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.container 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.cpu 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.env 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ matrix.env || fromJSON('{}') 
+eval "{}" "{}" true
+cond "true" "true" true
+=== expr 19
+ matrix.env_object 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ matrix.env_string 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.experimental 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.ext 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ matrix.feature 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.flavor 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 151
+ matrix.foo == 'a' && github.ref == 'foo' && vars.foo == 'foo' && needs.snapshot-err.outputs.foo == 'foo' && strategy.fail-fast && inputs.foo == 'foo' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 16
+ matrix.foo.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.foo.bar.piyo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.foo[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.foo[0][0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ matrix.go 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.gui 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.gui[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.gui[1] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.host 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ matrix.host-labels 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ matrix.id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ matrix.image 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.invalid-1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.leg.image 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.libc 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.mode 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.msg 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ matrix.n 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.node 
+eval "20" "20" true
+cond "true" "true" true
+=== expr 18
+ matrix.node.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.node.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ matrix.null 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ matrix.o == matrix.o 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 15
+ matrix.object 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.object.array 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ matrix.object.bool 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ matrix.os 
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 29
+ matrix.os == 'macos-latest' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 30
+ matrix.os == 'ubuntu-latest' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 31
+ matrix.os == 'windows-latest' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 43
+ matrix.os.container[matrix.block.version] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 44
+ matrix.os.container[matrix.quoted.version] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 44
+ matrix.os.container[matrix.tagged.version] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ matrix.os.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ matrix.os.runner 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ matrix.os[0] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ matrix.os[1] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ matrix.package 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ matrix.package.dev 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.package.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ matrix.package.optional 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ matrix.package.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ matrix.php 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ matrix.platform 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ matrix.platform.os 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ matrix.platform.platform 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ matrix.postgres 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.runner 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.string 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ matrix.target 
+eval "null" "" false
+cond "false" "false" false
+=== expr 43
+ matrix.target != 'universal-apple-darwin' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 27
+ matrix.target.concurrency 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ matrix.target.container 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ matrix.target.environment 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ matrix.target.runner 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ matrix.test.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ matrix.test.foo.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ matrix.version 
+eval "\"3.10\"" "3.10" true
+cond "true" "true" true
+=== expr 10
+ matrix.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ matrix['os'] 
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 16
+ needs.a.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ needs.after-failure.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ needs.build.outputs.built 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ needs.build.outputs.multi 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ needs.build.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ needs.build.result 
+eval "\"success\"" "success" true
+cond "true" "true" true
+=== expr 27
+ needs.call.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ needs.caller.outputs.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ needs.caller.outputs.ccc 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ needs.caller.outputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ needs.caller.outputs.output1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.changes.outputs.docs_only 
+eval "null" "" false
+cond "false" "false" false
+=== expr 43
+ needs.changes.outputs.docs_only != 'true' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 72
+ needs.changes.outputs.docs_only != 'true' && github.actor != 'octocat' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 22
+ needs.changes.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ needs.check.outputs.bench 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ needs.check.outputs.workspace 
+eval "null" "" false
+cond "false" "false" false
+=== expr 40
+ needs.deploy-staging.outputs.image_tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ needs.first.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ needs.get_build_info.outputs.tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ needs.get_build_info.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ needs.gone.outputs.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ needs.inherit.outputs.RESULT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ needs.install.outputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.install.outputs.installed 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ needs.job1.outputs.firstword 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ needs.job1.outputs.secondword 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.MY_OUTPUT_1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.MY_OUTPUT_2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.MY_OUTPUT_3 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.my_output_1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.my_output_2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.lower.outputs.my_output_3 
+eval "null" "" false
+cond "false" "false" false
+=== expr 37
+ needs.not-reusable.outputs.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ needs.ok.outputs.reslt 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ needs.ok.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ needs.osv.outputs.results 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ needs.prepare.outputs.prepared 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ needs.private.outputs.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 39
+ needs.release-plz-release.outputs.tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 45
+ needs.release-plz-release.outputs.tag != '' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 21
+ needs.semver.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ needs.setup.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 16
+ needs.some_job 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ needs.test.result 
+eval "\"failure\"" "failure" true
+cond "true" "true" true
+=== expr 22
+ needs.trusted.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ needs.untrusted.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.MY_OUTPUT_1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.MY_OUTPUT_2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.MY_OUTPUT_3 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.my_output_1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.my_output_2 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ needs.upper.outputs.my_output_3 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ null == 0 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 18
+ null == matrix.o 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 24
+ outputs.required_input 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 6
+ quux 
+eval "null" "" false
+cond "false" "false" false
+=== expr 5
+ qux 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ runner.OS 
+eval "\"Linux\"" "Linux" true
+cond "true" "true" true
+=== expr 13
+ runner.arch 
+eval "\"X64\"" "X64" true
+cond "true" "true" true
+=== expr 37
+ runner.environment == 'self-hosted' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 16
+ runner.foooooo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ runner.fooooooo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ runner.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ runner.os 
+eval "\"Linux\"" "Linux" true
+cond "true" "true" true
+=== expr 22
+ runner.os != 'macOS' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 22
+ runner.os == 'Linux' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 24
+ runner.os == 'Windows' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 40
+ runner.os == 'Windows' && '.exe' || '' 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 22
+ runner.os == 'macOS' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 13
+ runner.temp 
+eval "\"/tmp/runner\"" "/tmp/runner" true
+cond "true" "true" true
+=== expr 11
+ secrets.A 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.ALLOWED_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ secrets.ANTHROPIC_API_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ secrets.API_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ secrets.APPLE_API_ISSUER_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ secrets.APPLE_API_KEY_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ secrets.APPLE_API_KEY_P8 
+eval "null" "" false
+cond "false" "false" false
+=== expr 50
+ secrets.APPLE_DEVELOPER_ID_APPLICATION_CERTS_P12 
+eval "null" "" false
+cond "false" "false" false
+=== expr 55
+ secrets.APPLE_DEVELOPER_ID_APPLICATION_CERTS_P12_PASS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ secrets.APP_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ secrets.APP_PRIVATE_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.APP_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.AUBE_GH_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.BOT_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ secrets.CALLING_WORKFLOW_SECRET 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ secrets.CARGO_REGISTRY_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 58
+ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.CARGO_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ secrets.CERTIFICATES_P12 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ secrets.CERTIFICATES_P12_PASS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ secrets.CI_COVERAGE_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ secrets.CLOUDFLARE_ACCESS_KEY_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 38
+ secrets.CLOUDFLARE_SECRET_ACCESS_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.CODECOV_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets.CRATES_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.CREDENTIALS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ secrets.CREDENTIALS_PASSWORD 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.DELIM 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.DEPLOY_HOST 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ secrets.DEPLOY_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ secrets.DEPLOY_SSH_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets.DEPLOY_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ secrets.DOCKERHUB_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ secrets.DOCKER_PASSWORD 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.FNOX_GH_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ secrets.FOO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.GHE_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets.GH_BOT_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets.GITHUB_TOKEN 
+eval "\"***\"" "***" true
+cond "true" "true" true
+=== expr 21
+ secrets.HK_GH_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.KNOWN_HOSTS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.MISE_GH_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 39
+ secrets.MISE_GH_TOKEN || github.token 
+eval "\"***\"" "***" true
+cond "true" "true" true
+=== expr 24
+ secrets.MY_REPO_SECRET 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.MY_SECRET 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ secrets.MY_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.My_Secret 
+eval "null" "" false
+cond "false" "false" false
+=== expr 54
+ secrets.NODE_INPUTS && fromJSON(secrets.NODE_INPUTS) 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ secrets.NOT_PASSED 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.NPM_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.NUGET 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ secrets.ONE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.OTHER 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ secrets.PASS 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ secrets.PAT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ secrets.PIYO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ secrets.PRIVATE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets.PUBLISH_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ secrets.PYPI_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.RELEASE_PAT 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ secrets.RELEASE_PLZ_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ secrets.RUBYGEMS_API_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ secrets.SLACK_TEMPLATES_BOT_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ secrets.SLACK_TEMPLATES_CHANNEL_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ secrets.T 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ secrets.TOK 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.TOKEN 
+eval "\"s3cr3t\"" "s3cr3t" true
+cond "true" "true" true
+=== expr 13
+ secrets.URL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets.WINGET_TOKEN 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ secrets.credentials 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ secrets.declared 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ secrets.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ secrets.my_secret 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.other 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ secrets.password 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ secrets.secret0 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ secrets.secret1 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ secrets.token 
+eval "\"s3cr3t\"" "s3cr3t" true
+cond "true" "true" true
+=== expr 14
+ secrets.user 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ secrets['DEPLOY_KEY'] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ secrets['TOKEN'] 
+eval "\"s3cr3t\"" "s3cr3t" true
+cond "true" "true" true
+=== expr 16
+ secrets['TWO'] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ secrets[matrix.name] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 34
+ startWith('hello, world', 'lo,') 
+eval error "expression \" startWith('hello, world', 'lo,') \": unknown function \"startWith\""
+cond error "expression \"startWith('hello, world', 'lo,')\": unknown function \"startWith\""
+=== expr 28
+ startsWith('hello, world') 
+eval error "expression \" startsWith('hello, world') \": wrong number of arguments for startsWith(): got 1"
+cond error "expression \"startsWith('hello, world')\": wrong number of arguments for startsWith(): got 1"
+=== expr 42
+ startsWith('hello, world', github.event) 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 39
+ startsWith(github.ref, 'refs/tags/v') 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 20
+ steps.BG.outputs.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ steps.a.outputs.b 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ steps.auth.outputs.token 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ steps.bg.outcome 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ steps.bg.outputs.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ steps.boom.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ steps.boom.outcome 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ steps.build.outputs.artifact 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.build.outputs.digest 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ steps.bye.outputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.cache.outputs.cache-hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.cache.outputs.cache_hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.check.outputs.allowed 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.composite.outputs.reslt 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ steps.composite.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ steps.crates-io-auth.outputs.token 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ steps.diff.outputs.pr == 'true' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 32
+ steps.dl.outputs.download-path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.drift.outputs.bench 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.drift.outputs.drift 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.drift.outputs.workspace 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ steps.dynamic.outputs.anything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 32
+ steps.filter.outputs.docs_only 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ steps.filter.outputs.md == 'true' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 26
+ steps.filter.outputs.src 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ steps.flaky.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ steps.flaky.outcome 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ steps.foo.outputs 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.gate.outputs.approved 
+eval "null" "" false
+cond "false" "false" false
+=== expr 39
+ steps.get_latest_release.outputs.data 
+eval "null" "" false
+cond "false" "false" false
+=== expr 61
+ steps.get_latest_release.outputs.this_output_does_not_exist 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.get_tag.outputs.tag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.get_value.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ steps.get_value.outputs.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ steps.get_version.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ steps.greet.outputs.text 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.hello.outputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ steps.hoge.conclusion 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.image.outputs.digest 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.install.outputs.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.legacy.outputs.answer 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ steps.list.outputs.count 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.list.outputs.list 
+eval "null" "" false
+cond "false" "false" false
+=== expr 35
+ steps.login.outputs.NUGET_API_KEY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.matrix.outputs.matrix 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.matrix.outputs.strategy 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.meta.outputs.labels 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.meta.outputs.version 
+eval "\"1.0\"" "1.0" true
+cond "true" "true" true
+=== expr 30
+ steps.mise.outputs.cache-hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.mise.outputs.cache-miss 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.missing.outputs.text 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ steps.my_action.outputs.some-value 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ steps.my_action.outputs.some_value 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ steps.my_action.outputs.user_id 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.node.outputs.cache-miss 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.nope.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.other.outputs.token 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ steps.other.outputs.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.pr.outputs.head_sha 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.pr.outputs.number 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.record.outputs.approved 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ steps.release-plz.outputs.pr 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ steps.release-plz.outputs.releases 
+eval "null" "" false
+cond "false" "false" false
+=== expr 97
+ steps.release-plz.outputs.releases && fromJSON(steps.release-plz.outputs.releases)[0].tag || '' 
+eval "\"\"" "" false
+cond "false" "false" false
+=== expr 26
+ steps.run.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 33
+ steps.set-matrix.outputs.matrix 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.sha.outputs.cache_hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.slow.outputs.done 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ steps.step.outcome 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.step1.outputs.firstword 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.tag.outputs.cache-hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.tag.outputs.cache_hit 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ steps.tag.outputs.name 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.targets.outputs.include 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ steps.test.outputs.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.test.outputs.path 
+eval "null" "" false
+cond "false" "false" false
+=== expr 29
+ steps.thing.outputs.app-url 
+eval "null" "" false
+cond "false" "false" false
+=== expr 27
+ steps.tool.outputs.result 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ steps.v.outputs.all 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ steps.v.outputs.digest 
+eval "null" "" false
+cond "false" "false" false
+=== expr 28
+ steps.v.outputs.everything 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ steps.v.outputs.flag 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ steps.v.outputs.matrix 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ steps.v.outputs.multi 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.v.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+ steps.version.outputs.v 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ steps.version.outputs.version 
+eval "null" "" false
+cond "false" "false" false
+=== expr 26
+ steps['my-bg'].outputs.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+ strategy.fail-fast 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 20
+ strategy.job-index 
+eval "0" "0" false
+cond "false" "false" false
+=== expr 11
+ success() 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 47
+ success() && github.event.pull_request.merged 
+eval "null" "" false
+cond "false" "false" false
+=== expr 149
+ success() && steps.build.outcome == 'success' && env.SNAP == '1' && job.status == 'success' && runner.os == 'Linux' && hashFiles('**/go.sum') != '' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 59
+ success() || failure() && steps.main.outcome == 'failure' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 22
+ toJSON(github.event) 
+eval "\"{\\n  \\\"big\\\": 1e+21,\\n  \\\"commits\\\": [\\n    {\\n      \\\"id\\\": \\\"a1\\\",\\n      \\\"message\\\": \\\"first\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"b2\\\",\\n      \\\"message\\\": \\\"second\\\"\\n    },\\n    {\\n      \\\"id\\\": \\\"c3\\\"\\n    }\\n  ],\\n  \\\"forced\\\": false,\\n  \\\"head_commit\\\": {\\n    \\\"author\\\": {\\n      \\\"email\\\": \\\"m@x.y\\\",\\n      \\\"name\\\": \\\"Mona\\\"\\n    },\\n    \\\"message\\\": \\\"fix: \\\\u003cb\\\\u003e \\\\u0026 \\\\\\\"quotes\\\\\\\"\\\\nsecond line\\\"\\n  },\\n  \\\"inputs\\\": {\\n    \\\"debug\\\": \\\"true\\\",\\n    \\\"level\\\": 3,\\n    \\\"list\\\": \\\"[\\\\\\\"a\\\\\\\",\\\\\\\"b\\\\\\\"]\\\"\\n  },\\n  \\\"issue\\\": {\\n    \\\"body\\\": \\\"\\\",\\n    \\\"number\\\": 7,\\n    \\\"title\\\": \\\"It's broken\\\"\\n  },\\n  \\\"labels\\\": {\\n    \\\"a\\\": \\\"area\\\",\\n    \\\"b\\\": \\\"bug\\\"\\n  },\\n  \\\"neg\\\": -3,\\n  \\\"pull_request\\\": {\\n    \\\"draft\\\": false,\\n    \\\"head\\\": {\\n      \\\"ref\\\": \\\"feature\\\",\\n      \\\"sha\\\": \\\"f00\\\"\\n    },\\n    \\\"labels\\\": [\\n      {\\n        \\\"name\\\": \\\"bug\\\"\\n      },\\n      {\\n        \\\"name\\\": \\\"Area/CI\\\"\\n      }\\n    ],\\n    \\\"merged\\\": null,\\n    \\\"number\\\": 42,\\n    \\\"title\\\": \\\"Add ${{ x }}\\\"\\n  },\\n  \\\"ratio\\\": 0.5,\\n  \\\"release\\\": {\\n    \\\"prerelease\\\": true,\\n    \\\"tag_name\\\": \\\"v1.2.3\\\"\\n  },\\n  \\\"size\\\": 0,\\n  \\\"tiny\\\": 1e-7\\n}\"" "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" true
+cond "true" "true" true
+=== expr 32
+ toJSON(github.event.*.*.email) 
+eval "\"[]\"" "[]" true
+cond "true" "true" true
+=== expr 29
+ toJSON(github.event.*.body) 
+eval "\"[\\n  \\\"\\\"\\n]\"" "[\n  \"\"\n]" true
+cond "true" "true" true
+=== expr 40
+ toJSON(github.event.commits.*.message) 
+eval "\"[\\n  \\\"first\\\",\\n  \\\"second\\\"\\n]\"" "[\n  \"first\",\n  \"second\"\n]" true
+cond "true" "true" true
+=== expr 28
+ toJSON(github.event.issue) 
+eval "\"{\\n  \\\"body\\\": \\\"\\\",\\n  \\\"number\\\": 7,\\n  \\\"title\\\": \\\"It's broken\\\"\\n}\"" "{\n  \"body\": \"\",\n  \"number\": 7,\n  \"title\": \"It's broken\"\n}" true
+cond "true" "true" true
+=== expr 33
+ toJSON(github.event.issue.body) 
+eval "\"\\\"\\\"\"" "\"\"" true
+cond "true" "true" true
+=== expr 20
+ toJSON(github.ref) 
+eval "\"\\\"refs/heads/Main\\\"\"" "\"refs/heads/Main\"" true
+cond "true" "true" true
+=== expr 16
+ toJSON(inputs) 
+eval "\"{\\n  \\\"count\\\": 2,\\n  \\\"empty\\\": \\\"\\\",\\n  \\\"enabled\\\": true,\\n  \\\"name\\\": \\\"World\\\",\\n  \\\"ref\\\": \\\"refs/tags/v1\\\"\\n}\"" "{\n  \"count\": 2,\n  \"empty\": \"\",\n  \"enabled\": true,\n  \"name\": \"World\",\n  \"ref\": \"refs/tags/v1\"\n}" true
+cond "true" "true" true
+=== expr 15
+ toJSON(needs) 
+eval "\"{\\n  \\\"build\\\": {\\n    \\\"outputs\\\": {\\n      \\\"flag\\\": \\\"true\\\",\\n      \\\"list\\\": \\\"[1, 2, 3]\\\",\\n      \\\"matrix\\\": \\\"{\\\\\\\"include\\\\\\\":[{\\\\\\\"os\\\\\\\":\\\\\\\"linux\\\\\\\"}]}\\\",\\n      \\\"num\\\": \\\"1.50\\\"\\n    },\\n    \\\"result\\\": \\\"success\\\"\\n  },\\n  \\\"test\\\": {\\n    \\\"outputs\\\": {},\\n    \\\"result\\\": \\\"failure\\\"\\n  }\\n}\"" "{\n  \"build\": {\n    \"outputs\": {\n      \"flag\": \"true\",\n      \"list\": \"[1, 2, 3]\",\n      \"matrix\": \"{\\\"include\\\":[{\\\"os\\\":\\\"linux\\\"}]}\",\n      \"num\": \"1.50\"\n    },\n    \"result\": \"success\"\n  },\n  \"test\": {\n    \"outputs\": {},\n    \"result\": \"failure\"\n  }\n}" true
+cond "true" "true" true
+=== expr 29
+ toJSON(needs.build.outputs) 
+eval "\"{\\n  \\\"flag\\\": \\\"true\\\",\\n  \\\"list\\\": \\\"[1, 2, 3]\\\",\\n  \\\"matrix\\\": \\\"{\\\\\\\"include\\\\\\\":[{\\\\\\\"os\\\\\\\":\\\\\\\"linux\\\\\\\"}]}\\\",\\n  \\\"num\\\": \\\"1.50\\\"\\n}\"" "{\n  \"flag\": \"true\",\n  \"list\": \"[1, 2, 3]\",\n  \"matrix\": \"{\\\"include\\\":[{\\\"os\\\":\\\"linux\\\"}]}\",\n  \"num\": \"1.50\"\n}" true
+cond "true" "true" true
+=== expr 29
+ toJSON(needs.first.outputs) 
+eval "\"null\"" "null" true
+cond "true" "true" true
+=== expr 30
+ toJSON(needs.second.outputs) 
+eval "\"null\"" "null" true
+cond "true" "true" true
+=== expr 17
+ toJSON(secrets) 
+eval "\"{\\n  \\\"GITHUB_TOKEN\\\": \\\"***\\\",\\n  \\\"TOKEN\\\": \\\"s3cr3t\\\"\\n}\"" "{\n  \"GITHUB_TOKEN\": \"***\",\n  \"TOKEN\": \"s3cr3t\"\n}" true
+cond "true" "true" true
+=== expr 42
+ toJson(hashFiles('**/lock', '**/cache/') 
+eval error "expression \" toJson(hashFiles('**/lock', '**/cache/') \": unexpected end of input while parsing arguments of function call. expecting \",\", \")\""
+cond error "expression \"toJson(hashFiles('**/lock', '**/cache/')\": unexpected end of input while parsing arguments of function call. expecting \",\", \")\""
+=== expr 6
+ true 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 11
+ true == 1 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 17
+ undefined_ctx.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ unknown.prop 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ unknown_context 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ unknown_ctx.x 
+eval "null" "" false
+cond "false" "false" false
+=== expr 6
+ vars 
+eval "{\n  \"NAME\": \"value\",\n  \"REGION\": \"eu\"\n}" "{\n  \"NAME\": \"value\",\n  \"REGION\": \"eu\"\n}" true
+cond "true" "true" true
+=== expr 20
+ vars.APP_CLIENT_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ vars.APP_ID 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ vars.DIGEST 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ vars.ENVIRONMENT_STAGE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+ vars.ENV_CONTEXT_VAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 23
+ vars.EXPORT == 'true' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+ vars.FOO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ vars.FOO.bar 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ vars.Foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+ vars.GREET_NAME 
+eval "null" "" false
+cond "false" "false" false
+=== expr 36
+ vars.HELLO_WORLD_ENABLED == 'true' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 23
+ vars.HELLO_WORLD_STEP 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ vars.IMAGE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ vars.JOB_NAME 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ vars.NAME 
+eval "\"value\"" "value" true
+cond "true" "true" true
+=== expr 17
+ vars.NAME != '' 
+eval "true" "true" true
+cond "true" "true" true
+=== expr 23
+ vars.ORGANIZATION_VAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ vars.OTHER 
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+ vars.OVERRIDE_VAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 14
+ vars.PERSIST 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ vars.PIYO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+ vars.QUEUE 
+eval "null" "" false
+cond "false" "false" false
+=== expr 15
+ vars.REGISTRY 
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+ vars.REPOSITORY_VAR 
+eval "null" "" false
+cond "false" "false" false
+=== expr 13
+ vars.RUNNER 
+eval "null" "" false
+cond "false" "false" false
+=== expr 31
+ vars.RUNNER || 'ubuntu-24.04' 
+eval "\"ubuntu-24.04\"" "ubuntu-24.04" true
+cond "true" "true" true
+=== expr 11
+ vars.SKIP 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ vars.TAG 
+eval "null" "" false
+cond "false" "false" false
+=== expr 24
+ vars.TERRAFORM_VERSION 
+eval "null" "" false
+cond "false" "false" false
+=== expr 11
+ vars.TOOL 
+eval "null" "" false
+cond "false" "false" false
+=== expr 30
+ vars.USE_VARIABLES == 'true' 
+eval "false" "false" false
+cond "false" "false" false
+=== expr 10
+ vars.WHO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ vars.WOO 
+eval "null" "" false
+cond "false" "false" false
+=== expr 10
+ vars.foo 
+eval "null" "" false
+cond "false" "false" false
+=== expr 41
+ vars[format('NAME_{0}', github.run_id)] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 18
+ vars[github.job] 
+eval "null" "" false
+cond "false" "false" false
+=== expr 12
+github.event
+eval "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" "{\n  \"big\": 1e+21,\n  \"commits\": [\n    {\n      \"id\": \"a1\",\n      \"message\": \"first\"\n    },\n    {\n      \"id\": \"b2\",\n      \"message\": \"second\"\n    },\n    {\n      \"id\": \"c3\"\n    }\n  ],\n  \"forced\": false,\n  \"head_commit\": {\n    \"author\": {\n      \"email\": \"m@x.y\",\n      \"name\": \"Mona\"\n    },\n    \"message\": \"fix: \\u003cb\\u003e \\u0026 \\\"quotes\\\"\\nsecond line\"\n  },\n  \"inputs\": {\n    \"debug\": \"true\",\n    \"level\": 3,\n    \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n  },\n  \"issue\": {\n    \"body\": \"\",\n    \"number\": 7,\n    \"title\": \"It's broken\"\n  },\n  \"labels\": {\n    \"a\": \"area\",\n    \"b\": \"bug\"\n  },\n  \"neg\": -3,\n  \"pull_request\": {\n    \"draft\": false,\n    \"head\": {\n      \"ref\": \"feature\",\n      \"sha\": \"f00\"\n    },\n    \"labels\": [\n      {\n        \"name\": \"bug\"\n      },\n      {\n        \"name\": \"Area/CI\"\n      }\n    ],\n    \"merged\": null,\n    \"number\": 42,\n    \"title\": \"Add ${{ x }}\"\n  },\n  \"ratio\": 0.5,\n  \"release\": {\n    \"prerelease\": true,\n    \"tag_name\": \"v1.2.3\"\n  },\n  \"size\": 0,\n  \"tiny\": 1e-7\n}" true
+cond "true" "true" true
+=== expr 22
+github.event.commits.*
+eval "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" "[\n  {\n    \"id\": \"a1\",\n    \"message\": \"first\"\n  },\n  {\n    \"id\": \"b2\",\n    \"message\": \"second\"\n  },\n  {\n    \"id\": \"c3\"\n  }\n]" true
+cond "true" "true" true
+=== expr 36
+github.event.head_commit.author.name
+eval "\"Mona\"" "Mona" true
+cond "true" "true" true
+=== expr 9
+matrix.os
+eval "\"ubuntu\"" "ubuntu" true
+cond "true" "true" true
+=== expr 4
+null
+eval "null" "" false
+cond "false" "false" false
+=== expr 25
+secrets.COMPOSER_PASSWORD
+eval "null" "" false
+cond "false" "false" false
+=== expr 20
+secrets.HEX_AUTH_KEY
+eval "null" "" false
+cond "false" "false" false
+=== expr 22
+secrets.MAVEN_PASSWORD
+eval "null" "" false
+cond "false" "false" false
+=== expr 17
+secrets.NPM_TOKEN
+eval "null" "" false
+cond "false" "false" false
+=== expr 21
+secrets.PYPI_PASSWORD
+eval "null" "" false
+cond "false" "false" false
+=== expr 19
+steps.cache.outputs
+eval "null" "" false
+cond "false" "false" false
+=== template 8
+${{ 1 }}
+interpolate "\"1\"" "1" true
+value "1" "1" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 12
+  ${{ 1 }}  
+interpolate "\"  1  \"" "  1  " true
+value "1" "1" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 12
+a ${{ 1 }} b
+interpolate "\"a 1 b\"" "a 1 b" true
+value "\"a 1 b\"" "a 1 b" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 20
+${{ 'a' }}${{ 'b' }}
+interpolate "\"ab\"" "ab" true
+value "\"ab\"" "ab" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 3
+${{
+interpolate error "expression \"\": unterminated ${{ in the string"
+value error "expression \"\": unterminated ${{ in the string"
+cond error "expression \"\": unterminated ${{ in the string"
+contexts error "expression \"\": unterminated ${{ in the string"
+refs ""
+caneval false
+=== template 11
+${{ '}}' }}
+interpolate "\"}}\"" "}}" true
+value "\"}}\"" "}}" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 14
+${{ 'a''}}' }}
+interpolate "\"a'}}\"" "a'}}" true
+value "\"a'}}\"" "a'}}" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 9
+$${{ 1 }}
+interpolate "\"$1\"" "$1" true
+value "\"$1\"" "$1" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 22
+${{ fromJSON('[1]') }}
+interpolate "\"[\\n  1\\n]\"" "[\n  1\n]" true
+value "[\n  1\n]" "[\n  1\n]" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 20
+ ${{ matrix.list }} 
+interpolate "\" [\\n  \\\"x\\\",\\n  \\\"y\\\",\\n  3\\n] \"" " [\n  \"x\",\n  \"y\",\n  3\n] " true
+value "[\n  \"x\",\n  \"y\",\n  3\n]" "[\n  \"x\",\n  \"y\",\n  3\n]" true
+cond "true" "true" true
+contexts "matrix"
+refs ""
+caneval true
+=== template 5
+${{}}
+interpolate error "expression \"\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+value error "expression \"\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+cond "true" "true" true
+contexts error "expression \"\": unexpected end of input while parsing variable access, function call, null, bool, int, float or string. expecting \"IDENT\", \"(\", \"INTEGER\", \"FLOAT\", \"STRING\""
+refs ""
+caneval false
+=== template 14
+${{ x }} ${{ y
+interpolate error "expression \" y\": unterminated ${{ in the string"
+value error "expression \" y\": unterminated ${{ in the string"
+cond error "expression \" y\": unterminated ${{ in the string"
+contexts error "expression \" y\": unterminated ${{ in the string"
+refs ""
+caneval false
+=== template 5
+plain
+interpolate "\"plain\"" "plain" true
+value "\"plain\"" "plain" true
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 0
+
+interpolate "\"\"" "" false
+value "\"\"" "" false
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 1
+ 
+interpolate "\" \"" " " true
+value "\" \"" " " true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 34
+${{ github.event_name == 'push' }}
+interpolate "\"true\"" "true" true
+value "true" "true" true
+cond "true" "true" true
+contexts "github"
+refs ""
+caneval true
+=== template 14
+${{ false }} x
+interpolate "\"false x\"" "false x" true
+value "\"false x\"" "false x" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 12
+${{ false }}
+interpolate "\"false\"" "false" true
+value "false" "false" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 8
+${{ 0 }}
+interpolate "\"0\"" "0" true
+value "0" "0" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 9
+${{ '' }}
+interpolate "\"\"" "" false
+value "\"\"" "" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 11
+${{ null }}
+interpolate "\"\"" "" false
+value "null" "" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 14
+${{ 'false' }}
+interpolate "\"false\"" "false" true
+value "\"false\"" "false" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 11
+x ${{ '' }}
+interpolate "\"x \"" "x " true
+value "\"x \"" "x " true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 14
+ ${{ false }} 
+interpolate "\" false \"" " false " true
+value "false" "false" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 16
+${{ failure() }}
+interpolate "\"false\"" "false" true
+value "false" "false" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 24
+${{ always() && false }}
+interpolate "\"false\"" "false" true
+value "false" "false" false
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 22
+success() || failure()
+interpolate "\"success() || failure()\"" "success() || failure()" true
+value "\"success() || failure()\"" "success() || failure()" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 8
+always()
+interpolate "\"always()\"" "always()" true
+value "\"always()\"" "always()" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 19
+cancelled() || true
+interpolate "\"cancelled() || true\"" "cancelled() || true" true
+value "\"cancelled() || true\"" "cancelled() || true" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 7
+'false'
+interpolate "\"'false'\"" "'false'" true
+value "\"'false'\"" "'false'" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 3
+'0'
+interpolate "\"'0'\"" "'0'" true
+value "\"'0'\"" "'0'" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 1
+0
+interpolate "\"0\"" "0" true
+value "\"0\"" "0" true
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 4
+null
+interpolate "\"null\"" "null" true
+value "\"null\"" "null" true
+cond "false" "false" false
+contexts ""
+refs ""
+caneval true
+=== template 12
+!cancelled()
+interpolate "\"!cancelled()\"" "!cancelled()" true
+value "\"!cancelled()\"" "!cancelled()" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 19
+${{ !cancelled() }}
+interpolate "\"true\"" "true" true
+value "true" "true" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 56
+${{ matrix.os }}-${{ matrix.node }}-${{ matrix.cfg.go }}
+interpolate "\"ubuntu-20-1.23\"" "ubuntu-20-1.23" true
+value "\"ubuntu-20-1.23\"" "ubuntu-20-1.23" true
+cond "true" "true" true
+contexts "matrix"
+refs ""
+caneval true
+=== template 17
+${{ matrix.cfg }}
+interpolate "\"{\\n  \\\"go\\\": \\\"1.23\\\"\\n}\"" "{\n  \"go\": \"1.23\"\n}" true
+value "{\n  \"go\": \"1.23\"\n}" "{\n  \"go\": \"1.23\"\n}" true
+cond "true" "true" true
+contexts "matrix"
+refs ""
+caneval true
+=== template 22
+${{ 1 }} ${{ nope() }}
+interpolate error "expression \" nope() \": unknown function \"nope\""
+value error "expression \" nope() \": unknown function \"nope\""
+cond error "expression \" nope() \": unknown function \"nope\""
+contexts ""
+refs ""
+caneval true
+=== template 13
+${{ nope() }}
+interpolate error "expression \" nope() \": unknown function \"nope\""
+value error "expression \" nope() \": unknown function \"nope\""
+cond error "expression \"nope()\": unknown function \"nope\""
+contexts ""
+refs ""
+caneval true
+=== template 10
+${{ 1 + }}
+interpolate error "expression \" 1 + \": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+value error "expression \" 1 + \": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+cond error "expression \"1 +\": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+contexts error "expression \" 1 + \": got unexpected character '+' while lexing expression, expecting 'a'..'z', 'A'..'Z', '_', '0'..'9', ''', '}', '(', ')', '[', ']', '.', '!', '<', '>', '=', '&', '|', '*', ',', ' '"
+refs ""
+caneval false
+=== template 51
+${{ secrets.TOKEN }} ${{ secrets['GITHUB_TOKEN'] }}
+interpolate "\"s3cr3t ***\"" "s3cr3t ***" true
+value "\"s3cr3t ***\"" "s3cr3t ***" true
+cond "true" "true" true
+contexts "secrets"
+refs "token,github_token"
+caneval true
+=== template 34
+${{ vars.name }}${{ VARS.Region }}
+interpolate "\"valueeu\"" "valueeu" true
+value "\"valueeu\"" "valueeu" true
+cond "true" "true" true
+contexts "vars"
+refs ""
+caneval true
+=== template 30
+${{ steps.meta.outputs.tags }}
+interpolate "\"a,b\"" "a,b" true
+value "\"a,b\"" "a,b" true
+cond "true" "true" true
+contexts "steps"
+refs ""
+caneval true
+=== template 18
+${{ inputs.name }}
+interpolate "\"World\"" "World" true
+value "\"World\"" "World" true
+cond "true" "true" true
+contexts "inputs"
+refs ""
+caneval true
+=== template 16
+${{ unknown.x }}
+interpolate "\"\"" "" false
+value "null" "" false
+cond "false" "false" false
+contexts "unknown"
+refs ""
+caneval false
+=== template 30
+${{ env.NUM }}${{ env.SPACE }}
+interpolate "\"12 1 \"" "12 1 " true
+value "\"12 1 \"" "12 1 " true
+cond "true" "true" true
+contexts "env"
+refs ""
+caneval true
+=== template 34
+${{ toJSON(github.event.inputs) }}
+interpolate "\"{\\n  \\\"debug\\\": \\\"true\\\",\\n  \\\"level\\\": 3,\\n  \\\"list\\\": \\\"[\\\\\\\"a\\\\\\\",\\\\\\\"b\\\\\\\"]\\\"\\n}\"" "{\n  \"debug\": \"true\",\n  \"level\": 3,\n  \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n}" true
+value "\"{\\n  \\\"debug\\\": \\\"true\\\",\\n  \\\"level\\\": 3,\\n  \\\"list\\\": \\\"[\\\\\\\"a\\\\\\\",\\\\\\\"b\\\\\\\"]\\\"\\n}\"" "{\n  \"debug\": \"true\",\n  \"level\": 3,\n  \"list\": \"[\\\"a\\\",\\\"b\\\"]\"\n}" true
+cond "true" "true" true
+contexts "github"
+refs ""
+caneval true
+=== template 20
+	${{ matrix.zero }}
+
+interpolate "\"\\t0\\n\"" "\t0\n" true
+value "0" "0" false
+cond "false" "false" false
+contexts "matrix"
+refs ""
+caneval true
+=== template 12
+${{ '${{' }}
+interpolate "\"${{\"" "${{" true
+value "\"${{\"" "${{" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 41
+${{ 'it''s' }} ${{ format('{0}', '}}') }}
+interpolate "\"it's }}\"" "it's }}" true
+value "\"it's }}\"" "it's }}" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 38
+${{ github.event.pull_request.title }}
+interpolate "\"Add ${{ x }}\"" "Add ${{ x }}" true
+value "\"Add ${{ x }}\"" "Add ${{ x }}" true
+cond "true" "true" true
+contexts "github"
+refs ""
+caneval true
+=== template 9
+${{ 1 }}}
+interpolate "\"1}\"" "1}" true
+value "\"1}\"" "1}" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 10
+${{ 1 }}}}
+interpolate "\"1}}\"" "1}}" true
+value "\"1}}\"" "1}}" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 18
+${{ matrix.flag }}
+interpolate "\"true\"" "true" true
+value "true" "true" true
+cond "true" "true" true
+contexts "matrix"
+refs ""
+caneval true
+=== template 16
+${{matrix.flag}}
+interpolate "\"true\"" "true" true
+value "true" "true" true
+cond "true" "true" true
+contexts "matrix"
+refs ""
+caneval true
+=== template 24
+${{ hashFiles('**/x') }}
+interpolate "\"h:**/x\"" "h:**/x" true
+value "\"h:**/x\"" "h:**/x" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 27
+${{ hashFiles('missing') }}
+interpolate error "expression \" hashFiles('missing') \": hashFiles: no file matches \"missing\""
+value error "expression \" hashFiles('missing') \": hashFiles: no file matches \"missing\""
+cond error "expression \"hashFiles('missing')\": hashFiles: no file matches \"missing\""
+contexts ""
+refs ""
+caneval true
+=== template 42
+github.event_name == 'push' && ${{ true }}
+interpolate "\"github.event_name == 'push' \\u0026\\u0026 true\"" "github.event_name == 'push' && true" true
+value "\"github.event_name == 'push' \\u0026\\u0026 true\"" "github.event_name == 'push' && true" true
+cond "true" "true" true
+contexts ""
+refs ""
+caneval true
+=== template 34
+${{ github.event_name }} == 'push'
+interpolate "\"push == 'push'\"" "push == 'push'" true
+value "\"push == 'push'\"" "push == 'push'" true
+cond "true" "true" true
+contexts "github"
+refs ""
+caneval true
