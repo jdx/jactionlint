@@ -23,7 +23,7 @@ pub(super) enum JsonResult {
     OtherError,
 }
 
-const MAX_NESTING_DEPTH: usize = 10000;
+pub(crate) const MAX_NESTING_DEPTH: usize = 10000;
 
 /// How deep the inferred type of a JSON value nests. A value inside more containers than this has the type any:
 /// the reader accepts [`MAX_NESTING_DEPTH`] levels, as v2 does, but formatting, comparing or merging a type that
@@ -33,7 +33,7 @@ pub(crate) const MAX_JSON_TYPE_DEPTH: usize = crate::parser::MAX_NESTING;
 
 /// An error of jsontext, before it is translated to a `SyntaxError`.
 #[derive(Debug)]
-enum JErr {
+pub(crate) enum JErr {
     /// `io.ErrUnexpectedEOF`.
     Eof,
     /// `jsonwire.InvalidTextError`: what is the raw invalid text.
@@ -45,7 +45,7 @@ enum JErr {
     MaxDepth,
 }
 
-fn invalid_char(b: &[u8], place: impl Into<String>) -> JErr {
+pub(crate) fn invalid_char(b: &[u8], place: impl Into<String>) -> JErr {
     let n = utf8_len_at(b, 0);
     JErr::InvalidText { label: "character", what: b[..n].to_vec(), place: place.into() }
 }
@@ -105,7 +105,7 @@ fn quote_bytes(b: &[u8]) -> String {
 
 impl JErr {
     /// The message of the error (`InvalidTextError.Error`).
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         match self {
             JErr::Eof => "unexpected end of JSON input".to_string(),
             JErr::MaxDepth => "exceeded max depth".to_string(),
@@ -147,7 +147,7 @@ impl JErr {
 }
 
 /// `syntaxErrorReplacer` of encoding/json: the words of v1.
-fn replace_legacy_words(s: &str) -> String {
+pub(crate) fn replace_legacy_words(s: &str) -> String {
     const PAIRS: [(&str, &str); 5] = [
         ("object name", "object key"),
         ("at start of value", "looking for beginning of value"),
@@ -176,10 +176,10 @@ fn is_ws(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-struct Decoder<'a> {
-    b: &'a [u8],
+pub(crate) struct Decoder<'a> {
+    pub(crate) b: &'a [u8],
     /// A number did not fit in a float64.
-    overflow: bool,
+    pub(crate) overflow: bool,
 }
 
 /// A container which is being decoded.
@@ -188,10 +188,10 @@ enum Frame {
     Object { props: BTreeMap<String, ExprType>, key: String },
 }
 
-type Step<T> = Result<T, (usize, JErr)>;
+pub(crate) type Step<T> = Result<T, (usize, JErr)>;
 
 impl Decoder<'_> {
-    fn ws(&self, mut pos: usize) -> usize {
+    pub(crate) fn ws(&self, mut pos: usize) -> usize {
         while pos < self.b.len() && is_ws(self.b[pos]) {
             pos += 1;
         }
@@ -199,13 +199,13 @@ impl Decoder<'_> {
     }
 
     /// Skips white space and fails at the end of the input.
-    fn ws_more(&self, pos: usize) -> Step<usize> {
+    pub(crate) fn ws_more(&self, pos: usize) -> Step<usize> {
         let pos = self.ws(pos);
         if pos >= self.b.len() { Err((pos, JErr::Eof)) } else { Ok(pos) }
     }
 
     /// `ConsumeLiteral`.
-    fn literal(&self, pos: usize, lit: &str) -> Step<usize> {
+    pub(crate) fn literal(&self, pos: usize, lit: &str) -> Step<usize> {
         let rest = &self.b[pos..];
         let l = lit.as_bytes();
         for i in 0..rest.len().min(l.len()) {
@@ -222,7 +222,7 @@ impl Decoder<'_> {
 
     /// `ConsumeStringResumable` without the validation of UTF-8 (`AllowInvalidUTF8`). It returns the end of the
     /// string.
-    fn string(&self, pos: usize) -> Step<usize> {
+    pub(crate) fn string(&self, pos: usize) -> Step<usize> {
         let b = &self.b[pos..];
         if b.is_empty() {
             return Err((pos, JErr::Eof));
@@ -280,7 +280,7 @@ impl Decoder<'_> {
     }
 
     /// `ConsumeNumberResumable` and `decoderState.consumeNumber`, on the whole input.
-    fn number(&self, pos: usize) -> Step<usize> {
+    pub(crate) fn number(&self, pos: usize) -> Step<usize> {
         let b = &self.b[pos..];
         let digit = |i: usize| i < b.len() && b[i].is_ascii_digit();
         let mut n = 0;
@@ -369,7 +369,7 @@ impl Decoder<'_> {
 
     /// Decodes the name of an object member at the position, and the ':' after it. It returns the name and the
     /// position of the value.
-    fn object_name(&self, pos: usize) -> Step<(String, usize)> {
+    pub(crate) fn object_name(&self, pos: usize) -> Step<(String, usize)> {
         let end = self.string(pos)?;
         let name = unquote(&self.b[pos..end]);
         let p = self.ws_more(end)?;
@@ -485,7 +485,7 @@ fn parse_hex_u16(b: &[u8]) -> Option<u16> {
 }
 
 /// The value of a valid JSON string literal (`AppendUnquote`). A broken surrogate pair is U+FFFD.
-fn unquote(b: &[u8]) -> String {
+pub(crate) fn unquote(b: &[u8]) -> String {
     let b = &b[1..b.len() - 1];
     let mut out: Vec<u8> = Vec::with_capacity(b.len());
     let mut n = 0;
