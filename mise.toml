@@ -1,7 +1,10 @@
+min_version = "2026.9.7"
+
 [tools]
 go = "1.27"
-# The Rust port (docs/rust-port.md)
-rust = { version = "stable", components = "clippy,rustfmt" }
+# The Rust port (docs/rust-port.md) builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup
+# locally and from the runner in CI, as in the other Rust projects.
+mr-boxington = { version = "latest", minimum_release_age = "0s" }
 hk = "latest"
 pkl = "latest"
 shellcheck = "0.11.0"
@@ -10,6 +13,10 @@ uv = "latest"
 "pipx:pyflakes" = "4.0.3"
 "go:honnef.co/go/tools/cmd/staticcheck" = "latest"
 "go:golang.org/x/vuln/cmd/govulncheck" = "latest"
+
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
 
 [tasks.build]
 description = "Build the jactionlint executable without cgo"

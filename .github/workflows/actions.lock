@@ -15,6 +15,7 @@ workflows:
         - 'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc'
         - 'jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca'
         - 'jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c'
+        - 'jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6'
     '.github/workflows/codeql.yaml':
         - 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803'
         - 'actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16'
@@ -186,6 +187,11 @@ dependencies:
         commit: 'sha1-c2a87611a18de5b3828c5652fe268e992400cb5c'
         owner_id: 216188
         repo_id: 738284564
+    'jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6':
+        ref: 'v1.10.0'
+        commit: 'sha1-3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6'
+        owner_id: 216188
+        repo_id: 1345301886
     'jdx/packslip@2af36e792faa28130987c8af509e475c7458405d':
         ref: 'v1.6.0'
         commit: 'sha1-2af36e792faa28130987c8af509e475c7458405d'
