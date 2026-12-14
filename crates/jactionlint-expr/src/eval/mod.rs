@@ -121,7 +121,7 @@ fn lookup<'a>(m: &'a BTreeMap<String, Value>, key: &str) -> Option<&'a Value> {
 
 fn property(recv: Ev, name: &str) -> Ev {
     match recv {
-        Ev::V(Value::Object(m)) => Ev::V(lookup(&m, name).cloned().unwrap_or(Value::Null)),
+        Ev::V(Value::Object(ref m)) => Ev::V(lookup(m, name).cloned().unwrap_or(Value::Null)),
         Ev::F(f) => {
             let mut out = Filtered::new();
             for item in &f.items {
@@ -138,7 +138,7 @@ fn property(recv: Ev, name: &str) -> Ev {
 }
 
 fn star(v: Value) -> Filtered {
-    match v {
+    match &v {
         // append([]any(nil), v...) is nil when v is empty
         Value::Array(a) => Filtered { items: a.to_vec(), nil: a.is_empty() },
         // GitHub orders the values of an object by key for a stable result

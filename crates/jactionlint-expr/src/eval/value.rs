@@ -23,6 +23,34 @@ pub enum Value {
     Object(Arc<BTreeMap<String, Value>>),
 }
 
+/// Drops nested values one level at a time. The drop that the compiler writes nests one call per level, and a value
+/// as deep as `fromJSON` allows (10,000 levels, which v2 handles on its growable stacks) would exhaust the stack of a
+/// thread. Only the containers that this value alone holds are emptied; shared ones lose a reference as usual.
+impl Drop for Value {
+    fn drop(&mut self) {
+        fn take_children(v: &mut Value, out: &mut Vec<Value>) {
+            match v {
+                Value::Array(a) => {
+                    if let Some(items) = Arc::get_mut(a) {
+                        out.append(items);
+                    }
+                }
+                Value::Object(o) => {
+                    if let Some(props) = Arc::get_mut(o) {
+                        out.extend(std::mem::take(props).into_values());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut pending = Vec::new();
+        take_children(self, &mut pending);
+        while let Some(mut v) = pending.pop() {
+            take_children(&mut v, &mut pending);
+        }
+    }
+}
+
 /// Every empty array that is made with [`Value::array`]. In v2 an empty Go slice that is not nil points to the zero-size
 /// allocation of the Go runtime, which is the same for all of them, so two empty arrays are the same instance there.
 static EMPTY: LazyLock<Arc<Vec<Value>>> = LazyLock::new(|| Arc::new(Vec::new()));
@@ -289,59 +317,70 @@ pub fn to_string(v: &Value) -> String {
 /// infinities, which JSON does not have, are null.
 pub fn to_json(v: &Value) -> String {
     let mut out = String::new();
-    write_json(&mut out, v, 0);
+    write_json(&mut out, v);
     out
 }
 
-fn write_json(out: &mut String, v: &Value, depth: usize) {
+/// `json.MarshalIndent(v, "", "  ")`, with a stack of its own instead of one call per level, so that a value as deep
+/// as `fromJSON` allows does not exhaust the stack of the thread.
+fn write_json(out: &mut String, v: &Value) {
+    enum Open<'a> {
+        Array(std::slice::Iter<'a, Value>),
+        Object(std::collections::btree_map::Iter<'a, String, Value>),
+    }
     let newline = |out: &mut String, depth: usize| {
         out.push('\n');
         for _ in 0..depth {
             out.push_str("  ");
         }
     };
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(f) => out.push_str(&json_number(*f)),
-        Value::String(s) => json_string(out, s),
-        Value::Array(a) => {
-            if Arc::ptr_eq(a, &TOP_NIL) {
-                out.push_str("null");
-                return;
+    // the open containers, with whether an element of each was written
+    let mut stack: Vec<(Open, bool)> = Vec::new();
+    let mut next = Some(v);
+    loop {
+        match next.take() {
+            None => {}
+            Some(Value::Null) => out.push_str("null"),
+            Some(Value::Bool(b)) => out.push_str(if *b { "true" } else { "false" }),
+            Some(Value::Number(f)) => out.push_str(&json_number(*f)),
+            Some(Value::String(s)) => json_string(out, s),
+            Some(Value::Array(a)) if Arc::ptr_eq(a, &TOP_NIL) => out.push_str("null"),
+            Some(Value::Array(a)) if a.is_empty() => out.push_str("[]"),
+            Some(Value::Array(a)) => {
+                out.push('[');
+                stack.push((Open::Array(a.iter()), false));
             }
-            if a.is_empty() {
-                out.push_str("[]");
-                return;
+            Some(Value::Object(m)) if m.is_empty() => out.push_str("{}"),
+            Some(Value::Object(m)) => {
+                out.push('{');
+                stack.push((Open::Object(m.iter()), false));
             }
-            out.push('[');
-            for (i, e) in a.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                newline(out, depth + 1);
-                write_json(out, e, depth + 1);
-            }
-            newline(out, depth);
-            out.push(']');
         }
-        Value::Object(m) => {
-            if m.is_empty() {
-                out.push_str("{}");
-                return;
-            }
-            out.push('{');
-            for (i, (k, e)) in m.iter().enumerate() {
-                if i > 0 {
+        let depth = stack.len();
+        let Some((open, written)) = stack.last_mut() else { return };
+        let item = match open {
+            Open::Array(it) => it.next().map(|e| (None, e)),
+            Open::Object(it) => it.next().map(|(k, e)| (Some(k), e)),
+        };
+        match item {
+            Some((key, e)) => {
+                if *written {
                     out.push(',');
                 }
-                newline(out, depth + 1);
-                json_string(out, k);
-                out.push_str(": ");
-                write_json(out, e, depth + 1);
+                *written = true;
+                newline(out, depth);
+                if let Some(k) = key {
+                    json_string(out, k);
+                    out.push_str(": ");
+                }
+                next = Some(e);
             }
-            newline(out, depth);
-            out.push('}');
+            None => {
+                let close = if matches!(open, Open::Array(_)) { ']' } else { '}' };
+                stack.pop();
+                newline(out, depth - 1);
+                out.push(close);
+            }
         }
     }
 }
@@ -454,10 +493,15 @@ pub fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
 
 /// Whether a number in the values, at any depth, is NaN or infinite.
 pub(super) fn has_non_finite(items: &[Value]) -> bool {
-    items.iter().any(|v| match v {
-        Value::Number(f) => !f.is_finite(),
-        Value::Array(a) => has_non_finite(a),
-        Value::Object(m) => m.values().any(|v| has_non_finite(std::slice::from_ref(v))),
-        _ => false,
-    })
+    // a stack of its own, for values as deep as fromJSON allows
+    let mut pending: Vec<&Value> = items.iter().collect();
+    while let Some(v) = pending.pop() {
+        match v {
+            Value::Number(f) if !f.is_finite() => return true,
+            Value::Array(a) => pending.extend(a.iter()),
+            Value::Object(m) => pending.extend(m.values()),
+            _ => {}
+        }
+    }
+    false
 }

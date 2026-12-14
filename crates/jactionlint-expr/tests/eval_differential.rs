@@ -46,9 +46,9 @@ fn eval_matches_v2() {
     let mut r = Reader { text: &text };
     let header = r.line().unwrap();
     let n: usize = header.strip_prefix("context ").unwrap().parse().unwrap();
-    let Value::Object(contexts) = from_json(r.bytes(n)).unwrap() else { panic!("the context is not an object") };
+    let Value::Object(ref contexts) = from_json(r.bytes(n)).unwrap() else { panic!("the context is not an object") };
     let env = Env {
-        contexts: (*contexts).clone(),
+        contexts: (**contexts).clone(),
         status: None,
         hash_files: Some(Arc::new(|p: &[String]| {
             if let Some(s) = p.iter().find(|s| *s == "missing") {
