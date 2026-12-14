@@ -1,5 +1,7 @@
 //! jactionlint, a linter for GitHub Actions workflow files and Dependabot configuration.
 //!
+//! This is the Rust rewrite, which checks only the YAML and workflow syntax of workflow files so far.
+//!
 //! This crate is the Rust port of the Go implementation, which it replaces in v3. See docs/rust-port.md for the plan
 //! and what is ported so far. The library target exists for the command and its tests; it has no stability promise.
 

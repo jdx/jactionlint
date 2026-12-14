@@ -218,6 +218,7 @@ dependencies = [
 name = "jactionlint-yaml"
 version = "0.0.1"
 dependencies = [
+ "jactionlint-core",
  "saphyr-parser",
 ]
 

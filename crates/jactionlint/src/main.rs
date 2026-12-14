@@ -4,7 +4,7 @@ use clap::Parser;
 
 /// jactionlint is a linter for GitHub Actions workflow files and Dependabot configuration.
 ///
-/// This is the Rust port, which does not check everything that the Go version checks yet.
+/// This is an alpha of the Rust rewrite: it checks only the YAML and workflow syntax of workflow files so far.
 #[derive(Debug, Parser)]
 #[command(name = "jactionlint", version)]
 struct Cli {
