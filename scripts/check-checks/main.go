@@ -308,7 +308,7 @@ func cloneWithBranches(dir string, branches []string) error {
 	if err := git("-C", src, "init", "-q", "--initial-branch="+branches[0]); err != nil {
 		return err
 	}
-	if err := git("-C", src, "-c", "user.name=example", "-c", "user.email=example@example.com", "commit", "-q", "--allow-empty", "-m", "init"); err != nil {
+	if err := git("-C", src, "-c", "user.name=example", "-c", "user.email=example@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", "init"); err != nil {
 		return err
 	}
 	for _, b := range branches[1:] {

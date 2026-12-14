@@ -1,6 +1,7 @@
 package jactionlint
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -23,23 +24,23 @@ import (
 //
 //   - it runs only for a workflow in .github/workflows of the root of a git repository;
 //   - the remote origin must fetch every branch (`+refs/heads/*:refs/remotes/origin/*`, which a single-branch or
-//     shallow clone does not), and refs/remotes/origin/HEAD must name its default branch (git clone sets it, the
+//     shallow clone does not) with no negative refspec, and refs/remotes/origin/HEAD must name its default branch (git clone sets it, the
 //     checkout of a CI job usually does not);
 //   - an entry with a wildcard, a negation or an expression is skipped, and without the option pedantic so is a
 //     filter in which another entry matches the default branch.
 type RuleUnmatchedBranchFilter struct {
 	RuleBase
-	root string
+	branches *repoBranches
 }
 
-// NewRuleUnmatchedBranchFilter creates a new RuleUnmatchedBranchFilter instance for the repository at root.
-func NewRuleUnmatchedBranchFilter(root string) *RuleUnmatchedBranchFilter {
+// NewRuleUnmatchedBranchFilter creates a new RuleUnmatchedBranchFilter instance for the branches of a repository.
+func NewRuleUnmatchedBranchFilter(branches *repoBranches) *RuleUnmatchedBranchFilter {
 	return &RuleUnmatchedBranchFilter{
 		RuleBase: RuleBase{
 			name: "unmatched-branch-filter",
 			desc: "Checks that the plain branch names of \"branches:\" are branches of the repository",
 		},
-		root: root,
+		branches: branches,
 	}
 }
 
@@ -54,7 +55,7 @@ var swappedDefaultBranches = map[string]bool{"main": true, "master": true}
 // VisitWorkflowPre is callback when visiting Workflow node before visiting its children.
 func (rule *RuleUnmatchedBranchFilter) VisitWorkflowPre(n *Workflow) error {
 	pedantic := rule.pedantic("unmatched-branch-filter")
-	var branches *repoBranches
+	branches := rule.branches
 	for _, e := range n.On {
 		hook, ok := e.(*WebhookEvent)
 		if !ok || hook.Hook == nil || !branchFilterEvents[hook.Hook.Value] {
@@ -74,12 +75,6 @@ func (rule *RuleUnmatchedBranchFilter) VisitWorkflowPre(n *Workflow) error {
 			for _, v := range f.filter.Values {
 				if !isPlainBranchName(v.Value) {
 					continue
-				}
-				if branches == nil {
-					branches = readRepoBranches(rule.root)
-				}
-				if branches == nil {
-					return nil // the clone cannot say which branches the repository has
 				}
 				if branches.has(v.Value) {
 					continue
@@ -184,7 +179,11 @@ func gitRepoBranches(root string) *repoBranches {
 	}
 	all := false
 	for _, l := range strings.Split(fetch, "\n") {
-		if strings.TrimPrefix(strings.TrimSpace(l), "+") == "refs/heads/*:refs/remotes/origin/*" {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "^") {
+			return nil // a negative refspec leaves out branches that the repository may have
+		}
+		if strings.TrimPrefix(l, "+") == "refs/heads/*:refs/remotes/origin/*" {
 			all = true
 		}
 	}
@@ -259,6 +258,16 @@ func init() {
 			env.Skip("the file is generated, its filters come from another file")
 			return nil
 		}
-		return []Rule{NewRuleUnmatchedBranchFilter(root)}
+		if !bytes.Contains(env.src, []byte("branches")) {
+			return nil // no branch filter, so there is nothing to look at and no need to ask git
+		}
+		// The branches are read here and not in the visit, so that the rule is marked as skipped when the clone does
+		// not know them: an ignore comment for a finding of a full clone then is not unused in a CI checkout
+		branches := readRepoBranches(root)
+		if branches == nil {
+			env.Skip("the clone may not know every branch of the repository: origin does not fetch every branch, or refs/remotes/origin/HEAD is not set")
+			return nil
+		}
+		return []Rule{NewRuleUnmatchedBranchFilter(branches)}
 	})
 }

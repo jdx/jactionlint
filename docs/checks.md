@@ -2337,7 +2337,7 @@ A workflow copied from a project whose default branch is `master`, or a reposito
 The rule reads the branches of the git clone: the local branches and the remote-tracking branches of every remote. The default branch is the one that `refs/remotes/origin/HEAD` names, which `git clone` sets. The rule says nothing when the clone may not know every branch of the repository:
 
 - The workflow is not directly in `.github/workflows` of the root of a git repository, or the file is generated (unless `generated-files: report` is set).
-- The remote `origin` does not fetch every branch (`+refs/heads/*:refs/remotes/origin/*`), as in a clone with `--single-branch` or `--depth`.
+- The remote `origin` does not fetch every branch (`+refs/heads/*:refs/remotes/origin/*`), as in a clone with `--single-branch` or `--depth`, or a negative refspec (`^refs/heads/...`) leaves some out.
 - `refs/remotes/origin/HEAD` is not set, or names a branch that the clone no longer has. The checkout of `actions/checkout` does not set it, so the rule is quiet in most CI jobs and reports on a developer's clone, in an editor or a pre-commit hook. `git remote set-head origin --auto` sets it in another clone.
 
 **What is not reported.** Without the option `pedantic`, the rule reports only `master` and `main`, and only when no other entry of the filter can match the default branch: `branches: [main, master]` runs for `main`, so the leftover `master` is harmless. An entry with a wildcard, a negation (`!`) or an expression is never reported, because it can be meant for branches that do not exist yet, such as `release/**`. When another entry is a negation or an expression, the rule cannot tell whether the filter matches the default branch, and it says nothing.

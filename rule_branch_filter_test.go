@@ -18,7 +18,7 @@ func branchRepo(t *testing.T, def string, branches []string, cloneArgs ...string
 	}
 	src, dst := t.TempDir(), filepath.Join(t.TempDir(), "clone")
 	gitRun(t, src, "init", "-q", "--initial-branch="+def)
-	gitRun(t, src, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	gitRun(t, src, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", "init")
 	for _, b := range branches {
 		gitRun(t, src, "branch", b)
 	}
@@ -206,6 +206,14 @@ func TestUnmatchedBranchFilterNeedsEveryBranch(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a negative refspec", func(t *testing.T) {
+		root := branchRepo(t, "main", []string{"master"})
+		gitRun(t, root, "config", "--add", "remote.origin.fetch", "^refs/heads/master")
+		gitRun(t, root, "update-ref", "-d", "refs/remotes/origin/master")
+		if got := lintBranchFilter(t, root, ".github/workflows/ci.yaml", branchFilterPedantic, on); len(got) != 0 {
+			t.Errorf("reported: %q", got)
+		}
+	})
 	t.Run("the remote-tracking branch of the default branch was pruned", func(t *testing.T) {
 		root := branchRepo(t, "main", nil)
 		gitRun(t, root, "update-ref", "-d", "refs/remotes/origin/main")
@@ -214,4 +222,47 @@ func TestUnmatchedBranchFilterNeedsEveryBranch(t *testing.T) {
 			t.Errorf("reported: %q", got)
 		}
 	})
+}
+
+// TestUnmatchedBranchFilterIgnoreSurvivesAClone checks that an ignore comment which suppresses a finding in a full
+// clone is not reported as unused in a clone that cannot say which branches the repository has, such as the checkout
+// of a CI job.
+func TestUnmatchedBranchFilterIgnoreSurvivesAClone(t *testing.T) {
+	const on = "on:\n  push:\n    branches: [master] # jactionlint ignore=unmatched-branch-filter\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"
+	const cfg = "profile: default\nrules:\n  unused-ignore: error\n"
+	unused := func(root string) []string {
+		t.Helper()
+		p := filepath.Join(root, ".github", "workflows", "ci.yaml")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(on), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		l, err := NewLinter(io.Discard, &LinterOptions{WorkingDir: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.defaultConfig = mustParseConfig(t, cfg)
+		errs, err := l.Lint(p, []byte(on), &Project{root: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ret []string
+		for _, e := range errs {
+			if e.ID == "unused-ignore" || e.ID == "unmatched-branch-filter" {
+				ret = append(ret, e.Message)
+			}
+		}
+		return ret
+	}
+	full := branchRepo(t, "main", nil)
+	if got := unused(full); len(got) != 0 {
+		t.Errorf("full clone: %q", got)
+	}
+	ci := branchRepo(t, "main", nil)
+	gitRun(t, ci, "remote", "set-head", "origin", "-d")
+	if got := unused(ci); len(got) != 0 {
+		t.Errorf("clone without origin/HEAD: %q", got)
+	}
 }
