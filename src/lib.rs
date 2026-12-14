@@ -8,6 +8,10 @@ pub mod yaml;
 
 pub use error::Error;
 
+/// The kinds of findings that the port reports like the Go implementation. tests/golden.rs compares these with the
+/// golden files. Add a kind when its rule is ported.
+pub const PORTED_KINDS: &[&str] = &["syntax-check"];
+
 /// Checks one workflow file and returns its findings, with `filepath` set to `path`.
 pub fn lint(path: &str, src: &str) -> Vec<Error> {
     let mut errors = match yaml::load(src) {
