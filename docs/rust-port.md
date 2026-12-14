@@ -1,0 +1,103 @@
+# The Rust port (v3)
+
+jactionlint v3 is a rewrite of the Go implementation in Rust, so that the project uses the same language, crates and
+tooling as the maintainer's other projects (mise, hk, pitchfork, fnox). This document is the plan of the port and
+tracks where it stands. It is for contributors; users keep using the Go releases of v2 until v3 ships.
+
+## How the port works
+
+- **Next to the Go code, on main.** The crate is at the root of the repository (`Cargo.toml`, `src/`, `tests/`),
+  beside the Go package. Go stays the shipped implementation: releases, the action, Docker, Homebrew and the
+  playground all build from Go until the port reaches parity. A long-lived v3 branch was not chosen, because
+  several pull requests a week change the Go rules, and a branch would conflict with every one of them.
+- **The Go golden files are the specification.** `tests/golden.rs` lints every workflow fixture of
+  `testdata/examples` and `testdata/err` and compares the findings with the `.out` files, the same files
+  `TestLinterLintError` reads. Only the kinds listed in `jactionlint::PORTED_KINDS` are compared, on both sides,
+  so a rule counts as ported when every golden line of its kind matches exactly.
+- **The gaps list is the progress bar.** `tests/golden_gaps.txt` lists the fixtures whose ported findings still
+  differ. The test fails when a fixture outside the list differs (a regression) and when a listed fixture matches
+  (the list is stale). After porting something, run `UPDATE_GOLDEN_GAPS=1 cargo test --test golden` and commit the
+  shorter list.
+- **New behavior still lands in Go first.** A change to a Go rule updates its golden files. If the rule is ported,
+  the Rust test fails until the port follows, so the two implementations cannot drift apart unnoticed.
+- **Output stays the same.** The messages, positions, rule IDs, configuration file and command line options of v3
+  are the ones of v2, byte for byte, because the golden files say so. Intentional changes for v3 are listed in
+  [v3.md](../v3.md) and made after the port reaches parity, not during it.
+
+## What v3 drops
+
+- **The Go library.** `github.com/jdx/jactionlint/v2` has no v3 successor. This replaces the "Go library" section
+  of [v3.md](../v3.md): there is no package split to do, because the Go code goes away. A Rust library API, if
+  any, is a later decision; until then everything in the crate is internal and may change.
+
+## Where things go
+
+| Go dependency | Rust crate | Status |
+| --- | --- | --- |
+| go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `src/yaml.rs` | done: positions, tags and error messages match yaml.v4 on the goldens |
+| spf13/pflag | clap | started |
+| mvdan.cc/sh/v3 (shell parser) | to decide, see below | |
+| bmatcuk/doublestar | globset | |
+| fatih/color, mattn/go-colorable, go-isatty | anstream / owo-colors | |
+| mattn/go-runewidth | unicode-width | |
+| mattn/go-shellwords | shell-words | |
+| robfig/cron | croner, or a port of the few functions used | |
+| yuin/goldmark | pulldown-cmark | |
+| net/http, golang.org/x/net | reqwest with rustls, as in mise | |
+| golang.org/x/sync | rayon (lint in parallel), tokio only where the online checks need it | |
+| text/template (`--format '{{ }}'`) | to decide, see below | |
+| GoReleaser, release-please `go` | to decide, see below | |
+
+## Order of work
+
+The Go code is about 139,000 lines without tests. The port follows the dependency order, from the leaves up:
+
+| Step | Go files | Go lines | Status |
+| --- | --- | ---: | --- |
+| 1. YAML node tree | (yaml.v4) | | done |
+| 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | in progress |
+| 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | in progress |
+| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | |
+| 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | |
+| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
+| 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
+| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
+| 13. `jactionlint run` | `internal/runner` | 10,700 | |
+| 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
+
+The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
+`testdata/nofix`, `testdata/online`, `testdata/format`, `testdata/actions_lock`, ...), and each step adds a harness
+for its directory the same way. `testdata/ok` (files with no finding) joins the harness once the default rules are
+ported.
+
+Once every step is done and every gaps list is empty, v3 switches the release to Rust and deletes the Go code.
+
+## Open decisions
+
+These need the maintainer's call before the step that depends on them starts:
+
+1. **Shell parser (step 9).** The shell rules parse `run:` scripts with mvdan.cc/sh and report positions inside
+   them. Candidates: `brush-parser` (bash-compatible, maintained, positions), `tree-sitter-bash` (error-tolerant,
+   C dependency), or a port of the parts of mvdan.cc/sh that the rules use. The choice decides whether the golden
+   positions can match exactly.
+2. **`--format` templates (step 4).** v2 accepts a Go `text/template` (`{{range $ := .}}...{{end}}`). Keep that
+   syntax with a Rust implementation of it (for example the `gtmpl` crate), or switch to another template language
+   in v3 and say so in [v3.md](../v3.md).
+3. **`jactionlint run` (step 13).** Port it for v3.0, or ship v3.0 without it and port it in a minor release.
+4. **Release tooling (step 14).** Keep GoReleaser (it builds Rust too) or move to the cargo-based release of the
+   other projects; release-please changes from `release-type: go` to `rust` either way.
+
+## Working on the port
+
+- Build and test: `cargo build`, `cargo test`. Formatting and lints: `cargo fmt`, `cargo clippy --all-targets`
+  (hk runs both). CI runs them in the `Rust port` job.
+- Port a Go file faithfully first, idiomatically second: same messages, same positions, same order of checks. Name
+  the Go function in a comment where the Rust code is not an obvious translation.
+- Go's `%q` and `%v` formatting appear in many messages. Use the shared helpers instead of `{:?}`, which escapes
+  differently.
+- When a golden line cannot match for a good reason, do not change the golden file from the Rust side. Fix the
+  port, or change the Go behavior first in its own pull request.

@@ -17,7 +17,7 @@ export default defineConfig({
   lastUpdated: true,
   sitemap: { hostname: siteUrl },
   // docs/README.md is the index page shown on GitHub; the site uses index.md.
-  srcExclude: ["README.md"],
+  srcExclude: ["README.md", "rust-port.md"],
 
   markdown: {
     languages: [jactionlintOutput, jactionlintRun],
