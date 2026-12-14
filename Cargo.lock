@@ -233,7 +233,12 @@ dependencies = [
 name = "jactionlint-config"
 version = "0.0.1"
 dependencies = [
+ "indexmap",
  "jactionlint-core",
+ "jactionlint-expr",
+ "jactionlint-workflow",
+ "jactionlint-yaml",
+ "regex",
 ]
 
 [[package]]

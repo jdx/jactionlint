@@ -4,6 +4,7 @@
 //! rules of v2 and checks while v2 exists. The rules of `jactionlint-rules` attach to these IDs.
 
 use jactionlint_core::Severity;
+use jactionlint_core::gofmt::go_quote;
 
 /// The category of a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,7 +47,38 @@ impl Profile {
     pub fn includes(self, other: Profile) -> bool {
         self >= other
     }
+
+    /// `ParseProfile`: "correctness", "default" or "pedantic".
+    pub fn parse(s: &str) -> Result<Profile, String> {
+        match s {
+            "correctness" => Ok(Profile::Correctness),
+            "default" => Ok(Profile::Default),
+            "pedantic" => Ok(Profile::Pedantic),
+            _ => Err(format!(
+                "invalid profile {}. available profiles are \"correctness\", \"default\" and \"pedantic\"",
+                go_quote(s)
+            )),
+        }
+    }
+
+    /// `parseConfigProfile`: the value of "profile" in a config file, which also accepts the retired names "strict"
+    /// and "all" for "pedantic". The second value is the deprecation message of a retired name.
+    pub fn parse_config(s: &str) -> Result<(Profile, Option<String>), String> {
+        if s == DEPRECATED_PROFILE_STRICT || s == DEPRECATED_PROFILE_ALL {
+            return Ok((
+                Profile::Pedantic,
+                Some(format!(
+                    "\"profile: {s}\" is deprecated and will be removed in a future version. it means \"profile: pedantic\" now. the profiles are now \"correctness\" (what actionlint checks), \"default\" and \"pedantic\""
+                )),
+            ));
+        }
+        Profile::parse(s).map(|p| (p, None))
+    }
 }
+
+/// The names of the profiles of the first v2 releases which still work, for [`Profile::Pedantic`].
+pub const DEPRECATED_PROFILE_STRICT: &str = "strict";
+pub const DEPRECATED_PROFILE_ALL: &str = "all";
 
 /// The type of the value of a rule option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +169,23 @@ pub struct RenamedRule {
     pub option: &'static str,
 }
 
+impl RenamedRule {
+    /// `renamedMessage`: the deprecation warning about the use of a retired rule ID in an ignore.
+    pub fn renamed_message(&self) -> String {
+        let (old, id) = (go_quote(self.old), go_quote(self.id));
+        let mut msg = format!(
+            "the rule ID {old} was merged into {id} before 2.0. the ignore still works and covers only the findings that the old rule reported; {id} would ignore every finding of {id}"
+        );
+        if !self.option.is_empty() {
+            msg.push_str(&format!(
+                ". to stop reporting them instead, set \"rules: {{{}: {{{}: false}}}}\"",
+                self.id, self.option
+            ));
+        }
+        msg
+    }
+}
+
 /// The URL of the documentation of the rule with the given ID.
 pub fn rule_doc_url(id: &str) -> String {
     format!("https://jactionlint.jdx.dev/rules#{id}")
@@ -163,6 +212,47 @@ pub fn lookup_renamed(old: &str) -> Option<&'static RenamedRule> {
     renamed_rules().iter().find(|r| r.old == old)
 }
 
+/// `DefaultMaxRunLines`: the maximum number of lines of a `run:` script which max-run-lines allows when a profile turns
+/// it on without the "max" option.
+pub const DEFAULT_MAX_RUN_LINES: i64 = 100;
+
+/// `legacyRuleOrder`: the order in which the rules which existed before the rules registered themselves are applied.
+/// The order decides which of two errors at the same position comes first, so it is frozen. Other rules run after
+/// them, sorted by name (see [`rule_factory_order`]).
+pub const LEGACY_RULE_ORDER: &[&str] = &[
+    "matrix",
+    "credentials",
+    "shell-name",
+    "run-policy",
+    "runner-label",
+    "events",
+    "workflow-run",
+    "job-needs",
+    "parallel-steps",
+    "action",
+    "local-action-checkout",
+    "env-var",
+    "id",
+    "glob",
+    "permissions",
+    "timeout-check",
+    "require-permissions",
+    "workflow-call",
+    "expression",
+    "deprecated-commands",
+    "if-cond",
+    "required-actions",
+    "shellcheck",
+    "pyflakes",
+];
+
+/// The order in which the rule implementations (by the name of the factory, the `Kind` of their errors) run
+/// (`registerRuleFactory`): the legacy order, then by name.
+pub fn rule_factory_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let rank = |n: &str| LEGACY_RULE_ORDER.iter().position(|x| *x == n).unwrap_or(LEGACY_RULE_ORDER.len());
+    rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +266,29 @@ mod tests {
             let to = lookup_rule(r.id).unwrap_or_else(|| panic!("{} renames to an unknown rule", r.old));
             assert!(r.option.is_empty() || to.option(r.option).is_some(), "{}", r.old);
         }
+    }
+
+    #[test]
+    fn profiles() {
+        assert_eq!(Profile::parse("pedantic"), Ok(Profile::Pedantic));
+        assert_eq!(
+            Profile::parse("x").unwrap_err(),
+            "invalid profile \"x\". available profiles are \"correctness\", \"default\" and \"pedantic\""
+        );
+        let (p, dep) = Profile::parse_config("strict").unwrap();
+        assert_eq!(p, Profile::Pedantic);
+        assert!(dep.unwrap().starts_with("\"profile: strict\" is deprecated"));
+    }
+
+    #[test]
+    fn renamed() {
+        let r = lookup_renamed("misfeature-custom-shell").unwrap();
+        assert_eq!(
+            r.renamed_message(),
+            "the rule ID \"misfeature-custom-shell\" was merged into \"misfeature\" before 2.0. the ignore still works and covers only the findings that the old rule reported; \"misfeature\" would ignore every finding of \"misfeature\". to stop reporting them instead, set \"rules: {misfeature: {pedantic: false}}\""
+        );
+        assert_eq!(rule_factory_order("matrix", "aaa"), std::cmp::Ordering::Less);
+        assert_eq!(rule_factory_order("zzz", "aaa"), std::cmp::Ordering::Greater);
     }
 
     #[test]

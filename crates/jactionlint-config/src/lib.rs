@@ -1,13 +1,23 @@
 //! Internal crate of [jactionlint](https://github.com/jdx/jactionlint): the configuration file, profiles, the rule registry, ignores and the baseline.
 //!
 //! It has no stability promise: everything here may change in any release.
-//!
-//! So far it holds the rule metadata of the registry ([`registry`]). The rest of `config*.go`,
-//! `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go` and `zizmor_ignore.go` comes
-//! with step 5 of docs/rust-port.md.
 
+mod config;
+mod construct;
+pub mod glob;
+pub mod gojson;
+pub mod gopath;
+pub mod goregex;
+pub mod ignores;
+pub mod online;
 pub mod registry;
+pub mod required;
 #[rustfmt::skip]
 mod rule_table;
+pub mod rules;
+pub mod shellcheck;
+pub mod update;
+pub mod uses;
 
+pub use config::*;
 pub use registry::{RuleGroup, RuleInfo, lookup_rule, rules};
