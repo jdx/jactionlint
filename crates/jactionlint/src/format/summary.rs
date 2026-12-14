@@ -20,7 +20,7 @@ impl Count {
 }
 
 /// `countNoun`: "1 finding", "2 findings", "2 baseline entries".
-fn count_noun(n: usize, noun: &str) -> String {
+pub(crate) fn count_noun(n: usize, noun: &str) -> String {
     if n == 1 {
         format!("{n} {noun}")
     } else if let Some(stem) = noun.strip_suffix('y') {
