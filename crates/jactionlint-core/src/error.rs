@@ -163,11 +163,59 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The order of the findings in the output (`compareErrors` in error.go): by file, position and message.
+/// The order of the findings in the output (`compareErrors` in error.go): by file, position, message and fix.
 pub fn compare(a: &Error, b: &Error) -> Ordering {
     a.filepath
         .cmp(&b.filepath)
         .then(a.line.cmp(&b.line))
         .then(a.column.cmp(&b.column))
         .then_with(|| a.message.cmp(&b.message))
+        .then_with(|| compare_fixes(a.fix.as_ref(), b.fix.as_ref()))
+}
+
+/// `compareErrorFixes`: orders the fixes of findings which are the same otherwise, so that their order, and the
+/// duplicate which is kept, does not depend on the order the jobs were checked in. A step can be in several jobs
+/// through a YAML alias, and each job decides on its own whether the fix is safe. A finding with a fix comes
+/// before one without, and an unsafe fix first of all: it is the one to keep, because applying the fix changes
+/// the step for every job.
+fn compare_fixes(l: Option<&Fix>, r: Option<&Fix>) -> Ordering {
+    let (l, r) = match (l, r) {
+        (None, None) => return Ordering::Equal,
+        (None, Some(_)) => return Ordering::Greater,
+        (Some(_), None) => return Ordering::Less,
+        (Some(l), Some(r)) => (l, r),
+    };
+    r.unsafe_
+        .cmp(&l.unsafe_)
+        .then_with(|| l.description.cmp(&r.description))
+        .then(l.edits.len().cmp(&r.edits.len()))
+        .then_with(|| {
+            l.edits
+                .iter()
+                .zip(&r.edits)
+                .map(|(a, b)| a.start.cmp(&b.start).then(a.end.cmp(&b.end)).then_with(|| a.new_text.cmp(&b.new_text)))
+                .find(|o| o.is_ne())
+                .unwrap_or(Ordering::Equal)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn findings_which_differ_only_in_their_fix() {
+        let fix = |unsafe_: bool, text: &str| Fix {
+            description: "Pin".to_string(),
+            unsafe_,
+            edits: vec![TextEdit { start: 1, end: 2, new_text: text.to_string() }],
+        };
+        let with = |f: Option<Fix>| Error { fix: f, ..Error::new("k", "id", 1, 1, "m") };
+        let mut errs =
+            [with(None), with(Some(fix(false, "b"))), with(Some(fix(false, "a"))), with(Some(fix(true, "z")))];
+        errs.sort_by(compare);
+        let order: Vec<_> =
+            errs.iter().map(|e| e.fix.as_ref().map(|f| (f.unsafe_, f.edits[0].new_text.as_str()))).collect();
+        assert_eq!(order, [Some((true, "z")), Some((false, "a")), Some((false, "b")), None]);
+    }
 }
