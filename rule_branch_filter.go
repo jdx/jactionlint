@@ -38,6 +38,9 @@ type RuleUnmatchedBranchFilter struct {
 	// load, when set, reads the branches on the first workflow that has an entry to look at (the online checks ask
 	// GitHub only then). It returns nil when they cannot be read.
 	load func() *repoBranches
+	// skip marks the rule as skipped for the file when a branch cannot be looked up, so that an ignore comment for
+	// the finding it may have is not unused. Nil when the branches are known from the start.
+	skip func(reason string)
 }
 
 // NewRuleUnmatchedBranchFilter creates a new RuleUnmatchedBranchFilter instance for the branches of a repository.
@@ -117,7 +120,15 @@ func (rule *RuleUnmatchedBranchFilter) VisitWorkflowPre(n *Workflow) error {
 	}
 	for _, e := range entries {
 		v := e.value
-		if branches.has(v.Value) {
+		exists, err := branches.has(v.Value)
+		if err != nil {
+			// The branch may exist: nothing is reported, and the rule counts as skipped
+			if rule.skip != nil {
+				rule.skip(fmt.Sprintf("the branch %q was not looked up on GitHub: %v", v.Value, err))
+			}
+			continue
+		}
+		if exists {
 			continue
 		}
 		def := branches.defaultBranch
@@ -174,14 +185,18 @@ type repoBranches struct {
 	// of the clone.
 	github string
 	// lookup, when set, tells whether a branch that names does not hold exists: the list of GitHub was cut short.
-	lookup func(name string) bool
+	lookup func(name string) (bool, error)
 }
 
-func (b *repoBranches) has(name string) bool {
+// has tells whether the repository has the branch. An error means that it is not known.
+func (b *repoBranches) has(name string) (bool, error) {
 	if _, ok := b.names[name]; ok {
-		return true
+		return true, nil
 	}
-	return b.lookup != nil && b.lookup(name)
+	if b.lookup == nil {
+		return false, nil
+	}
+	return b.lookup(name)
 }
 
 // source says where the branches come from, for the message of a finding.
@@ -197,8 +212,8 @@ func (b *repoBranches) source() string {
 const onlineBranchFilterLimit = 100
 
 // onlineRepoBranches returns the branches of the repository on GitHub, with the local branches of the clone at root,
-// which may not be pushed yet. It returns an error when GitHub does not answer, so that the caller falls back to the
-// branches of the clone.
+// which may not be pushed yet. It returns an error when GitHub does not answer or the local branches cannot be listed,
+// so that the caller falls back to the branches of the clone.
 func onlineRepoBranches(sess *onlineSession, slug, root string) (*repoBranches, error) {
 	owner, repo, _ := strings.Cut(slug, "/")
 	r, err := sess.Repository(owner, repo)
@@ -216,14 +231,18 @@ func onlineRepoBranches(sess *onlineSession, slug, root string) (*repoBranches, 
 	for _, b := range l.Branches {
 		names[b.Name] = struct{}{}
 	}
-	for _, n := range readLocalBranches(root) {
+	local, err := readLocalBranches(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range local {
 		names[n] = struct{}{}
 	}
 	b := &repoBranches{names: names, defaultBranch: r.DefaultBranch, github: slug}
 	if l.Truncated {
-		b.lookup = func(name string) bool {
+		b.lookup = func(name string) (bool, error) {
 			_, found, err := sess.BranchCommit(owner, repo, name)
-			return found || err != nil // a branch that cannot be looked up may exist
+			return found, err
 		}
 	}
 	return b, nil
@@ -246,28 +265,30 @@ type localBranchesEntry struct {
 }
 
 // readLocalBranches returns the local branches (refs/heads) of the git repository at root, nothing when it is not the
-// root of one. The answer is kept for repoPathsTTL like the one of readRepoBranches.
-func readLocalBranches(root string) []string {
+// root of one, and an error when git cannot list them. An answer is kept for repoPathsTTL like the one of
+// readRepoBranches; a failure is not.
+func readLocalBranches(root string) ([]string, error) {
 	repoBranchesMu.Lock()
 	defer repoBranchesMu.Unlock()
 	if e, ok := localBranchCache[root]; ok && time.Since(e.at) < repoPathsTTL {
-		return e.names
+		return e.names, nil
 	}
 	var names []string
 	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		out, err := gitReadCommand(ctx, root, "for-each-ref", "--format=%(refname)", "refs/heads/").Output()
 		cancel()
-		if err == nil {
-			for _, ref := range strings.Split(string(out), "\n") {
-				if name, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && name != "" {
-					names = append(names, name)
-				}
+		if err != nil {
+			return nil, fmt.Errorf("the local branches of the clone could not be listed: %w", err)
+		}
+		for _, ref := range strings.Split(string(out), "\n") {
+			if name, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && name != "" {
+				names = append(names, name)
 			}
 		}
 	}
 	localBranchCache[root] = localBranchesEntry{time.Now(), names}
-	return names
+	return names, nil
 }
 
 // readRepoBranches returns the branches of the git repository at root, or nil when the clone cannot say which
@@ -394,13 +415,14 @@ func init() {
 				// read, and when the clone does not know every branch the rule is marked as skipped
 				sess, log, skip := env.online, env.log, env.skipLater()
 				r := NewRuleUnmatchedBranchFilter(nil)
+				r.skip = skip
 				r.load = func() *repoBranches {
 					b, err := onlineRepoBranches(sess, slug, root)
 					if err == nil {
 						return b
 					}
 					if log != nil {
-						log(fmt.Sprintf("Rule \"unmatched-branch-filter\": the branches of %s were not looked up on GitHub (%v), so the ones of the clone are used", slug, err))
+						log(fmt.Sprintf("Rule \"unmatched-branch-filter\": the branches of %s were not read (%v), so the ones of the clone are used", slug, err))
 					}
 					if b = readRepoBranches(root); b == nil {
 						skip(incomplete)

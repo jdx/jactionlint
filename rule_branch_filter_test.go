@@ -306,6 +306,10 @@ func TestUnmatchedBranchFilterIgnoreSurvivesAClone(t *testing.T) {
 	if got := unused(ci, "ghost-owner/deploy"); len(got) != 0 {
 		t.Errorf("online, GitHub does not know the repository, clone without origin/HEAD: %q", got)
 	}
+	// The list of GitHub is cut short and the lookup of the branch fails: the branch may exist
+	if got := unused(full, "example/branch-filter-unknown"); len(got) != 0 {
+		t.Errorf("online, the branch was not looked up: %q", got)
+	}
 }
 
 // TestUnmatchedBranchFilterOnline checks that with the online checks the branches and the default branch are the ones
@@ -373,6 +377,23 @@ func TestUnmatchedBranchFilterOnline(t *testing.T) {
 		if n := c.Calls(); n == 0 {
 			t.Error("GitHub was not asked for a filter that can be reported")
 		}
+	})
+	t.Run("the local branches cannot be listed", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		gitRun(t, root, "branch", "wip")
+		gitRun(t, root, "pack-refs", "--all")
+		f, err := os.OpenFile(filepath.Join(root, ".git", "packed-refs"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("this is not a valid packed-refs line\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got := lintBranchFilterOnline(t, "example/branch-filter", root, wf, branchFilterPedantic, "on:\n  push:\n    branches: [wip]\n"+jobs)
+		check(t, got, nil)
 	})
 	t.Run("GitHub does not know the repository: the clone", func(t *testing.T) {
 		root := branchRepo(t, "main", nil)

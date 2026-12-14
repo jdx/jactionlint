@@ -160,6 +160,21 @@
         }
       }
     },
+    "example/branch-filter-unknown": {
+      "repo": {
+        "archived": false,
+        "default_branch": "main"
+      },
+      "branches": {
+        "branches": [
+          {
+            "name": "develop",
+            "sha": "6666666666666666666666666666666666666666"
+          }
+        ],
+        "truncated": true
+      }
+    },
     "ghost-owner/deploy": {
       "missing": true
     },
