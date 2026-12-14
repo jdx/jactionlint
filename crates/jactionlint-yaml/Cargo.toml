@@ -11,4 +11,5 @@ keywords = ["github-actions", "linter", "yaml"]
 categories = ["development-tools"]
 
 [dependencies]
+jactionlint-core.workspace = true
 saphyr-parser.workspace = true

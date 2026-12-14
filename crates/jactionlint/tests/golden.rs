@@ -68,8 +68,10 @@ fn matches(want: &str, have: &str) -> bool {
 fn check(path: &Path) -> Option<String> {
     let src = std::fs::read(path).unwrap();
     let out = path.with_extension("out");
+    // Like the Go test, a golden file that cannot be read stops the test: reading it as empty would let a fixture
+    // without findings pass without any comparison
     let expected: Vec<String> = std::fs::read_to_string(&out)
-        .unwrap_or_default()
+        .unwrap_or_else(|e| panic!("could not read {}: {e}", out.display()))
         .lines()
         .filter(|l| kind_of(l).is_some_and(|k| jactionlint::PORTED_KINDS.contains(&k)))
         .map(str::to_string)

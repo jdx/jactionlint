@@ -234,6 +234,25 @@ pub fn decode(b: &[u8]) -> Result<String, YamlError> {
     Ok(out)
 }
 
+/// The lines of the source as the YAML parser counts them, decoded into characters once so that positions can be
+/// indexed: a line ends at `\r\n`, `\r` or `\n`. Positions of saphyr-parser count a bare `\r` as a line break too.
+fn yaml_lines(src: &str) -> Vec<Vec<char>> {
+    let mut lines = vec![Vec::new()];
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' => {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                lines.push(Vec::new());
+            }
+            c => lines.last_mut().expect("starts with a line").push(c),
+        }
+    }
+    lines
+}
+
 /// Splits the source into lines the way the Go parser does (`strings.Split(src, "\n")`).
 pub fn source_lines(src: &str) -> Vec<&str> {
     src.split('\n').collect()
@@ -261,7 +280,7 @@ pub const MAX_ALIASED_NODES: u64 = 1_000_000;
 /// Reads the first document of the source.
 pub fn load(src: &str) -> Result<Document, YamlError> {
     // Positions are in characters, so each line is decoded once and indexed, not rescanned for every node
-    let lines: Vec<Vec<char>> = source_lines(src).iter().map(|l| l.chars().collect()).collect();
+    let lines = yaml_lines(src);
     let mut parser = Parser::new_from_str(src);
     let mut stack: Vec<Frame> = Vec::new();
     let mut anchors: Vec<Anchor> = Vec::new();
@@ -281,7 +300,7 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 let line = e.marker().line();
                 let column = e.marker().col() + 1;
                 let mut message = error_message(e.info(), &lines, line, column);
-                if message == "did not find expected ',' or '}'" && in_implicit_pair(&stack, &lines) {
+                if message == "did not find expected ',' or '}'" && in_implicit_pair(&stack) {
                     // saphyr opens a mapping for a `key: value` pair in a flow sequence; libyaml reads it as an
                     // entry of the sequence, so the sequence is what is left unclosed
                     message = "did not find expected ',' or ']'".to_string();
@@ -447,22 +466,43 @@ fn start_collection(
     stack.push(Frame { node: n, anchor_id, start });
 }
 
-/// The first character of the node at the position after its anchor and tag.
-fn first_content_char(lines: &[Vec<char>], line: usize, column: usize) -> Option<char> {
-    let mut chars = rest(lines, line, column).iter().copied().peekable();
-    loop {
-        match chars.peek()? {
-            '&' | '!' => {
-                while chars.peek().is_some_and(|c| !c.is_whitespace()) {
-                    chars.next();
+/// The properties of the node at the position, read in order: its anchor (`&name`), and the first character of its
+/// content after the anchor and the tag (`!tag`, `!<uri>`). Properties may continue on the following lines, with
+/// comments between them.
+fn node_properties(lines: &[Vec<char>], line: usize, column: usize) -> (Option<String>, Option<char>) {
+    let mut anchor = None;
+    let mut l = line.wrapping_sub(1);
+    let mut i = column.saturating_sub(1);
+    let ends_token = |c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '{' | '}');
+    while let Some(text) = lines.get(l) {
+        let Some(&c) = text.get(i) else {
+            l += 1;
+            i = 0;
+            continue;
+        };
+        match c {
+            ' ' | '\t' => i += 1,
+            '#' if i == 0 || matches!(text[i - 1], ' ' | '\t') => i = text.len(),
+            '&' => {
+                let len = text[i + 1..].iter().take_while(|&&c| !ends_token(c)).count();
+                if anchor.is_none() {
+                    anchor = Some(text[i + 1..i + 1 + len].iter().collect());
                 }
+                i += 1 + len;
             }
-            c if c.is_whitespace() => {
-                chars.next();
+            '!' if text.get(i + 1) == Some(&'<') => {
+                // A verbatim tag ends at `>`, and may contain any of the characters which end other tokens
+                i += text[i..].iter().position(|&c| c == '>').map_or(text.len() - i, |p| p + 1);
             }
-            c => return Some(*c),
+            '!' => i += 1 + text[i + 1..].iter().take_while(|&&c| !ends_token(c)).count(),
+            c => return (anchor, Some(c)),
         }
     }
+    (anchor, None)
+}
+
+fn first_content_char(lines: &[Vec<char>], line: usize, column: usize) -> Option<char> {
+    node_properties(lines, line, column).1
 }
 
 /// The position of an empty scalar which no text makes, such as the value of `key:` or the entry of `- `, as libyaml
@@ -557,12 +597,14 @@ fn error_message(info: &str, lines: &[Vec<char>], line: usize, column: usize) ->
 }
 
 /// Whether the innermost open collection is the mapping which saphyr makes of a single `key: value` pair in a flow
-/// sequence (`[a, b: c]`). It starts at its key, where a mapping in braces starts at `{`.
-fn in_implicit_pair(stack: &[Frame], lines: &[Vec<char>]) -> bool {
+/// sequence (`[a, b: c]`). Its content does not start with `{`, which [`start_collection`] records as the flow style,
+/// so tags and anchors before either collection do not matter.
+fn in_implicit_pair(stack: &[Frame]) -> bool {
     let [.., outer, inner] = stack else { return false };
-    let opens_with =
-        |n: &Node, c: char| lines.get(n.line.wrapping_sub(1)).and_then(|l| l.get(n.column.wrapping_sub(1))) == Some(&c);
-    inner.node.kind == Kind::Mapping && !opens_with(&inner.node, '{') && opens_with(&outer.node, '[')
+    inner.node.kind == Kind::Mapping
+        && inner.node.style != Style::Flow
+        && outer.node.kind == Kind::Sequence
+        && outer.node.style == Style::Flow
 }
 
 /// Reads the name of an anchor (`&name`) or an alias (`*name`) at the position. A node with an anchor starts at the
@@ -574,7 +616,7 @@ fn name_after(lines: &[Vec<char>], line: usize, column: usize, sigil: char) -> S
 }
 
 fn anchor_name(lines: &[Vec<char>], line: usize, column: usize) -> String {
-    name_after(lines, line, column, '&')
+    node_properties(lines, line, column).0.unwrap_or_default()
 }
 
 /// Resolves the tag of a plain scalar like yaml.v4 does (`resolve` in internal/libyaml/resolver.go).
@@ -618,41 +660,49 @@ pub fn resolve(s: &str) -> &'static str {
     "!!str"
 }
 
-/// `strconv.ParseInt(s, 0, 64)` or `strconv.ParseUint(s, 0, 64)` succeeds.
+/// `strconv.ParseInt(s, 0, 64)` or `strconv.ParseUint(s, 0, 64)` succeeds. The caller has removed the underscores.
 fn go_parse_int(s: &str) -> bool {
-    let (neg, body) = match s.as_bytes().first() {
+    // ParseInt takes one sign off and reads the rest with ParseUint, then applies the signed limit
+    let (neg, rest) = match s.as_bytes().first() {
         Some(b'+') => (false, &s[1..]),
         Some(b'-') => (true, &s[1..]),
         _ => (false, s),
     };
-    let (radix, digits) = if let Some(d) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-        (16, d)
-    } else if let Some(d) = body.strip_prefix("0o").or_else(|| body.strip_prefix("0O")) {
-        (8, d)
-    } else if let Some(d) = body.strip_prefix("0b").or_else(|| body.strip_prefix("0B")) {
-        (2, d)
-    } else if body.len() > 1 && body.starts_with('0') {
-        (8, &body[1..])
-    } else {
-        (10, body)
-    };
-    if digits.is_empty() {
-        return false;
-    }
-    match u64::from_str_radix(digits, radix) {
-        Ok(v) => !neg || v <= (i64::MAX as u64) + 1,
-        Err(_) => false,
-    }
+    let signed = go_parse_uint(rest).is_some_and(|u| if neg { u <= 1 << 63 } else { u < 1 << 63 });
+    // ParseUint takes no sign
+    signed || go_parse_uint(s).is_some()
 }
 
-/// `strconv.ParseFloat(s, 64)` succeeds and the value is not NaN. Go also reads hexadecimal floats, `Inf` and
-/// `Infinity`, which are not YAML floats and do not start like one.
-fn go_parse_float(s: &str) -> bool {
-    let t = s.trim_start_matches(['+', '-']);
-    if t.is_empty() || t.chars().any(|c| c.is_alphabetic() && c != 'e' && c != 'E') {
-        return false;
+/// `strconv.ParseUint(s, 0, 64)` on a string without underscores: a `0b`, `0o` or `0x` prefix, or a leading `0` for
+/// octal, then digits of the base. None for a syntax error or a value out of range.
+fn go_parse_uint(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    let (base, digits): (u64, &[u8]) = match b {
+        [] => return None,
+        [b'0', p, ..] if b.len() >= 3 && p.eq_ignore_ascii_case(&b'b') => (2, &b[2..]),
+        [b'0', p, ..] if b.len() >= 3 && p.eq_ignore_ascii_case(&b'o') => (8, &b[2..]),
+        [b'0', p, ..] if b.len() >= 3 && p.eq_ignore_ascii_case(&b'x') => (16, &b[2..]),
+        [b'0', ..] => (8, &b[1..]),
+        _ => (10, b),
+    };
+    let mut n: u64 = 0;
+    for &c in digits {
+        let d = match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'z' | b'A'..=b'Z' => c.to_ascii_lowercase() - b'a' + 10,
+            _ => return None,
+        };
+        if u64::from(d) >= base {
+            return None;
+        }
+        n = n.checked_mul(base)?.checked_add(u64::from(d))?;
     }
-    s.parse::<f64>().is_ok_and(|f| !f.is_nan())
+    Some(n)
+}
+
+/// `strconv.ParseFloat(s, 64)` succeeds: Go's syntax, including underscores between digits, and a value in range.
+fn go_parse_float(s: &str) -> bool {
+    jactionlint_core::gofmt::go_parse_float(s).is_ok()
 }
 
 /// `^[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?$`
@@ -695,68 +745,87 @@ fn is_yaml_style_float(s: &str) -> bool {
     i == b.len()
 }
 
-/// The timestamps that yaml.v4 resolves: `2006-1-2`, and that date followed by `T`, `t` or a space and a time.
+/// `parseTimestamp` of yaml.v4: four digits and a `-`, then `time.Parse` with one of its layouts succeeds.
 fn is_timestamp(s: &str) -> bool {
     let b = s.as_bytes();
-    let mut i = 0;
-    let num = |i: &mut usize, min: usize, max: usize| {
-        let s = *i;
-        while *i < b.len() && b[*i].is_ascii_digit() && *i - s < max {
-            *i += 1;
+    let year_digits = b.iter().take_while(|c| c.is_ascii_digit()).count();
+    if year_digits != 4 || b.get(4) != Some(&b'-') {
+        return false;
+    }
+    // "2006-1-2T15:4:5.999999999Z07:00", the same with `t`, "2006-1-2 15:4:5.999999999" and "2006-1-2"
+    [Some(b'T'), Some(b't'), Some(b' '), None].into_iter().any(|sep| parse_time(b, sep))
+}
+
+/// `time.Parse` of one of the layouts of [`is_timestamp`]. `sep` separates the date from the time, which has a zone
+/// unless `sep` is a space; without `sep` there is only the date.
+fn parse_time(b: &[u8], sep: Option<u8>) -> bool {
+    // `getnum`: one digit, or two when the second is a digit too
+    fn getnum(v: &[u8]) -> Option<(u32, &[u8])> {
+        match v {
+            [a, b, rest @ ..] if a.is_ascii_digit() && b.is_ascii_digit() => {
+                Some((u32::from(a - b'0') * 10 + u32::from(b - b'0'), rest))
+            }
+            [a, rest @ ..] if a.is_ascii_digit() => Some((u32::from(a - b'0'), rest)),
+            _ => None,
         }
-        *i - s >= min
+    }
+    fn lit(v: &[u8], c: u8) -> Option<&[u8]> {
+        v.strip_prefix(&[c])
+    }
+    let check = || -> Option<bool> {
+        let year: u32 = std::str::from_utf8(&b[..4]).ok()?.parse().ok()?;
+        let (month, v) = getnum(&b[5..])?;
+        let (day, mut v) = getnum(lit(v, b'-')?)?;
+        let mut in_range = (1..=12).contains(&month);
+        if let Some(sep) = sep {
+            let after_sep = if sep == b' ' {
+                // A space in a layout matches any number of spaces
+                if v.first().is_some_and(|&c| c != b' ') {
+                    return None;
+                }
+                &v[v.iter().take_while(|&&c| c == b' ').count()..]
+            } else {
+                lit(v, sep)?
+            };
+            let (hour, t) = getnum(after_sep)?;
+            let (minute, t) = getnum(lit(t, b':')?)?;
+            let (second, mut t) = getnum(lit(t, b':')?)?;
+            in_range &= hour < 24 && minute < 60 && second < 60;
+            // The fraction is optional and takes any number of digits, after a period or a comma
+            if t.len() >= 2 && matches!(t[0], b'.' | b',') && t[1].is_ascii_digit() {
+                t = &t[1 + t[1..].iter().take_while(|c| c.is_ascii_digit()).count()..];
+            }
+            if sep != b' ' {
+                t = if let Some(rest) = lit(t, b'Z') {
+                    rest
+                } else {
+                    // `±hh:mm`; Go accepts offsets up to 24 hours and 60 minutes
+                    if t.len() < 6 || t[3] != b':' || !matches!(t[0], b'+' | b'-') {
+                        return None;
+                    }
+                    let num = |d: &[u8]| {
+                        d.iter().all(u8::is_ascii_digit).then(|| u32::from(d[0] - b'0') * 10 + u32::from(d[1] - b'0'))
+                    };
+                    let (hh, mm) = (num(&t[1..3])?, num(&t[4..6])?);
+                    in_range &= hh <= 24 && mm <= 60;
+                    &t[6..]
+                };
+            }
+            v = t;
+        }
+        if !v.is_empty() {
+            return None;
+        }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let days = match month {
+            2 if leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        };
+        Some(in_range && (1..=days).contains(&day))
     };
-    if !num(&mut i, 4, 4) || b.get(i) != Some(&b'-') {
-        return false;
-    }
-    i += 1;
-    if !num(&mut i, 1, 2) || b.get(i) != Some(&b'-') {
-        return false;
-    }
-    i += 1;
-    if !num(&mut i, 1, 2) {
-        return false;
-    }
-    if i == b.len() {
-        return true;
-    }
-    if !matches!(b[i], b'T' | b't' | b' ') {
-        return false;
-    }
-    i += 1;
-    if !num(&mut i, 1, 2) || b.get(i) != Some(&b':') {
-        return false;
-    }
-    i += 1;
-    if !num(&mut i, 1, 2) || b.get(i) != Some(&b':') {
-        return false;
-    }
-    i += 1;
-    if !num(&mut i, 1, 2) {
-        return false;
-    }
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        if !num(&mut i, 1, 9) {
-            return false;
-        }
-    }
-    if i == b.len() {
-        // Only the space separated form may have no zone
-        return s.contains(' ');
-    }
-    if b[i] == b'Z' {
-        return i + 1 == b.len();
-    }
-    if matches!(b[i], b'+' | b'-') {
-        i += 1;
-        if !num(&mut i, 2, 2) || b.get(i) != Some(&b':') {
-            return false;
-        }
-        i += 1;
-        return num(&mut i, 2, 2) && i == b.len();
-    }
-    false
+    check() == Some(true)
 }
 
 #[cfg(test)]
@@ -912,5 +981,72 @@ mod tests {
             src.push_str(&format!("  j{i}: *base\n"));
         }
         assert!(load(&src).is_ok());
+    }
+
+    /// The tags of yaml.v4 rc.6 for these plain scalars, printed by a Go program calling `yaml.Unmarshal`.
+    #[test]
+    fn resolves_numbers_and_timestamps_like_yaml_v4() {
+        for (s, tag) in [
+            (".1_2", "!!float"),
+            ("1e400", "!!str"),
+            ("-1e400", "!!str"),
+            ("0.1e+400", "!!str"),
+            ("+18446744073709551615", "!!float"),
+            ("18446744073709551615", "!!int"),
+            ("-9223372036854775808", "!!int"),
+            ("+9223372036854775808", "!!float"),
+            ("0x+1", "!!str"),
+            ("0x-1", "!!str"),
+            ("0b+1", "!!str"),
+            ("+0x1", "!!int"),
+            ("0x_1", "!!int"),
+            ("1.5_", "!!float"),
+            ("2024-02-29", "!!timestamp"),
+            ("2024-02-30", "!!str"),
+            ("2023-02-29", "!!str"),
+            ("1900-02-29", "!!str"),
+            ("2000-02-29", "!!timestamp"),
+            ("2024-1-2", "!!timestamp"),
+            ("2024-13-01", "!!str"),
+            ("2024-01-02T25:00:00Z", "!!str"),
+            ("2024-01-02T23:59:60Z", "!!str"),
+            ("2024-01-02T10:00:00+24:60", "!!timestamp"),
+            ("2024-01-02T10:00:00+25:00", "!!str"),
+            ("2024-01-02 10:00:00,123", "!!timestamp"),
+            ("2024-01-02  10:00:00", "!!timestamp"),
+            ("2024-01-02T10:00:00", "!!str"),
+            ("2024-01-02 10:00:00Z", "!!str"),
+            ("2024-01-02T10:00:00Zjunk", "!!str"),
+        ] {
+            assert_eq!(resolve(s), tag, "{s}");
+        }
+    }
+
+    /// Anchors and tags before a node, in either order and on separate lines, as yaml.v4 reads them.
+    #[test]
+    fn node_properties_like_yaml_v4() {
+        let anchor = |src: &str| load(src).unwrap().anchors.first().map(|a| a.name.clone());
+        assert_eq!(anchor("name: !<tag:example.org,x&y> &anchor demo\n").as_deref(), Some("anchor"));
+        assert_eq!(anchor("name: !!str\n  &anchor demo\n").as_deref(), Some("anchor"));
+        // A bare CR is a line break
+        assert_eq!(anchor("on: push\rname: &anchor demo\r").as_deref(), Some("anchor"));
+
+        // `{` on the line after the anchor or tag is still a flow mapping, so its empty value is at the `}`
+        for src in ["jobs: &j\n  {build: }\n", "jobs: !!map\n  {build: }\n", "jobs: &j # c\n  {build: }\n"] {
+            let doc = load(src).unwrap();
+            let jobs = &doc.root.content[0].content[1];
+            assert_eq!(jobs.style, Style::Flow, "{src:?}");
+            assert_eq!((jobs.content[1].line, jobs.content[1].column), (2, 11), "{src:?}");
+        }
+
+        // Tags and anchors before a flow collection do not hide which one is left open
+        for (src, msg) in [
+            ("on: [!!map {b: c\n", "did not find expected ',' or '}'"),
+            ("on: !!seq [foo: bar\n", "did not find expected ',' or ']'"),
+            ("on: &s [foo: bar\n", "did not find expected ',' or ']'"),
+            ("on: [&m {b: c\n", "did not find expected ',' or '}'"),
+        ] {
+            assert_eq!(load(src).expect_err(src).message, msg, "{src:?}");
+        }
     }
 }

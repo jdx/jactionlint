@@ -70,24 +70,35 @@ pub fn go_string_slice(ss: &[impl AsRef<str>]) -> String {
 /// `strconv.Atoi`. The error is the text of the `*strconv.NumError`.
 pub fn go_atoi(s: &str) -> Result<i64, String> {
     let syntax = || format!("strconv.Atoi: parsing {}: invalid syntax", go_quote(s));
+    let range = || format!("strconv.Atoi: parsing {}: value out of range", go_quote(s));
     let (neg, digits) = match s.as_bytes().first() {
         Some(b'+') => (false, &s[1..]),
         Some(b'-') => (true, &s[1..]),
         _ => (false, s),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    // Below 19 bytes the value fits, and only the syntax is checked
+    if (1..19).contains(&s.len()) {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(syntax());
+        }
+        let v: i64 = digits.bytes().fold(0, |v, b| v * 10 + i64::from(b - b'0'));
+        return Ok(if neg { -v } else { v });
+    }
+    // `ParseInt(s, 10, 64)`: the digits are read in order, and an overflow is reported where it happens, before a
+    // later character that is not a digit
+    if digits.is_empty() {
         return Err(syntax());
     }
     let mut v: u64 = 0;
     for b in digits.bytes() {
-        v = match v.checked_mul(10).and_then(|v| v.checked_add(u64::from(b - b'0'))) {
-            Some(v) => v,
-            None => return Err(format!("strconv.Atoi: parsing {}: value out of range", go_quote(s))),
-        };
+        if !b.is_ascii_digit() {
+            return Err(syntax());
+        }
+        v = v.checked_mul(10).and_then(|v| v.checked_add(u64::from(b - b'0'))).ok_or_else(range)?;
     }
     let limit = if neg { i64::MAX as u64 + 1 } else { i64::MAX as u64 };
     if v > limit {
-        return Err(format!("strconv.Atoi: parsing {}: value out of range", go_quote(s)));
+        return Err(range());
     }
     Ok(if neg { (v as i64).wrapping_neg() } else { v as i64 })
 }
@@ -324,6 +335,56 @@ fn underscore_ok(s: &str) -> bool {
     saw != b'_'
 }
 
+/// The shortest decimal digits that read back as `f` (positive and finite), and the exponent of the first digit.
+///
+/// When two candidates are equally close to `f`, Go (`ryuFtoaShortest`) takes the one with the even last digit, while
+/// Rust rounds up: 1000000000000000.25 is `1.0000000000000002e+15` in Go and `...03e+15` in Rust. The exact digits of
+/// `f` show such a tie, and the even neighbour is taken when it reads back as `f` too.
+fn shortest_digits(f: f64) -> (String, i64) {
+    let split = |e: &str| {
+        let (mant, exp) = e.split_once('e').unwrap_or((e, "0"));
+        (mant.chars().filter(char::is_ascii_digit).collect::<String>(), exp.parse::<i64>().unwrap_or(0))
+    };
+    let (digits, exp) = split(&format!("{f:e}"));
+    let last = digits.as_bytes()[digits.len() - 1] - b'0';
+    if last % 2 == 0 {
+        return (digits, exp);
+    }
+    // A double has at most 767 significant digits, so this is its exact value
+    let (exact, exact_exp) = split(&format!("{f:.800e}"));
+    if exact_exp != exp {
+        return (digits, exp);
+    }
+    let n = digits.len();
+    let (head, tail) = exact.split_at(n);
+    let half = tail.strip_prefix('5').is_some_and(|rest| rest.bytes().all(|b| b == b'0'));
+    if !half {
+        return (digits, exp);
+    }
+    // `f` is halfway between `head` and `head` + 1 in the last digit; Rust took one, the even one is the other
+    let neighbour = if head == digits { add_one(head) } else { Some(head.to_string()) };
+    match neighbour {
+        Some(even) if even.len() == n && format!("{}.{}e{exp}", &even[..1], &even[1..]).parse::<f64>() == Ok(f) => {
+            (even.trim_end_matches('0').to_string(), exp)
+        }
+        _ => (digits, exp),
+    }
+}
+
+/// The decimal digits plus one in the last digit, or None when that carries into a new digit.
+fn add_one(digits: &str) -> Option<String> {
+    let mut b = digits.as_bytes().to_vec();
+    for d in b.iter_mut().rev() {
+        if *d == b'9' {
+            *d = b'0';
+        } else {
+            *d += 1;
+            return String::from_utf8(b).ok();
+        }
+    }
+    None
+}
+
 /// `%v` of a float64 in Go, which is `%g` with the shortest representation: `-1.5`, `-1e+06`, `-1e-05`.
 pub fn go_format_float(f: f64) -> String {
     if f.is_nan() {
@@ -337,10 +398,7 @@ pub fn go_format_float(f: f64) -> String {
         return format!("{sign}0");
     }
     // The shortest digits which read back as the same float, and the exponent of the first one
-    let e = format!("{:e}", f.abs());
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
-    let exp: i64 = exp.parse().unwrap_or(0);
+    let (digits, exp) = shortest_digits(f.abs());
     let nd = digits.len() as i64;
     let dp = exp + 1;
     // The precision of the shortest representation is taken as 6 for this decision, like strconv does
@@ -407,25 +465,18 @@ pub fn go_equal_fold(a: &str, b: &str) -> bool {
     if a.is_ascii() && b.is_ascii() {
         return a.eq_ignore_ascii_case(b);
     }
-    fn single(mut it: impl Iterator<Item = char>) -> Option<char> {
-        match (it.next(), it.next()) {
-            (Some(c), None) => Some(c),
-            _ => None,
+    let fold = |c: char| {
+        let c = c as u32;
+        match crate::fold_table::SIMPLE_FOLD_MIN.binary_search_by_key(&c, |&(r, _)| r) {
+            Ok(i) => crate::fold_table::SIMPLE_FOLD_MIN[i].1,
+            Err(_) => c,
         }
-    }
+    };
     let (mut ai, mut bi) = (a.chars(), b.chars());
     loop {
         match (ai.next(), bi.next()) {
             (None, None) => return true,
-            (Some(x), Some(y)) => {
-                // The orbit of a few characters, such as 'ſ' and 's' or 'K' (Kelvin) and 'k', meets only in one case
-                let same = x == y
-                    || single(x.to_lowercase()).is_some_and(|l| Some(l) == single(y.to_lowercase()))
-                    || single(x.to_uppercase()).is_some_and(|u| Some(u) == single(y.to_uppercase()));
-                if !same {
-                    return false;
-                }
-            }
+            (Some(x), Some(y)) if fold(x) == fold(y) => {}
             _ => return false,
         }
     }
@@ -585,5 +636,44 @@ mod tests {
                 assert_eq!(got.map(f64::to_bits), Ok(bits), "{s}");
             }
         }
+    }
+
+    /// `strings.EqualFold` in Go 1.27: simple case folding, so dotless `ı` is not `I` while Kelvin `K` is `k`.
+    #[test]
+    fn equal_fold_uses_simple_folding_like_go() {
+        for (a, b, want) in [
+            ("VAR_ı", "VAR_I", false),
+            ("ı", "i", false),
+            ("İ", "i", false),
+            ("K", "k", true),
+            ("ſ", "S", true),
+            ("ς", "Σ", true),
+            ("ǅ", "ǆ", true),
+            ("ß", "ẞ", true),
+            ("µ", "Μ", true),
+            ("Straße", "STRASSE", false),
+        ] {
+            assert_eq!(go_equal_fold(a, b), want, "{a} {b}");
+        }
+    }
+
+    /// `strconv.Atoi` reports an overflow where it happens, before a later character that is not a digit.
+    #[test]
+    fn atoi_reports_overflow_before_syntax_like_go() {
+        let q = |s: &str, what: &str| Err(format!("strconv.Atoi: parsing {}: {what}", go_quote(s)));
+        assert_eq!(go_atoi("18446744073709551616x"), q("18446744073709551616x", "value out of range"));
+        assert_eq!(go_atoi("18446744073709551615x"), q("18446744073709551615x", "invalid syntax"));
+        assert_eq!(go_atoi("123456789012345678x"), q("123456789012345678x", "invalid syntax"));
+        assert_eq!(go_atoi("-9223372036854775809"), q("-9223372036854775809", "value out of range"));
+        assert_eq!(go_atoi("-9223372036854775808"), Ok(i64::MIN));
+        assert_eq!(go_atoi("00000000000000000000000001"), Ok(1));
+    }
+
+    /// Of two shortest decimals equally close to the value, Go takes the one with the even last digit.
+    #[test]
+    fn format_float_breaks_ties_like_go() {
+        assert_eq!(go_format_float(-(1e15 + 0.25)), "-1.0000000000000002e+15");
+        assert_eq!(go_format_float(1e15 + 0.25), "1.0000000000000002e+15");
+        assert_eq!(go_format_float(9_007_199_254_740_992.0), "9.007199254740992e+15");
     }
 }

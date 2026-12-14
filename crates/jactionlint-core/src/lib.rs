@@ -5,6 +5,7 @@
 //! It has no stability promise: everything here may change in any release.
 
 pub mod error;
+mod fold_table;
 pub mod gofmt;
 
 pub use error::Error;

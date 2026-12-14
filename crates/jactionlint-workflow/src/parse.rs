@@ -1931,7 +1931,8 @@ mod tests {
                 "5:22: invalid float value: \"0x1F\": strconv.ParseFloat: parsing \"0x1F\": invalid syntax [workflow-syntax]",
                 "7:21: invalid integer value: \"1_000\": strconv.Atoi: parsing \"1_000\": invalid syntax [workflow-syntax]",
                 "10:26: value at \"timeout-minutes\" must be greater than zero: -1e+06 [workflow-syntax]",
-                "13:22: invalid float value: \"1e400\": strconv.ParseFloat: parsing \"1e400\": value out of range [workflow-syntax]",
+                // yaml.v4 resolves 1e400, out of range, as a string
+                "13:22: expecting a single ${{...}} expression or float number literal, but found plain text node [workflow-syntax]",
                 "15:21: invalid integer value: \"9223372036854775808\": strconv.Atoi: parsing \"9223372036854775808\": value out of range [workflow-syntax]",
                 "18:26: expecting a single ${{...}} expression or float number literal, but found plain text node [workflow-syntax]",
             ]
