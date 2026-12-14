@@ -181,6 +181,14 @@ specifiers = ["3.3"]
 checksum = "sha256:03b6ed68fba9e632f0f6e93af99c1bc55315e1bfad0296a105268296cbcdb8ba"
 url = "https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-3.3.14-1/rubyinstaller-3.3.14-1-x64.7z"
 
+[[tools.rust]]
+version = "stable"
+backend = "core:rust"
+specifiers = ["stable"]
+
+[tools.rust.options]
+components = "clippy,rustfmt"
+
 [[tools.shellcheck]]
 version = "0.11.0"
 backend = "aqua:koalaman/shellcheck"

@@ -93,6 +93,22 @@ jobs:
       # Builds main.wasm, then runs the playground tests against it (the permalinks in docs/checks.md etc.)
       - name: Test playground
         run: mise run docs:test
+  rust:
+    name: Rust port
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      # tests/golden.rs compares the ported findings with the Go golden files (docs/rust-port.md)
+      - name: Test
+        run: cargo test
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -131,7 +147,7 @@ jobs:
   # the branch-protection rule depend on one name instead of the whole matrix.
   final:
     name: final
-    needs: [unit-tests, wasm, lint, docker]
+    needs: [unit-tests, wasm, rust, lint, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

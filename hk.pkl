@@ -15,6 +15,7 @@ local fast = new Mapping<String, Step> {
         fix = "gofmt -w {{files}}"
     }
     ["go_vet"] = Builtins.go_vet
+    ["cargo_fmt"] = Builtins.cargo_fmt
     // Only our own scripts; testdata contains intentionally broken shell scripts
     ["shellcheck"] {
         glob = "scripts/*.bash"
@@ -42,6 +43,7 @@ local slow = new Mapping<String, Step> {
         check = "staticcheck ./ ./scripts/... ./cmd/... ./internal/... && mise run lint:wasm"
     }
     ["go_vuln_check"] = Builtins.go_vuln_check
+    ["cargo_clippy"] = Builtins.cargo_clippy
     ["rules_doc"] {
         glob = List("docs/rules.md", "scripts/generate-rules-doc/**", "*.go")
         check = "go run ./scripts/generate-rules-doc -check"
