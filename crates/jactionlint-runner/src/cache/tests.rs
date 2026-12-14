@@ -1,0 +1,597 @@
+//! The tests of store_test.go, service_test.go and real_test.go.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value as Json, json};
+
+use super::*;
+
+/// A directory that is removed at the end of the test.
+pub(crate) struct TempDir(PathBuf);
+
+impl TempDir {
+    pub(crate) fn new() -> TempDir {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).unwrap();
+        let p = std::env::temp_dir()
+            .join(format!("jactionlint-test-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()));
+        fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+// ---- store_test.go
+
+fn save(s: &Store, scope: &str, key: &str, version: &str, body: &str) -> Entry {
+    let p = s.reserve(scope, key, version).unwrap_or_else(|e| panic!("reserve {key}: {e}"));
+    fs::write(&p.path, body).unwrap();
+    s.commit(&p, body.len() as i64).unwrap_or_else(|e| panic!("commit {key}: {e}"))
+}
+
+/// A store whose clock is the time in the cell.
+fn new_store(dir: &TempDir) -> (Store, Arc<Mutex<SystemTime>>) {
+    let mut s = Store::open(dir.path()).unwrap();
+    // 2026-01-01T12:00:00Z
+    let now = Arc::new(Mutex::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1767268800)));
+    let clock = now.clone();
+    s.now = Arc::new(move || *clock.lock().unwrap());
+    (s, now)
+}
+
+fn advance(now: &Mutex<SystemTime>, d: Duration) {
+    let mut t = now.lock().unwrap();
+    *t += d;
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn lookup_semantics() {
+    let dir = TempDir::new();
+    let (s, now) = new_store(&dir);
+    let (main, feat) = ("refs/heads/main", "refs/heads/feature");
+    save(&s, main, "npm-linux-abc", "v1", "main-abc");
+    advance(&now, HOUR);
+    save(&s, main, "npm-linux-def", "v1", "main-def");
+    advance(&now, HOUR);
+    save(&s, feat, "npm-linux-ghi", "v1", "feat-ghi");
+    save(&s, main, "npm-linux-abc", "v2", "other version");
+
+    type Case<'a> = (&'a str, &'a [&'a str], &'a str, &'a [&'a str], &'a str, &'a str);
+    let cases: &[Case] = &[
+        ("exact key", &[main], "npm-linux-abc", &[], "v1", "main-abc"),
+        ("exact key, other version", &[main], "npm-linux-abc", &[], "v2", "other version"),
+        ("version mismatch never matches", &[main], "npm-linux-abc", &["npm-"], "v3", ""),
+        ("miss", &[main], "npm-linux-zzz", &[], "v1", ""),
+        ("restore key prefix takes the newest", &[main], "npm-linux-zzz", &["npm-linux-"], "v1", "main-def"),
+        ("restore keys in order", &[main], "x", &["nothing-", "npm-linux-a", "npm-"], "v1", "main-abc"),
+        ("exact key beats a newer prefix match", &[main], "npm-linux-abc", &["npm-linux-d"], "v1", "main-abc"),
+        ("feature scope sees its own save", &[feat, main], "npm-linux-ghi", &[], "v1", "feat-ghi"),
+        ("feature falls back to the default branch", &[feat, main], "npm-linux-abc", &[], "v1", "main-abc"),
+        ("the default branch does not see a feature save", &[main], "npm-linux-ghi", &[], "v1", ""),
+        ("a prefix prefers the current scope", &[feat, main], "x", &["npm-linux-"], "v1", "feat-ghi"),
+        ("keys are case sensitive", &[main], "NPM-LINUX-ABC", &[], "v1", ""),
+    ];
+    for &(name, scopes, key, restore, version, want) in cases {
+        let e = s.lookup(&strings(scopes), key, &strings(restore), version).unwrap();
+        match e {
+            None => assert_eq!(want, "", "{name}: not found"),
+            Some(e) => {
+                assert_ne!(want, "", "{name}: found {}", e.key);
+                assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), want, "{name}: found {}", e.key);
+            }
+        }
+    }
+}
+
+#[test]
+fn immutable_keys() {
+    let dir = TempDir::new();
+    let (s, _) = new_store(&dir);
+    save(&s, "main", "k", "v", "first");
+    assert!(matches!(s.reserve("main", "k", "v"), Err(CacheError::Exists)), "a saved key must be refused");
+    // the same key in another scope or version is a different cache
+    let p = s.reserve("feature", "k", "v").expect("other scope");
+    s.abort(&p);
+    s.reserve("main", "k", "v2").expect("other version");
+    // a second reservation of a key being uploaded is refused too
+    assert!(matches!(s.reserve("main", "k", "v2"), Err(CacheError::Exists)), "a key being uploaded must be refused");
+    let ro_dir = TempDir::new();
+    let mut ro = Store::open(ro_dir.path()).unwrap();
+    ro.read_only = true;
+    assert!(matches!(ro.reserve("main", "x", "v"), Err(CacheError::ReadOnly)));
+}
+
+#[test]
+fn commit_checks_size() {
+    let dir = TempDir::new();
+    let (s, _) = new_store(&dir);
+    let p = s.reserve("main", "k", "v").unwrap();
+    fs::write(&p.path, "12345").unwrap();
+    assert!(s.commit(&p, 99).is_err(), "a wrong size must fail");
+    s.commit(&p, 5).unwrap();
+    let p2 = s.reserve("main", "empty", "v").unwrap();
+    let err = s.commit(&p2, 0).unwrap_err();
+    assert_eq!(err.to_string(), "nothing was uploaded for empty");
+}
+
+#[test]
+fn expiry_and_eviction() {
+    let dir = TempDir::new();
+    let (mut s, now) = new_store(&dir);
+    s.ttl = 7 * DAY;
+    let main = strings(&["main"]);
+    save(&s, "main", "old", "v", "o");
+    advance(&now, 6 * DAY);
+    assert!(s.lookup(&main, "old", &[], "v").unwrap().is_some(), "an entry unread for 6 days must still be there");
+    // the lookup refreshed it
+    advance(&now, 6 * DAY);
+    assert!(s.lookup(&main, "old", &[], "v").unwrap().is_some(), "a read refreshes the expiry");
+    advance(&now, 8 * DAY);
+    assert!(s.lookup(&main, "old", &[], "v").unwrap().is_none(), "an entry unread for 8 days must be gone");
+    // an expired key can be saved again
+    save(&s, "main", "old", "v", "new");
+
+    // size cap: the least recently used entries go first
+    s.max_bytes = 10;
+    save(&s, "main", "a", "v", "aaaa");
+    advance(&now, Duration::from_secs(60));
+    save(&s, "main", "b", "v", "bbbb");
+    advance(&now, Duration::from_secs(60));
+    s.lookup(&main, "a", &[], "v").unwrap(); // a is now newer than b
+    advance(&now, Duration::from_secs(60));
+    save(&s, "main", "c", "v", "cccc");
+    let es = s.list().unwrap();
+    let keys: Vec<&str> = es.iter().map(|e| e.key.as_str()).collect();
+    assert!(!keys.contains(&"b") && keys.contains(&"a") && keys.contains(&"c"), "eviction kept {keys:?}, want a and c");
+    assert!(s.total_size().unwrap() <= 10);
+    let files = fs::read_dir(s.dir().join("entries")).unwrap().count();
+    assert_eq!(files, es.len(), "{files} archives for {} entries", es.len());
+}
+
+#[test]
+fn remove_and_prune() {
+    let dir = TempDir::new();
+    let (s, _) = new_store(&dir);
+    save(&s, "main", "go-1", "v", "x");
+    save(&s, "main", "go-2", "v", "x");
+    save(&s, "main", "rust-1", "v", "x");
+    assert_eq!(s.remove("go-*").unwrap(), 2);
+    assert_eq!(s.remove("rust-1").unwrap(), 1);
+    assert_eq!(s.remove("nope").unwrap(), 0);
+    // a stray archive is removed by prune
+    let stray = s.dir().join("entries").join("stray.bin");
+    fs::write(&stray, "x").unwrap();
+    s.prune().unwrap();
+    assert!(!stray.exists(), "prune left a stray archive");
+}
+
+#[test]
+fn store_survives_reopen() {
+    let dir = TempDir::new();
+    let s = Store::open(dir.path()).unwrap();
+    save(&s, "main", "k", "v", "body");
+    let s2 = Store::open(dir.path()).unwrap();
+    let e = s2.lookup(&strings(&["main"]), "k", &[], "v").unwrap().expect("found");
+    assert_eq!(fs::read_to_string(s2.path(&e)).unwrap(), "body");
+    fs::write(dir.path().join("index.json"), "{broken").unwrap();
+    let err = s2.lookup(&strings(&["main"]), "k", &[], "v").unwrap_err();
+    assert!(err.to_string().contains("is damaged (remove it to start over)"), "{err}");
+}
+
+/// The index of v2 and of the port is the same file.
+#[test]
+fn index_of_v2() {
+    let dir = TempDir::new();
+    fs::create_dir_all(dir.path().join("entries")).unwrap();
+    // as Go writes it, in a time zone east of UTC
+    let v2 = r#"{
+ "next_id": 3,
+ "entries": [
+  {
+   "id": 2,
+   "key": "npm-<linux>",
+   "version": "ver",
+   "scope": "refs/heads/main",
+   "size": 4,
+   "file": "abc.bin",
+   "created": "2026-01-01T13:00:00.123456789+01:00",
+   "last_used": "2026-01-01T13:00:00.5+01:00"
+  }
+ ]
+}"#;
+    fs::write(dir.path().join("index.json"), v2).unwrap();
+    fs::write(dir.path().join("entries").join("abc.bin"), "data").unwrap();
+    let (mut s, now) = new_store(&dir);
+    s.ttl = Duration::ZERO;
+    let e = s.lookup(&strings(&["refs/heads/main"]), "npm-", &strings(&["npm-"]), "ver").unwrap().unwrap();
+    assert_eq!(e.created, SystemTime::UNIX_EPOCH + Duration::new(1767268800, 123456789));
+    assert_eq!(e.last_used, *now.lock().unwrap());
+    let p = s.reserve("refs/heads/main", "k", "ver").unwrap();
+    assert_eq!(p.id, 3);
+    s.abort(&p);
+    let text = fs::read_to_string(dir.path().join("index.json")).unwrap();
+    assert!(text.starts_with("{\n \"next_id\": 4,\n \"entries\": [\n  {\n   \"id\": 2,"), "{text}");
+    assert!(text.contains("\"created\": \"2026-01-01T12:00:00.123456789Z\""), "{text}");
+    s.remove("npm-*").unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("index.json")).unwrap(),
+        "{\n \"next_id\": 4,\n \"entries\": null\n}"
+    );
+}
+
+// ---- service_test.go
+
+/// A request of the test client: the status, the body and the headers (names in lower case) of the answer.
+pub(crate) fn http(
+    method: &str,
+    url: &str,
+    token: &str,
+    body: &[u8],
+    hdr: &[(&str, &str)],
+) -> (u16, Vec<u8>, BTreeMap<String, String>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, target) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let target = if target.is_empty() { "/" } else { target };
+    let mut conn = TcpStream::connect(host).unwrap();
+    let mut req = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    if !token.is_empty() {
+        req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    for (k, v) in hdr {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    conn.write_all(req.as_bytes()).unwrap();
+    conn.write_all(body).unwrap();
+    let mut raw = Vec::new();
+    conn.read_to_end(&mut raw).unwrap();
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("an HTTP answer");
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let mut data = raw[split + 4..].to_vec();
+    let mut lines = head.split("\r\n");
+    let status: u16 = lines.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    let headers: BTreeMap<String, String> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    if headers.get("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+        let mut out = Vec::new();
+        let mut rest = &data[..];
+        loop {
+            let nl = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+            let n = usize::from_str_radix(std::str::from_utf8(&rest[..nl]).unwrap().trim(), 16).unwrap();
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&rest[nl + 2..nl + 2 + n]);
+            rest = &rest[nl + 2 + n + 2..];
+        }
+        data = out;
+    } else if let Some(n) = headers.get("content-length").and_then(|n| n.parse::<usize>().ok()) {
+        data.truncate(n);
+    }
+    (status, data, headers)
+}
+
+fn new_service(read_only: bool) -> (Service, Arc<Store>, TempDir) {
+    let dir = TempDir::new();
+    let mut st = Store::open(dir.path()).unwrap();
+    st.read_only = read_only;
+    let st = Arc::new(st);
+    let svc = Service::new(st.clone(), strings(&["refs/heads/main"])).unwrap();
+    (svc, st, dir)
+}
+
+const TWIRP: &str = "/twirp/github.actions.results.api.v1.CacheService/";
+
+fn rpc(svc: &Service, method: &str, req: Json) -> Json {
+    let b = serde_json::to_vec(&req).unwrap();
+    let url = format!("{}{TWIRP}{method}", svc.origin());
+    let (code, body, _) = http("POST", &url, svc.token(), &b, &[("Content-Type", "application/json")]);
+    assert_eq!(code, 200, "{method}: {}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body)
+        .unwrap_or_else(|_| panic!("{method} answered {:?}, which is not JSON", String::from_utf8_lossy(&body)))
+}
+
+#[test]
+fn v2_round_trip_small() {
+    let (svc, _st, _dir) = new_service(false);
+    let create = rpc(&svc, "CreateCacheEntry", json!({"key": "k1", "version": "ver"}));
+    assert_eq!(create["ok"], true, "{create}");
+    let up = create["signedUploadUrl"].as_str().unwrap();
+    // the SDK keeps the query string and adds its own
+    let (code, _, _) =
+        http("PUT", up, "", b"archive-bytes", &[("x-ms-blob-type", "BlockBlob"), ("x-ms-version", "2024-11-04")]);
+    assert_eq!(code, 201, "Put Blob");
+    let fin = rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": "k1", "size_bytes": "13", "version": "ver"}));
+    assert_eq!(fin["ok"], true, "{fin}");
+    // the same key again: the client prints "Unable to reserve cache"
+    let again = rpc(&svc, "CreateCacheEntry", json!({"key": "k1", "version": "ver"}));
+    assert_eq!(again["ok"], false, "a saved key must not be reserved again: {again}");
+    let get = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": "k1-miss", "restore_keys": ["k"], "version": "ver"}));
+    assert!(get["ok"] == true && get["matchedKey"] == "k1", "{get}");
+    let (code, body, hdr) = http("GET", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[]);
+    assert_eq!((code, &body[..]), (200, &b"archive-bytes"[..]), "download");
+    assert_eq!(hdr.get("content-type").map(String::as_str), Some("application/octet-stream"));
+    // a range, as the concurrent download of @actions/cache asks
+    let (code, body, hdr) =
+        http("GET", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[("Range", "bytes=8-12")]);
+    assert_eq!((code, &body[..]), (206, &b"bytes"[..]), "range");
+    assert_eq!(hdr.get("content-range").map(String::as_str), Some("bytes 8-12/13"));
+    let (code, body, hdr) = http("HEAD", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[]);
+    assert!(code == 200 && body.is_empty(), "HEAD: {code} {body:?}");
+    assert_eq!(hdr.get("content-length").map(String::as_str), Some("13"));
+    let miss = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": "other", "version": "ver"}));
+    assert_eq!(miss["ok"], false, "{miss}");
+    let wrong = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": "k1", "version": "other-version"}));
+    assert_eq!(wrong["ok"], false, "a different version must not match: {wrong}");
+}
+
+#[test]
+fn v2_blocks_out_of_order() {
+    let (svc, _st, _dir) = new_service(false);
+    let create = rpc(&svc, "CreateCacheEntry", json!({"key": "big", "version": "v"}));
+    let up = create["signed_upload_url"].as_str().unwrap().to_string();
+    let parts = [("AAA=", "first-"), ("BBB=", "second-"), ("CCC=", "third")];
+    // uploaded in a different order than the block list
+    for i in [2, 0, 1] {
+        let (id, data) = parts[i];
+        let url = format!("{up}&comp=block&blockid={}", id.replace('=', "%3D"));
+        let (code, _, _) = http("PUT", &url, "", data.as_bytes(), &[]);
+        assert_eq!(code, 201, "Put Block {id}");
+    }
+    let list = r#"<?xml version="1.0" encoding="utf-8"?><BlockList><Latest>AAA=</Latest><Latest>BBB=</Latest><Latest>CCC=</Latest></BlockList>"#;
+    assert_eq!(http("PUT", &format!("{up}&comp=blocklist"), "", list.as_bytes(), &[]).0, 201, "Put Block List");
+    let size = "first-second-third".len();
+    let fin =
+        rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": "big", "sizeBytes": size.to_string(), "version": "v"}));
+    assert_eq!(fin["ok"], true, "{fin}");
+    let get = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": "big", "version": "v"}));
+    let (_, body, _) = http("GET", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[]);
+    assert_eq!(String::from_utf8_lossy(&body), "first-second-third");
+    // an unknown block in the list is refused
+    let create = rpc(&svc, "CreateCacheEntry", json!({"key": "bad", "version": "v"}));
+    let up = create["signedUploadUrl"].as_str().unwrap();
+    let (code, _, _) =
+        http("PUT", &format!("{up}&comp=blocklist"), "", b"<BlockList><Latest>nope</Latest></BlockList>", &[]);
+    assert_eq!(code, 400, "unknown block");
+    // a size that disagrees with the upload does not commit
+    let create = rpc(&svc, "CreateCacheEntry", json!({"key": "short", "version": "v"}));
+    http("PUT", create["signedUploadUrl"].as_str().unwrap(), "", b"abc", &[("x-ms-blob-type", "BlockBlob")]);
+    let fin = rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": "short", "size_bytes": "999", "version": "v"}));
+    assert_eq!(fin["ok"], false, "{fin}");
+}
+
+#[test]
+fn auth_and_signatures() {
+    let (svc, _st, _dir) = new_service(false);
+    // every answer is JSON, because the client retries on a body that is not
+    let token = svc.token().to_string();
+    let cases: &[(&str, String, &str, u16)] = &[
+        ("POST", format!("{TWIRP}CreateCacheEntry"), "", 401),
+        ("POST", format!("{TWIRP}CreateCacheEntry"), "wrong", 401),
+        ("POST", "/twirp/other.Service/CreateCacheEntry".to_string(), &token, 404),
+        ("GET", "/_apis/artifactcache/cache?keys=k&version=v".to_string(), "", 401),
+        ("GET", "/_apis/artifactcache/cache?keys=k&version=v".to_string(), &token, 204),
+        ("GET", "/nope".to_string(), "", 404),
+        ("GET", "/_blobs/dl/1?sig=bad".to_string(), "", 403),
+        ("PUT", "/_blobs/up/1".to_string(), "", 403),
+    ];
+    for (method, path, token, want) in cases {
+        let (code, body, hdr) = http(method, &format!("{}{path}", svc.origin()), token, b"{}", &[]);
+        assert_eq!(code, *want, "{method} {path} (token {token:?})");
+        if code != 204 {
+            assert!(
+                serde_json::from_slice::<Json>(&body).is_ok(),
+                "{method} {path}: the body {:?} is not JSON (content-type {:?})",
+                String::from_utf8_lossy(&body),
+                hdr.get("content-type")
+            );
+        }
+    }
+    // a signature for one id does not work for another, or for the other direction
+    let code = http("GET", &format!("{}/_blobs/dl/2?sig={}", svc.origin(), svc.sign("dl", 1)), "", b"", &[]).0;
+    assert_eq!(code, 403, "a signature of another id was accepted");
+    let code = http("GET", &format!("{}/_blobs/dl/1?sig={}", svc.origin(), svc.sign("up", 1)), "", b"", &[]).0;
+    assert_eq!(code, 403, "an upload signature downloaded");
+    let env = svc.env();
+    assert!(env["ACTIONS_CACHE_URL"].ends_with('/'));
+    assert_eq!(env["ACTIONS_CACHE_SERVICE_V2"], "true");
+    assert_eq!(env["ACTIONS_RUNTIME_TOKEN"], svc.token());
+}
+
+#[test]
+fn v1_round_trip() {
+    let (svc, _st, _dir) = new_service(false);
+    let base = format!("{}/_apis/artifactcache/", svc.origin());
+    let (code, body, _) =
+        http("POST", &format!("{base}caches"), svc.token(), br#"{"key":"v1key","version":"ver","cacheSize":10}"#, &[]);
+    assert_eq!(code, 201, "reserve: {}", String::from_utf8_lossy(&body));
+    let id = serde_json::from_slice::<Json>(&body).unwrap()["cacheId"].as_i64().unwrap();
+    // two chunks, the second one first, as the client sends them concurrently
+    let patch = |rng: &str, data: &str| {
+        let (c, b, _) = http(
+            "PATCH",
+            &format!("{base}caches/{id}"),
+            svc.token(),
+            data.as_bytes(),
+            &[("Content-Type", "application/octet-stream"), ("Content-Range", rng)],
+        );
+        assert_eq!(c, 204, "PATCH {rng}: {}", String::from_utf8_lossy(&b));
+    };
+    patch("bytes 5-9/*", "WORLD");
+    patch("bytes 0-4/*", "HELLO");
+    let (c, b, _) = http("POST", &format!("{base}caches/{id}"), svc.token(), br#"{"size":10}"#, &[]);
+    assert_eq!(c, 204, "commit: {}", String::from_utf8_lossy(&b));
+    let c =
+        http("POST", &format!("{base}caches"), svc.token(), br#"{"key":"v1key","version":"ver","cacheSize":10}"#, &[])
+            .0;
+    assert_eq!(c, 409, "a saved key must conflict");
+    let (code, body, _) = http("GET", &format!("{base}cache?keys=miss%2Cv1&version=ver"), svc.token(), b"", &[]);
+    assert_eq!(code, 200, "lookup: {}", String::from_utf8_lossy(&body));
+    let hit: Json = serde_json::from_slice(&body).unwrap();
+    assert_eq!(hit["cacheKey"], "v1key", "{hit}");
+    let (_, data, _) = http("GET", hit["archiveLocation"].as_str().unwrap(), "", b"", &[]);
+    assert_eq!(data, b"HELLOWORLD");
+    assert_eq!(
+        http("GET", &format!("{base}cache?keys=none&version=ver"), svc.token(), b"", &[]).0,
+        204,
+        "a miss must be 204"
+    );
+}
+
+#[test]
+fn read_only_service() {
+    let (svc, _st, _dir) = new_service(true);
+    let c = http(
+        "POST",
+        &format!("{}/_apis/artifactcache/caches", svc.origin()),
+        svc.token(),
+        br#"{"key":"k","version":"v","cacheSize":1}"#,
+        &[],
+    )
+    .0;
+    assert_eq!(c, 403, "v1 reserve on a read-only cache");
+    let got = rpc(&svc, "CreateCacheEntry", json!({"key": "k", "version": "v"}));
+    assert_eq!(got["ok"], false, "{got}");
+    assert_eq!(
+        svc.env().get("ACTIONS_CACHE_MODE").map(String::as_str),
+        Some("read"),
+        "clients are told the cache is read-only"
+    );
+}
+
+#[test]
+fn log_and_close() {
+    let (mut svc, _st, _dir) = new_service(false);
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    svc.set_log(Some(Arc::new(move |l: &str| sink.lock().unwrap().push(l.to_string()))));
+    http("GET", &format!("{}/nope", svc.origin()), "", b"", &[]);
+    assert_eq!(*lines.lock().unwrap(), vec!["cache service: GET /nope".to_string()]);
+    let origin = svc.origin().to_string();
+    svc.close();
+    assert!(TcpStream::connect(origin.trim_start_matches("http://")).is_err(), "the service still listens");
+}
+
+// ---- real_test.go
+
+/// The tree of a directory: the names and hashes of its files.
+fn tree(dir: &Path) -> String {
+    use sha2::Digest;
+    let mut names: Vec<_> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    let mut out = String::new();
+    for n in names {
+        let h = sha2::Sha256::digest(fs::read(dir.join(&n)).unwrap());
+        let hex: String = h.iter().map(|b| format!("{b:02x}")).collect();
+        out.push_str(&format!("{}:{};", n.to_string_lossy(), &hex[..16]));
+    }
+    out
+}
+
+/// TestRealActionsCache: the service against the real @actions/cache library. It needs Node.js and the library, so it
+/// only runs when JACTIONLINT_ACTIONS_CACHE_DIRS lists installs of it (a directory with node_modules/@actions/cache
+/// each), separated by the path list separator of the OS:
+///
+/// ```text
+/// mkdir v3 v6 && (cd v3 && npm i --ignore-scripts @actions/cache@3.3.0) && (cd v6 && npm i --ignore-scripts @actions/cache@6.3.0)
+/// JACTIONLINT_ACTIONS_CACHE_DIRS=$PWD/v3:$PWD/v6 JACTIONLINT_BIG=1 cargo test -p jactionlint-runner real_actions_cache
+/// ```
+///
+/// v3 uses the REST protocol; 4 and later use Twirp and the Azure blob SDK. JACTIONLINT_BIG=1 adds a 140 MiB
+/// archive, which is above the 128 MiB limit of a single Put Blob and so goes through Put Block and Put Block List.
+#[test]
+fn real_actions_cache() {
+    let Some(dirs) = std::env::var_os("JACTIONLINT_ACTIONS_CACHE_DIRS") else {
+        eprintln!("skipped: JACTIONLINT_ACTIONS_CACHE_DIRS is not set");
+        return;
+    };
+    let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/runner/cache/testdata/client.mjs");
+    for dir in std::env::split_paths(&dirs) {
+        for big in [false, true] {
+            if big && std::env::var_os("JACTIONLINT_BIG").is_none() {
+                continue;
+            }
+            let name = format!("{}/big={big}", dir.file_name().unwrap().to_string_lossy());
+            let (svc, _st, _sdir) = new_service(false);
+            let work = TempDir::new();
+            let data = work.path().join("data");
+            fs::create_dir_all(&data).unwrap();
+            let write = |name: &str, n: usize| {
+                let mut b = vec![0u8; n];
+                for chunk in b.chunks_mut(1 << 16) {
+                    getrandom::fill(chunk).unwrap();
+                }
+                fs::write(data.join(name), b).unwrap();
+            };
+            write("small.bin", 300000);
+            if big {
+                write("big.bin", 140 << 20);
+            }
+            let before = tree(&data);
+            fs::create_dir_all(work.path().join("tmp")).unwrap();
+            let mut env: Vec<(String, String)> = vec![
+                ("RUNNER_TEMP".into(), work.path().join("tmp").to_string_lossy().into_owned()),
+                ("GITHUB_WORKSPACE".into(), work.path().to_string_lossy().into_owned()),
+                ("GITHUB_REF".into(), "refs/heads/main".into()),
+                ("GITHUB_SERVER_URL".into(), "https://github.com".into()),
+                ("RUNNER_OS".into(), "Linux".into()),
+            ];
+            env.extend(svc.env());
+            if dir.file_name().unwrap().to_string_lossy().contains("v3") {
+                // libraries up to 3.x only know REST
+                env.push(("ACTIONS_CACHE_SERVICE_V2".into(), String::new()));
+            }
+            let run = |args: &[&str]| -> String {
+                let out = std::process::Command::new("node")
+                    .arg(&client)
+                    .arg(&dir)
+                    .args(args)
+                    .envs(env.iter().map(|(k, v)| (k, v)))
+                    .output()
+                    .unwrap_or_else(|e| panic!("{name}: node: {e}"));
+                let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                assert!(out.status.success(), "{name}: node {args:?}: {}\n{text}", out.status);
+                text
+            };
+            let d = data.to_string_lossy().into_owned();
+            let out = run(&["save", &d, "key-1"]);
+            assert!(out.contains("RESULT save") && !out.contains("RESULT save -1"), "{name}: save: {out}");
+            fs::remove_dir_all(&data).unwrap();
+            let out = run(&["restore", &d, "key-2", "key-"]);
+            assert!(out.contains("RESULT restore \"key-1\""), "{name}: restore by prefix: {out}");
+            assert_eq!(tree(&data), before, "{name}: the restored files differ");
+            let out = run(&["restore", &d, "unknown"]);
+            assert!(out.contains("RESULT restore undefined"), "{name}: a miss: {out}");
+            let out = run(&["save", &d, "key-1"]);
+            assert!(out.contains("RESULT save -1"), "{name}: a saved key must not be saved again: {out}");
+            eprintln!("{name}: ok");
+        }
+    }
+}
