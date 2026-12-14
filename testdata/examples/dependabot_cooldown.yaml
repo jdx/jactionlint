@@ -18,3 +18,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      # ERROR: a patch update is proposed after 1 day
+      semver-patch-days: 1
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+    # OK: every kind of update has a period of at least 7 days
+    cooldown:
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7

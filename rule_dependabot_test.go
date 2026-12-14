@@ -91,7 +91,7 @@ func TestDependabotCooldownFix(t *testing.T) {
 		},
 		{
 			"cooldown in flow style without default-days",
-			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {semver-major-days: 2}\n",
+			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {semver-major-days: 30}\n",
 			map[string]any{"default-days": 10},
 			"",
 		},
@@ -126,6 +126,30 @@ func TestDependabotCooldownFix(t *testing.T) {
 			"",
 		},
 		{
+			"too small semver-patch-days",
+			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-patch-days: 1 # fast\n",
+			map[string]any{"default-days": 10},
+			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-patch-days: 10 # fast\n",
+		},
+		{
+			"too small semver-major-days when every kind of update has its own period",
+			head + "  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      semver-major-days: 0\n      semver-minor-days: 7\n      semver-patch-days: 7\n",
+			map[string]any{"default-days": 7},
+			head + "  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n",
+		},
+		{
+			"too small semver-minor-days in flow style",
+			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {default-days: 7, semver-minor-days: 2}\n",
+			map[string]any{"default-days": 10},
+			"",
+		},
+		{
+			"too small semver-minor-days without the option of the fix",
+			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-minor-days: 2\n",
+			nil,
+			"",
+		},
+		{
 			"raised minimum",
 			head + "  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 10\n",
 			map[string]any{"days": 14, "default-days": 21},
@@ -154,6 +178,64 @@ func TestDependabotCooldownFix(t *testing.T) {
 			}
 			if again := lintDependabot(t, string(got), cfg, nil); len(again) != 0 {
 				t.Fatalf("the fixed source still has errors: %v", again)
+			}
+		})
+	}
+}
+
+func TestDependabotCooldownSemverDays(t *testing.T) {
+	const tail = "    directory: /\n    schedule:\n      interval: weekly\n"
+	update := func(ecosystem, cooldown string) string {
+		return "version: 2\nupdates:\n  - package-ecosystem: " + ecosystem + "\n" + tail + cooldown
+	}
+	tests := []struct {
+		name string
+		src  string
+		opts map[string]any
+		want []string // a part of the message of each expected finding, in the order of the file
+	}{
+		{"every kind has a period of the minimum", update("npm", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n"), nil, nil},
+		{"every kind has a period and default-days is long enough", update("npm", "    cooldown:\n      default-days: 7\n      semver-major-days: 30\n      semver-minor-days: 14\n      semver-patch-days: 7\n"), nil, nil},
+		{"a short period is reported at its key", update("npm", "    cooldown:\n      default-days: 7\n      semver-patch-days: 1\n"), nil,
+			[]string{`"cooldown.semver-patch-days" is 1`}},
+		{"each short period is reported", update("uv", "    cooldown:\n      default-days: 30\n      semver-major-days: 30\n      semver-minor-days: 3\n      semver-patch-days: 0\n"), nil,
+			[]string{`"cooldown.semver-minor-days" is 3`, `"cooldown.semver-patch-days" is 0`}},
+		{"every kind has a period and one is short: default-days is not asked for", update("cargo", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 6\n"), nil,
+			[]string{`"cooldown.semver-patch-days" is 6`}},
+		{"two kinds have a period: the third falls back to the implicit default-days", update("pip", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n"), nil,
+			[]string{`"cooldown" does not set "default-days"`}},
+		{"a short period and no default-days", update("gomod", "    cooldown:\n      semver-major-days: 2\n"), nil,
+			[]string{`"cooldown" does not set "default-days"`, `"cooldown.semver-major-days" is 2`}},
+		{"default-days is not compared when every kind has a period", update("bundler", "    cooldown:\n      default-days: 0\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n"), nil, nil},
+		{"a short default-days and two kinds with a period", update("bundler", "    cooldown:\n      default-days: 2\n      semver-major-days: 7\n      semver-minor-days: 7\n"), nil,
+			[]string{`"cooldown.default-days" is 2`}},
+		{"the advice to remove a period needs a default-days that is long enough", update("npm", "    cooldown:\n      default-days: 7\n      semver-patch-days: 1\n"), nil,
+			[]string{`set it to at least 7, or remove it so that "default-days" applies`}},
+		{"no advice to remove a period when default-days is short", update("npm", "    cooldown:\n      default-days: 2\n      semver-patch-days: 1\n"), nil,
+			[]string{`"cooldown.default-days" is 2`, `"cooldown.semver-patch-days" is 1, which is less than the minimum 7 days. set it to at least 7. set`}},
+		{"no advice to remove a period when default-days is missing", update("npm", "    cooldown:\n      semver-major-days: 3\n      semver-minor-days: 7\n      semver-patch-days: 7\n"), nil,
+			[]string{`"cooldown.semver-major-days" is 3, which is less than the minimum 7 days. set it to at least 7. set`}},
+		{"a default-days that is not a number does not hide a short period", update("npm", "    cooldown:\n      default-days: soon\n      semver-patch-days: 1\n"), nil,
+			[]string{"default-days must be an integer", `"cooldown.semver-patch-days" is 1`}},
+		{"the periods are compared with the days option", update("npm", "    cooldown:\n      default-days: 14\n      semver-major-days: 10\n"), map[string]any{"days": 14},
+			[]string{`"cooldown.semver-major-days" is 10, which is less than the minimum 14 days`}},
+		{"an ecosystem without SemVer periods ignores a short one", update("docker", "    cooldown:\n      default-days: 7\n      semver-patch-days: 1\n"), nil, nil},
+		{"an ecosystem without SemVer periods needs default-days", update("github-actions", "    cooldown:\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n"), nil,
+			[]string{`"cooldown" does not set "default-days"`}},
+		{"an update that proposes nothing", update("npm", "    open-pull-requests-limit: 0\n    cooldown:\n      default-days: 7\n      semver-patch-days: 1\n"), nil, nil},
+		{"a period that is not a number is a syntax error only", update("npm", "    cooldown:\n      default-days: 7\n      semver-patch-days: soon\n"), nil,
+			[]string{"semver-patch-days must be an integer"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := lintDependabot(t, tc.src, cooldownConfig(tc.opts), nil)
+			if len(errs) != len(tc.want) {
+				t.Fatalf("want %d findings but got %v", len(tc.want), errs)
+			}
+			for i, w := range tc.want {
+				if !strings.Contains(errs[i].Message, w) {
+					t.Errorf("finding %d: want %q in %q", i, w, errs[i].Message)
+				}
 			}
 		})
 	}
@@ -286,11 +368,11 @@ func TestDependabotFixesOfSeveralUpdates(t *testing.T) {
 	src := "version: 2\nupdates:\n" +
 		"  - package-ecosystem: npm\n    directory: /\n    schedule: {interval: weekly}\n" +
 		"  - package-ecosystem: pip\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 1\n    insecure-external-code-execution: allow\n" +
-		"  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      semver-major-days: 5\n"
+		"  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      semver-major-days: 30\n"
 	want := "version: 2\nupdates:\n" +
 		"  - package-ecosystem: npm\n    cooldown:\n      default-days: 9\n    directory: /\n    schedule: {interval: weekly}\n" +
 		"  - package-ecosystem: pip\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 9\n    insecure-external-code-execution: deny\n" +
-		"  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 9\n      semver-major-days: 5\n"
+		"  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 9\n      semver-major-days: 30\n"
 	cfg := cooldownConfig(map[string]any{"default-days": 9})
 	cfg.Rules["dependabot-execution"] = RuleConfig{Level: SeverityError}
 	errs := lintDependabot(t, src, cfg, nil)

@@ -467,8 +467,8 @@ An update in dependabot.yml has no cooldown or a cooldown shorter than the minim
 - Default level: error
 - Profile: default
 - Fixable: yes
-- Option `days` (int, default 7): The minimum number of days "cooldown.default-days" must be. Defaults to 7.
-- Option `default-days` (int, no default): The number of days --fix writes as "cooldown.default-days". It must be at least "days". There is no default: without it findings have no fix.
+- Option `days` (int, default 7): The minimum number of days "cooldown.default-days" and the "semver-*-days" periods must be. Defaults to 7.
+- Option `default-days` (int, no default): The number of days --fix writes as "cooldown.default-days" or as a "semver-*-days" period that is too short. It must be at least "days". There is no default: without it findings have no fix.
 - [Details and examples](./checks.md#check-dependabot-cooldown)
 
 ## dependabot-execution
