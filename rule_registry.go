@@ -320,6 +320,21 @@ func (e *RuleEnv) Skip(reason string) {
 	}
 }
 
+// skipLater returns a function that marks the rule of the factory being run as skipped, like Skip, for a rule that
+// learns only during the visit that it cannot check the file. The linter reads the skipped rules after the visit.
+func (e *RuleEnv) skipLater() func(reason string) {
+	if e.skipped == nil {
+		e.skipped = map[string]bool{}
+	}
+	skipped, name, log := e.skipped, e.name, e.log
+	return func(reason string) {
+		skipped[name] = true
+		if log != nil {
+			log("Rule \"" + name + "\" was disabled: " + reason)
+		}
+	}
+}
+
 // observe adds a pass which visits the syntax tree of the file along with the rules, without being one of them.
 func (e *RuleEnv) observe(p Pass) {
 	e.observers = append(e.observers, p)

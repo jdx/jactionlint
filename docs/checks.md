@@ -2334,17 +2334,20 @@ A workflow copied from a project whose default branch is `master`, or a reposito
 
 #### Which branches the entries are matched against
 
-The rule reads the branches of the git clone: the local branches and the remote-tracking branches of every remote. The default branch is the one that `refs/remotes/origin/HEAD` names, which `git clone` sets. The rule says nothing when the clone may not know every branch of the repository:
+With the online checks (`--online`), the rule asks GitHub for the default branch and the branches of the repository: `GITHUB_REPOSITORY`, which GitHub Actions sets in every job, or else the repository of the remote `origin`. The local branches of the clone count too, because a branch may not be pushed yet. A branch created on GitHub after the last `git fetch` is then not reported, a remote-tracking branch that GitHub no longer has is, and the rule also works in the checkout of a CI job. GitHub is asked only for a workflow that has an entry the rule may report, and once per run for the repository. It lists 100 branches at a time; when the repository has more, a name that is not in that list is looked up on its own. When GitHub cannot be asked (the repository is not found, the request fails or the rate limit is reached, or the online allow and deny lists leave it out), the rule falls back to the clone, as without the online checks.
 
-- The workflow is not directly in `.github/workflows` of the root of a git repository, or the file is generated (unless `generated-files: report` is set).
+Without the online checks, the rule reads the branches of the git clone: the local branches and the remote-tracking branches of every remote. The default branch is the one that `refs/remotes/origin/HEAD` names, which `git clone` sets. The rule says nothing when the clone may not know every branch of the repository:
+
 - The remote `origin` does not fetch every branch (`+refs/heads/*:refs/remotes/origin/*`), as in a clone with `--single-branch` or `--depth`, or a negative refspec (`^refs/heads/...`) leaves some out.
-- `refs/remotes/origin/HEAD` is not set, or names a branch that the clone no longer has. The checkout of `actions/checkout` does not set it, so the rule is quiet in most CI jobs and reports on a developer's clone, in an editor or a pre-commit hook. `git remote set-head origin --auto` sets it in another clone.
+- `refs/remotes/origin/HEAD` is not set, or names a branch that the clone no longer has. The checkout of `actions/checkout` does not set it, so without the online checks the rule is quiet in most CI jobs and reports on a developer's clone, in an editor or a pre-commit hook. `git remote set-head origin --auto` sets it in another clone.
+
+In both cases the rule says nothing when the workflow is not directly in `.github/workflows` of the root of a git repository, or the file is generated (unless `generated-files: report` is set).
 
 **What is not reported.** Without the option `pedantic`, the rule reports only `master` and `main`, and only when no other entry of the filter can match the default branch: `branches: [main, master]` runs for `main`, so the leftover `master` is harmless. An entry with a wildcard, a negation (`!`) or an expression is never reported, because it can be meant for branches that do not exist yet, such as `release/**`. When another entry is a negation or an expression, the rule cannot tell whether the filter matches the default branch, and it says nothing.
 
 **Fix.** Replace the entry with the name of the default branch.
 
-**Configure.** With the option `pedantic` (on in the `pedantic` profile), the rule reports every plain branch name of `branches` and `branches-ignore` that names no branch of the clone, such as a `develop` that was deleted or a typo. A branch that was created after the last `git fetch` is reported too, so the option is off by default.
+**Configure.** With the option `pedantic` (on in the `pedantic` profile), the rule reports every plain branch name of `branches` and `branches-ignore` that names no branch of the repository, such as a `develop` that was deleted or a typo. Without the online checks, a branch that was created after the last `git fetch` is reported too, so the option is off by default.
 
 ```yaml
 rules:
