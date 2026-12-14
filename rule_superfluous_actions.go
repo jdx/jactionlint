@@ -35,6 +35,7 @@ var superfluousActions = []superfluousAction{
 	{action: "svenstaro/upload-release-action", instead: "use `gh release create` and `gh release upload` in a script step", source: sourceZizmor},
 	{action: "actions/create-release", instead: instReleaseCreate, source: sourceArchivedGH},
 	{action: "actions/upload-release-asset", instead: "use `gh release upload` in a script step", source: sourceArchivedGH},
+	{action: "robinraju/release-downloader", instead: "use `gh release download` in a script step", source: sourceZizmor},
 	{action: "dacbd/create-issue-action", instead: "use `gh issue create` in a script step", source: sourceZizmor},
 	{action: "actions-ecosystem/action-add-labels", instead: "use `gh issue edit --add-label` or `gh pr edit --add-label` in a script step", source: sourceZizmor},
 	{action: "actions-ecosystem/action-remove-labels", instead: "use `gh issue edit --remove-label` or `gh pr edit --remove-label` in a script step", source: sourceZizmor},
