@@ -228,11 +228,11 @@ func TestMergeConfig(t *testing.T) {
 }
 
 func TestParseMarkers(t *testing.T) {
-	m, err := parseMarkers([]byte("# requires --online\n# select: a, b,c\n# profile: pedantic\n# file: .github/workflows/ci.yml\non: push\n# select: ignored\n"))
+	m, err := parseMarkers([]byte("# requires --online\n# select: a, b,c\n# profile: pedantic\n# file: .github/workflows/ci.yml\n# branches: main, develop\non: push\n# select: ignored\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := markers{online: true, select_: []string{"a", "b", "c"}, profile: "pedantic", file: ".github/workflows/ci.yml"}
+	want := markers{online: true, select_: []string{"a", "b", "c"}, profile: "pedantic", file: ".github/workflows/ci.yml", branches: []string{"main", "develop"}}
 	if diff := cmp.Diff(want, m, cmp.AllowUnexported(markers{})); diff != "" {
 		t.Fatal(diff)
 	}
@@ -243,7 +243,7 @@ func TestParseMarkers(t *testing.T) {
 		t.Fatalf("a comment of the example must end the head: %+v, %v", m, err)
 	}
 
-	for _, src := range []string{"# select:\n", "# profile:\n", "# file: ../x\n", "# file:\n"} {
+	for _, src := range []string{"# select:\n", "# profile:\n", "# file: ../x\n", "# file:\n", "# branches: ,\n"} {
 		if _, err := parseMarkers([]byte(src)); err == nil {
 			t.Errorf("%q did not fail", src)
 		}

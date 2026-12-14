@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -43,6 +44,9 @@ const (
 	// fileMarker names the file of the example in the project, `# file: .github/workflows/ci.yml`. The findings name it
 	// and the project has it, so a rule that reads the workflows of the repository sees the example too.
 	fileMarker = "# file:"
+	// branchesMarker makes the repository of the example a clone of a repository with these branches, `# branches: main,
+	// develop`. The first one is the default branch of the remote origin, for a rule that reads the branches of the clone.
+	branchesMarker = "# branches:"
 )
 
 // example is what the tool needs to lint one example: the input, the kind of file it is, and what it runs with.
@@ -62,6 +66,8 @@ type markers struct {
 	select_ []string
 	profile string
 	file    string
+	// branches are the branches of the remote of the repository, the default one first
+	branches []string
 }
 
 // parseMarkers reads the marker lines at the head of an example input. The head ends at the first line which is
@@ -87,6 +93,15 @@ func parseMarkers(src []byte) (markers, error) {
 			m.file = strings.TrimSpace(strings.TrimPrefix(l, fileMarker))
 			if err := checkExampleFilePath(m.file); err != nil {
 				return m, err
+			}
+		case strings.HasPrefix(l, branchesMarker):
+			for _, b := range strings.Split(strings.TrimPrefix(l, branchesMarker), ",") {
+				if b = strings.TrimSpace(b); b != "" {
+					m.branches = append(m.branches, b)
+				}
+			}
+			if len(m.branches) == 0 {
+				return m, fmt.Errorf("%q lists no branch", l)
 			}
 		case strings.HasPrefix(l, profileMarker):
 			m.profile = strings.TrimSpace(strings.TrimPrefix(l, profileMarker))
@@ -211,7 +226,11 @@ func Actionlint(ex example) ([]byte, error) {
 	if d, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = d
 	}
-	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+	if len(m.branches) > 0 {
+		if err := cloneWithBranches(dir, m.branches); err != nil {
+			return nil, err
+		}
+	} else if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o755); err != nil {
@@ -263,6 +282,41 @@ func Actionlint(ex example) ([]byte, error) {
 	b := bytes.ReplaceAll(out.Bytes(), []byte(p.RootDir()), []byte("/path/to/repo"))
 
 	return b, nil
+}
+
+// cloneWithBranches makes dir, which is empty, a clone of a new repository that has the branches. The first one is the
+// default branch, which the remote-tracking branch origin/HEAD names, as after git clone.
+func cloneWithBranches(dir string, branches []string) error {
+	src, err := os.MkdirTemp("", "check-checks-origin-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(src)
+	git := func(args ...string) error {
+		cmd := exec.Command("git", args...)
+		// The variables of a git hook (GIT_DIR, GIT_INDEX_FILE) would point the commands at the repository of the hook
+		for _, e := range os.Environ() {
+			if !strings.HasPrefix(e, "GIT_") {
+				cmd.Env = append(cmd.Env, e)
+			}
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, out)
+		}
+		return nil
+	}
+	if err := git("-C", src, "init", "-q", "--initial-branch="+branches[0]); err != nil {
+		return err
+	}
+	if err := git("-C", src, "-c", "user.name=example", "-c", "user.email=example@example.com", "commit", "-q", "--allow-empty", "-m", "init"); err != nil {
+		return err
+	}
+	for _, b := range branches[1:] {
+		if err := git("-C", src, "branch", b); err != nil {
+			return err
+		}
+	}
+	return git("clone", "-q", "file://"+filepath.ToSlash(src), dir)
 }
 
 func sortedKeys(m map[string]string) []string {
