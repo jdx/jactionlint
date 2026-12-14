@@ -310,6 +310,11 @@ version = "0.0.1"
 [[package]]
 name = "jactionlint-rules"
 version = "0.0.1"
+dependencies = [
+ "jactionlint-config",
+ "jactionlint-core",
+ "jactionlint-workflow",
+]
 
 [[package]]
 name = "jactionlint-runner"
