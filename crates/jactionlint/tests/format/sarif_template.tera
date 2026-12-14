@@ -1,0 +1,64 @@
+{
+    "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+    "version": "2.1.0",
+    "runs": [
+        {
+            "tool": {
+                "driver": {
+                    "name": "GitHub Actions lint",
+                    "version": {{ getVersion() | json }},
+                    "informationUri": "https://github.com/jdx/jactionlint",
+                    "rules": [
+                        {% for k in allKinds() %}
+                            {% if not loop.first %},{% endif %}
+                            {
+                                "id": {{ k.name | json }},
+                                "name": {{ k.name | toPascalCase | json }},
+                                "defaultConfiguration": {
+                                    "level": "error"
+                                },
+                                "properties": {
+                                    "description": {{ k.description | json }},
+                                    "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                                },
+                                "fullDescription": {
+                                    "text": {{ k.description | json }}
+                                },
+                                "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                            }
+                        {% endfor %}
+                    ]
+                }
+            },
+            "results": [
+                {% for f in findings %}
+                    {% if not loop.first %},{% endif %}
+                    {
+                        "ruleId": {{ f.kind | json }},
+                        "message": {
+                            "text": {{ f.message | json }}
+                        },
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {
+                                        "uri": {{ f.filepath | json }},
+                                        "uriBaseId": "%SRCROOT%"
+                                    },
+                                    "region": {
+                                        "startLine": {{ f.line }},
+                                        "startColumn": {{ f.column }},
+                                        "endColumn": {{ f.end_column }},
+                                        "snippet": {
+                                            "text": {{ f.snippet | json }}
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                {% endfor %}
+            ]
+        }
+    ]
+}
