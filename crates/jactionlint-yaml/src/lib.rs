@@ -16,7 +16,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
+use saphyr_parser::{Event, Input, Parser, ScalarStyle, Span, Tag};
 
 /// The kind of a node, as `yaml.Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +366,7 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
     let mut recursive_aliases = Vec::new();
     let mut root: Option<Node> = None;
     let mut done = false;
+    let mut doc_end: Option<Span> = None;
     // The number of nodes of the document so far, with an alias counted as all the nodes it stands for
     let mut nodes: u64 = 0;
     let mut aliased: u64 = 0;
@@ -404,6 +405,7 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
                 if let Some(f) = stack.pop() {
                     root = Some(f.node);
                 }
+                doc_end = Some(span);
                 // Only the first document is read, like yaml.Unmarshal
                 done = true;
             }
@@ -529,18 +531,10 @@ fn load_reading(src: &str, mut read: Option<&mut usize>) -> Result<Document, Yam
             }
         }
     }
-    if reading {
+    if reading && let Some(end) = doc_end {
         // The scanner of yaml.v4 has read on into the next document by then
-        for _ in 0..SCANNER_LOOKAHEAD_TOKENS {
-            match parser.next_event() {
-                Some(Ok((_, span))) => mark(span.end.index()),
-                Some(Err(e)) => {
-                    mark(e.marker().index());
-                    break;
-                }
-                None => break,
-            }
-        }
+        let chars: Vec<char> = src.chars().collect();
+        read_next_tokens(&mut parser, &chars, end, &mut mark);
     }
 
     let root = root.or_else(|| stack.into_iter().next().map(|f| f.node));
@@ -672,6 +666,109 @@ fn rest(lines: &[Vec<char>], line: usize, column: usize) -> &[char] {
 fn push_child(stack: &mut [Frame], node: NodeRef) {
     if let Some(top) = stack.last_mut() {
         top.node.content.push(node);
+    }
+}
+
+/// Marks how far yaml.v4's scanner has read into the next document when the first one ends at `end`: the token
+/// which ended it (`---`, or `...`) and [`SCANNER_LOOKAHEAD_TOKENS`] more tokens of libyaml, counted from the events.
+/// Some tokens have no event of their own (directives, anchors, tags) and some events stand for two tokens (a block
+/// collection starts with its start and its first entry or key). The key of a block mapping is read whole with its
+/// `:` before its tokens count, since only the `:` makes it a key.
+fn read_next_tokens<I: Input>(parser: &mut Parser<'_, I>, chars: &[char], end: Span, mark: &mut impl FnMut(usize)) {
+    let at = |i: usize| chars.get(i).copied();
+    let blank = |c: Option<char>| c.is_none_or(|c| c.is_whitespace());
+    // An implicit end is at the `---` of the next document, the token which the parser looked at; an explicit one is
+    // the `...` itself
+    let mut head_pending = (0..3).all(|k| at(end.start.index() + k) == Some('-'));
+    let mut tokens = 0;
+    let mut last = end.end.index();
+    fn next<'a, I: Input>(
+        parser: &mut Parser<'a, I>,
+        chars: &[char],
+        mark: &mut impl FnMut(usize),
+    ) -> Option<(Event<'a>, Span)> {
+        match parser.next_event() {
+            Some(Ok(e)) => Some(e),
+            Some(Err(e)) => {
+                // The end of the text which decodes is where the bytes which do not are. Other errors, such as a
+                // key longer than 1024 characters, stop the scanner where they are.
+                mark(if e.info().contains("end of stream") { chars.len() } else { e.marker().index() + 1 });
+                None
+            }
+            None => None,
+        }
+    }
+    while tokens < SCANNER_LOOKAHEAD_TOKENS {
+        let Some((event, span)) = next(parser, chars, mark) else { return };
+        let (start, stop) = (span.start.index(), span.end.index());
+        let properties = |anchor_id: usize, tag: bool| usize::from(anchor_id > 0) + usize::from(tag);
+        match event {
+            Event::StreamStart | Event::Nothing | Event::DocumentEnd => {}
+            Event::StreamEnd => {
+                // The scanner has reached the end of the text which decodes, and the bytes after it
+                mark(chars.len());
+                return;
+            }
+            Event::DocumentStart(explicit) => {
+                // Directives are tokens of their own: a `%` at the start of a line before the `---`
+                let mut line_start = true;
+                for i in last..start.min(chars.len()) {
+                    if line_start && at(i) == Some('%') {
+                        tokens += 1;
+                        mark(i + 1);
+                    }
+                    line_start = matches!(at(i), Some('\n' | '\r'));
+                }
+                if explicit {
+                    if head_pending {
+                        head_pending = false;
+                    } else {
+                        tokens += 1;
+                    }
+                    mark(stop);
+                }
+            }
+            Event::SequenceStart(anchor_id, ref tag) | Event::MappingStart(anchor_id, ref tag)
+                if matches!(at(start), Some('[' | '{')) =>
+            {
+                tokens += properties(anchor_id, tag.is_some()) + 1;
+                mark(stop);
+            }
+            Event::SequenceStart(..) => {
+                // BLOCK-SEQUENCE-START and BLOCK-ENTRY
+                tokens += 2;
+                mark(stop + 1);
+            }
+            Event::MappingStart(..) => {
+                let first = (start..chars.len()).find(|&i| !blank(at(i)));
+                if first.is_some_and(|i| at(i) == Some('?') && blank(at(i + 1))) {
+                    // BLOCK-MAPPING-START and KEY
+                    tokens += 2;
+                    mark(first.unwrap_or(start) + 1);
+                } else {
+                    // The key, then its `:`, make BLOCK-MAPPING-START and KEY
+                    let Some((_, key)) = next(parser, chars, mark) else { return };
+                    tokens += 3;
+                    mark(key.end.index() + 1);
+                }
+            }
+            Event::Scalar(ref value, style, anchor_id, ref tag) => {
+                let props = properties(anchor_id, tag.is_some());
+                if tokens + props >= SCANNER_LOOKAHEAD_TOKENS {
+                    tokens += props;
+                    mark(start);
+                } else if !(value.is_empty() && style == ScalarStyle::Plain) {
+                    // An empty plain scalar, such as the null of an empty document, is not a token
+                    tokens += props + 1;
+                    mark(stop);
+                }
+            }
+            Event::Alias(_) | Event::SequenceEnd | Event::MappingEnd => {
+                tokens += 1;
+                mark(stop);
+            }
+        }
+        last = stop.max(last);
     }
 }
 
@@ -1105,6 +1202,31 @@ d: e
         inner.extend(b"#".repeat(5000));
         inner.extend(b"\nx: \xff\n");
         assert_eq!(first(&inner), invalid);
+        // The scanner stops two tokens into the next document, so what it reads depends on how that starts. Each
+        // invalid byte below is in a later chunk than the `---`.
+        let next = |doc: &[u8]| {
+            let mut b = b"on: push\n---\n".to_vec();
+            b.extend(doc.iter().map(|&c| if c == b'@' { 0xff } else { c }));
+            first(&b).is_ok()
+        };
+        let long = |s: &str| s.replace('K', &"k".repeat(1000));
+        // A key is read whole with its `:`, since only the `:` makes it a key, but not its value
+        assert!(!next(long("K: v@\n").as_bytes()));
+        assert!(next(format!("{}@\n", long("K: ") + &"y".repeat(600)).as_bytes()));
+        // `[` is one token: the scalar after it is read whole
+        assert!(!next(long("[K@]\n").as_bytes()));
+        // `- ` is two tokens, so is `? `: what follows is not read
+        assert!(next(long("- KK@\n").as_bytes()));
+        assert!(next(long("? KK@\n").as_bytes()));
+        // An anchor is a token, and so is a `---`
+        assert!(!next(long("&a K@\n").as_bytes()));
+        assert!(!next(long("---\nK@\n").as_bytes()));
+        // A comment is read to its end while the scanner looks for the next token
+        assert!(!next(long("# K@\n").as_bytes()));
+        let mut directive = b"on: push\n...\n%YAML 1.2\n---\n".to_vec();
+        directive.extend(long("K@\n").as_bytes().iter().map(|&c| if c == b'@' { 0xff } else { c }));
+        // A directive is a token before the `---`
+        assert!(first(&directive).is_ok());
         // The UTF-16 byte offsets count two bytes for each character
         let mut utf16 = vec![0xff, 0xfe];
         for c in "on: push

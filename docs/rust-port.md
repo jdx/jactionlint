@@ -40,9 +40,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 One known difference is not on purpose. yaml.v4 decodes the file in chunks of 512 bytes as its scanner reads on, so
 bytes which are not valid text are an error only when they are in a chunk that the parse of the first document
 reaches; past it, v2 checks the first document as usual. The port follows the scanner's reading, including the two
-tokens it reads into the next document (`decode_first_document` in jactionlint-yaml), except after a YAML syntax
-error in the first document: there it counts only a few characters past the error, so when the tokens after the error
-run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
+tokens of libyaml it reads into the next document (`decode_first_document` in jactionlint-yaml, which counts them
+from the events of saphyr-parser), except after a YAML syntax error in the first document or in those first tokens of
+the next one: there it counts only up to the error, so when the tokens after the error run into a later chunk which
+holds such bytes, the port reports the syntax error (or no error) and v2 the decoding error.
 
 ## What v3 drops
 
