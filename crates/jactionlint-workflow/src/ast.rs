@@ -7,7 +7,7 @@ use std::fmt;
 
 use indexmap::IndexMap;
 
-use crate::gofmt::go_quote;
+use jactionlint_core::gofmt::go_quote;
 
 /// A position in the file (`Pos` in ast.go).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]

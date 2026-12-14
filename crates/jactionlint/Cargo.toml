@@ -1,0 +1,25 @@
+[package]
+name = "jactionlint"
+# The command has a version of its own, apart from the internal crates (see release-plz.toml). It stays a
+# pre-release until the port reaches parity with the Go implementation, so `cargo install jactionlint` does not pick it.
+version = "3.0.0-alpha.0"
+description = "A linter for GitHub Actions workflow files and Dependabot configuration"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter", "workflow", "ci", "security"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "jactionlint"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+jactionlint-core.workspace = true
+jactionlint-workflow.workspace = true
+
+[dev-dependencies]
+regex.workspace = true

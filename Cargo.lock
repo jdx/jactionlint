@@ -114,12 +114,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
-name = "diff"
-version = "0.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56254986775e3233ffa9c4d7d3faaf6d36a2c09d30b20687e9f88bc8bafc16c8"
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -158,11 +152,68 @@ name = "jactionlint"
 version = "3.0.0-alpha.0"
 dependencies = [
  "clap",
- "indexmap",
- "pretty_assertions",
+ "jactionlint-core",
+ "jactionlint-workflow",
  "regex",
- "saphyr-parser",
+]
+
+[[package]]
+name = "jactionlint-config"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-core"
+version = "0.0.1"
+dependencies = [
  "unicode-general-category",
+]
+
+[[package]]
+name = "jactionlint-data"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-dependabot"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-expr"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-fix"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-github"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-rules"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-runner"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-shell"
+version = "0.0.1"
+
+[[package]]
+name = "jactionlint-workflow"
+version = "0.0.1"
+dependencies = [
+ "indexmap",
+ "jactionlint-core",
+ "jactionlint-yaml",
+]
+
+[[package]]
+name = "jactionlint-yaml"
+version = "0.0.1"
+dependencies = [
+ "saphyr-parser",
 ]
 
 [[package]]
@@ -176,16 +227,6 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
-name = "pretty_assertions"
-version = "1.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ae130e2f271fbc2ac3a40fb1d07180839cdbbe443c7a27e1e3c13c5cac0116d"
-dependencies = [
- "diff",
- "yansi",
-]
 
 [[package]]
 name = "proc-macro2"
@@ -313,9 +354,3 @@ checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
 dependencies = [
  "windows-link",
 ]
-
-[[package]]
-name = "yansi"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"

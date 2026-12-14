@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 
 use crate::ast::*;
-use crate::error::Error;
-use crate::gofmt::{go_atoi, go_format_float, go_parse_float, go_quote, go_to_lower};
-use crate::yaml::{self, Document, Kind, Node, NodeRef, Style};
+use jactionlint_core::Error;
+use jactionlint_core::gofmt::{go_atoi, go_format_float, go_parse_float, go_quote, go_to_lower};
+use jactionlint_yaml::{self as yaml, Document, Kind, Node, NodeRef, Style};
 
 /// The kind of the errors which the parser reports.
 pub const SYNTAX_CHECK_KIND: &str = "syntax-check";
@@ -1856,7 +1856,7 @@ mod tests {
     fn errors(src: &str) -> Vec<String> {
         let (_, errs) = parse(src);
         let mut errs = errs;
-        errs.sort_by(crate::error::compare);
+        errs.sort_by(jactionlint_core::error::compare);
         errs.iter().map(|e| format!("{}:{}: {} [{}]", e.line, e.column, e.message, e.id)).collect()
     }
 

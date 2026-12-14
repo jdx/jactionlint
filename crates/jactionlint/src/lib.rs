@@ -1,15 +1,10 @@
 //! jactionlint, a linter for GitHub Actions workflow files and Dependabot configuration.
 //!
 //! This crate is the Rust port of the Go implementation, which it replaces in v3. See docs/rust-port.md for the plan
-//! and what is ported so far.
+//! and what is ported so far. The library target exists for the command and its tests; it has no stability promise.
 
-pub mod ast;
-pub mod error;
-pub mod gofmt;
-pub mod parse;
-pub mod yaml;
-
-pub use error::Error;
+pub use jactionlint_core::{Error, error};
+use jactionlint_workflow::parse;
 
 /// The kinds of findings that the port reports like the Go implementation. tests/golden.rs compares these with the
 /// golden files. Add a kind when its rule is ported.

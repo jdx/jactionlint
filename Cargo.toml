@@ -1,24 +1,30 @@
-[package]
-name = "jactionlint"
-version = "3.0.0-alpha.0"
+# The Rust port of jactionlint, which becomes v3 (docs/rust-port.md). The crates are split by the dependency order of
+# the port, so that a change to a rule does not rebuild the parsers and the parsers build in parallel.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+# `version` is absent on purpose: the binary and the libraries do not share one number (see release-plz.toml).
 edition = "2024"
 rust-version = "1.90"
-description = "A linter for GitHub Actions workflow files and Dependabot configuration"
 license = "MIT"
 repository = "https://github.com/jdx/jactionlint"
-# The Rust port is not released until it reaches parity with the Go implementation (docs/rust-port.md)
-publish = false
+readme = "README.md"
 
-[[bin]]
-name = "jactionlint"
-path = "src/main.rs"
+# Internal crates are listed here with both `path` and `version`, so that `cargo publish` can replace the path. The
+# version is the one of the internal version group in release-plz.toml. A stub crate is added here when something
+# depends on it.
+[workspace.dependencies]
+jactionlint-core = { path = "crates/jactionlint-core", version = "0.0.1" }
+jactionlint-workflow = { path = "crates/jactionlint-workflow", version = "0.0.1" }
+jactionlint-yaml = { path = "crates/jactionlint-yaml", version = "0.0.1" }
 
-[dependencies]
 clap = { version = "4", features = ["derive"] }
 indexmap = "2"
+regex = "1"
 saphyr-parser = "0.4"
 unicode-general-category = "1"
 
-[dev-dependencies]
-regex = "1"
-pretty_assertions = "1"
+[profile.dev]
+debug = 1

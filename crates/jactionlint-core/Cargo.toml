@@ -1,0 +1,14 @@
+[package]
+name = "jactionlint-core"
+version = "0.0.1"
+description = "Internal crate of jactionlint: findings and Go-compatible formatting. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+unicode-general-category.workspace = true

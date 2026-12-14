@@ -1,4 +1,4 @@
-//! A YAML node tree with the positions, tags and styles that the workflow parser needs.
+//! Internal crate of [jactionlint](https://github.com/jdx/jactionlint), with no stability promise: a YAML node tree with the positions, tags and styles that the workflow parser needs.
 //!
 //! The Go implementation reads every file into a `yaml.Node` tree of go.yaml.in/yaml/v4. This module builds the
 //! same tree from the events of `saphyr-parser`, so that the parser and the rules see the same values:
