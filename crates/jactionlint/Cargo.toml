@@ -3,7 +3,7 @@ name = "jactionlint"
 # The command has a version of its own, apart from the internal crates (see release-plz.toml). It stays a
 # pre-release until the port reaches parity with the Go implementation, so `cargo install jactionlint` does not pick it.
 version = "3.0.0-alpha.0"
-description = "A linter for GitHub Actions workflow files. This alpha of the Rust rewrite checks workflow syntax only"
+description = "A linter for GitHub Actions workflow files. This alpha of the Rust rewrite has the linter and the first rules"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -17,10 +17,11 @@ name = "jactionlint"
 path = "src/main.rs"
 
 [dependencies]
-clap.workspace = true
 indexmap.workspace = true
 jactionlint-config.workspace = true
 jactionlint-core.workspace = true
+jactionlint-data.workspace = true
+jactionlint-rules.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
 regex.workspace = true

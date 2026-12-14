@@ -1,0 +1,2 @@
+# Projects of testdata/projects whose findings of the ported rules differ from the Go golden files.
+# See tests/projects.rs. Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint --test projects

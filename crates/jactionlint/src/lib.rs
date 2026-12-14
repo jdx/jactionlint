@@ -1,54 +1,48 @@
 //! jactionlint, a linter for GitHub Actions workflow files and Dependabot configuration.
 //!
-//! This is the Rust rewrite, which checks only the YAML and workflow syntax of workflow files so far.
-//!
 //! This crate is the Rust port of the Go implementation, which it replaces in v3. See docs/rust-port.md for the plan
-//! and what is ported so far. The library target exists for the command and its tests; it has no stability promise.
+//! and what is ported so far: the linter, the command line, the parsers and the rules of `jactionlint-rules`. The
+//! library target exists for the command and its tests; it has no stability promise.
 
+pub mod cli;
 pub mod diagnostic;
+pub mod facts;
 pub mod format;
+pub mod linter;
+pub mod output;
+pub mod project;
+
+use std::collections::BTreeSet;
 
 pub use jactionlint_core::{Error, error};
-use jactionlint_workflow::parse;
+pub use linter::{ColorOption, LintError, Linter, LinterOptions, LogLevel};
+pub use output::Output;
 
 /// The version of jactionlint, which the SARIF log and `getVersion()` of templates show (`getCommandVersion`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The kinds of findings that the port reports like the Go implementation. tests/golden.rs compares these with the
-/// golden files. Add a kind when its rule is ported.
-pub const PORTED_KINDS: &[&str] = &["syntax-check"];
+/// The rule IDs which the linter itself reports, apart from the parsers and the rules: the problems of the ignore
+/// comments, of the "ignores" of the configuration and of the baseline.
+pub const LINTER_RULE_IDS: &[&str] =
+    &["invalid-ignore-comment", "unused-ignore", "expired-ignore", "unused-baseline-entry"];
 
-/// Checks the bytes of one workflow file, like [`lint`]. Bytes that are not text which YAML reads (see
-/// [`jactionlint_yaml::decode_first_document`]) are one YAML syntax finding, as in the Go implementation, unless
-/// they are past the first document, which is all that is checked.
-pub fn lint_bytes(path: &str, src: &[u8]) -> Vec<Error> {
-    match jactionlint_yaml::decode_first_document(src) {
-        Ok(s) => lint(path, &s),
-        Err(e) => {
-            let mut err = Error::new(
-                "syntax-check",
-                "yaml-syntax",
-                e.line,
-                e.column,
-                format!("could not parse as YAML: {}", e.message),
-            );
-            err.filepath = path.to_string();
-            vec![err]
-        }
-    }
+/// The rule IDs which the port reports like the Go implementation: the parsers, the ported rules and the linter.
+/// The golden tests compare the findings of these IDs and list the others as gaps.
+pub fn ported_rule_ids() -> BTreeSet<&'static str> {
+    let mut s = jactionlint_rules::ported_rule_ids();
+    s.extend(LINTER_RULE_IDS.iter().copied());
+    s
 }
 
-/// Checks one workflow file and returns its findings, with `filepath` set to `path`, sorted and without duplicates.
+/// Checks the bytes of one workflow file with the default configuration and returns its findings, with `filepath` set
+/// to `path`, sorted and without duplicates. Nothing is printed.
+pub fn lint_bytes(path: &str, src: &[u8]) -> Vec<Error> {
+    let opts = LinterOptions { working_dir: ".".to_string(), ..Default::default() };
+    let l = Linter::new(Output::discard(), Output::discard(), opts).expect("the default options are valid");
+    l.lint(path, src, None).unwrap_or_default()
+}
+
+/// Checks one workflow file, like [`lint_bytes`].
 pub fn lint(path: &str, src: &str) -> Vec<Error> {
-    // TODO: run the rules on the workflow
-    let (_workflow, mut errors) = parse::parse(src);
-    for e in &mut errors {
-        e.filepath = path.to_string();
-    }
-    // An alias may duplicate errors: the parser reads the node of an anchor once for each alias to it
-    errors.sort_by(error::compare);
-    errors.dedup_by(|a, b| {
-        a.filepath == b.filepath && a.line == b.line && a.column == b.column && a.message == b.message
-    });
-    errors
+    lint_bytes(path, src.as_bytes())
 }

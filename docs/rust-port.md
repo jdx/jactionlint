@@ -11,13 +11,18 @@ tracks where it stands. It is for contributors; users keep using the Go releases
   playground all build from Go until the port reaches parity. A long-lived v3 branch was not chosen, because
   several pull requests a week change the Go rules, and a branch would conflict with every one of them.
 - **The Go golden files are the specification.** `crates/jactionlint/tests/golden.rs` lints every workflow fixture of
-  `testdata/examples` and `testdata/err` and compares the findings with the `.out` files, the same files
-  `TestLinterLintError` reads. Only the kinds listed in `jactionlint::PORTED_KINDS` are compared, on both sides,
-  so a rule counts as ported when every golden line of its kind matches exactly.
-- **The gaps list is the progress bar.** `crates/jactionlint/tests/golden_gaps.txt` lists the fixtures whose ported findings still
-  differ. The test fails when a fixture outside the list differs (a regression) and when a listed fixture matches
-  (the list is stale). After porting something, run `UPDATE_GOLDEN_GAPS=1 cargo test --test golden` and commit the
-  shorter list.
+  `testdata/examples` and `testdata/err` with the linter, as `TestLinterLintError` does, and compares the findings
+  with the `.out` files. `tests/projects.rs` does the same for `testdata/projects` (and the repository tests of
+  `testdata/find_project` and `testdata/config`), and `tests/format_golden.rs` for `testdata/format`. A golden line
+  names the kind of its finding, which is the name of the rule implementation, so the harnesses compare the lines
+  whose kind is ported (`jactionlint_rules::ported_kinds()`, the parsers, and the linter's own `ignore` and
+  `unused-baseline-entry`), on both sides; an `unused-ignore` line about a rule which is not ported is left out
+  too. A rule family counts as ported when every golden line of its kind matches exactly, in every fixture.
+- **The gaps lists are the progress bar.** `crates/jactionlint/tests/golden_gaps.txt` (and `projects_gaps.txt`,
+  `format_golden_gaps.txt`) list the fixtures whose compared findings still differ. A test fails when a fixture
+  outside its list differs (a regression) and when a listed fixture matches (the list is stale). After porting
+  something, run `UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint` and commit the shorter lists. Porting a rule
+  family adds its kind to the comparison, so its golden lines are checked in every fixture from then on.
 - **New behavior still lands in Go first.** A change to a Go rule updates its golden files. If the rule is ported,
   the Rust test fails until the port follows, so the two implementations cannot drift apart unnoticed.
 - **Output stays the same.** The messages, positions, rule IDs, configuration file and command line options of v3
@@ -39,8 +44,6 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.
-- **No arguments.** Until the port finds the workflows of the repository by itself, the command requires files or
-  `-` and exits 2 without them, instead of checking nothing and succeeding.
 - **Templates.** `--format` templates are Tera (decision 2 below), so everything about them differs: the template
   sees `findings`, whose fields have the names of `--format json` (a field which the JSON omits has Go's zero value,
   `none` for no fix); `getVersion()`, `allRules()` and `allKinds()` are functions and `json` and `toPascalCase`
@@ -55,6 +58,22 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   above them and writes their entries into "rules". v2 encodes the whole document again with yaml.v4, which also
   drops the blank lines and re-quotes and re-indents the keys it did not change. The migrated keys, the entries and
   their order are v2's. A config file whose top-level mapping is in flow style (`{...}`) is an error.
+- **What is not ported yet stops the command.** The options and subcommands whose machinery comes in a later step
+  parse like v2 and are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the
+  command exits with status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for
+  it (see docs/rust-port.md)` on stderr, at the point where v2 would start the work: the subcommands `run`, `cache`
+  and `update`; `--fix` and `--diff`; the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`,
+  `--online-report`); `--changed-since`; and an external tool named on the command line (`--shellcheck=CMD`,
+  `--pyflakes=CMD`, `--ruff`, `--shellcheck-rcfile`). Without these options the command runs what is ported. A
+  config file which turns the online checks on does not stop the command: the online rules are not run.
+- **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
+  a rule which the port does not have is never reported as unused, as for a rule whose external command is
+  missing in v2. The Dependabot configuration and `.github/workflows/actions.lock` are found and listed like in v2
+  but not checked yet (step 10).
+- **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
+  first, at random. The port reports the first one in the order of the arguments.
+- **`--version`.** The third line says `built with rustc compiler for linux/amd64` (Go's names of the OS and the
+  architecture) where v2 names its Go version.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
@@ -98,18 +117,18 @@ scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not 
 | Go dependency | Rust crate | Status |
 | --- | --- | --- |
 | go.yaml.in/yaml/v4 (`yaml.Node`) | saphyr-parser, with our own node tree in `jactionlint-yaml` | done: positions, tags and error messages match yaml.v4 on the goldens, and for tabs |
-| spf13/pflag | clap | started |
+| spf13/pflag | a parser written for the port, `jactionlint::cli::options`, which accepts what pflag accepts and gives its errors (clap's differ) | done |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
 | mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` (`syntax::parse`, `syntax::walk`) | done: trees, positions and errors match mvdan.cc/sh on every `run:` script of `testdata` |
 | bmatcuk/doublestar | globset | |
-| fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `jactionlint::format`; when to color is for the command (step 7) | escapes done |
+| fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `jactionlint::format`; when to color follows fatih/color (`--color`, `NO_COLOR`, `TERM=dumb`, a terminal) | done |
 | mattn/go-runewidth | the widths of go-runewidth as a table (`TestRustRuneWidthTable` writes it), and unicode-segmentation for its grapheme clusters | done |
 | mattn/go-shellwords | shell-words | |
 | robfig/cron | croner, or a port of the few functions used | |
 | yuin/goldmark | pulldown-cmark | |
 | net/http, golang.org/x/net | reqwest with rustls, as in mise | |
-| golang.org/x/sync | rayon (lint in parallel), tokio only where the online checks need it | |
+| golang.org/x/sync | `std::thread::scope` (lint in parallel, one thread per CPU), tokio only where the online checks need it | done for the linter |
 | text/template (`--format '{{ }}'`) | tera 2, as in mise, hk, tak, fnox and pitchfork | decided, see below |
 | GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | decided, see below |
 
@@ -208,7 +227,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules`, `finishRequiredChecksRun` and the shared findings of reusable workflows with their rules in step 8; `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables with the expression rules of step 8, which are their only users |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`); the rules are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
@@ -373,3 +392,72 @@ While v2 is still released from Go, a change to the Go code lands on main first 
   differently.
 - When a golden line cannot match for a good reason, do not change the golden file from the Rust side. Fix the
   port, or change the Go behavior first in its own pull request.
+
+## How to port a rule
+
+Step 8 ports the rules one family at a time (one pull request per family, `rust/s06-rules-<family>`). A family is a
+set of `rule_*.go` files; each file has one rule implementation (a `RuleFactory` of v2), whose name is the kind of
+its findings and which reports one or more rule IDs. `env-var` (rule_env_var.go, ID `invalid-env-var-name`) is ported
+as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
+
+**The interface** (`crates/jactionlint-rules/src/pass.rs` and `rule.rs`), as in v2:
+
+- `Pass` (pass.go): `visit_workflow_pre`, `visit_job_pre`, `visit_step`, `visit_job_post`, `visit_workflow_post`,
+  each with a default that does nothing and returning `Err(message)` for a fatal error. `Visitor` walks the
+  workflow in the order of v2: the jobs in the order of the file, the steps of each job.
+- `RuleBase` (`RuleBase` of rule.go): the name and the description, the findings, the configuration and the debug
+  log. `report_id(id, pos, message)` is v2's `r.ErrorID`, `report_range` the one with an end, `config()` the
+  configuration of the file (`Config::rule_option*` reads the options of the rule).
+- `Rule: Pass` adds `base()`, `base_mut()` and `shared_errs()` (the findings which describe a thing many files share,
+  `sharedFindings` of v2, which the linter reports once per run).
+- `RuleFactory` (rule_registry.go): `name`, `ids` (each in the registry of `jactionlint_config::registry`, which the
+  rule's metadata already is, from `TestRustRuleTable`), `action` (`ActionScope`: whether the rule runs on
+  action.yml files) with `action_except`, and `new: fn(&mut RuleEnv) -> Vec<Box<dyn Rule>>`, which returns no rule
+  when the file does not need it.
+- `RuleEnv` (`RuleEnv` of v2): what a factory knows of the file: the path, the source, whether it is an action, the
+  root of the repository, its call graph (`jactionlint_workflow::graph::CallGraph`), the configuration, the working
+  directory and the time. `skip(id)` says that the rule could not be created (its external command is missing), so
+  that its ignores are not reported unused; `observe(pass)` adds a pass that collects facts for other rules.
+
+**Steps to port a rule family:**
+
+1. For each `rule_<name>.go` of the family, write `crates/jactionlint-rules/src/rules/<name>.rs` with the rule (a
+   struct with a `RuleBase`, `impl Pass`, `impl Rule`) and its `pub static FACTORY: RuleFactory`, copying the
+   name, the IDs and the action scope of the Go factory. Keep the messages, the positions and the order of the
+   checks of v2; use `jactionlint_core::gofmt` (`go_quote`, `quotes`, ...) for `%q` and `%v`. Declare the module in
+   `rules/mod.rs`.
+2. Register the factory: add `&crate::rules::<name>::FACTORY` to `PORTED` in `rule.rs`. The linter sorts the
+   factories in the order of v2 (`rule_factory_order`), creates the rules for each file, runs them, and drops,
+   levels, ignores and baselines their findings by rule ID; nothing else is needed for a rule to run. The test of
+   `rule.rs` checks that the IDs are in the registry.
+3. Port what the rule needs which is not ported yet into the crate below it that owns it (the expression helpers
+   of `expr_literal.go`, `expr_scan.go` and `expr_cache.go` into `jactionlint-expr`, a table into
+   `jactionlint-data`), and the linter parts which v2 keeps in linter.go for the family (`checkSourceRules` for
+   `invisible-characters`, `finishRequiredChecksRun` for `unreachable-required-check`, the shared findings of
+   reusable workflows): the `TODO(step 8)` comments in `crates/jactionlint/src/linter` mark them.
+4. Port the unit tests of `rule_<name>_test.go` that test the rule alone into a `#[cfg(test)] mod tests` of the
+   module.
+5. Run `UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint`. The kind of the rule is now compared in every golden file
+   of testdata/examples, testdata/err, testdata/projects and testdata/format, so its findings must match v2's
+   exactly. Fix the port until no fixture is added to a gaps list; commit the gaps lists, which shrink when the
+   last rule a fixture needed is ported.
+6. Compare whole runs with v2 on the repositories of testdata (see "Comparing with v2" below), with `--select` of
+   the ported IDs.
+
+## Comparing with v2
+
+Build v2 with `go build -o <scratch>/jal-go ./cmd/jactionlint` and the port with `cargo build`, and run both in
+the same directory with the same arguments, comparing stdout, stderr and the exit status. Run them with
+`XDG_CONFIG_HOME` pointing at an empty directory and without `JACTIONLINT_ONLINE`, restrict the rules to the ported
+ones with `--select` (the IDs of `jactionlint::ported_rule_ids()`), and mask the version in the SARIF and the facts.
+The directories of `testdata/projects` become repositories with their `workflows` moved to `.github/workflows`, their
+config file to `.github/` and a `.git` directory.
+
+At the end of step 7, 888 of 896 runs were identical: the 40 projects of testdata/projects in 5 formats, with
+`--baseline-write`, `--baseline`, `--baseline-check`, a single file and `--export-facts`; every file of testdata/examples,
+testdata/err and testdata/format; a repository of all of them with ignore comments, config ignores and a baseline
+(the formats, `--no-ignores`, `--ignore`, `--min-severity`, `--profile`, `--finding-context`, writing, applying and
+checking the baseline, `--migrate-ignores`, `--init-config`, `--migrate-config`, stdin); and 90 command lines of
+options and their errors. The 8 others: 3 runs without `--select` (findings of rules which are not ported), 4
+about templates (decision 2: a Go template, and the wording of an invalid format) and 1 run with two unreadable files
+(see above).

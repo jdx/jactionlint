@@ -18,7 +18,7 @@ pub mod pretty;
 mod runewidth_table;
 pub mod sarif;
 pub mod source;
-mod summary;
+pub(crate) mod summary;
 pub mod template;
 pub mod width;
 
@@ -269,6 +269,11 @@ impl Printer {
     /// free of the messages which the document carries, since tools like hk parse stdout and stderr together.
     pub fn structured(&self) -> bool {
         matches!(self, Printer::Sarif { .. })
+    }
+
+    /// Whether the format is the text format (`textPrinter`), the only one after which the linter prints its notes.
+    pub fn is_text(&self) -> bool {
+        matches!(self, Printer::Text { .. })
     }
 
     /// The template, for the linter to register the kinds of its rules (`RegisterRule`).
