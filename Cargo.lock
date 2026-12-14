@@ -316,6 +316,7 @@ name = "jactionlint-runner"
 version = "0.0.1"
 dependencies = [
  "getrandom",
+ "jactionlint-core",
  "libc",
  "serde",
  "serde_json",

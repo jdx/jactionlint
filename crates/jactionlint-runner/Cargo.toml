@@ -12,6 +12,7 @@ categories = ["development-tools"]
 
 [dependencies]
 getrandom.workspace = true
+jactionlint-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -20,3 +21,8 @@ tiny_http.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+# The escape suite of the sandbox runs the test binary itself as the helper of the sandbox, so its main must call
+# sandbox::maybe_helper before anything else: it cannot use libtest.
+[[test]]
+name = "sandbox_escape"
+harness = false
