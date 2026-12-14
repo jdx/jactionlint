@@ -61,7 +61,7 @@ Two known differences are not on purpose, both about a file with more than one Y
 | spf13/pflag | clap | started |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
-| mvdan.cc/sh/v3 (shell parser) | to decide, see below | |
+| mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` | decided, see below |
 | bmatcuk/doublestar | globset | |
 | fatih/color, mattn/go-colorable, go-isatty | anstream / owo-colors | |
 | mattn/go-runewidth | unicode-width | |
@@ -70,8 +70,8 @@ Two known differences are not on purpose, both about a file with more than one Y
 | yuin/goldmark | pulldown-cmark | |
 | net/http, golang.org/x/net | reqwest with rustls, as in mise | |
 | golang.org/x/sync | rayon (lint in parallel), tokio only where the online checks need it | |
-| text/template (`--format '{{ }}'`) | to decide, see below | |
-| GoReleaser, release-please `go` | to decide, see below | |
+| text/template (`--format '{{ }}'`) | tera 2, as in mise, hk, tak, fnox and pitchfork | decided, see below |
+| GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | decided, see below |
 
 ## Crates
 
@@ -184,22 +184,49 @@ ported.
 
 Once every step is done and every gaps list is empty, v3 switches the release to Rust and deletes the Go code.
 
-## Open decisions
+## Decisions
 
-These need the maintainer's call before the step that depends on them starts:
+The maintainer decided these on 2026-12-14:
 
-1. **Shell parser (step 9).** The shell rules parse `run:` scripts with mvdan.cc/sh and report positions inside
-   them. Candidates: `brush-parser` (bash-compatible, maintained, positions), `tree-sitter-bash` (error-tolerant,
-   C dependency), or a port of the parts of mvdan.cc/sh that the rules use. The choice decides whether the golden
-   positions can match exactly.
-2. **`--format` templates (step 4).** v2 accepts a Go `text/template` (`{{range $ := .}}...{{end}}`). Keep that
-   syntax with a Rust implementation of it (for example the `gtmpl` crate), or switch to another template language
-   in v3 and say so in [v3.md](../v3.md).
-3. **`jactionlint run` (step 13).** Port it for v3.0, or ship v3.0 without it and port it in a minor release.
-4. **Release binaries (step 14).** release-plz already versions, tags and drafts the Rust releases, and communique
-   writes their notes (see Publishing). Still open: build the v3 binaries, packages and the container image with
-   GoReleaser (it builds Rust too) or with a workflow like the release.yml of mr-boxington that release-plz.yaml
-   calls before it publishes the draft.
+1. **Shell parser (step 9): a port of mvdan.cc/sh.** v2 uses only the `syntax` package of mvdan.cc/sh v3.14.1
+   (its lexer, parser and nodes, about 5,900 lines of Go, 58 of its types). The port keeps its positions and parse
+   errors, so the shell goldens can match byte for byte, and needs no C code for the wasm playground.
+2. **`--format` templates (step 4): Tera 2.** The template language of mise, hk, tak, fnox and pitchfork. A v2
+   template (Go `text/template`, which actionlint also takes) does not work in v3: [v3.md](../v3.md) says so, and a
+   value that looks like one (`{{range`, `{{.Field}}`, `{{json .}}`) exits with status 2 and a message which points
+   to the Tera syntax and to the native formats (`github`, `sarif`, `json`, `jsonl`), which cover what the
+   templates were mostly used for. The values of a template keep the field names of `--format json`, and the
+   functions of v2 (`json`, `replace`, `toPascalCase`, `getVersion`, `allRules`, `allKinds`) become Tera filters
+   and functions.
+3. **`jactionlint run` (step 13): in v3.0.** The stack ports it with the rest.
+4. **Release binaries (step 14): like mr-boxington.** A `release.yml` workflow which `release-plz.yaml` calls to
+   build the binaries, packages and container image and attach them to its draft release. GoReleaser goes with
+   the Go code.
+
+## The stack of pull requests
+
+The steps land as a stack of pull requests, each based on the one before it, in this order. Steps which do not
+depend on each other are written in parallel and stacked after.
+
+| Pull request | Branch | Steps |
+| --- | --- | --- |
+| Plan, decisions, rule metadata | `rust/s00-plan` | the decisions above; the rule metadata as data (`jactionlint-config/src/rule_table.rs`, written from v2 by `TestRustRuleTable`), so that formats and configuration need not wait for the rules |
+| Output formats | `rust/s01-formats` | 4 |
+| Configuration | `rust/s02-config` | 5 |
+| Generated data | `rust/s03-data` | 6 |
+| Shell parser | `rust/s04-shell-parser` | the `syntax` part of 9 |
+| Linter and command line | `rust/s05-linter` | 7 |
+| Rules | `rust/s06-rules-*` | 8, one pull request per family |
+| Shell and taint analysis | `rust/s07-shell` | the rest of 9 |
+| Dependabot, action metadata, actions.lock | `rust/s08-dependabot` | 10 |
+| Fixes and `update` | `rust/s09-fix` | 11 |
+| Online checks | `rust/s10-online` | 12 |
+| `jactionlint run` | `rust/s11-run` | 13 |
+| Release, playground, Docker | `rust/s12-release` | 14 |
+| Switch to Rust | `rust/s13-switch` | v3 releases from Rust; the Go code is deleted |
+
+While v2 is still released from Go, a change to the Go code lands on main first and the stack is rebased on it.
+`TestRustRuleTable` fails when a Go change adds or changes a rule without the Rust table.
 
 ## Working on the port
 

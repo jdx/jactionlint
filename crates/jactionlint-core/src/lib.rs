@@ -7,5 +7,7 @@
 pub mod error;
 mod fold_table;
 pub mod gofmt;
+mod severity;
 
 pub use error::Error;
+pub use severity::Severity;
