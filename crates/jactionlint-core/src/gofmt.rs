@@ -347,7 +347,7 @@ fn shortest_digits(f: f64) -> (String, i64) {
     };
     let (digits, exp) = split(&format!("{f:e}"));
     let last = digits.as_bytes()[digits.len() - 1] - b'0';
-    if last % 2 == 0 {
+    if last.is_multiple_of(2) {
         return (digits, exp);
     }
     // A double has at most 767 significant digits, so this is its exact value

@@ -88,8 +88,10 @@ fn payload_data_is_event_payloads_go() {
         eprintln!("skipped: {GO_TABLE} does not exist");
         return;
     }
-    let want = render(&std::fs::read_to_string(GO_TABLE).unwrap());
-    let have = std::fs::read_to_string(RUST_TABLE).unwrap();
+    // A checkout with CRLF line endings (core.autocrlf on Windows) has the same tables
+    let read = |path: &str| std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let want = render(&read(GO_TABLE));
+    let have = read(RUST_TABLE);
     if want == have {
         return;
     }
