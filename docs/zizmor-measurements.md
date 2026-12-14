@@ -10,7 +10,7 @@ The page holds the figures of two runs and of a refresh. The first run ran on 20
 | --- | --- | --- |
 | Date | 2026-10-13 | Committed 2026-10-09 to 2026-10-12 (commits below) |
 | jactionlint | main at commit `2baf2cb7` (`v2.1.1-0.20261013205457-2baf2cb76315`) | Not recorded: the figures say only "main" |
-| zizmor | 1.30.1, the version that `scripts/zizmor-diff` runs and that `scripts/zizmor-diff/mapping.json` names | The same version |
+| zizmor | 1.30.1, the version that `scripts/zizmor-diff` ran and that `scripts/zizmor-diff/mapping.json` named at the time. Both name 1.33.1 now | The same version |
 | Corpus | The 24 entries of `scripts/zizmor-diff/corpus.txt`: 23 `~/src/*-jactionlint` clones and `~/src/mise`. 23 existed on the machine of the run; `omapac-jactionlint` did not | 1,109 local clones of public repositories. The list, the commits and the clone date are not in the repository |
 | Matching | `--line-tolerance 3` | `--line-tolerance 3` |
 | Provenance | Reproducible: run the command below on the same clones, left clean as described next | Not reproducible from the repository |

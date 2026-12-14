@@ -1,6 +1,6 @@
 # jactionlint and zizmor
 
-jactionlint has a rule for each audit of zizmor 1.30.1, under the same ID in every case but one, and adds rules of its own. This page is for people who run zizmor and want to run jactionlint beside it or in its place: what maps, what differs on purpose and what is missing. It does not claim identical results: `scripts/zizmor-diff` compares jactionlint with that version, and the dated figures are in [the measurements ledger](./zizmor-measurements.md).
+jactionlint has a rule for each audit of zizmor 1.30.1, under the same ID in every case but one, and adds rules of its own. This page is for people who run zizmor and want to run jactionlint beside it or in its place: what maps, what differs on purpose and what is missing. It does not claim identical results: `scripts/zizmor-diff` compares jactionlint with the zizmor version that `mise.toml` pins, now 1.33.1, and the dated figures are in [the measurements ledger](./zizmor-measurements.md), each with the version of its run.
 
 ## At a glance
 
