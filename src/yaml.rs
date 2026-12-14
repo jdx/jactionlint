@@ -274,11 +274,11 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 let f = stack.pop().expect("collection end without start");
                 let id = f.anchor_id;
                 let rc = Rc::new(f.node);
-                if id > 0 {
-                    if let Some(AnchorState::InProgress(i)) = by_id.get(&id) {
-                        let i = *i;
-                        by_id.insert(id, AnchorState::Done(rc.clone(), i));
-                    }
+                if id > 0
+                    && let Some(AnchorState::InProgress(i)) = by_id.get(&id)
+                {
+                    let i = *i;
+                    by_id.insert(id, AnchorState::Done(rc.clone(), i));
                 }
                 push_child(&mut stack, rc);
             }
@@ -360,10 +360,10 @@ fn error_message(info: &str, lines: &[&str], line: usize, column: usize) -> Stri
     if m.ends_with("found unknown anchor") {
         return format!("unknown anchor '{}' referenced", name_after(lines, line, column, '*'));
     }
-    if m.starts_with("while ") {
-        if let Some(i) = m.find(", ") {
-            return m[i + 2..].to_string();
-        }
+    if m.starts_with("while ")
+        && let Some(i) = m.find(", ")
+    {
+        return m[i + 2..].to_string();
     }
     m.to_string()
 }

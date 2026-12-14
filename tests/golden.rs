@@ -1,0 +1,128 @@
+//! Parity with the Go implementation on the golden files of testdata/examples and testdata/err.
+//!
+//! The Go test `TestLinterLintError` lints each workflow fixture as `test.yaml` and compares the findings with the
+//! `.out` file next to it. The Rust port does not have every rule yet, so this test compares only the findings of
+//! the kinds that `jactionlint::PORTED_KINDS` lists, on both sides. A fixture whose ported findings differ is a gap.
+//!
+//! tests/golden_gaps.txt lists the known gaps. The test fails when a fixture outside the list differs (a
+//! regression) and when a listed fixture matches (the list is out of date). Run with `UPDATE_GOLDEN_GAPS=1` to
+//! rewrite the list after porting something; the diff of the list shows the progress.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const GAPS_FILE: &str = "tests/golden_gaps.txt";
+
+fn fixtures() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for dir in ["testdata/examples", "testdata/err"] {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            // Dependabot configurations and action metadata have their own Go tests
+            if name.starts_with("dependabot_") || name.starts_with("composite_") {
+                continue;
+            }
+            if name.ends_with(".yaml") || name.ends_with(".yml") {
+                v.push(p);
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+/// The kind in the brackets at the end of a line of a golden file.
+fn kind_of(line: &str) -> Option<&str> {
+    let l = line.trim_end_matches('/').trim_end_matches('$');
+    let l = l.strip_suffix(']').or_else(|| l.strip_suffix(r"\]"))?;
+    let i = l.rfind('[')?;
+    Some(l[i + 1..].trim_start_matches('\\'))
+}
+
+fn matches(want: &str, have: &str) -> bool {
+    if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
+        regex::Regex::new(&want[1..want.len() - 1]).unwrap().is_match(have)
+    } else {
+        want == have
+    }
+}
+
+/// Compares the ported findings of one fixture. Returns a description of the difference.
+fn check(path: &Path) -> Option<String> {
+    let src = std::fs::read_to_string(path).unwrap();
+    let out = path.with_extension("out");
+    let expected: Vec<String> = std::fs::read_to_string(&out)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| kind_of(l).is_some_and(|k| jactionlint::PORTED_KINDS.contains(&k)))
+        .map(str::to_string)
+        .collect();
+    let mut errs = jactionlint::lint("test.yaml", &src);
+    errs.sort_by(jactionlint::error::compare);
+    let actual: Vec<String> =
+        errs.iter().filter(|e| jactionlint::PORTED_KINDS.contains(&e.kind.as_str())).map(|e| e.to_string()).collect();
+    if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
+        return None;
+    }
+    Some(format!("  want:\n    {}\n  have:\n    {}", expected.join("\n    "), actual.join("\n    ")))
+}
+
+fn fixture_name(p: &Path) -> String {
+    p.strip_prefix("testdata").unwrap().with_extension("").to_string_lossy().replace('\\', "/")
+}
+
+#[test]
+fn golden_parity() {
+    let known: BTreeSet<String> = std::fs::read_to_string(GAPS_FILE)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+
+    let all = fixtures();
+    let mut gaps = BTreeSet::new();
+    let mut regressions = Vec::new();
+    for p in &all {
+        let name = fixture_name(p);
+        if let Some(diff) = check(p) {
+            if !known.contains(&name) {
+                regressions.push(format!("{name}:\n{diff}"));
+            }
+            gaps.insert(name);
+        }
+    }
+    let fixed: Vec<&String> = known.difference(&gaps).collect();
+
+    if std::env::var_os("UPDATE_GOLDEN_GAPS").is_some() {
+        let mut s = String::from(
+            "# Workflow fixtures whose ported findings differ from the Go golden files. See tests/golden.rs.\n\
+             # Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test --test golden\n",
+        );
+        for g in &gaps {
+            s.push_str(g);
+            s.push('\n');
+        }
+        std::fs::write(GAPS_FILE, s).unwrap();
+        eprintln!("{} of {} fixtures match ({} gaps)", all.len() - gaps.len(), all.len(), gaps.len());
+        return;
+    }
+
+    let mut msg = String::new();
+    if !regressions.is_empty() {
+        msg.push_str(&format!(
+            "{} fixtures differ from the Go golden files:\n{}\n",
+            regressions.len(),
+            regressions.join("\n")
+        ));
+    }
+    if !fixed.is_empty() {
+        msg.push_str(&format!(
+            "{} fixtures in {GAPS_FILE} match now, remove them (UPDATE_GOLDEN_GAPS=1): {fixed:?}\n",
+            fixed.len()
+        ));
+    }
+    assert!(msg.is_empty(), "{msg}");
+}
