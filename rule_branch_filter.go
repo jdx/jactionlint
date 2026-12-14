@@ -1,7 +1,6 @@
 package jactionlint
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -263,9 +262,6 @@ func init() {
 		if isGeneratedSource(env.src) && (env.config == nil || env.config.GeneratedFiles == nil || *env.config.GeneratedFiles != GeneratedFilesReport) {
 			env.Skip("the file is generated, its filters come from another file")
 			return nil
-		}
-		if !bytes.Contains(env.src, []byte("branches")) {
-			return nil // no branch filter, so there is nothing to look at and no need to ask git
 		}
 		// The branches are read here and not in the visit, so that the rule is marked as skipped when the clone does
 		// not know them: an ignore comment for a finding of a full clone then is not unused in a CI checkout

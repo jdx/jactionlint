@@ -293,6 +293,8 @@ func cloneWithBranches(dir string, branches []string) error {
 	}
 	defer os.RemoveAll(src)
 	git := func(args ...string) error {
+		// A hook of the global configuration (core.hooksPath) must not run in the repositories of the example
+		args = append([]string{"-c", "core.hooksPath=" + filepath.Join(src, "no-hooks")}, args...)
 		cmd := exec.Command("git", args...)
 		// The variables of a git hook (GIT_DIR, GIT_INDEX_FILE) would point the commands at the repository of the hook
 		for _, e := range os.Environ() {

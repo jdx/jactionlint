@@ -31,6 +31,8 @@ func gitRun(t *testing.T, dir string, args ...string) {
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
+	// A hook of the global configuration (core.hooksPath) must not run in the repositories of the test
+	args = append([]string{"-c", "core.hooksPath=" + filepath.Join(t.TempDir(), "no-hooks")}, args...)
 	cmd := exec.Command("git", args...)
 	cmd.Env = cleanGitEnv(os.Environ())
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -204,6 +206,13 @@ func TestUnmatchedBranchFilterNeedsEveryBranch(t *testing.T) {
 			if got := lintBranchFilter(t, root, rel, branchFilterPedantic, on); len(got) != 0 {
 				t.Errorf("%s reported: %q", rel, got)
 			}
+		}
+	})
+	t.Run("an escaped key", func(t *testing.T) {
+		root := branchRepo(t, "main", nil)
+		got := lintBranchFilter(t, root, ".github/workflows/ci.yaml", branchFilterDefault, "on:\n  push:\n    \"br\\u0061nches\": [master]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+		if len(got) != 1 {
+			t.Errorf("want one finding, got %q", got)
 		}
 	})
 	t.Run("a negative refspec", func(t *testing.T) {
