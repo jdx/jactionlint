@@ -167,7 +167,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | |
-| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | |
+| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | |
@@ -183,6 +183,39 @@ for its directory the same way. `testdata/ok` (files with no finding) joins the 
 ported.
 
 Once every step is done and every gaps list is empty, v3 switches the release to Rust and deletes the Go code.
+
+## Generated data
+
+The tables of `jactionlint-data` are copies of the Go tables of v2. `TestRustData` (rust_data_test.go) writes them
+from the Go values with `JACTIONLINT_UPDATE_RUST_DATA=1` and fails when they differ, as `TestRustRuleTable` does for
+the rule metadata:
+
+| Go | Rust (`crates/jactionlint-data/src`) |
+| --- | --- |
+| popular_actions.go (`PopularActions`, `OutdatedPopularActionSpecs`, `PopularActionRuntimes`) | `popular_actions_data.rs`, read through `popular_actions` |
+| all_webhooks.go | `webhooks_data.rs`, read through `webhooks` |
+| availability.go (the cases of `WorkflowKeyAvailability`, `SpecialFunctionNames`, `AllContexts`) | `availability_data.rs`, read through `availability` |
+| the label tables of rule_runner_label.go, runner_label_providers.go, runner_label_retirement.go | `runner_labels_data.rs`, read through `runner_labels` |
+| `FactsSchema()` of facts_schema.go | `facts_schema.json`; the types of facts.go are written by hand in `facts` and checked against it |
+
+The tables are sorted static slices, searched by binary search: the crate builds in under a second. The lookups have
+the semantics of the Go maps they replace (exact keys; the caller lower-cases where v2 does), and the label
+functions fold case where v2 does. `mise run generate` and the `generate` job of release-please.yaml run the test
+after `go generate`. The payload shapes of event_payloads.go stay in `jactionlint-expr` (`payload_data.rs`, with its
+own drift test), because the type checker is their only reader; `special_function_names` of `jactionlint-expr` is
+compared with the one of `jactionlint-data` by a test, so that the type checker does not wait for the data to build.
+
+When the Go code is deleted, `TestRustData` goes with it, and:
+
+- the generators of `go generate` (`scripts/generate-popular-actions`, `generate-webhook-events`,
+  `generate-availability`, `generate-event-payloads`) are ported to Rust, in one unpublished binary crate
+  (`publish = false`, so it needs no first publish), and write the `*_data.rs` files and `payload_data.rs` in the
+  format above. generate-popular-actions reads action.yml with the parser of step 10, so the port waits for it. Until
+  the switch they stay in Go and their output reaches Rust through the test.
+- the runner label tables, written by hand in v2, are edited in `runner_labels_data.rs`, which then loses its
+  "Generated" header.
+- `facts_schema.json` becomes the source of the schema; a test already checks that schema/jactionlint-facts.json is
+  the same document and that the types match it.
 
 ## Decisions
 
