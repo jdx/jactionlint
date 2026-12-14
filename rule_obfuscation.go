@@ -1,6 +1,7 @@
 package jactionlint
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -235,20 +236,110 @@ func opensExpression(s string) bool {
 	return strings.Contains(s, "${{") || strings.HasSuffix(s, "$") || strings.HasSuffix(s, "${")
 }
 
-// constantOpensExpression is opensExpression for the value of a constant expression. The value is known for a
-// string. For another constant (`'x' && '${{'`, `toJSON('${{')`) it is not computed, so a string in it that holds
-// `${{` counts.
+// constantOpensExpression is opensExpression for the value of a constant expression: `true && '$'` is `$`, and a
+// format() in a format() can put `${{` together from pieces. An expression whose value is not computed here
+// (toJSON(), fromJSON(), join()) counts when a string in it holds a `$`.
 func constantOpensExpression(expr ExprNode) bool {
-	if s, ok := expr.(*StringNode); ok {
-		return opensExpression(s.Value)
+	if values, ok := constantValues(expr); ok {
+		return slices.ContainsFunc(values, func(v constantValue) bool { return opensExpression(v.text) })
 	}
 	found := false
 	VisitExprNode(expr, func(n, _ ExprNode, entering bool) {
-		if s, ok := n.(*StringNode); ok && entering && strings.Contains(s.Value, "${{") {
+		if s, ok := n.(*StringNode); ok && entering && strings.Contains(s.Value, "$") {
 			found = true
 		}
 	})
 	return found
+}
+
+// constantValue is a value that a constant expression can have: the text that GitHub writes for it, and whether `&&`
+// and `||` take it as true.
+type constantValue struct {
+	text  string
+	truth condTruth
+}
+
+// maxConstantValues bounds the values which constantValues follows.
+const maxConstantValues = 16
+
+// constantValues returns the values the expression can have, and false when they are not computed. There is more than
+// one where the truth of the left side of `&&` or `||` is not known, as for a comparison.
+func constantValues(expr ExprNode) ([]constantValue, bool) {
+	truth := func(b bool) condTruth {
+		if b {
+			return condTrue
+		}
+		return condFalse
+	}
+	one := func(text string, t condTruth) ([]constantValue, bool) { return []constantValue{{text, t}}, true }
+	switch n := expr.(type) {
+	case *StringNode:
+		return one(n.Value, truth(n.Value != ""))
+	case *IntNode:
+		return one(strconv.Itoa(n.Value), truth(n.Value != 0))
+	case *BoolNode:
+		return one(strconv.FormatBool(n.Value), truth(n.Value))
+	case *NullNode:
+		return one("", condFalse)
+	case *NotOpNode, *CompareOpNode:
+		return one("true", condUnknown) // "true" or "false", which open nothing
+	case *LogicalOpNode:
+		left, ok := constantValues(n.Left)
+		if !ok {
+			return nil, false
+		}
+		right, ok := constantValues(n.Right)
+		if !ok {
+			return nil, false
+		}
+		// the value of the left side which decides the result without the right one
+		decides := condFalse
+		if n.Kind == LogicalOpNodeKindOr {
+			decides = condTrue
+		}
+		var ret []constantValue
+		useRight := false
+		for _, l := range left {
+			if l.truth == decides || l.truth == condUnknown {
+				ret = append(ret, l)
+			}
+			useRight = useRight || l.truth != decides
+		}
+		if useRight {
+			ret = append(ret, right...)
+		}
+		return ret, len(ret) <= maxConstantValues
+	case *FuncCallNode:
+		switch strings.ToLower(n.Callee) {
+		case "contains", "startswith", "endswith":
+			return one("true", condUnknown)
+		case "format":
+			calls := [][]ExprNode{nil} // the arguments as literals, one list for each combination of their values
+			for _, a := range n.Args {
+				values, ok := constantValues(a)
+				if !ok || len(calls)*len(values) > maxConstantValues {
+					return nil, false
+				}
+				var next [][]ExprNode
+				for _, c := range calls {
+					for _, v := range values {
+						next = append(next, append(slices.Clone(c), &StringNode{Value: v.text}))
+					}
+				}
+				calls = next
+			}
+			var ret []constantValue
+			for _, c := range calls {
+				res, ok := formatOfLiterals(c)
+				if !ok {
+					return nil, false
+				}
+				ret = append(ret, constantValue{res, truth(res != "")})
+			}
+			return ret, true
+		}
+	}
+	return nil, false
 }
 
 // reducibleOperation reports whether the node is an operation, not a plain literal, whose result is constant: a
