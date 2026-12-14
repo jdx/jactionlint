@@ -113,10 +113,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      # tests/golden.rs compares the ported findings with the Go golden files (docs/rust-port.md)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # crates/jactionlint/tests/golden.rs compares the ported findings with the Go golden files (docs/rust-port.md)
       - name: Test
-        run: cargo test
+        run: cargo test --workspace
   lint:
     name: Lint
     runs-on: ubuntu-latest

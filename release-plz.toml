@@ -1,0 +1,86 @@
+# release-plz publishes the crates of the Rust port (crates/) to crates.io. See docs/rust-port.md.
+#
+# v2 is still released from the Go code by release-please, which owns the `v*` tags, the GitHub releases and
+# CHANGELOG.md. Until v3 switches the release to Rust, release-plz only publishes crates: it creates no tag, no
+# GitHub release, no changelog and no release pull request (.github/workflows/release-plz.yaml runs `release`
+# by hand, never `release-pr`). Versions are bumped by hand in the manifests meanwhile.
+[workspace]
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+pr_labels = ["release"]
+release_always = false
+# The library targets have no stability promise (every crate says so), so their public API is not a semver contract
+semver_check = false
+
+# Two version tiers, as in mr-boxington:
+#
+# `jactionlint` is the command. Its promise is the command line, the configuration and the output, and its version
+# continues the one of the Go releases: 3.0.0 is the first Rust release, and it stays a pre-release until the port
+# reaches parity so that `cargo install jactionlint` does not pick it up.
+#
+# The other crates are internals with no promise. They share one 0.x version, so that a release moves them together
+# and semver itself says that any release may break them.
+[[package]]
+name = "jactionlint"
+publish = true
+
+[[package]]
+name = "jactionlint-config"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-core"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-data"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-dependabot"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-expr"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-fix"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-github"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-rules"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-runner"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-shell"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-workflow"
+version_group = "jactionlint-internals"
+publish = true
+
+[[package]]
+name = "jactionlint-yaml"
+version_group = "jactionlint-internals"
+publish = true

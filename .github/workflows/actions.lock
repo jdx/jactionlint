@@ -40,6 +40,10 @@ workflows:
         - 'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803'
         - 'actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16'
         - 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7'
+    '.github/workflows/release-plz.yaml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b'
+        - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
     '.github/workflows/release.yaml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -211,8 +215,18 @@ dependencies:
         repo_id: 178055147
         uses:
             - 'actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405'
+    'release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b':
+        ref: 'v0.5.149'
+        commit: 'sha1-9e6a522cd311cdbedafbbb111a9aa82d2f97f90b'
+        owner_id: 188756284
+        repo_id: 476470908
     'ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8':
         ref: 'v1.327.0'
         commit: 'sha1-14594264cd68ce8a2345dd349bc3d138a4ef85c8'
         owner_id: 210414
         repo_id: 231208785
+    'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9':
+        ref: 'v1.0.6'
+        commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
+        owner_id: 5430905
+        repo_id: 1008931044
