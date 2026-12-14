@@ -16,6 +16,17 @@ const dependabotDefaultMinCooldownDays = 7
 // dependabotMaxCooldownDays is the largest number of days that Dependabot accepts in a cooldown.
 const dependabotMaxCooldownDays = 90
 
+// dependabotSemverCooldownEcosystems are the ecosystems for which Dependabot reads "semver-major-days",
+// "semver-minor-days" and "semver-patch-days" of a cooldown. For the others only "default-days" counts. The list is
+// the table of the options reference ("SemVer-bump days supported"), and zizmor uses the same one:
+// https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown-
+var dependabotSemverCooldownEcosystems = map[string]bool{
+	"apm": true, "bun": true, "bundler": true, "cargo": true, "composer": true, "conda": true, "deno": true,
+	"dotnet-sdk": true, "elm": true, "gomod": true, "gradle": true, "julia": true, "maven": true, "mix": true,
+	"npm": true, "nuget": true, "pip": true, "pub": true, "rust-toolchain": true, "sbt": true, "swift": true,
+	"uv": true,
+}
+
 // RuleDependabotCooldown is a rule to check that the updates of a Dependabot configuration wait for a
 // new version to age before proposing it.
 type RuleDependabotCooldown struct {
@@ -49,17 +60,51 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 	}
 
 	// A "default-days" which is not a valid number is a syntax error of its own. Reporting a missing key and adding a
-	// second one would only leave two keys, of which the last one wins.
-	if u.Cooldown != nil && u.Cooldown.HasDefaultDays && u.Cooldown.DefaultDays == nil {
-		return nil
-	}
+	// second one would only leave two keys, of which the last one wins. The periods below are still compared.
+	invalidDefault := u.Cooldown != nil && u.Cooldown.HasDefaultDays && u.Cooldown.DefaultDays == nil
 
+	// A period for one kind of update replaces "default-days" for that kind, so each one has to reach the minimum
+	// as well. Dependabot reads these keys only for the ecosystems whose versions it can compare as SemVer.
+	var semver []dependabotSemverDays
+	if u.Cooldown != nil && u.PackageEcosystem != nil && dependabotSemverCooldownEcosystems[u.PackageEcosystem.Value] {
+		semver = []dependabotSemverDays{
+			{"semver-major-days", u.Cooldown.SemverMajorDays},
+			{"semver-minor-days", u.Cooldown.SemverMinorDays},
+			{"semver-patch-days", u.Cooldown.SemverPatchDays},
+		}
+	}
 	days := dependabotImplicitCooldownDays
 	if u.Cooldown != nil && u.Cooldown.DefaultDays != nil {
 		days = u.Cooldown.DefaultDays.Value
 	}
-	if days >= minDays {
+	// writtenLong is whether a "default-days" that is long enough is written, which the advice to remove a period
+	// needs: the message of the finding names the key.
+	writtenLong := u.Cooldown != nil && u.Cooldown.DefaultDays != nil && days >= minDays
+	// Dependabot reads a period that is not positive as not set: the kind of update waits for "default-days", written
+	// or implicit. Such a period is short only when that is, or when it is not known (a value that is not a number).
+	defaultLong := !invalidDefault && days >= minDays
+	isShort := func(s dependabotSemverDays) bool {
+		return s.days != nil && s.days.Value < minDays && (s.days.Value > 0 || !defaultLong)
+	}
+	short, set := false, 0
+	for _, s := range semver {
+		if s.days != nil && s.days.Value > 0 {
+			set++
+		}
+		short = short || isShort(s)
+	}
+
+	// "default-days" is compared even when each kind of update has its own period. Dependabot uses it for an update
+	// that is none of the three kinds: a version that it cannot read as SemVer, and a version whose major, minor and
+	// patch numbers do not rise, like 1.0.0-rc.1 to 1.0.0 (cooldown_days_for of dependabot-core).
+	defaultOK := invalidDefault || days >= minDays
+	if defaultOK && !short {
 		return nil
+	}
+	// what "default-days" is still for, in the message of an update that gives every kind a period
+	rest := ""
+	if set > 0 && set == len(semver) {
+		rest = ". the three \"semver-*-days\" periods do not cover every update: Dependabot uses \"default-days\" for a version that is not SemVer and for one whose major, minor and patch numbers do not rise, such as a pre-release to its release"
 	}
 
 	// The fix needs a number of days chosen by the user. There is no default on purpose.
@@ -78,14 +123,28 @@ func (r *RuleDependabotCooldown) VisitDependabotUpdate(u *DependabotUpdate) erro
 		hint = ". set \"default-days\" in the \"dependabot-cooldown\" rule options of the configuration to turn on the --fix fix"
 	}
 
+	// Without its period a kind of update waits for "default-days", which is advice only when that is long enough
+	remove := ""
+	if writtenLong {
+		remove = ", or remove it so that \"default-days\" applies"
+	}
+	for _, s := range semver {
+		if d := s.days; isShort(s) {
+			r.report(d.Pos, r.raiseDays(s.key, d, fixDays), "\"cooldown.%s\" is %d, which is less than the minimum %d days. set it to at least %d%s%s", s.key, d.Value, minDays, minDays, remove, hint)
+		}
+	}
+	if defaultOK {
+		return nil
+	}
+
 	switch {
 	case u.Cooldown == nil:
 		r.report(u.Pos, r.addCooldown(u, fixDays), "\"cooldown\" is not set in this update, so Dependabot applies its implicit cooldown of %d days. set \"cooldown.default-days\" to at least %d to avoid updating to a version right after its release%s", dependabotImplicitCooldownDays, minDays, hint)
 	case u.Cooldown.DefaultDays == nil:
-		r.report(u.Cooldown.Pos, r.addDefaultDays(u, fixDays), "\"cooldown\" does not set \"default-days\", so Dependabot applies its implicit cooldown of %d days. set \"default-days\" to at least %d%s", dependabotImplicitCooldownDays, minDays, hint)
+		r.report(u.Cooldown.Pos, r.addDefaultDays(u, fixDays), "\"cooldown\" does not set \"default-days\", so Dependabot applies its implicit cooldown of %d days%s. set \"default-days\" to at least %d%s", dependabotImplicitCooldownDays, rest, minDays, hint)
 	default:
 		d := u.Cooldown.DefaultDays
-		r.report(d.Pos, r.raiseDefaultDays(u, fixDays), "\"cooldown.default-days\" is %d, which is less than the minimum %d days. set it to at least %d%s", d.Value, minDays, minDays, hint)
+		r.report(d.Pos, r.raiseDays("default-days", d, fixDays), "\"cooldown.default-days\" is %d, which is less than the minimum %d days%s. set it to at least %d%s", d.Value, minDays, rest, minDays, hint)
 	}
 	return nil
 }
@@ -168,18 +227,23 @@ func (r *RuleDependabotCooldown) addDefaultDays(u *DependabotUpdate, days int) *
 	}
 }
 
-// raiseDefaultDays makes the fix replacing a too small "default-days".
-func (r *RuleDependabotCooldown) raiseDefaultDays(u *DependabotUpdate, days int) *Fix {
+// dependabotSemverDays is one of the "semver-*-days" keys of a cooldown. days is nil when the key is not set.
+type dependabotSemverDays struct {
+	key  string
+	days *Int
+}
+
+// raiseDays makes the fix replacing a too small number of days d of the key of a cooldown.
+func (r *RuleDependabotCooldown) raiseDays(key string, d *Int, days int) *Fix {
 	if days < 0 || r.src == nil {
 		return nil
 	}
-	d := u.Cooldown.DefaultDays
 	edit, ok := r.src.replaceInt(d.Pos, d.Value, days)
 	if !ok {
 		return nil
 	}
 	return &Fix{
-		Description: fmt.Sprintf("Set default-days to %d", days),
+		Description: fmt.Sprintf("Set %s to %d", key, days),
 		Edits:       []TextEdit{edit},
 	}
 }
@@ -190,8 +254,8 @@ func init() {
 		Summary:      "An update in dependabot.yml has no cooldown or a cooldown shorter than the minimum.",
 		DefaultLevel: SeverityError, Profile: ProfileDefault, Fixable: true, DocsAnchor: "check-dependabot-cooldown",
 		Options: []RuleOption{
-			{Name: "days", Kind: RuleOptionInt, Default: dependabotDefaultMinCooldownDays, Summary: "The minimum number of days \"cooldown.default-days\" must be. Defaults to 7."},
-			{Name: "default-days", Kind: RuleOptionInt, Summary: "The number of days --fix writes as \"cooldown.default-days\". It must be at least \"days\". There is no default: without it findings have no fix."},
+			{Name: "days", Kind: RuleOptionInt, Default: dependabotDefaultMinCooldownDays, Summary: "The minimum number of days \"cooldown.default-days\" and the \"semver-*-days\" periods must be. Defaults to 7."},
+			{Name: "default-days", Kind: RuleOptionInt, Summary: "The number of days --fix writes as \"cooldown.default-days\" or as a \"semver-*-days\" period that is too short. It must be at least \"days\". There is no default: without it findings have no fix."},
 		},
 	})
 	dependabotRuleFactories = append(dependabotRuleFactories, dependabotRuleFactory{

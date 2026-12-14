@@ -10096,7 +10096,7 @@ The output also holds two `dependabot-cooldown` findings, for the two updates wi
 <a id="check-dependabot-cooldown"></a>
 ## Dependabot cooldown
 
-The rule `dependabot-cooldown` reports an update of `dependabot.yml` whose `cooldown.default-days` is less than the minimum, which is 7 days. A cooldown makes Dependabot wait until a new version is some days old before it proposes the update. That limits the damage of a compromised release, which is usually taken down within days, and of releases that turn out to be broken. Without `cooldown.default-days` Dependabot applies an implicit cooldown of 3 days, which is less than the minimum.
+The rule `dependabot-cooldown` reports an update of `dependabot.yml` whose `cooldown.default-days`, or whose period for one kind of update (`semver-major-days`, `semver-minor-days`, `semver-patch-days`), is less than the minimum, which is 7 days. A cooldown makes Dependabot wait until a new version is some days old before it proposes the update. That limits the damage of a compromised release, which is usually taken down within days, and of releases that turn out to be broken. Without `cooldown.default-days` Dependabot applies an implicit cooldown of 3 days, which is less than the minimum.
 
 The rule is in the `default` profile. zizmor reports the same with its `dependabot-cooldown` audit ([jactionlint and zizmor](./zizmor-parity.md)).
 
@@ -10123,6 +10123,18 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      # ERROR: a patch update is proposed after 1 day
+      semver-patch-days: 1
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+    # OK: default-days and the period of every kind of update are at least 7 days
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 14
+      semver-patch-days: 7
 ```
 
 Output:
@@ -10136,20 +10148,26 @@ Output:
    |
 14 |       default-days: 2
    |                     ^
+.github/dependabot.yml:22:26: "cooldown.semver-patch-days" is 1, which is less than the minimum 7 days. set it to at least 7, or remove it so that "default-days" applies. set "default-days" in the "dependabot-cooldown" rule options of the configuration to turn on the --fix fix [dependabot-cooldown]
+   |
+22 |       semver-patch-days: 1
+   |                          ^
 ```
 
 <!-- Skip playground link -->
 
 **What is reported.** The finding is at the update when it has no `cooldown`, at `cooldown` when it has no `default-days`, and at the value otherwise.
 
-**What is not reported.** The other keys of `cooldown` (`semver-major-days`, `include` and so on) are not checked. An update whose version updates are turned off is skipped: `open-pull-requests-limit: 0`, or an `ignore` of `dependency-name: "*"` without `versions` (and without `update-types`, or with all three semver update types).
+A period for one kind of update replaces `default-days` for that kind, so `default-days: 7` with `semver-patch-days: 1` lets a patch release through after one day. Each of `semver-major-days`, `semver-minor-days` and `semver-patch-days` below the minimum is reported at its value. A period of 0 is the exception when `default-days`, written or implicit, is long enough: Dependabot reads 0 as not set, so that kind of update waits for `default-days`. `default-days` is compared even when an update sets all three periods, because Dependabot uses it for an update that is none of the three kinds: a version that is not SemVer, and one whose major, minor and patch numbers do not rise, such as `1.0.0-rc.1` to `1.0.0`. Dependabot reads the three keys only for [the ecosystems whose versions it compares as SemVer](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown-) (npm, pip, uv, cargo, gomod, bundler and others, but not `github-actions`, `docker` or `terraform`). For another ecosystem the three keys are not compared and `default-days` is required.
+
+**What is not reported.** The `include` and `exclude` lists of `cooldown` are not checked. An update whose version updates are turned off is skipped: `open-pull-requests-limit: 0`, or an `ignore` of `dependency-name: "*"` without `versions` (and without `update-types`, or with all three semver update types).
 
 **Configure.** The rule has two options under `rules:` in [the config file](./config.md#rules).
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `days` | 7 | The minimum number of days that `cooldown.default-days` must be. |
-| `default-days` | none | The number of days that `--fix` writes as `cooldown.default-days`. Without it the findings have no fix. |
+| `days` | 7 | The minimum number of days that `cooldown.default-days` and the `semver-*-days` periods must be. |
+| `default-days` | none | The number of days that `--fix` writes as `cooldown.default-days`, or as a `semver-*-days` period that is too short. Without it the findings have no fix. |
 
 Set both to change the minimum and to let `--fix` write the cooldown:
 
@@ -10160,7 +10178,7 @@ rules:
     default-days: 14
 ```
 
-jactionlint never makes up the number of days, which is why the fix needs the `default-days` option. With it, `--fix` adds a `cooldown` section, adds `default-days` to a `cooldown` section without it, or raises a smaller value. The fix is offered only when the number is between `days` and 90, the largest number that Dependabot accepts, and not when the update is written in flow style (`{...}`). To turn the check off, set `dependabot-cooldown: off`.
+jactionlint never makes up the number of days, which is why the fix needs the `default-days` option. With it, `--fix` adds a `cooldown` section, adds `default-days` to a `cooldown` section without it, or raises a smaller value of `default-days` or of a `semver-*-days` period. The fix is offered only when the number is between `days` and 90, the largest number that Dependabot accepts, and not when the update is written in flow style (`{...}`). To turn the check off, set `dependabot-cooldown: off`.
 
 <a id="check-dependabot-execution"></a>
 ## Dependabot insecure code execution

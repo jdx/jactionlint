@@ -1638,12 +1638,12 @@
               "properties": {
                 "days": {
                   "default": 7,
-                  "description": "The minimum number of days \"cooldown.default-days\" must be. Defaults to 7.",
+                  "description": "The minimum number of days \"cooldown.default-days\" and the \"semver-*-days\" periods must be. Defaults to 7.",
                   "minimum": 0,
                   "type": "integer"
                 },
                 "default-days": {
-                  "description": "The number of days --fix writes as \"cooldown.default-days\". It must be at least \"days\". There is no default: without it findings have no fix.",
+                  "description": "The number of days --fix writes as \"cooldown.default-days\" or as a \"semver-*-days\" period that is too short. It must be at least \"days\". There is no default: without it findings have no fix.",
                   "minimum": 0,
                   "type": "integer"
                 },
