@@ -242,16 +242,26 @@ pub fn source_lines(src: &str) -> Vec<&str> {
 struct Frame {
     node: Node,
     anchor_id: usize,
+    /// The number of nodes of the document before this one, see [`MAX_ALIASED_NODES`].
+    start: u64,
 }
 
 enum AnchorState {
     InProgress(usize),
-    Done(NodeRef, usize),
+    /// The node, the index of the anchor, and the number of nodes in the node with its descendants.
+    Done(NodeRef, usize, u64),
 }
+
+/// How many nodes aliases may add to a document. An alias stands for its whole anchored node, so a few lines which
+/// alias aliases of aliases describe a tree of billions of nodes, and each walk of the tree by the checks would take
+/// that long ("billion laughs"). Past this many nodes added by aliases the document is an error, with the message of
+/// yaml.v3. yaml.v4 has no limit for nodes, so v2 runs out of memory on such a document instead.
+pub const MAX_ALIASED_NODES: u64 = 1_000_000;
 
 /// Reads the first document of the source.
 pub fn load(src: &str) -> Result<Document, YamlError> {
-    let lines = source_lines(src);
+    // Positions are in characters, so each line is decoded once and indexed, not rescanned for every node
+    let lines: Vec<Vec<char>> = source_lines(src).iter().map(|l| l.chars().collect()).collect();
     let mut parser = Parser::new_from_str(src);
     let mut stack: Vec<Frame> = Vec::new();
     let mut anchors: Vec<Anchor> = Vec::new();
@@ -259,6 +269,9 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
     let mut recursive_aliases = Vec::new();
     let mut root: Option<Node> = None;
     let mut done = false;
+    // The number of nodes of the document so far, with an alias counted as all the nodes it stands for
+    let mut nodes: u64 = 0;
+    let mut aliased: u64 = 0;
 
     while !done {
         let (event, span) = match parser.next_event() {
@@ -281,7 +294,7 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
             Event::StreamStart | Event::Nothing => {}
             Event::StreamEnd => done = true,
             Event::DocumentStart(_) => {
-                stack.push(Frame { node: Node::new(Kind::Document, line, column), anchor_id: 0 });
+                stack.push(Frame { node: Node::new(Kind::Document, line, column), anchor_id: 0, start: nodes });
             }
             Event::DocumentEnd => {
                 if let Some(f) = stack.pop() {
@@ -292,8 +305,14 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
             }
             Event::Alias(id) => {
                 let node = match by_id.get(&id) {
-                    Some(AnchorState::Done(n, i)) => {
+                    Some(AnchorState::Done(n, i, size)) => {
                         anchors[*i].used = true;
+                        nodes = nodes.saturating_add(*size);
+                        aliased = aliased.saturating_add(*size);
+                        if aliased > MAX_ALIASED_NODES {
+                            let message = "document contains excessive aliasing".to_string();
+                            return Err(YamlError { message, line, column });
+                        }
                         n.clone()
                     }
                     Some(AnchorState::InProgress(i)) => {
@@ -318,6 +337,7 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 push_child(&mut stack, node);
             }
             Event::Scalar(value, style, anchor_id, tag) => {
+                nodes += 1;
                 let (line, column) = if value.is_empty() && anchor_id == 0 && tag.is_none() && span.start == span.end {
                     empty_scalar_position(&stack, &lines, line, column)
                 } else {
@@ -342,14 +362,16 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                     let i = anchors.len();
                     anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
                     let rc = Rc::new(n);
-                    by_id.insert(anchor_id, AnchorState::Done(rc.clone(), i));
+                    by_id.insert(anchor_id, AnchorState::Done(rc.clone(), i, 1));
                     push_child(&mut stack, rc);
                 } else {
                     push_child(&mut stack, Rc::new(n));
                 }
             }
             Event::SequenceStart(anchor_id, tag) => {
+                nodes += 1;
                 start_collection(
+                    nodes - 1,
                     &mut stack,
                     &mut anchors,
                     &mut by_id,
@@ -363,7 +385,9 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                 );
             }
             Event::MappingStart(anchor_id, tag) => {
+                nodes += 1;
                 start_collection(
+                    nodes - 1,
                     &mut stack,
                     &mut anchors,
                     &mut by_id,
@@ -384,7 +408,7 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
                     && let Some(AnchorState::InProgress(i)) = by_id.get(&id)
                 {
                     let i = *i;
-                    by_id.insert(id, AnchorState::Done(rc.clone(), i));
+                    by_id.insert(id, AnchorState::Done(rc.clone(), i, nodes - f.start));
                 }
                 push_child(&mut stack, rc);
             }
@@ -398,10 +422,11 @@ pub fn load(src: &str) -> Result<Document, YamlError> {
 
 #[allow(clippy::too_many_arguments)]
 fn start_collection(
+    start: u64,
     stack: &mut Vec<Frame>,
     anchors: &mut Vec<Anchor>,
     by_id: &mut HashMap<usize, AnchorState>,
-    lines: &[&str],
+    lines: &[Vec<char>],
     kind: Kind,
     line: usize,
     column: usize,
@@ -419,13 +444,12 @@ fn start_collection(
         by_id.insert(anchor_id, AnchorState::InProgress(anchors.len()));
         anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
     }
-    stack.push(Frame { node: n, anchor_id });
+    stack.push(Frame { node: n, anchor_id, start });
 }
 
 /// The first character of the node at the position after its anchor and tag.
-fn first_content_char(lines: &[&str], line: usize, column: usize) -> Option<char> {
-    let text = lines.get(line.checked_sub(1)?)?;
-    let mut chars = text.chars().skip(column.saturating_sub(1)).peekable();
+fn first_content_char(lines: &[Vec<char>], line: usize, column: usize) -> Option<char> {
+    let mut chars = rest(lines, line, column).iter().copied().peekable();
     loop {
         match chars.peek()? {
             '&' | '!' => {
@@ -445,9 +469,9 @@ fn first_content_char(lines: &[&str], line: usize, column: usize) -> Option<char
 /// reports it. saphyr-parser puts such a value at the start of the `:` token, or after the spaces which follow `-`.
 /// libyaml puts it at the end of the `:` or `-` token, and in a flow mapping (`{a: }`) at the start of the token
 /// after the `:`.
-fn empty_scalar_position(stack: &[Frame], lines: &[&str], line: usize, column: usize) -> (usize, usize) {
+fn empty_scalar_position(stack: &[Frame], lines: &[Vec<char>], line: usize, column: usize) -> (usize, usize) {
     let Some(top) = stack.last() else { return (line, column) };
-    let chars: Vec<char> = lines.get(line.wrapping_sub(1)).map(|l| l.chars().collect()).unwrap_or_default();
+    let chars: &[char] = lines.get(line.wrapping_sub(1)).map_or(&[], Vec::as_slice);
     let at = |i: usize| chars.get(i).copied();
     match top.node.kind {
         // A value: the key is already in the content
@@ -474,19 +498,26 @@ fn empty_scalar_position(stack: &[Frame], lines: &[&str], line: usize, column: u
 }
 
 /// The position of the first character from the position which is not a space, a line break or in a comment.
-fn next_token_position(lines: &[&str], line: usize, column: usize) -> (usize, usize) {
+fn next_token_position(lines: &[Vec<char>], line: usize, column: usize) -> (usize, usize) {
     let mut col = column;
     for (l, text) in lines.iter().enumerate().skip(line.saturating_sub(1)) {
-        for (i, c) in text.chars().enumerate().skip(col - 1) {
+        let start = (col - 1).min(text.len());
+        for (i, c) in text[start..].iter().enumerate() {
             match c {
                 ' ' | '\t' | '\r' => {}
                 '#' => break,
-                _ => return (l + 1, i + 1),
+                _ => return (l + 1, start + i + 1),
             }
         }
         col = 1;
     }
     (line, column)
+}
+
+/// The characters of the line from the 1-based column on.
+fn rest(lines: &[Vec<char>], line: usize, column: usize) -> &[char] {
+    let Some(text) = lines.get(line.wrapping_sub(1)) else { return &[] };
+    &text[column.saturating_sub(1).min(text.len())..]
 }
 
 fn push_child(stack: &mut [Frame], node: NodeRef) {
@@ -509,7 +540,7 @@ fn short_tag(t: &Tag) -> String {
 
 /// Turns a message of saphyr-parser into the message of libyaml that yaml.v4 reports. Both describe the problem
 /// after the context: "while parsing a block mapping, did not find expected key" is "did not find expected key".
-fn error_message(info: &str, lines: &[&str], line: usize, column: usize) -> String {
+fn error_message(info: &str, lines: &[Vec<char>], line: usize, column: usize) -> String {
     let m = info.trim();
     if m.ends_with("found unknown anchor") {
         return format!("unknown anchor '{}' referenced", name_after(lines, line, column, '*'));
@@ -527,28 +558,22 @@ fn error_message(info: &str, lines: &[&str], line: usize, column: usize) -> Stri
 
 /// Whether the innermost open collection is the mapping which saphyr makes of a single `key: value` pair in a flow
 /// sequence (`[a, b: c]`). It starts at its key, where a mapping in braces starts at `{`.
-fn in_implicit_pair(stack: &[Frame], lines: &[&str]) -> bool {
+fn in_implicit_pair(stack: &[Frame], lines: &[Vec<char>]) -> bool {
     let [.., outer, inner] = stack else { return false };
-    let opens_with = |n: &Node, c: char| {
-        lines.get(n.line.wrapping_sub(1)).and_then(|l| l.chars().nth(n.column.wrapping_sub(1))) == Some(c)
-    };
+    let opens_with =
+        |n: &Node, c: char| lines.get(n.line.wrapping_sub(1)).and_then(|l| l.get(n.column.wrapping_sub(1))) == Some(&c);
     inner.node.kind == Kind::Mapping && !opens_with(&inner.node, '{') && opens_with(&outer.node, '[')
 }
 
 /// Reads the name of an anchor (`&name`) or an alias (`*name`) at the position. A node with an anchor starts at the
 /// anchor, or at its tag when the tag comes first.
-fn name_after(lines: &[&str], line: usize, column: usize, sigil: char) -> String {
-    let Some(text) = lines.get(line.wrapping_sub(1)) else { return String::new() };
-    let rest: String = text.chars().skip(column.saturating_sub(1)).collect();
-    let rest = rest.as_str();
-    let start = match rest.find(sigil) {
-        Some(i) => i + sigil.len_utf8(),
-        None => return String::new(),
-    };
-    rest[start..].chars().take_while(|c| !c.is_whitespace() && !matches!(c, ',' | '[' | ']' | '{' | '}')).collect()
+fn name_after(lines: &[Vec<char>], line: usize, column: usize, sigil: char) -> String {
+    let rest = rest(lines, line, column);
+    let Some(start) = rest.iter().position(|&c| c == sigil) else { return String::new() };
+    rest[start + 1..].iter().take_while(|c| !c.is_whitespace() && !matches!(c, ',' | '[' | ']' | '{' | '}')).collect()
 }
 
-fn anchor_name(lines: &[&str], line: usize, column: usize) -> String {
+fn anchor_name(lines: &[Vec<char>], line: usize, column: usize) -> String {
     name_after(lines, line, column, '&')
 }
 
@@ -867,5 +892,25 @@ mod tests {
             let e = load(src).expect_err(src);
             assert_eq!((e.message.as_str(), e.line, e.column), (msg, line, column), "{src:?}");
         }
+    }
+
+    /// Aliases of aliases ("billion laughs") stop at [`MAX_ALIASED_NODES`] at the alias which passes it; ordinary
+    /// reuse of anchors is not limited.
+    #[test]
+    fn excessive_aliasing() {
+        let mut src = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+        for i in 1..8 {
+            let refs = vec![format!("*a{}", i - 1); 10].join(", ");
+            src.push_str(&format!("a{i}: &a{i} [{refs}]\n"));
+        }
+        // a5 has ten aliases of a4, 1,111,111 nodes in all, which pass the limit
+        let e = load(&src).expect_err("ten million nodes");
+        assert_eq!((e.message.as_str(), e.line), ("document contains excessive aliasing", 6));
+
+        let mut src = String::from("base: &base {runs-on: ubuntu-latest, timeout-minutes: 5}\njobs:\n");
+        for i in 0..1000 {
+            src.push_str(&format!("  j{i}: *base\n"));
+        }
+        assert!(load(&src).is_ok());
     }
 }

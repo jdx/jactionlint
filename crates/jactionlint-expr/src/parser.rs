@@ -106,13 +106,17 @@ impl Parser<'_, '_> {
     /// Runs one level of recursion of the parser, or fails when the expression nests deeper than [`MAX_NESTING`].
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         if self.depth >= MAX_NESTING {
-            self.error(format!("expression is nested too deeply. it can nest at most {MAX_NESTING} levels"));
+            self.too_deep();
             return None;
         }
         self.depth += 1;
         let r = f(self);
         self.depth -= 1;
         r
+    }
+
+    fn too_deep(&mut self) {
+        self.error(format!("expression is nested too deeply. it can nest at most {MAX_NESTING} levels"));
     }
 
     fn next(&mut self) -> Token {
@@ -246,9 +250,19 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// A chain of postfix operators (`a.b.c[0].*`) is read in a loop, but each operator wraps the tree so far in a
+    /// new node, so the chain counts towards [`MAX_NESTING`] like recursion does.
     fn parse_postfix_op(&mut self) -> Option<ExprNode> {
         let mut ret = self.parse_primary_expr()?;
+        let mut chain = 0;
         loop {
+            if matches!(self.cur.kind, TokenKind::Dot | TokenKind::LeftBracket) {
+                chain += 1;
+                if self.depth + chain > MAX_NESTING {
+                    self.too_deep();
+                    return None;
+                }
+            }
             match self.cur.kind {
                 TokenKind::Dot => {
                     self.next(); // eat '.'
@@ -273,7 +287,11 @@ impl Parser<'_, '_> {
                 }
                 TokenKind::LeftBracket => {
                     self.next(); // eat '['
-                    let idx = self.parse_logical_or()?;
+                    // The index is a child of the new node, as deep as the chain
+                    self.depth += chain;
+                    let idx = self.parse_logical_or();
+                    self.depth -= chain;
+                    let idx = idx?;
                     ret = ExprNode::IndexAccess { operand: Box::new(ret), index: Box::new(idx) };
                     if self.cur.kind != TokenKind::RightBracket {
                         self.unexpected("closing bracket ']' for index access", &[TokenKind::RightBracket]);
