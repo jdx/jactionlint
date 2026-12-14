@@ -37,6 +37,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **No arguments.** Until the port finds the workflows of the repository by itself, the command requires files or
   `-` and exits 2 without them, instead of checking nothing and succeeding.
 
+One known difference is not on purpose. yaml.v4 decodes the file in chunks of 512 bytes as its scanner reads on, so
+bytes which are not valid text are an error only when they are in a chunk that the parse of the first document
+reaches; past it, v2 checks the first document as usual. The port follows the scanner's reading, including the two
+tokens it reads into the next document (`decode_first_document` in jactionlint-yaml), except after a YAML syntax
+error in the first document: there it counts only a few characters past the error, so when the tokens after the error
+run into a later chunk which holds such bytes, the port reports the syntax error and v2 the decoding error.
+
 ## What v3 drops
 
 - **The Go library.** `github.com/jdx/jactionlint/v2` has no v3 successor. This replaces the "Go library" section
@@ -111,8 +118,16 @@ two do not meet:
 
 - the Rust tags start with the crate name, so release.yaml, which builds the Go release on `v*.*.*`, ignores them
 - the Rust release is a pre-release and is never marked "Latest"
-- release-please-config.json excludes `crates/`, `Cargo.toml`, `Cargo.lock`, release-plz.toml and rustfmt.toml from
-  the v2 changelog, and the auto-merge of releases only merges the release-please branch
+- release-please-config.json excludes `crates/` from v2: a commit that changes only files in it does not count for a
+  v2 release or its changelog. The auto-merge of releases only merges the release-please branch.
+
+`exclude-paths` of release-please only matches directories (a changed file must start with the path and a `/`), so
+the root files of the workspace (`Cargo.toml`, `Cargo.lock`, release-plz.toml, rustfmt.toml) cannot be excluded. A
+`feat` or `fix` commit of the port which also changes one of them, such as one adding a dependency, counts for v2 too
+and is listed in its changelog. To keep it out, add the dependency in a commit of its own with a type that v2 does not
+release (`build(rust):` or `chore(rust):`), or give the merged pull request such a type for release-please with a
+`BEGIN_COMMIT_OVERRIDE` block in its description. Moving the workspace out of the root (`crates/Cargo.toml`) would
+exclude it all, at the cost of running `cargo` from `crates/`.
 
 When v3 replaces v2, `jactionlint` takes the `v{{ version }}` tags and "Latest", and release-please is retired.
 

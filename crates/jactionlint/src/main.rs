@@ -44,7 +44,8 @@ fn main() -> ExitCode {
     }
     errors.sort_by(jactionlint::error::compare);
     for e in &errors {
-        println!("{e}");
+        // The rule ID, like the output of v2, not the kind of the golden files
+        println!("{}:{}:{}: {} [{}]", e.filepath, e.line, e.column, e.message, e.label());
     }
     if errors.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }

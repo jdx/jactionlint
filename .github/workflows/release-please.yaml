@@ -98,6 +98,14 @@ jobs:
         if: ${{ steps.find.outputs.found == 'true' }}
       - run: go generate
         if: ${{ steps.find.outputs.found == 'true' }}
+      # payload_data.rs is the Rust copy of event_payloads.go, which go generate may have changed. Its drift test in
+      # crates/jactionlint-expr rewrites it, so that the release PR passes the "Rust port" job of CI. Rust comes
+      # from the runner, without mbx.
+      - name: Update the Rust copy of the payload table
+        run: cargo test --locked -p jactionlint-expr payload_data_is_event_payloads_go
+        env:
+          JACTIONLINT_UPDATE_PAYLOAD_DATA: '1'
+        if: ${{ steps.find.outputs.found == 'true' }}
       - name: Check changes
         id: diff
         run: |
