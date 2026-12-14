@@ -29,13 +29,13 @@ pub fn parse(src: &str) -> (Option<Workflow>, Vec<Error>) {
             return (None, vec![Error::new(SYNTAX_CHECK_KIND, "yaml-syntax", e.line, e.column, m)]);
         }
     };
-    let mut p = Parser::new(yaml::source_lines(src));
+    let mut p = Parser::new(yaml::source_lines(src), "workflow-syntax");
     let mut w = p.parse(&doc);
     w.source = src.to_string();
     (Some(w), p.errors)
 }
 
-fn pos_at(n: &Node) -> Pos {
+pub(crate) fn pos_at(n: &Node) -> Pos {
     Pos::new(n.line, n.column)
 }
 
@@ -63,33 +63,36 @@ pub fn is_insert_directive(k: &Str) -> bool {
 }
 
 /// A key and its value in a mapping.
-struct Entry {
+pub(crate) struct Entry {
     /// The key, lowercased when the keys of the mapping are case insensitive.
-    id: String,
-    key: Str,
-    val: NodeRef,
+    pub(crate) id: String,
+    pub(crate) key: Str,
+    pub(crate) val: NodeRef,
 }
 
-struct Parser<'a> {
-    errors: Vec<Error>,
+pub(crate) struct Parser<'a> {
+    pub(crate) errors: Vec<Error>,
     /// The lines of the source.
     lines: Vec<&'a str>,
+    /// The ID of the syntax errors: "workflow-syntax", or "action-syntax" for the metadata of an action (`syntaxID`
+    /// in parse.go).
+    syntax_id: &'static str,
 }
 
 impl<'a> Parser<'a> {
-    fn new(lines: Vec<&'a str>) -> Parser<'a> {
-        Parser { errors: Vec::new(), lines }
+    pub(crate) fn new(lines: Vec<&'a str>, syntax_id: &'static str) -> Parser<'a> {
+        Parser { errors: Vec::new(), lines, syntax_id }
     }
 
-    fn error(&mut self, n: &Node, m: impl Into<String>) {
-        self.error_id_at("workflow-syntax", pos_at(n), m);
+    pub(crate) fn error(&mut self, n: &Node, m: impl Into<String>) {
+        self.error_id_at(self.syntax_id, pos_at(n), m);
     }
 
-    fn error_at(&mut self, pos: Pos, m: impl Into<String>) {
-        self.error_id_at("workflow-syntax", pos, m);
+    pub(crate) fn error_at(&mut self, pos: Pos, m: impl Into<String>) {
+        self.error_id_at(self.syntax_id, pos, m);
     }
 
-    fn error_id_at(&mut self, id: &str, pos: Pos, m: impl Into<String>) {
+    pub(crate) fn error_id_at(&mut self, id: &str, pos: Pos, m: impl Into<String>) {
         self.errors.push(Error::new(SYNTAX_CHECK_KIND, id, pos.line, pos.col, m));
     }
 
@@ -137,7 +140,7 @@ impl<'a> Parser<'a> {
 
     /// Reports the recursive aliases and the unused anchors, like `resolveAliases` in parse.go. src/yaml.rs already
     /// replaced the other aliases by their nodes.
-    fn resolve_aliases(&mut self, doc: &Document) {
+    pub(crate) fn resolve_aliases(&mut self, doc: &Document) {
         for a in &doc.recursive_aliases {
             let m = format!(
                 "recursive alias {} is found. anchor was declared at line {}, column {}",
@@ -155,7 +158,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn unexpected_key(&mut self, s: &Str, sec: &str, expected: &[&str]) {
+    pub(crate) fn unexpected_key(&mut self, s: &Str, sec: &str, expected: &[&str]) {
         let sec = if sec.contains(' ') { sec.to_string() } else { format!("{} section", go_quote(sec)) };
         let m = match expected.len() {
             1 => format!("expected {} key for {} but got {}", go_quote(expected[0]), sec, go_quote(&s.value)),
@@ -229,7 +232,7 @@ impl<'a> Parser<'a> {
         Some(self.new_string(n))
     }
 
-    fn parse_string(&mut self, n: &Node, allow_empty: bool) -> Str {
+    pub(crate) fn parse_string(&mut self, n: &Node, allow_empty: bool) -> Str {
         if !self.check_string(n, allow_empty) {
             return Str { pos: pos_at(n), ..Default::default() };
         }
@@ -265,7 +268,7 @@ impl<'a> Parser<'a> {
         self.parse_string_sequence(sec, n, allow_empty, allow_elem_empty)
     }
 
-    fn parse_bool(&mut self, n: &Node) -> Option<Bool> {
+    pub(crate) fn parse_bool(&mut self, n: &Node) -> Option<Bool> {
         if n.kind != Kind::Scalar || (n.tag != "!!bool" && n.tag != "!!str") {
             let m = format!("expected bool value but found {} node with {} tag", n.kind.name(), go_quote(&n.tag));
             self.error(n, m);
@@ -332,7 +335,7 @@ impl<'a> Parser<'a> {
     /// Calls `f` with each entry of the mapping, in the order of the source, like the iterator `parseMapping` in
     /// parse.go. It reports the merge keys and the duplicate keys, which it skips. `where_` names the mapping in the
     /// messages.
-    fn parse_mapping(
+    pub(crate) fn parse_mapping(
         &mut self,
         where_: &str,
         n: &Node,
@@ -400,7 +403,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_section_mapping(
+    pub(crate) fn parse_section_mapping(
         &mut self,
         section: &str,
         n: &Node,
@@ -1442,7 +1445,7 @@ impl<'a> Parser<'a> {
         ret
     }
 
-    fn parse_steps(&mut self, sec: &str, n: &Node) -> Option<Vec<Step>> {
+    pub(crate) fn parse_steps(&mut self, sec: &str, n: &Node) -> Option<Vec<Step>> {
         if !self.check_sequence(sec, n, false) {
             return None;
         }
