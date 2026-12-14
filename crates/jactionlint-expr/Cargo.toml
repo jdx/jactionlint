@@ -11,3 +11,7 @@ keywords = ["github-actions", "linter"]
 categories = ["development-tools"]
 
 [dependencies]
+jactionlint-core.workspace = true
+
+[dev-dependencies]
+regex.workspace = true

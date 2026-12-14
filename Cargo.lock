@@ -179,6 +179,10 @@ version = "0.0.1"
 [[package]]
 name = "jactionlint-expr"
 version = "0.0.1"
+dependencies = [
+ "jactionlint-core",
+ "regex",
+]
 
 [[package]]
 name = "jactionlint-fix"

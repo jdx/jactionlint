@@ -316,6 +316,66 @@ pub fn go_format_float(f: f64) -> String {
     s
 }
 
+/// `strconv.QuoteRune`, which `%q` of a rune uses: in single quotes, with the escapes of `go_quote`.
+pub fn go_quote_rune(r: char) -> String {
+    match r {
+        '\'' => "'\\''".to_string(),
+        '"' => "'\"'".to_string(),
+        _ => {
+            let q = go_quote(&r.to_string());
+            format!("'{}'", &q[1..q.len() - 1])
+        }
+    }
+}
+
+/// The strings quoted with `%q` and joined with ", " (`quotes` in quotes.go).
+pub fn quotes<S: AsRef<str>>(ss: &[S]) -> String {
+    let mut b = String::new();
+    for (i, s) in ss.iter().enumerate() {
+        if i > 0 {
+            b.push_str(", ");
+        }
+        b.push_str(&go_quote(s.as_ref()));
+    }
+    b
+}
+
+/// The strings sorted byte-wise (as `sort.Strings`), quoted and joined (`sortedQuotes` in quotes.go).
+pub fn sorted_quotes<S: AsRef<str>>(ss: &[S]) -> String {
+    let mut v: Vec<&str> = ss.iter().map(AsRef::as_ref).collect();
+    v.sort_unstable();
+    quotes(&v)
+}
+
+/// `strings.EqualFold`: equal under simple Unicode case folding.
+pub fn go_equal_fold(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    fn single(mut it: impl Iterator<Item = char>) -> Option<char> {
+        match (it.next(), it.next()) {
+            (Some(c), None) => Some(c),
+            _ => None,
+        }
+    }
+    let (mut ai, mut bi) = (a.chars(), b.chars());
+    loop {
+        match (ai.next(), bi.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) => {
+                // The orbit of a few characters, such as 'ſ' and 's' or 'K' (Kelvin) and 'k', meets only in one case
+                let same = x == y
+                    || single(x.to_lowercase()).is_some_and(|l| Some(l) == single(y.to_lowercase()))
+                    || single(x.to_uppercase()).is_some_and(|u| Some(u) == single(y.to_uppercase()));
+                if !same {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +465,32 @@ mod tests {
     fn string_slice() {
         assert_eq!(go_string_slice(&["a", "b", "c"]), "[a b c]");
         assert_eq!(go_string_slice(&[] as &[&str]), "[]");
+    }
+
+    #[test]
+    fn quote_rune_like_go() {
+        assert_eq!(go_quote_rune('a'), "'a'");
+        assert_eq!(go_quote_rune('\''), r"'\''");
+        assert_eq!(go_quote_rune('"'), r#"'"'"#);
+        assert_eq!(go_quote_rune('\\'), r"'\\'");
+        assert_eq!(go_quote_rune('\n'), r"'\n'");
+        assert_eq!(go_quote_rune('\0'), r"'\x00'");
+        assert_eq!(go_quote_rune('\u{feff}'), "'\\ufeff'");
+    }
+
+    #[test]
+    fn quoted_lists() {
+        assert_eq!(quotes::<&str>(&[]), "");
+        assert_eq!(quotes(&["b", "a"]), r#""b", "a""#);
+        assert_eq!(sorted_quotes(&["b", "a", "B"]), r#""B", "a", "b""#);
+    }
+
+    #[test]
+    fn equal_fold_like_go() {
+        assert!(go_equal_fold("GITHUB_TOKEN", "github_token"));
+        assert!(go_equal_fold("\u{212a}", "k"));
+        assert!(go_equal_fold("\u{17f}", "S"));
+        assert!(!go_equal_fold("a", "ab"));
+        assert!(!go_equal_fold("a", "b"));
     }
 }
