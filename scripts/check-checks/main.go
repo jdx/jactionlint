@@ -318,7 +318,9 @@ func cloneWithBranches(dir string, branches []string) error {
 			return err
 		}
 	}
-	return git("clone", "-q", "--origin", "origin", "file://"+filepath.ToSlash(src), dir)
+	// A path, not a file:// URL, whose escapes would change a path with % in it. The file transport is allowed for this
+	// clone only, whatever protocol.file.allow says in the global configuration.
+	return git("-c", "protocol.file.allow=always", "clone", "-q", "--no-local", "--origin", "origin", src, dir)
 }
 
 func sortedKeys(m map[string]string) []string {

@@ -22,7 +22,7 @@ func branchRepo(t *testing.T, def string, branches []string, cloneArgs ...string
 	for _, b := range branches {
 		gitRun(t, src, "branch", b)
 	}
-	gitRun(t, "", append(append([]string{"clone", "-q", "--origin", "origin"}, cloneArgs...), "file://"+filepath.ToSlash(src), dst)...)
+	gitRun(t, "", append(append([]string{"-c", "protocol.file.allow=always", "clone", "-q", "--no-local", "--origin", "origin"}, cloneArgs...), src, dst)...)
 	return dst
 }
 
