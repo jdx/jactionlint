@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use jactionlint_core::gofmt::{go_equal_fold, go_quote};
 
 use crate::comments::CommentIndex;
-use crate::graph::{ActionCallers, WorkflowCallers, trigger_danger};
+use crate::graph::{ActionCallers, WorkflowCallers, WorkflowGroups, trigger_danger};
 use crate::scalar_map::ScalarSource;
 
 /// A position in the file (`Pos` in ast.go).
@@ -831,8 +831,10 @@ pub struct Workflow {
     /// The jobs of the local workflows which call this reusable workflow directly. They tell what the callers pass
     /// in "with:". Empty when the linter did not look or nothing in the repository calls the workflow.
     pub caller_jobs: Vec<Job>,
-    // TODO(step 8): `calleeGroups`, the concurrency groups of the local reusable workflows which this workflow calls
-    // (see `CallGraph`), when the concurrency rules are ported.
+    /// The concurrency groups of the local reusable workflows which this workflow calls, by their paths relative to
+    /// the root of the repository (`calleeGroups`). `None` when the linter did not look or there is nothing to
+    /// compare.
+    pub callee_groups: Option<std::collections::HashMap<String, Arc<WorkflowGroups>>>,
     /// The content of the source file.
     pub source: String,
 }

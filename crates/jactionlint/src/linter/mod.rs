@@ -401,7 +401,12 @@ impl Linter {
     /// `callGraphOf`: the call graph of the repository, built once when it is first needed.
     pub(crate) fn call_graph_of(&self, p: &Project) -> Arc<OnceLock<CallGraph>> {
         let cell = self.graphs.lock().unwrap().entry(p.root_dir().to_string()).or_default().clone();
-        cell.get_or_init(|| CallGraph::new(p.root_dir()));
+        cell.get_or_init(|| {
+            CallGraph::with_groups(
+                p.root_dir(),
+                Some(jactionlint_rules::rules::concurrency_deadlock::groups_of_workflow),
+            )
+        });
         cell
     }
 
@@ -925,6 +930,7 @@ impl Linter {
                 w.inherited_secrets = g.all_callers_inherit_secrets(rel);
                 w.caller_events = Some(g.caller_events_of(rel));
                 w.caller_jobs = g.caller_jobs_of(rel);
+                w.callee_groups = g.callee_groups_of(rel);
             }
         }
 

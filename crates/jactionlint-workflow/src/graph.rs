@@ -134,6 +134,29 @@ pub fn trigger_danger(event: &str) -> i32 {
     }
 }
 
+/// The concurrency group of a workflow or of one of its jobs, in the form which concurrency-deadlock compares
+/// (`groupRef` of rule_concurrency_deadlock.go).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GroupRef {
+    /// The group in canonical form: lower case (group names are case insensitive), the expressions without spaces.
+    pub norm: String,
+    /// The group as written.
+    pub raw: String,
+    pub line: usize,
+    /// Where the group is set: "workflow" or `job "id"`.
+    pub where_: String,
+}
+
+/// The groups of a workflow which can be compared (`workflowGroups`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorkflowGroups {
+    pub top: Option<GroupRef>,
+    pub jobs: Vec<GroupRef>,
+}
+
+/// `groupsOfWorkflow`, which needs the expression parser: the rules give it to [`CallGraph::with_groups`].
+pub type GroupsOf = fn(&Workflow) -> Option<WorkflowGroups>;
+
 /// The events of the local workflows which run a reusable workflow. Unlike the callers of an action they are not
 /// judged by the most dangerous one: a rule asks which events can reach the workflow.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -361,8 +384,8 @@ pub struct CallGraph {
     callers: HashMap<GraphNode, Vec<GraphNode>>,
     /// The steps of a node that run the local action of another node.
     calls: HashMap<(GraphNode, GraphNode), Vec<ExecAction>>,
-    // TODO(step 8): `groups`, the concurrency groups of each workflow (`groupsOfWorkflow` of
-    // rule_concurrency_deadlock.go, which needs the expression parser), and `calleeGroupsOf`.
+    /// The concurrency groups of each workflow by path, for the workflows that have a group which can be compared.
+    groups: HashMap<String, Arc<WorkflowGroups>>,
     /// The edges from a workflow to a reusable workflow that has a job calling it without "secrets: inherit".
     not_inheriting: HashSet<(GraphNode, GraphNode)>,
     /// The jobs of a workflow that call the local reusable workflow of another node, by the edge.
@@ -376,8 +399,14 @@ fn read_text(path: &str) -> Option<String> {
 }
 
 impl CallGraph {
-    /// Builds the call graph of the repository in `root` (`newCallGraph`).
+    /// Builds the call graph of the repository in `root` (`newCallGraph`), without the concurrency groups.
     pub fn new(root: &str) -> CallGraph {
+        CallGraph::with_groups(root, None)
+    }
+
+    /// Builds the call graph of the repository in `root` (`newCallGraph`), with the concurrency groups of the
+    /// workflows when `groups_of` is given.
+    pub fn with_groups(root: &str, groups_of: Option<GroupsOf>) -> CallGraph {
         let mut g = CallGraph {
             root: root.to_string(),
             callees: HashMap::new(),
@@ -386,6 +415,7 @@ impl CallGraph {
             action_files: HashMap::new(),
             callers: HashMap::new(),
             calls: HashMap::new(),
+            groups: HashMap::new(),
             not_inheriting: HashSet::new(),
             job_calls: HashMap::new(),
             memo: Mutex::new(Memo::default()),
@@ -400,6 +430,9 @@ impl CallGraph {
             let Some(src) = read_text(&f) else { continue };
             let Some(w) = parse(&src).0 else { continue };
             g.workflow_files.insert(rel.clone(), f);
+            if let Some(gr) = groups_of.and_then(|f| f(&w)) {
+                g.groups.insert(rel.clone(), Arc::new(gr));
+            }
             let n = GraphNode::workflow(rel);
             for j in w.jobs.iter().flat_map(|m| m.values()) {
                 if let Some(wc) = &j.workflow_call
@@ -622,6 +655,21 @@ impl CallGraph {
                 && let Some(jobs) = self.job_calls.get(&(from.clone(), to.clone()))
             {
                 ret.extend(jobs.iter().cloned());
+            }
+        }
+        ret
+    }
+
+    /// The concurrency groups of the local reusable workflows which the workflow at the path (relative to the root
+    /// with "/") calls, by their paths (`calleeGroupsOf`). `None` when there is none.
+    pub fn callee_groups_of(&self, rel: &str) -> Option<HashMap<String, Arc<WorkflowGroups>>> {
+        let mut ret: Option<HashMap<String, Arc<WorkflowGroups>>> = None;
+        for to in self.callees(&GraphNode::workflow(rel)) {
+            if to.kind != NodeKind::Workflow {
+                continue;
+            }
+            if let Some(g) = self.groups.get(&to.path) {
+                ret.get_or_insert_default().insert(to.path.clone(), Arc::clone(g));
             }
         }
         ret

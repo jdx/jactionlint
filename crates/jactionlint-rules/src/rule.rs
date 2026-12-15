@@ -282,11 +282,20 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::cache_poisoning::FACTORY,
     &crate::rules::checkout_static_credentials::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
+    &crate::rules::concurrency_cancels_prs::FACTORY,
+    &crate::rules::concurrency_cancels_release::FACTORY,
+    &crate::rules::concurrency_deadlock::FACTORY,
+    &crate::rules::concurrency_limits::FACTORY,
     &crate::rules::duplicate_triggers::FACTORY,
     &crate::rules::event_name_never_received::FACTORY,
+    &crate::rules::gate_job_skipped_on_failure::FACTORY,
     &crate::rules::github_app::FACTORY,
     &crate::rules::unsound_contains::FACTORY,
     &crate::rules::unsound_prefix_match::FACTORY,
+    &crate::rules::unused_job_output::FACTORY,
+    &crate::rules::unused_needs::FACTORY,
+    &crate::rules::unused_workflow_input::FACTORY,
+    &crate::rules::unused_workflow_secret::FACTORY,
 ];
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
