@@ -83,16 +83,31 @@ impl UntrustedInputSearchRoots {
         id
     }
 
-    fn find_object_prop(&self, id: usize, name: &str) -> Option<usize> {
+    /// The node of the root of the context (`BuiltinUntrustedInputs[name]`). The name must be normalized.
+    pub fn root(&self, name: &str) -> Option<usize> {
+        self.roots.get(name).copied()
+    }
+
+    /// The child of the node with the property name (`findObjectProp`).
+    pub fn find_object_prop(&self, id: usize, name: &str) -> Option<usize> {
         self.nodes[id].children.as_ref()?.get(&normalize_context_name(name)).copied()
     }
 
-    fn find_array_elem(&self, id: usize) -> Option<usize> {
+    /// The child `*` of the node, the elements of an array (`findArrayElem`).
+    pub fn find_array_elem(&self, id: usize) -> Option<usize> {
         self.find_object_prop(id, "*")
     }
 
-    /// The path like `github.event.commits.*.body` of the node.
-    fn path(&self, id: usize) -> String {
+    /// The children of the node sorted by name, `None` for a leaf (`Children` of the Go map).
+    pub fn children(&self, id: usize) -> Option<Vec<usize>> {
+        let c = self.nodes[id].children.as_ref()?;
+        let mut v: Vec<(&String, usize)> = c.iter().map(|(n, i)| (n, *i)).collect();
+        v.sort();
+        Some(v.into_iter().map(|(_, i)| i).collect())
+    }
+
+    /// The path like `github.event.commits.*.body` of the node (`String`).
+    pub fn path(&self, id: usize) -> String {
         let n = &self.nodes[id];
         match n.parent {
             Some(p) if !self.nodes[p].name.is_empty() => format!("{}.{}", self.path(p), n.name),
