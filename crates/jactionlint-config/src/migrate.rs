@@ -74,6 +74,46 @@ fn head_comment_start(lines: &[&str], i: usize) -> usize {
     s
 }
 
+/// The text of the scalar node which starts at the 0-based line and column (in characters), after its tag and
+/// anchor: the byte offset where it starts in the line, and the 0-based line and the byte offset where it ends. A
+/// quoted scalar is followed to its closing quote, through escapes and lines.
+fn scalar_span(lines: &[&str], line: usize, column: usize, v: &Node) -> Option<(usize, usize, usize)> {
+    let text = lines.get(line)?;
+    let mut start = text.char_indices().nth(column)?.0;
+    // the tag and the anchor
+    while matches!(text.as_bytes().get(start), Some(b'!' | b'&')) {
+        start += text[start..].find([' ', '\t']).unwrap_or(text.len() - start);
+        start += text[start..].len() - text[start..].trim_start_matches([' ', '\t']).len();
+    }
+    let q = match v.style {
+        Style::SingleQuoted => b'\'',
+        Style::DoubleQuoted => b'"',
+        _ => {
+            let end = start + v.value.len();
+            return (text.get(start..end) == Some(v.value.as_str())).then_some((start, line, end));
+        }
+    };
+    if text.as_bytes().get(start) != Some(&q) {
+        return None;
+    }
+    let mut i = start + 1;
+    for (l, t) in lines.iter().enumerate().skip(line) {
+        let b = t.as_bytes();
+        while i < b.len() {
+            let escape = if q == b'"' { b[i] == b'\\' } else { b[i] == q && b.get(i + 1) == Some(&q) };
+            if escape {
+                i += 2;
+            } else if b[i] == q {
+                return Some((start, l, i + 1));
+            } else {
+                i += 1;
+            }
+        }
+        i = 0;
+    }
+    None
+}
+
 /// Where the text of the last entry of the flow mapping which starts at the 0-based line and column (in characters)
 /// ends: the 0-based line and the byte offset in it after its last character, a comma after the entry included. The
 /// scan follows the nesting of the brackets and skips quoted scalars and comments, which can hold brackets too.
@@ -160,13 +200,13 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
 
     if let Some(v) = profile_value {
         let l = v.line - 1;
-        let line = lines[l];
-        let start = line.char_indices().nth(v.column - 1).map(|(i, _)| i).unwrap_or(line.len());
-        let len = match v.style {
-            Style::SingleQuoted | Style::DoubleQuoted => v.value.len() + 2,
-            _ => v.value.len(),
+        let Some((start, end_line, end)) = scalar_span(&lines, l, v.column - 1, v) else {
+            return Err("could not migrate the config: \"profile\" is not a value it can edit".to_string());
         };
-        out[l] = Some(format!("{}pedantic{}", &line[..start], &line[(start + len).min(line.len())..]));
+        out[l] = Some(format!("{}pedantic{}", &lines[l][..start], &lines[end_line][end..]));
+        for o in out.iter_mut().take(end_line + 1).skip(l + 1) {
+            *o = None;
+        }
     }
 
     // Remove the deprecated keys and the comments right above them
@@ -489,6 +529,19 @@ paths:
         assert_eq!(out, "profile: pedantic # x\nrules:\n  \"unpinned-uses\": warn\n");
         let (out, _) = migrate_config("profile: 'all'\n").unwrap();
         assert_eq!(out, "profile: pedantic\n");
+        for src in [
+            "profile: \"a\\x6cl\" # x\n",
+            "profile: 'strict' # x\n",
+            "profile: \"stri\\u0063t\" # x\n",
+            "profile: !!str \"a\\x6cl\" # x\n",
+            "profile: &p \"al\\\n  l\" # x\n",
+            "profile: \"st\\\n  rict\" # x\n",
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(migrated, ["profile"], "{src:?}");
+            let want = src.split_once('"').or_else(|| src.split_once('\'')).unwrap().0;
+            assert_eq!(out, format!("{want}pedantic # x\n"), "{src:?}");
+        }
     }
 
     #[test]
