@@ -230,7 +230,8 @@ jobs:
           dir="$(mktemp -d)"
           bash ./scripts/download-jactionlint.bash "${TAG#v}" "$dir"
           "$dir/jactionlint" --version
-          "$dir/jactionlint" --version | head -n 1 | grep -qxF "${TAG#v}"
+          version="$("$dir/jactionlint" --version)"
+          [ "${version%%$'\n'*}" = "${TAG#v}" ]
 
   # The version that users copy names the release only once it is published, so the release pull request cannot bump
   # it: the default of the download script and of action.yml, the lines marked `x-release-version` (the image tag, the
