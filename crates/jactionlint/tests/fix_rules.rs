@@ -397,6 +397,25 @@ fn require_permissions_reusable_message() {
     );
 }
 
+/// An action which is not known to only read the repository makes the fix unsafe also inside a `parallel:` group,
+/// where v2 does not look and gives a safe fix.
+#[test]
+fn require_permissions_parallel_action_is_unsafe() {
+    let cfg = config("rules:\n  missing-permissions: error\n");
+    let lint = |inner: &str| {
+        let src = format!(
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - parallel:\n          - {inner}\n          - run: echo\n"
+        );
+        lint_path(&cfg, "test.yaml", src.as_bytes())
+    };
+    let errs = lint("uses: some/writer-action@v1");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].fix.as_ref().is_some_and(|f| f.unsafe_), "an unknown action in parallel: {:?}", errs[0].fix);
+    let errs = lint("uses: actions/checkout@v4");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].fix.as_ref().is_some_and(|f| !f.unsafe_), "a read-only action in parallel: {:?}", errs[0].fix);
+}
+
 /// `ruleConfig("anonymous-definition")`.
 fn anonymous_config() -> Config {
     config("rules:\n  missing-timeout: off\n  anonymous-definition: error\n")

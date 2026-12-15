@@ -146,7 +146,8 @@ pub fn only_reads_repository(w: &Workflow, src: &[u8]) -> bool {
             // "contents: read" removes "packages: read"
             return false;
         }
-        for s in j.steps.iter().flatten() {
+        // the steps of `parallel:` groups too, which v2 skips (`onlyReadsRepository` reads `j.Steps`)
+        for s in flatten_steps(j.steps.as_deref().unwrap_or_default()) {
             let Some(Exec::Action(a)) = &s.exec else { continue };
             let Some(uses) = &a.uses else { continue };
             let u = UsesRef::parse(&uses.value);
