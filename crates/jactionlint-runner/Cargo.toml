@@ -24,6 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tiny_http.workspace = true
+usage-rs.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

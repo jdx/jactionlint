@@ -1,10 +1,9 @@
-//! The port of command.go: the command line of jactionlint. [`main`] runs what the options ask for and returns the
-//! exit status.
+//! The port of command.go: the command line of jactionlint. [`Command::main`] parses the arguments with usage-rs
+//! ([`options`] declares them), runs what they ask for and returns the exit status.
 
 pub mod completion;
 pub mod explain;
 pub mod options;
-#[cfg(feature = "run")]
 mod run;
 pub mod update;
 
@@ -23,7 +22,7 @@ use crate::linter::hint::hints_disabled_by_env;
 use crate::linter::timeouts::TimeoutOptions;
 use crate::linter::{ColorOption, LintError, Linter, LinterOptions};
 use crate::output::Output;
-use options::{CommandFlags, FixMode, OptionalValue};
+use options::{Cli, Commands, FixMode, Parsed};
 
 /// `ExitStatusSuccessNoProblem`.
 pub const EXIT_OK: i32 = 0;
@@ -126,7 +125,8 @@ struct Run<'a> {
     diff: bool,
     /// `--fix-rules`
     fix_rules: Vec<String>,
-    baseline_write: &'a OptionalValue,
+    /// `--baseline-write`, with its file when one is given
+    baseline_write: Option<&'a str>,
     online_report: String,
     working_dir: String,
 }
@@ -203,7 +203,7 @@ impl Command<'_> {
                     "--export-facts cannot be used with stdin because the facts are about the files of a repository",
                 ));
             }
-            if r.fix != FixMode::None || r.baseline_write.set || r.migrate_ignores {
+            if r.fix != FixMode::None || r.baseline_write.is_some() || r.migrate_ignores {
                 return Err(LintError::usage(
                     "--export-facts cannot be combined with --fix, --diff, --baseline-write or --migrate-ignores: it only reads",
                 ));
@@ -218,7 +218,7 @@ impl Command<'_> {
                     "--suggest-timeouts cannot be used with stdin because the report is about the workflows of a repository",
                 ));
             }
-            if r.fix != FixMode::None || r.baseline_write.set || r.migrate_ignores {
+            if r.fix != FixMode::None || r.baseline_write.is_some() || r.migrate_ignores {
                 return Err(LintError::usage(
                     "--suggest-timeouts cannot be combined with --fix, --diff, --baseline-write or --migrate-ignores: it only reads",
                 ));
@@ -237,7 +237,7 @@ impl Command<'_> {
             args = l.with_actions_lock_files(args)?;
         }
 
-        if r.baseline_write.set {
+        if let Some(baseline_file) = r.baseline_write {
             if stdin_only {
                 return Err(LintError::usage(
                     "--baseline-write cannot be used with stdin because the baseline would not know the file",
@@ -246,7 +246,7 @@ impl Command<'_> {
             if r.fix != FixMode::None {
                 return Err(LintError::usage("--baseline-write cannot be combined with --fix"));
             }
-            let res = l.write_baseline(&args, &r.baseline_write.value)?;
+            let res = l.write_baseline(&args, baseline_file)?;
             let state = if res.changed { "Wrote" } else { "Baseline is up to date:" };
             self.stdout.write_str(&format!(
                 "{state} {} for {} in {}\n",
@@ -295,25 +295,29 @@ impl Command<'_> {
 
     /// `Main`: runs the command with the arguments, the program name first, and returns the exit status.
     pub fn main(&mut self, args: &[String]) -> i32 {
-        #[cfg(feature = "run")]
-        if let Some(code) = run::main(args, &self.stdout, &self.stderr) {
-            return code;
-        }
-        if update::is_update_command(args) {
-            return self.update_main(&args[2..]);
-        }
-        let mut f = match CommandFlags::parse(&args[1.min(args.len())..]) {
-            Ok(f) => f,
-            Err(e) => {
-                self.stderr.write_str(&format!("jactionlint: {e} (try --help)\n"));
+        let cli = match options::parse(
+            args.get(1..).unwrap_or_default(),
+            self.stdout.is_terminal(),
+            self.stderr.is_terminal(),
+        ) {
+            Parsed::Cli(cli) => cli,
+            Parsed::Stdout(s) => {
+                self.stdout.write_str(&s);
+                return EXIT_OK;
+            }
+            Parsed::Stderr(s) => {
+                self.stderr.write_str(&s);
                 return EXIT_USAGE;
             }
         };
-        if f.help {
-            self.stdout.write_str(&options::help_text());
-            return EXIT_OK;
+        let Cli { version, common, lint, files, command, .. } = *cli;
+        match command {
+            Some(Commands::Run(o)) => return run::run(*o, &self.stdout, &self.stderr),
+            Some(Commands::Cache(o)) => return run::cache(o, &self.stdout, &self.stderr),
+            Some(Commands::Update(o)) => return self.update_main(*o),
+            None => {}
         }
-        if f.version {
+        if version {
             let (os, arch) = go_platform();
             self.stdout.write_str(&format!(
                 "{}\n{INSTALLED_FROM}\nbuilt with rustc compiler for {os}/{arch}\n",
@@ -321,8 +325,94 @@ impl Command<'_> {
             ));
             return EXIT_OK;
         }
+        self.lint_main(common, lint, files)
+    }
+
+    /// The options of the linter that `update` shares, as [`LinterOptions`]. The error is the message of an invalid
+    /// value, a usage error.
+    fn linter_options(&self, c: &options::Common) -> Result<LinterOptions, String> {
+        let mut opts = LinterOptions {
+            verbose: c.verbose,
+            debug: c.debug,
+            oneline: c.oneline,
+            show_rule_ids: c.rule_ids,
+            show_doc_urls: c.show_doc_urls,
+            show_fix_status: c.show_fix_status,
+            finding_context: c.finding_context,
+            config_file: c.config_file.clone().unwrap_or_default(),
+            format: c.format.clone().unwrap_or_default(),
+            stdin_file_name: c.stdin_filename.clone().unwrap_or_else(|| "<stdin>".to_string()),
+            working_dir: self.working_dir.clone(),
+            baseline_check: c.baseline_check,
+            sarif_hide_baselined: c.sarif_hide_baselined,
+            shellcheck: c.shellcheck.clone().unwrap_or_else(|| "shellcheck".to_string()),
+            pyflakes: c.pyflakes.clone().unwrap_or_else(|| "pyflakes".to_string()),
+            ruff: c.ruff.clone().unwrap_or_default(),
+            shellcheck_rc_file: c.shellcheck_rcfile.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        // A command the user named must exist: the default is looked up on PATH and a missing one only costs a note
+        opts.shellcheck_required = c.shellcheck.is_some() && !opts.shellcheck.is_empty();
+        opts.pyflakes_required = c.pyflakes.is_some() && !opts.pyflakes.is_empty();
+        let min_severity = c.min_severity.as_deref().unwrap_or("info");
+        match Severity::parse(min_severity) {
+            Some(s) if s != Severity::Off => opts.min_severity = s,
+            _ => {
+                return Err(format!(
+                    "invalid value {} for --min-severity. available values are \"info\", \"warn\" and \"error\"",
+                    go_quote(min_severity)
+                ));
+            }
+        }
+        if let Some(p) = c.profile.as_deref().filter(|p| !p.is_empty()) {
+            match Profile::parse(p) {
+                Ok(p) => opts.profile = Some(p),
+                Err(_) => {
+                    return Err(format!(
+                        "invalid value {} for --profile. available values are \"correctness\", \"default\" and \"pedantic\"",
+                        go_quote(p)
+                    ));
+                }
+            }
+        }
+        opts.ignore_patterns = c.ignore.clone();
+        if let Some(o) = c.color {
+            opts.color = o.0;
+        }
+        if c.no_color {
+            opts.color = ColorOption::Never;
+        }
+        Ok(opts)
+    }
+
+    /// The online options of the command line that `update` shares, and the mode of `--online`.
+    fn online_options(c: &options::Common) -> OnlineOptions {
+        let mut online_opts = OnlineOptions {
+            api_url: c.online_api_url.clone().unwrap_or_default(),
+            token_env: c.online_token_env.clone().unwrap_or_default(),
+            token_file: c.online_token_file.clone().unwrap_or_default(),
+            github_com_token_env: c.online_github_com_token_env.clone().unwrap_or_default(),
+            github_com_token_file: c.online_github_com_token_file.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        online_opts.cache_ttl = c.online_cache_ttl.map(|d| d.0);
+        online_opts.github_com_fallback = c.online_github_com_fallback.map(|b| b.0);
+        online_opts.max_rate_limit_wait = c.online_max_wait.map(|d| d.0);
+        let allow = options::split_list(&c.online_allow);
+        if !allow.is_empty() {
+            online_opts.allow = Some(allow);
+        }
+        let deny = options::split_list(&c.online_deny);
+        if !deny.is_empty() {
+            online_opts.deny = Some(deny);
+        }
+        online_opts
+    }
+
+    /// Runs the linter, or the option that prints and exits, and returns the exit status.
+    fn lint_main(&mut self, c: options::Common, f: options::LintOnly, files: Vec<String>) -> i32 {
         if f.list_rules {
-            match jactionlint_config::select::rule_list_output(&f.format) {
+            match jactionlint_config::select::rule_list_output(c.format.as_deref().unwrap_or_default()) {
                 Ok(s) => self.stdout.write_str(&s),
                 Err(e) => {
                     self.eprintln(&e);
@@ -353,8 +443,8 @@ impl Command<'_> {
             }
             return EXIT_OK;
         }
-        if f.changed("completion") {
-            match completion::write_completion(&f.completion) {
+        if let Some(shell) = &f.completion {
+            match completion::write_completion(shell) {
                 Ok(s) => self.stdout.write_str(&s),
                 Err(e) => {
                     self.eprintln(&e.message);
@@ -363,8 +453,8 @@ impl Command<'_> {
             }
             return EXIT_OK;
         }
-        if f.changed("explain") {
-            match explain::explain_rule(&f.explain) {
+        if let Some(id) = &f.explain {
+            match explain::explain_rule(id) {
                 Ok(s) => self.stdout.write_str(&s),
                 Err(e) => {
                     self.eprintln(&e.message);
@@ -374,60 +464,26 @@ impl Command<'_> {
             return EXIT_OK;
         }
 
-        let mut opts = LinterOptions {
-            verbose: f.verbose,
-            debug: f.debug,
-            oneline: f.oneline,
-            show_rule_ids: f.rule_ids,
-            show_doc_urls: f.show_doc_urls,
-            show_fix_status: f.show_fix_status,
-            finding_context: f.finding_context,
-            config_file: f.config_file.clone(),
-            format: f.format.clone(),
-            stdin_file_name: f.stdin_file_name.clone(),
-            working_dir: self.working_dir.clone(),
-            baseline_check: f.baseline_check,
-            sarif_hide_baselined: f.sarif_hide_baselined,
-            shellcheck: f.shellcheck.clone(),
-            pyflakes: f.pyflakes.clone(),
-            ruff: f.ruff.clone(),
-            shellcheck_rc_file: f.shellcheck_rcfile.clone(),
-            ..Default::default()
+        let mut opts = match self.linter_options(&c) {
+            Ok(o) => o,
+            Err(e) => {
+                self.eprintln(&e);
+                return EXIT_USAGE;
+            }
         };
         if let Some(h) = self.on_rules_created.clone() {
             opts.on_rules_created = Some(Box::new(move |rules| h(rules)));
         }
-
-        match Severity::parse(&f.min_severity) {
-            Some(s) if s != Severity::Off => opts.min_severity = s,
-            _ => {
-                self.eprintln(&format!(
-                    "invalid value {} for --min-severity. available values are \"info\", \"warn\" and \"error\"",
-                    go_quote(&f.min_severity)
-                ));
-                return EXIT_USAGE;
-            }
-        }
-        if !f.profile.is_empty() {
-            match Profile::parse(&f.profile) {
-                Ok(p) => opts.profile = Some(p),
-                Err(_) => {
-                    self.eprintln(&format!(
-                        "invalid value {} for --profile. available values are \"correctness\", \"default\" and \"pedantic\"",
-                        go_quote(&f.profile)
-                    ));
-                    return EXIT_USAGE;
-                }
-            }
-        }
-        if f.baseline_write.set && (f.baseline.set || f.no_baseline || f.baseline_check) {
+        let baseline = f.baseline.as_ref().map(|v| v.as_ref().map(|b| b.0.as_str()).unwrap_or_default());
+        let baseline_write = f.baseline_write.as_ref().map(|v| v.as_ref().map(|b| b.0.as_str()).unwrap_or_default());
+        if baseline_write.is_some() && (baseline.is_some() || f.no_baseline || c.baseline_check) {
             self.eprintln(
                 "--baseline-write cannot be combined with --baseline or --baseline-check: it records every finding",
             );
             return EXIT_USAGE;
         }
         if f.no_ignores {
-            if f.baseline.set || f.baseline_check || f.baseline_write.set {
+            if baseline.is_some() || c.baseline_check || baseline_write.is_some() {
                 self.eprintln(
                     "--no-ignores cannot be combined with --baseline, --baseline-check or --baseline-write: it turns the baseline off",
                 );
@@ -435,19 +491,22 @@ impl Command<'_> {
             }
             opts.no_ignores = true;
         }
-        if f.changed("changed-scope") && f.changed_since.is_empty() {
+        let fix_mode = f.fix.map_or(FixMode::None, |m| m.0);
+        let changed_since = c.changed_since.clone().unwrap_or_default();
+        let changed_scope = c.changed_scope.clone().unwrap_or_default();
+        if c.changed_scope.is_some() && changed_since.is_empty() {
             self.eprintln("--changed-scope can be used only with --changed-since");
             return EXIT_USAGE;
         }
-        if f.changed("changed-since") {
-            if f.changed_since.is_empty() {
+        if c.changed_since.is_some() {
+            if changed_since.is_empty() {
                 self.eprintln("--changed-since needs a revision, such as --changed-since origin/main");
                 return EXIT_USAGE;
             }
-            if !matches!(f.changed_scope.as_str(), "" | "lines" | "files") {
+            if !matches!(changed_scope.as_str(), "" | "lines" | "files") {
                 self.eprintln(&format!(
                     "invalid value {} for --changed-scope. available values are \"lines\" and \"files\"",
-                    go_quote(&f.changed_scope)
+                    go_quote(&changed_scope)
                 ));
                 return EXIT_USAGE;
             }
@@ -463,9 +522,9 @@ impl Command<'_> {
                 );
                 return EXIT_USAGE;
             }
-            if f.fix != FixMode::None
+            if fix_mode != FixMode::None
                 || f.diff
-                || f.baseline_write.set
+                || baseline_write.is_some()
                 || f.migrate_ignores
                 || f.init_config
                 || f.migrate_config
@@ -475,40 +534,42 @@ impl Command<'_> {
                 );
                 return EXIT_USAGE;
             }
-            if f.args.len() == 1 && f.args[0] == "-" {
+            if files.len() == 1 && files[0] == "-" {
                 self.eprintln("--changed-since cannot be used with stdin because there is no file to compare");
                 return EXIT_USAGE;
             }
-            opts.changed_since = f.changed_since.clone();
-            opts.changed_scope = f.changed_scope.clone();
+            opts.changed_since = changed_since;
+            opts.changed_scope = changed_scope;
         }
         for v in &f.select {
             opts.select.extend(v.split(',').map(str::to_string));
         }
-        if f.changed("select") && opts.select.is_empty() {
+        if !f.select.is_empty() && opts.select.is_empty() {
             self.eprintln("--select lists no rule ID");
             return EXIT_USAGE;
         }
-        opts.baseline = f.baseline.set;
-        opts.baseline_file = f.baseline.value.clone();
+        opts.baseline = baseline.is_some();
+        opts.baseline_file = baseline.unwrap_or_default().to_string();
         opts.no_baseline = f.no_baseline;
-        if f.baseline.set && f.no_baseline {
+        if baseline.is_some() && f.no_baseline {
             self.eprintln("--baseline and --no-baseline cannot be combined");
             return EXIT_USAGE;
         }
-        if f.online.set && f.no_online {
+        let mut online = c.online.map(|m| m.0);
+        let mut no_online = f.no_online;
+        if online.is_some() && no_online {
             self.eprintln("--online and --no-online cannot be combined");
             return EXIT_USAGE;
         }
         // JACTIONLINT_ONLINE is the default of --online and --no-online: the command line wins
-        if !f.online.set && !f.no_online {
+        if online.is_none() && !no_online {
             match parse_online_env(&std::env::var(ONLINE_ENV).unwrap_or_default()) {
                 Ok((set, off, mode)) => {
                     if set {
-                        f.online = options::OnlineFlag { set: true, mode };
+                        online = Some(mode);
                     }
                     if off {
-                        f.no_online = true;
+                        no_online = true;
                     }
                 }
                 Err(e) => {
@@ -517,86 +578,57 @@ impl Command<'_> {
                 }
             }
         }
+        let timeout_history_runs = f.timeout_history_runs.map_or(options::DEFAULT_TIMEOUT_HISTORY_RUNS, |n| n.0);
+        let timeout_buffer = f.timeout_buffer.map_or(options::DEFAULT_TIMEOUT_BUFFER, |n| n.0);
         if f.suggest_timeouts {
-            if f.no_online {
+            if no_online {
                 self.eprintln(
                     "--suggest-timeouts reads the runs of the workflows from GitHub, so it cannot be combined with --no-online or JACTIONLINT_ONLINE=0",
                 );
                 return EXIT_USAGE;
             }
-            if f.timeout_history_runs < 1 || f.timeout_history_runs > 100 {
+            if !(1..=100).contains(&timeout_history_runs) {
                 self.eprintln("--timeout-history-runs must be between 1 and 100");
                 return EXIT_USAGE;
             }
-            if f.timeout_buffer.is_nan() || f.timeout_buffer < 1.0 || f.timeout_buffer.is_infinite() {
+            if timeout_buffer.is_nan() || timeout_buffer < 1.0 || timeout_buffer.is_infinite() {
                 self.eprintln("--timeout-buffer must be a number of at least 1");
                 return EXIT_USAGE;
             }
-            f.online.set = true;
-        } else if f.changed("timeout-history-runs") || f.changed("timeout-buffer") {
+            online.get_or_insert(OnlineMode::Default);
+        } else if f.timeout_history_runs.is_some() || f.timeout_buffer.is_some() {
             self.eprintln("--timeout-history-runs and --timeout-buffer can be used only with --suggest-timeouts");
             return EXIT_USAGE;
         }
-        opts.ignore_patterns = f.ignore.clone();
-        // A command the user named must exist: the default is looked up on PATH and a missing one only costs a note
-        opts.shellcheck_required = f.changed("shellcheck") && !opts.shellcheck.is_empty();
-        opts.pyflakes_required = f.changed("pyflakes") && !opts.pyflakes.is_empty();
         opts.run_hints = !f.no_hints && !hints_disabled_by_env();
 
-        let mut online_opts = OnlineOptions {
-            api_url: f.online_api_url.clone(),
-            token_env: f.online_token_env.clone(),
-            token_file: f.online_token_file.clone(),
-            github_com_token_env: f.online_github_com_token_env.clone(),
-            github_com_token_file: f.online_github_com_token_file.clone(),
-            ..Default::default()
-        };
-        if f.changed("online-cache-ttl") {
-            online_opts.cache_ttl = Some(f.online_cache_ttl);
-        }
-        if f.changed("online-github-com-fallback") {
-            online_opts.github_com_fallback = Some(f.online_github_com_fallback);
-        }
-        if f.changed("online-max-wait") {
-            online_opts.max_rate_limit_wait = Some(f.online_max_wait);
-        }
-        if f.online.set {
-            online_opts.mode = f.online.mode;
-            online_opts.mode_raw = f.online.mode.as_str().to_string();
+        let mut online_opts = Self::online_options(&c);
+        if let Some(mode) = online {
+            online_opts.mode = mode;
+            online_opts.mode_raw = mode.as_str().to_string();
             online_opts.mode_set = true;
-        }
-        if !f.online_allow.is_empty() {
-            online_opts.allow = Some(f.online_allow.clone());
-        }
-        if !f.online_deny.is_empty() {
-            online_opts.deny = Some(f.online_deny.clone());
         }
         if let Err(e) = online_opts.validate() {
             self.eprintln(&format!("invalid online option: {e}"));
             return EXIT_USAGE;
         }
-        opts.online_off = f.no_online;
-        opts.online = f.online.set;
+        opts.online_off = no_online;
+        opts.online = online.is_some();
         opts.online_options = online_opts;
 
-        if let Some(c) = f.color {
-            opts.color = c;
-        }
-        if f.no_color {
-            opts.color = ColorOption::Never;
-        }
-
-        let mut fix = f.fix;
+        let mut fix = fix_mode;
         if f.diff && fix == FixMode::None {
             fix = FixMode::Safe;
         }
         let mut fix_rules = Vec::new();
-        if !f.fix_rules.is_empty() {
+        if let Some(list) = &f.fix_rules
+            && !list.is_empty()
+        {
             if fix == FixMode::None {
                 self.eprintln("--fix-rules can be used only with --fix or --diff");
                 return EXIT_USAGE;
             }
-            for id in f.fix_rules.split(',') {
+            for id in list.split(',') {
                 let id = id.trim();
                 if id.is_empty() {
                     continue;
@@ -608,25 +640,25 @@ impl Command<'_> {
                 fix_rules.push(id.to_string());
             }
             if fix_rules.is_empty() {
-                self.eprintln(&format!("--fix-rules={} lists no rule ID", go_quote(&f.fix_rules)));
+                self.eprintln(&format!("--fix-rules={} lists no rule ID", go_quote(list)));
                 return EXIT_USAGE;
             }
         }
 
         let run = Run {
-            args: f.args.clone(),
+            args: files,
             init_config: f.init_config,
             migrate_config: f.migrate_config,
             migrate_ignores: f.migrate_ignores,
             export_facts: f.export_facts,
             suggest: f
                 .suggest_timeouts
-                .then_some(TimeoutOptions { runs: f.timeout_history_runs as usize, buffer: f.timeout_buffer }),
+                .then_some(TimeoutOptions { runs: timeout_history_runs as usize, buffer: timeout_buffer }),
             fix,
             diff: f.diff,
             fix_rules,
-            baseline_write: &f.baseline_write,
-            online_report: f.online_report.clone(),
+            baseline_write,
+            online_report: f.online_report.clone().unwrap_or_default(),
             working_dir: self.working_dir.clone(),
         };
         let mut fixed = None;
@@ -677,7 +709,8 @@ mod tests {
     fn usage_errors() {
         let (code, out, err) = run(&["--nope"]);
         assert_eq!((code, out.as_str()), (EXIT_USAGE, ""));
-        assert_eq!(err, "jactionlint: unknown option --nope (try --help)\n");
+        assert!(err.starts_with("error: unexpected argument '--nope' found\n"), "{err}");
+        assert!(err.ends_with("For more information, try '--help'.\n"), "{err}");
         let (code, _, err) = run(&["--min-severity=off"]);
         assert_eq!(code, EXIT_USAGE);
         assert!(err.starts_with("invalid value \"off\" for --min-severity"), "{err}");
@@ -690,7 +723,8 @@ mod tests {
     fn print_and_exit() {
         let (code, out, _) = run(&["--help"]);
         assert_eq!(code, EXIT_OK);
-        assert!(out.starts_with("Usage: jactionlint"));
+        assert!(out.starts_with("jactionlint is a linter"), "{out}");
+        assert!(out.contains("Usage: jactionlint"), "{out}");
         let (code, out, _) = run(&["--version"]);
         assert_eq!(code, EXIT_OK);
         assert!(out.starts_with(crate::VERSION));

@@ -6,50 +6,57 @@ use crate::cache::Store;
 use crate::cli::{EXIT_ERROR, EXIT_FAILURE, EXIT_OK, EXIT_USAGE, find_repo_root, out_write, parse_size};
 use crate::contexts::{Inputs, read_repo_info};
 use crate::engine::sanitize_name;
-use crate::flags::FlagSet;
 use crate::printer::Out;
 use crate::util::{base, join2};
 
-const CACHE_HELP: &str = "Usage: jactionlint cache COMMAND [OPTIONS]
+/// The options and the command of `jactionlint cache`.
+#[derive(Debug, usage_rs::Args)]
+#[usage(disable_help_subcommand)]
+pub struct CacheArgs {
+    /// the cache directory (default ~/.cache/jactionlint/cache)
+    #[usage(long, global, value_name = "DIR", allow_hyphen_values, value_hint = usage_rs::ValueHint::DirPath)]
+    pub cache_dir: Option<String>,
+    /// size limit for prune, such as 2G (default 10G)
+    #[usage(long, global, value_name = "SIZE", allow_hyphen_values)]
+    pub cache_size: Option<String>,
+    /// with ls, rm and prune: every repository, not the one in the working directory
+    #[usage(long, global, bool_value)]
+    pub all: bool,
+    #[usage(subcommand)]
+    pub command: CacheCommand,
+}
 
-Manage the local actions cache that 'jactionlint run' uses.
+/// The commands of `jactionlint cache`.
+#[derive(Debug, usage_rs::Subcommands)]
+pub enum CacheCommand {
+    /// list the entries of this repository's cache (--all: of every repository)
+    Ls,
+    /// remove the entries with this key (KEY* removes by prefix)
+    Rm(RmArgs),
+    /// remove expired entries and apply the size limit
+    Prune,
+    /// print the directory of the cache
+    Path,
+}
 
-Commands:
-  ls              list the entries of this repository's cache (--all: of every repository)
-  rm KEY          remove the entries with this key (KEY* removes by prefix)
-  prune           remove expired entries and apply the size limit
-  path            print the directory of the cache
+/// The operand of `jactionlint cache rm`.
+#[derive(Debug, usage_rs::Args)]
+pub struct RmArgs {
+    /// the key of the entries to remove; KEY* removes the entries whose key starts with KEY
+    #[usage(arg, name = "KEY")]
+    pub key: String,
+}
 
-Options:
-";
-
-/// `CacheMain`: runs `jactionlint cache` and returns the exit status. args are the arguments after "cache".
-pub fn main(args: &[String], stdout: Out, stderr: Out) -> i32 {
+/// `CacheMain`: runs `jactionlint cache` and returns the exit status.
+pub fn main(args: CacheArgs, stdout: Out, stderr: Out) -> i32 {
     let errf = |s: String| out_write(&stderr, &s);
-    let (mut d, mut size, mut all, mut help) = (String::new(), String::new(), false, false);
-    let (usages, rest) = {
-        let mut fs = FlagSet::new();
-        fs.string_p(&mut d, "cache-dir", "", "", "the cache directory (default ~/.cache/jactionlint/cache)");
-        fs.string_p(&mut size, "cache-size", "", "", "size limit for prune, such as 2G (default 10G)");
-        fs.bool_p(
-            &mut all,
-            "all",
-            "",
-            false,
-            "with ls, rm and prune: every repository, not the one in the working directory",
-        );
-        fs.bool_p(&mut help, "help", "h", false, "print this help");
-        if let Err(err) = fs.parse(args) {
-            errf(format!("jactionlint cache: {err} (try jactionlint cache --help)\n"));
-            return EXIT_USAGE;
-        }
-        (fs.usages(), fs.args().to_vec())
+    let (d, size, all) = (args.cache_dir.unwrap_or_default(), args.cache_size.unwrap_or_default(), args.all);
+    let (cmd, key) = match &args.command {
+        CacheCommand::Ls => ("ls", ""),
+        CacheCommand::Rm(rm) => ("rm", rm.key.as_str()),
+        CacheCommand::Prune => ("prune", ""),
+        CacheCommand::Path => ("path", ""),
     };
-    if help || rest.is_empty() {
-        out_write(&stdout, CACHE_HELP);
-        out_write(&stdout, &usages);
-        return if help { EXIT_OK } else { EXIT_USAGE };
-    }
     let mut max_bytes = 0;
     if !size.is_empty() {
         match parse_size(&size) {
@@ -93,24 +100,9 @@ pub fn main(args: &[String], stdout: Out, stderr: Out) -> i32 {
             dirs.extend(names.iter().map(|n| join2(&base_dir, n)));
         }
     }
-    let cmd = rest[0].as_str();
-    match cmd {
-        "path" => {
-            out_write(&stdout, &format!("{repo_dir}\n"));
-            return EXIT_OK;
-        }
-        "ls" | "rm" | "prune" => {}
-        _ => {
-            errf(format!(
-                "jactionlint cache: unknown command {} (ls, rm, prune, path)\n",
-                jactionlint_core::gofmt::go_quote(cmd)
-            ));
-            return EXIT_USAGE;
-        }
-    }
-    if cmd == "rm" && rest.len() != 2 {
-        errf("jactionlint cache rm: give the key to remove\n".into());
-        return EXIT_USAGE;
+    if cmd == "path" {
+        out_write(&stdout, &format!("{repo_dir}\n"));
+        return EXIT_OK;
     }
     let mut status = EXIT_OK;
     let mut total = 0;
@@ -157,7 +149,7 @@ pub fn main(args: &[String], stdout: Out, stderr: Out) -> i32 {
                 }
                 total += es.len();
             }
-            "rm" => match st.remove(&rest[1]) {
+            "rm" => match st.remove(key) {
                 Ok(n) => total += n,
                 Err(e) => {
                     errf(format!("jactionlint cache: {e}\n"));

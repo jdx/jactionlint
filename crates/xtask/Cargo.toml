@@ -33,6 +33,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
+# Reads jactionlint.usage.kdl back and renders docs/cli-reference.md from it (`cargo xtask cli-doc`)
+usage = { package = "usage-lib", version = "7.6.0", default-features = false, features = ["markdown"] }
 
 [dev-dependencies]
 tiny_http.workspace = true

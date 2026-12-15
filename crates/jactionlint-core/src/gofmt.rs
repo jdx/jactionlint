@@ -133,6 +133,60 @@ pub fn go_atoi(s: &str) -> Result<i64, String> {
     Ok(if neg { (v as i64).wrapping_neg() } else { v as i64 })
 }
 
+/// `strconv.ParseInt(s, 0, 64)`: an integer with an optional sign and base prefix, and underscores after a prefix.
+pub fn go_parse_int(s: &str) -> Result<i64, String> {
+    let syntax = || format!("strconv.ParseInt: parsing {}: invalid syntax", go_quote(s));
+    let range = || format!("strconv.ParseInt: parsing {}: value out of range", go_quote(s));
+    let (neg, body) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    if body.is_empty() {
+        return Err(syntax());
+    }
+    let lower = body.to_ascii_lowercase();
+    let (base, digits, prefixed) = if let Some(d) = lower.strip_prefix("0x") {
+        (16, d.to_string(), true)
+    } else if let Some(d) = lower.strip_prefix("0o") {
+        (8, d.to_string(), true)
+    } else if let Some(d) = lower.strip_prefix("0b") {
+        (2, d.to_string(), true)
+    } else if lower.len() > 1 && lower.starts_with('0') {
+        (8, lower[1..].to_string(), true)
+    } else {
+        (10, lower.clone(), false)
+    };
+    if digits.contains('_') && !prefixed {
+        return Err(syntax());
+    }
+    // Underscores only between digits or after the prefix
+    let mut last_us = base == 10;
+    let mut v: u64 = 0;
+    let mut any = false;
+    for c in digits.chars() {
+        if c == '_' {
+            if last_us {
+                return Err(syntax());
+            }
+            last_us = true;
+            continue;
+        }
+        last_us = false;
+        let d = c.to_digit(base).ok_or_else(syntax)?;
+        any = true;
+        v = v.checked_mul(u64::from(base)).and_then(|v| v.checked_add(u64::from(d))).ok_or_else(range)?;
+    }
+    if (!any && !(base == 8 && !lower.starts_with("0o"))) || last_us && digits.ends_with('_') {
+        return Err(syntax());
+    }
+    let limit = if neg { 1u64 << 63 } else { (1u64 << 63) - 1 };
+    if v > limit {
+        return Err(range());
+    }
+    Ok(if neg { (v as i64).wrapping_neg() } else { v as i64 })
+}
+
 /// `strconv.ParseFloat(s, 64)`. The error is the text of the `*strconv.NumError`.
 pub fn go_parse_float(s: &str) -> Result<f64, String> {
     let syntax = || format!("strconv.ParseFloat: parsing {}: invalid syntax", go_quote(s));
@@ -515,6 +569,14 @@ pub fn go_equal_fold(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_int_base_0() {
+        assert_eq!(go_parse_int("0x10"), Ok(16));
+        assert_eq!(go_parse_int("010"), Ok(8));
+        assert_eq!(go_parse_int("-5"), Ok(-5));
+        assert!(go_parse_int("1_0").is_err());
+    }
 
     #[test]
     fn quote_like_go() {

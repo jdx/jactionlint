@@ -659,7 +659,8 @@ fn command_usage() {
         (&["update", "--check", "--apply"][..], "cannot be combined"),
         (&["update", "--no-online"], "--no-online"),
         (&["update", "--min-age=x"], "--min-age"),
-        (&["update", "--fix"], "belong to the linter"),
+        // The options of the linter that update has no use for are not options of update
+        (&["update", "--fix"], "unexpected argument '--fix'"),
         (&["update", "--pin-only", "--min-age=3"], "--pin-only"),
         (&["update", "--action-rule=x"], "--action-rule"),
         (&["update", "--include-tag=v{1"], "--include-tag"),

@@ -19,7 +19,6 @@ pub mod dryrun;
 pub mod engine;
 pub mod explain;
 pub mod fetch;
-pub(crate) mod flags;
 pub mod hashfiles;
 pub mod job;
 pub(crate) mod list;

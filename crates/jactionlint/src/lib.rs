@@ -4,6 +4,8 @@
 //! and what is ported so far: the linter, the command line, the parsers and the rules of `jactionlint-rules`. The
 //! library target exists for the command and its tests; it has no stability promise.
 
+/// The command line. It needs the feature `run`, which the WebAssembly playground leaves out.
+#[cfg(feature = "run")]
 pub mod cli;
 pub mod diagnostic;
 pub mod facts;

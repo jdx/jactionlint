@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use common::root;
-use jactionlint::cli::options::CLI_OPTIONS;
+use jactionlint::cli::options::{Cli, LEGACY_OPTIONS};
 use jactionlint_config::registry::{
     LEGACY_RULE_ORDER, Profile, RuleGroup, RuleInfo, lookup_renamed, lookup_rule, renamed_rules, rules,
 };
@@ -429,6 +429,29 @@ fn checks_page_skips_no_output() {
 // ---------------------------------------------------------------------------------------------------------------
 // The command line (command_options_test.go)
 
+/// The long name and the short letter of every option of the linter, as the usage spec declares them.
+fn cli_options() -> Vec<(String, Option<char>)> {
+    Cli::spec()
+        .root
+        .flags
+        .iter()
+        .filter(|f| !f.hide)
+        .map(|f| (f.flag.longs[0].to_string(), f.flag.shorts.first().map(|c| *c as char)))
+        .collect()
+}
+
+/// jactionlint.usage.kdl is the spec of this command line, as `cargo xtask cli-doc` writes it.
+#[test]
+fn usage_spec_is_current() {
+    let have = read("jactionlint.usage.kdl");
+    let have: String = have.lines().filter(|l| !l.starts_with("//")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(
+        have.trim_end(),
+        Cli::to_kdl().trim_end(),
+        "jactionlint.usage.kdl is out of date: run `cargo xtask cli-doc` (mise run cli-doc)"
+    );
+}
+
 /// `TestCLIOptionsAreDocumented`: docs/cli.md and the man page name every option, and the migration guide of v2 the
 /// options which replace one of v1.
 #[test]
@@ -436,21 +459,25 @@ fn cli_options_are_documented() {
     let word =
         |option: &str| Regex::new(&format!(r"(^|[^A-Za-z0-9-]){}($|[^A-Za-z0-9-])", regex::escape(option))).unwrap();
     let mut errors = vec![];
+    let options = cli_options();
+    assert!(options.len() > 50, "the spec lists {} options", options.len());
     for file in ["docs/cli.md", "man/jactionlint.1.ronn"] {
         let text = read(file);
-        for o in CLI_OPTIONS {
-            if !word(&format!("--{}", o.long)).is_match(&text) {
-                errors.push(format!("{file} does not document --{}", o.long));
+        for (long, short) in &options {
+            if !word(&format!("--{long}")).is_match(&text) {
+                errors.push(format!("{file} does not document --{long}"));
             }
-            if !o.short.is_empty() && !word(&format!("-{}", o.short)).is_match(&text) {
-                errors.push(format!("{file} does not mention -{}", o.short));
+            if let Some(c) = short
+                && !word(&format!("-{c}")).is_match(&text)
+            {
+                errors.push(format!("{file} does not mention -{c}"));
             }
         }
     }
     let migration = read("docs/v2-migration.md");
-    for o in CLI_OPTIONS {
-        if !o.replaces.is_empty() && !migration.contains(&format!("`--{}", o.long)) {
-            errors.push(format!("docs/v2-migration.md does not list --{}", o.long));
+    for (_, new) in LEGACY_OPTIONS {
+        if !migration.contains(&format!("`{new}")) {
+            errors.push(format!("docs/v2-migration.md does not list {new}"));
         }
     }
     fail(errors);

@@ -13,7 +13,6 @@ use crate::contexts::{Inputs, base_env, load_event, read_repo_info};
 use crate::ctx::Context;
 use crate::engine::{Config, Engine};
 use crate::explain::{RUNNER_BEHAVIOR_VERSION, explain, explain_ref};
-use crate::flags::FlagSet;
 use crate::list::{listens_to, write_json, write_text};
 use crate::netproxy::{Proxy, start_proxy};
 use crate::plan::{Plan, build_plan};
@@ -33,228 +32,223 @@ pub const EXIT_ERROR: i32 = 3;
 pub type LintFn<'a> = &'a dyn Fn(&str, &str, &mut dyn Write) -> bool;
 
 /// `runOptions`: the flags of `run` that only matter when steps are executed.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct RunOptions {
+#[derive(Debug, Default, Clone, usage_rs::Args)]
+pub struct RunOptions {
+    /// on: run every step in the OS sandbox; off: run without it
+    #[usage(
+        long,
+        value_name = "MODE",
+        default = "on",
+        allow_hyphen_values,
+        choices("on", "off"),
+        choices_strict = false,
+        hide_possible_values
+    )]
     pub(crate) sandbox: String,
+    /// network of the steps: open, none (no internet sockets), or proxy (only an allow-listed proxy and the cache
+    /// service)
+    #[usage(
+        long,
+        value_name = "MODE",
+        default = "open",
+        allow_hyphen_values,
+        choices("open", "none", "proxy"),
+        choices_strict = false,
+        hide_possible_values
+    )]
     pub(crate) net: String,
+    /// work in your checkout instead of a copy (steps can change your files)
+    #[usage(long, bool_value)]
     pub(crate) in_place: bool,
+    /// let a variable of your environment reach the steps (repeatable)
+    #[usage(long, value_name = "NAME", allow_hyphen_values)]
     pub(crate) pass_env: Vec<String>,
+    /// let steps read and run files under this directory (repeatable)
+    #[usage(long, value_name = "DIR", allow_hyphen_values, value_hint = usage_rs::ValueHint::DirPath)]
     pub(crate) allow_read: Vec<String>,
+    /// let steps write under this directory (repeatable)
+    #[usage(long, value_name = "DIR", allow_hyphen_values, value_hint = usage_rs::ValueHint::DirPath)]
     pub(crate) allow_write: Vec<String>,
+    /// a secret as NAME=VALUE (repeatable)
+    #[usage(long = "secret", value_name = "NAME=VALUE", allow_hyphen_values)]
     pub(crate) secrets: Vec<String>,
+    /// a file of NAME=VALUE secrets
+    #[usage(long, value_name = "FILE", default = "", hide_default_value, allow_hyphen_values, value_hint = usage_rs::ValueHint::FilePath)]
     pub(crate) secret_file: String,
+    /// a configuration variable as NAME=VALUE for vars.NAME (repeatable)
+    #[usage(long = "var", value_name = "NAME=VALUE", allow_hyphen_values)]
     pub(crate) vars: Vec<String>,
+    /// a file of NAME=VALUE that sets the default env of the workflow
+    #[usage(long, value_name = "FILE", default = "", hide_default_value, allow_hyphen_values, value_hint = usage_rs::ValueHint::FilePath)]
     pub(crate) env_file: String,
+    /// show ::debug:: output and set RUNNER_DEBUG
+    #[usage(long, bool_value, display_order = 1000)]
     pub(crate) debug: bool,
+    /// show how long each step took
+    #[usage(long, bool_value, display_order = 1001)]
     pub(crate) timings: bool,
+    /// keep the run directory under .jactionlint/run
+    #[usage(long, bool_value, display_order = 1002)]
     pub(crate) keep: bool,
+    /// run actions that are not pinned to a commit SHA (tags and branches are resolved now)
+    #[usage(long = "trust-actions", bool_value)]
     pub(crate) trust: bool,
-    pub(crate) cache: String,
-    pub(crate) no_cache: bool,
-    pub(crate) cache_dir: String,
-    pub(crate) cache_size: String,
-    pub(crate) shims: Vec<String>,
-    pub(crate) allow_net: Vec<String>,
-    pub(crate) learn: bool,
-    pub(crate) parallel: i64,
-    pub(crate) dry_run: bool,
-    /// "" off, "default" for --container, or an image.
-    pub(crate) container: String,
-    pub(crate) images: Vec<String>,
-    pub(crate) platform: String,
-    pub(crate) engine: String,
-    pub(crate) no_containers: bool,
-    pub(crate) trust_images: bool,
-    pub(crate) unsafe_container_options: bool,
+    /// run the real action instead of the built-in replacement, such as actions/checkout (repeatable)
+    #[usage(long, value_name = "ACTION", allow_hyphen_values)]
     pub(crate) no_shim: Vec<String>,
+    /// the local actions cache: on, read-only (restore but never save) or off
+    #[usage(
+        long,
+        value_name = "MODE",
+        default = "on",
+        allow_hyphen_values,
+        choices("on", "read-only", "off"),
+        choices_strict = false,
+        hide_possible_values
+    )]
+    pub(crate) cache: String,
+    /// same as --cache=off
+    #[usage(long, bool_value)]
+    pub(crate) no_cache: bool,
+    /// where the actions cache lives (default ~/.cache/jactionlint/cache)
+    #[usage(long, value_name = "DIR", default = "", hide_default_value, allow_hyphen_values, value_hint = usage_rs::ValueHint::DirPath)]
+    pub(crate) cache_dir: String,
+    /// size limit of the actions cache, such as 2G (default 10G)
+    #[usage(long, value_name = "SIZE", default = "", hide_default_value, allow_hyphen_values)]
+    pub(crate) cache_size: String,
+    /// turn on a built-in replacement that is off by default, such as actions/cache (repeatable)
+    #[usage(long = "shim", value_name = "ACTION", allow_hyphen_values)]
+    pub(crate) shims: Vec<String>,
+    /// with --net=proxy: hosts to allow, comma separated (repeatable)
+    #[usage(long, value_name = "HOSTS", allow_hyphen_values)]
+    pub(crate) allow_net: Vec<String>,
+    /// with --net=proxy: allow everything and print the hosts the steps contacted
+    #[usage(long, bool_value)]
+    pub(crate) learn: bool,
+    /// run this many matrix cells and independent jobs at once
+    #[usage(long, value_name = "N", default = "1", allow_hyphen_values)]
+    pub(crate) parallel: GoInt,
+    /// print the commands that would run, with their expressions replaced, and run nothing
+    #[usage(long, bool_value)]
+    pub(crate) dry_run: bool,
+    /// run Linux jobs in a container (with =IMAGE, in that image) instead of on this machine
+    #[usage(long, value_name = "IMAGE", default_missing = "default", require_equals)]
+    pub(crate) container: Option<String>,
+    /// with --container: the image for a runs-on label, as LABEL=IMAGE (repeatable)
+    #[usage(long = "image", value_name = "LABEL=IMAGE", allow_hyphen_values)]
+    pub(crate) images: Vec<String>,
+    /// platform of the containers, such as linux/amd64 (emulated when it is not this machine's)
+    #[usage(long, value_name = "PLATFORM", default = "", hide_default_value, allow_hyphen_values)]
+    pub(crate) platform: String,
+    /// the container engine: docker or podman (default: the first one installed)
+    #[usage(
+        long = "container-engine",
+        value_name = "ENGINE",
+        default = "",
+        hide_default_value,
+        allow_hyphen_values,
+        choices("docker", "podman"),
+        choices_strict = false,
+        hide_possible_values
+    )]
+    pub(crate) engine: String,
+    /// skip every job and step that needs a container
+    #[usage(long, bool_value)]
+    pub(crate) no_containers: bool,
+    /// pull images that are not pinned by digest
+    #[usage(long, bool_value)]
+    pub(crate) trust_images: bool,
+    /// pass the options: of containers to the engine as they are (--privileged, -v, ...)
+    #[usage(long, bool_value)]
+    pub(crate) unsafe_container_options: bool,
 }
 
-/// `options`.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct Options {
-    pub(crate) ro: RunOptions,
+impl RunOptions {
+    /// Whether `--container` asks for containers: `--container=` is off, as when the option is not given.
+    pub(crate) fn container_on(&self) -> bool {
+        self.container.as_deref().is_some_and(|c| !c.is_empty())
+    }
+
+    /// The image of `--container=IMAGE`, empty for a bare `--container` or none.
+    pub(crate) fn container_image(&self) -> &str {
+        match self.container.as_deref() {
+            Some("default") | None => "",
+            Some(image) => image,
+        }
+    }
+}
+
+/// An integer as `strconv.ParseInt(s, 0, 64)` reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GoInt(pub i64);
+
+impl std::str::FromStr for GoInt {
+    type Err = String;
+
+    fn from_str(v: &str) -> Result<Self, String> {
+        jactionlint_core::gofmt::go_parse_int(v).map(GoInt)
+    }
+}
+
+/// `options`: the options and the operand of `jactionlint run`.
+#[derive(Debug, Default, Clone, usage_rs::Args)]
+pub struct Options {
+    /// print the jobs and matrix cells that would run, without running them
+    #[usage(short = 'l', long, bool_value)]
     pub(crate) list: bool,
+    /// print --list as JSON
+    #[usage(long, bool_value)]
     pub(crate) json: bool,
-    pub(crate) event_file: String,
-    pub(crate) inputs: Vec<String>,
+    /// run only this job and the jobs it needs (repeatable)
+    #[usage(short = 'j', long = "job", value_name = "JOB", allow_hyphen_values)]
     pub(crate) jobs: Vec<String>,
+    /// name of the event that triggers the workflow
+    #[usage(short = 'e', long, value_name = "EVENT", default = "push", allow_hyphen_values)]
     pub(crate) event: String,
+    /// JSON file with the event payload (github.event)
+    #[usage(long, value_name = "FILE", default = "", hide_default_value, allow_hyphen_values, value_hint = usage_rs::ValueHint::FilePath)]
+    pub(crate) event_file: String,
+    /// workflow_dispatch input as NAME=VALUE (repeatable)
+    #[usage(short = 'i', long = "input", value_name = "NAME=VALUE", allow_hyphen_values)]
+    pub(crate) inputs: Vec<String>,
+    /// run as if started in this directory
+    #[usage(
+        short = 'C',
+        long = "directory",
+        value_name = "DIR",
+        default = "",
+        hide_default_value,
+        allow_hyphen_values,
+        value_hint = usage_rs::ValueHint::DirPath
+    )]
     pub(crate) dir: String,
-    pub(crate) help: bool,
-    pub(crate) check_sandbox: bool,
+    /// do not refuse a workflow that jactionlint reports errors for
+    #[usage(long, bool_value)]
     pub(crate) no_lint: bool,
-    pub(crate) explain_id: String,
+    #[usage(flatten)]
+    pub(crate) ro: RunOptions,
+    /// print the behavior version of the runner
+    #[usage(long, bool_value, display_order = 1003)]
     pub(crate) version: bool,
+    /// explain why jactionlint run skips, refuses or changes something (--explain list names the reasons)
+    #[usage(long = "explain", value_name = "ID", allow_hyphen_values, display_order = 1004)]
+    pub(crate) explain_id: Option<String>,
+    /// report what the sandbox can do on this machine and test it
+    #[usage(long, bool_value, display_order = 1005)]
+    pub(crate) check_sandbox: bool,
+    /// WORKFLOW is a path or the name of a file in .github/workflows (the extension is optional). It can be left out
+    /// when the repository has one workflow, or with --list to show them all
+    #[usage(arg, name = "WORKFLOW", value_hint = usage_rs::ValueHint::FilePath)]
+    pub(crate) workflow: Vec<String>,
 }
 
-/// `newFlagSet`.
-fn new_flag_set(o: &mut Options) -> FlagSet<'_> {
-    let mut fs = FlagSet::new();
-    let ro = &mut o.ro;
-    fs.bool_p(&mut o.list, "list", "l", false, "print the jobs and matrix cells that would run, without running them");
-    fs.bool_p(&mut o.json, "json", "", false, "print --list as JSON");
-    fs.string_array_p(&mut o.jobs, "job", "j", "run only this job and the jobs it needs (repeatable)");
-    fs.string_p(&mut o.event, "event", "e", "push", "name of the event that triggers the workflow");
-    fs.string_p(&mut o.event_file, "event-file", "", "", "JSON file with the event payload (github.event)");
-    fs.string_array_p(&mut o.inputs, "input", "i", "workflow_dispatch input as NAME=VALUE (repeatable)");
-    fs.string_p(&mut o.dir, "directory", "C", "", "run as if started in this directory");
-    fs.bool_p(&mut o.no_lint, "no-lint", "", false, "do not refuse a workflow that jactionlint reports errors for");
-    fs.string_p(&mut ro.sandbox, "sandbox", "", "on", "on: run every step in the OS sandbox; off: run without it");
-    fs.string_p(
-        &mut ro.net,
-        "net",
-        "",
-        "open",
-        "network of the steps: open, none (no internet sockets), or proxy (only an allow-listed proxy and the cache service)",
-    );
-    fs.bool_p(
-        &mut ro.in_place,
-        "in-place",
-        "",
-        false,
-        "work in your checkout instead of a copy (steps can change your files)",
-    );
-    fs.string_array_p(
-        &mut ro.pass_env,
-        "pass-env",
-        "",
-        "let a variable of your environment reach the steps (repeatable)",
-    );
-    fs.string_array_p(
-        &mut ro.allow_read,
-        "allow-read",
-        "",
-        "let steps read and run files under this directory (repeatable)",
-    );
-    fs.string_array_p(&mut ro.allow_write, "allow-write", "", "let steps write under this directory (repeatable)");
-    fs.string_array_p(&mut ro.secrets, "secret", "", "a secret as NAME=VALUE (repeatable)");
-    fs.string_p(&mut ro.secret_file, "secret-file", "", "", "a file of NAME=VALUE secrets");
-    fs.string_array_p(&mut ro.vars, "var", "", "a configuration variable as NAME=VALUE for vars.NAME (repeatable)");
-    fs.string_p(&mut ro.env_file, "env-file", "", "", "a file of NAME=VALUE that sets the default env of the workflow");
-    fs.bool_p(
-        &mut ro.trust,
-        "trust-actions",
-        "",
-        false,
-        "run actions that are not pinned to a commit SHA (tags and branches are resolved now)",
-    );
-    fs.string_array_p(
-        &mut ro.no_shim,
-        "no-shim",
-        "",
-        "run the real action instead of the built-in replacement, such as actions/checkout (repeatable)",
-    );
-    fs.string_p(
-        &mut ro.cache,
-        "cache",
-        "",
-        "on",
-        "the local actions cache: on, read-only (restore but never save) or off",
-    );
-    fs.bool_p(&mut ro.no_cache, "no-cache", "", false, "same as --cache=off");
-    fs.string_p(
-        &mut ro.cache_dir,
-        "cache-dir",
-        "",
-        "",
-        "where the actions cache lives (default ~/.cache/jactionlint/cache)",
-    );
-    fs.string_p(&mut ro.cache_size, "cache-size", "", "", "size limit of the actions cache, such as 2G (default 10G)");
-    fs.string_array_p(
-        &mut ro.shims,
-        "shim",
-        "",
-        "turn on a built-in replacement that is off by default, such as actions/cache (repeatable)",
-    );
-    fs.string_array_p(
-        &mut ro.allow_net,
-        "allow-net",
-        "",
-        "with --net=proxy: hosts to allow, comma separated (repeatable)",
-    );
-    fs.bool_p(
-        &mut ro.learn,
-        "learn",
-        "",
-        false,
-        "with --net=proxy: allow everything and print the hosts the steps contacted",
-    );
-    fs.int_p(&mut ro.parallel, "parallel", "", 1, "run this many matrix cells and independent jobs at once");
-    fs.bool_p(
-        &mut ro.dry_run,
-        "dry-run",
-        "",
-        false,
-        "print the commands that would run, with their expressions replaced, and run nothing",
-    );
-    fs.string_p(
-        &mut ro.container,
-        "container",
-        "",
-        "",
-        "run Linux jobs in a container (with =IMAGE, in that image) instead of on this machine",
-    );
-    fs.set_no_opt_def_val("container", "default");
-    fs.string_array_p(
-        &mut ro.images,
-        "image",
-        "",
-        "with --container: the image for a runs-on label, as LABEL=IMAGE (repeatable)",
-    );
-    fs.string_p(
-        &mut ro.platform,
-        "platform",
-        "",
-        "",
-        "platform of the containers, such as linux/amd64 (emulated when it is not this machine's)",
-    );
-    fs.string_p(
-        &mut ro.engine,
-        "container-engine",
-        "",
-        "",
-        "the container engine: docker or podman (default: the first one installed)",
-    );
-    fs.bool_p(&mut ro.no_containers, "no-containers", "", false, "skip every job and step that needs a container");
-    fs.bool_p(&mut ro.trust_images, "trust-images", "", false, "pull images that are not pinned by digest");
-    fs.bool_p(
-        &mut ro.unsafe_container_options,
-        "unsafe-container-options",
-        "",
-        false,
-        "pass the options: of containers to the engine as they are (--privileged, -v, ...)",
-    );
-    fs.bool_p(&mut ro.debug, "debug", "", false, "show ::debug:: output and set RUNNER_DEBUG");
-    fs.bool_p(&mut ro.timings, "timings", "", false, "show how long each step took");
-    fs.bool_p(&mut ro.keep, "keep", "", false, "keep the run directory under .jactionlint/run");
-    fs.bool_p(&mut o.version, "version", "", false, "print the behavior version of the runner");
-    fs.string_p(
-        &mut o.explain_id,
-        "explain",
-        "",
-        "",
-        "explain why jactionlint run skips, refuses or changes something (--explain list names the reasons)",
-    );
-    fs.bool_p(
-        &mut o.check_sandbox,
-        "check-sandbox",
-        "",
-        false,
-        "report what the sandbox can do on this machine and test it",
-    );
-    fs.bool_p(&mut o.help, "help", "h", false, "print this help");
-    fs
+/// `jactionlint run` on its own, for the tests of this crate, which run it without the command line of jactionlint.
+#[derive(usage_rs::Cli)]
+#[usage(bin = "jactionlint run", unknown_flags = "error", disable_help_subcommand)]
+struct RunCli {
+    #[usage(flatten)]
+    options: Options,
 }
-
-const HELP_TEXT: &str = "Usage: jactionlint run [OPTIONS] [WORKFLOW]
-
-Run the jobs of a GitHub Actions workflow on this machine.
-
-WORKFLOW is a path or the name of a file in .github/workflows (the extension is optional).
-It can be left out when the repository has one workflow, or with --list to show them all.
-
-Options:
-";
 
 /// Writes to an output that several threads share.
 pub(crate) fn out_write(o: &Out, s: &str) {
@@ -293,31 +287,33 @@ fn want_color() -> bool {
     }
 }
 
-/// `Main`: runs `jactionlint run` and returns the exit status. args are the arguments after "run".
+/// `Main`: parses the arguments after "run" and runs `jactionlint run`. The command line of jactionlint parses them
+/// itself and calls [`run`]; this is for the tests of this crate.
 pub fn main(args: &[String], stdout: Out, stderr: Out, lint: LintFn) -> i32 {
+    let argv: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    match RunCli::parse_from(&argv) {
+        Ok(cli) => run(cli.options, stdout, stderr, lint),
+        Err(usage_rs::Error::Help { cmd, long }) => {
+            let page = RunCli::render_help_styled(cmd, long, usage_rs::help::Style::PLAIN).unwrap_or_default();
+            out_write(&stdout, &page);
+            EXIT_OK
+        }
+        Err(e) => {
+            out_write(
+                &stderr,
+                &usage_rs::diagnostic::render(RunCli::spec(), &argv, &e, usage_rs::diagnostic::Style::PLAIN),
+            );
+            EXIT_USAGE
+        }
+    }
+}
+
+/// Runs `jactionlint run` with the parsed options and returns the exit status.
+pub fn run(mut o: Options, stdout: Out, stderr: Out, lint: LintFn) -> i32 {
     let errf = |s: String| out_write(&stderr, &s);
-    let mut o = Options::default();
-    let (changed_explain, rest) = {
-        let mut fs = new_flag_set(&mut o);
-        if let Err(err) = fs.parse(args) {
-            errf(format!(
-                "jactionlint run: {} (try jactionlint run --help)\n",
-                err.strip_prefix("unknown flag: ").unwrap_or(&err)
-            ));
-            return EXIT_USAGE;
-        }
-        let usages = fs.usages();
-        let r = (fs.changed("explain"), fs.args().to_vec());
-        drop(fs);
-        if o.help {
-            out_write(&stdout, HELP_TEXT);
-            out_write(&stdout, &usages);
-            return EXIT_OK;
-        }
-        r
-    };
-    if changed_explain {
-        return explain(&mut OutWriter(stdout.clone()), &o.explain_id);
+    let rest = std::mem::take(&mut o.workflow);
+    if let Some(id) = &o.explain_id {
+        return explain(&mut OutWriter(stdout.clone()), id);
     }
     if o.version {
         out_write(&stdout, &format!("jactionlint run, runner behavior version {RUNNER_BEHAVIOR_VERSION}\n"));
@@ -828,11 +824,11 @@ impl Drop for SignalGuard {
 fn execute(o: &mut Options, path: &str, root: &str, stdout: &Out, stderr: &Out, lint: LintFn) -> i32 {
     let errf = |s: String| out_write(stderr, &s);
     let ro = &mut o.ro;
-    if !ro.container.is_empty() && ro.no_containers {
+    if ro.container_on() && ro.no_containers {
         errf("jactionlint run: --container and --no-containers contradict each other\n".into());
         return EXIT_USAGE;
     }
-    if ro.parallel < 1 {
+    if ro.parallel.0 < 1 {
         errf("jactionlint run: --parallel must be at least 1\n".into());
         return EXIT_USAGE;
     }
@@ -949,8 +945,7 @@ fn execute(o: &mut Options, path: &str, root: &str, stdout: &Out, stderr: &Out, 
             return EXIT_USAGE;
         }
     };
-    let container_image =
-        if !ro.container.is_empty() && ro.container != "default" { ro.container.clone() } else { String::new() };
+    let container_image = ro.container_image().to_string();
     let mut cache_mode = ro.cache.clone();
     if ro.no_cache {
         cache_mode = "off".into();
@@ -1026,7 +1021,7 @@ fn execute(o: &mut Options, path: &str, root: &str, stdout: &Out, stderr: &Out, 
         allow_write: ro.allow_write.clone(),
         container_engine: ro.engine.clone(),
         no_containers: ro.no_containers,
-        container_mode: !ro.container.is_empty(),
+        container_mode: ro.container_on(),
         container_image,
         images,
         platform: ro.platform.clone(),
@@ -1039,7 +1034,7 @@ fn execute(o: &mut Options, path: &str, root: &str, stdout: &Out, stderr: &Out, 
         cache_dir: ro.cache_dir.clone(),
         cache_size,
         enable_shim: ro.shims.clone(),
-        parallel: ro.parallel as usize,
+        parallel: ro.parallel.0 as usize,
         dry_run: ro.dry_run,
         debug: ro.debug,
         timings: ro.timings,
