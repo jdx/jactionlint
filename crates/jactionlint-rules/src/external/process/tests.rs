@@ -291,11 +291,47 @@ fn look_path_errors_are_the_ones_of_go() {
     }
 }
 
+/// The stderr saved of `b` when it is written in chunks of `chunk` bytes.
+fn saved(b: &[u8], chunk: usize) -> Vec<u8> {
+    let mut s = StderrSaver::default();
+    for c in b.chunks(chunk) {
+        s.write(c);
+    }
+    s.bytes()
+}
+
 #[test]
 fn saved_stderr_keeps_both_ends() {
-    let b = vec![b'a'; 70 * 1024];
-    let s = go_saved_stderr(b);
-    let want = format!("\n... omitting {} bytes ...\n", 6 * 1024);
-    assert_eq!(s.len(), 64 * 1024 + want.len());
-    assert!(String::from_utf8(s).unwrap().contains(&want));
+    const N: usize = 32 * 1024;
+    let b: Vec<u8> = (0..70 * 1024).map(|i| (i % 251) as u8).collect();
+    let mut want = b[..N].to_vec();
+    want.extend_from_slice(format!("\n... omitting {} bytes ...\n", 6 * 1024).as_bytes());
+    want.extend_from_slice(&b[b.len() - N..]);
+    for chunk in [1, 1000, 8192, N, N + 1, 2 * N + 7, b.len()] {
+        assert_eq!(saved(&b, chunk), want, "chunks of {chunk}");
+        // up to twice 32 KiB, every byte is kept
+        assert_eq!(saved(&b[..2 * N], chunk), &b[..2 * N], "chunks of {chunk}");
+        assert_eq!(saved(&b[..N + 5], chunk), &b[..N + 5], "chunks of {chunk}");
+    }
+    assert_eq!(saved(&[], 1), b"");
+}
+
+#[cfg(unix)]
+#[test]
+fn error_keeps_the_ends_of_stderr() {
+    let p = Arc::new(ConcurrentProcess::new(1));
+    let Some(sh) = command(&p, "sh") else { return };
+    let (tx, rx) = mpsc::channel();
+    let script = "printf start >&2; head -c 1000000 /dev/zero | tr '\\0' x >&2; printf end >&2; exit 3";
+    sh.run(&strs(&["-c", script]), String::new(), move |r| {
+        tx.send(r).unwrap();
+        Ok(())
+    });
+    let r = rx.recv().unwrap();
+    sh.wait().unwrap();
+    p.wait();
+    let msg = r.unwrap_err();
+    assert!(msg.contains("exited with status 3 but stdout was empty"), "{msg:?}");
+    assert!(msg.contains("stderr: \"startxxx") && msg.ends_with("xxxend\""), "{msg:?}");
+    assert!(msg.contains(&format!("... omitting {} bytes ...", 1_000_008 - 64 * 1024)), "{msg:?}");
 }

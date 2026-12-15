@@ -26,16 +26,56 @@ struct CmdExecution {
     combine_output: bool,
 }
 
-/// The stderr which Go keeps of a failed command (`prefixSuffixSaver` of os/exec): the first and the last 32 KiB.
-fn go_saved_stderr(b: Vec<u8>) -> Vec<u8> {
+/// The stderr which Go keeps of a failed command (`prefixSuffixSaver` of os/exec): the first and the last 32 KiB,
+/// kept as it is read, so that a command which prints much on stderr does not fill the memory.
+#[derive(Default)]
+struct StderrSaver {
+    prefix: Vec<u8>,
+    suffix: std::collections::VecDeque<u8>,
+    len: usize,
+}
+
+impl StderrSaver {
     const N: usize = 32 << 10;
-    if b.len() <= 2 * N {
-        return b;
+
+    fn write(&mut self, mut b: &[u8]) {
+        self.len += b.len();
+        let n = b.len().min(Self::N - self.prefix.len());
+        self.prefix.extend_from_slice(&b[..n]);
+        b = &b[n..];
+        if b.len() >= Self::N {
+            b = &b[b.len() - Self::N..];
+            self.suffix.clear();
+        }
+        let over = (self.suffix.len() + b.len()).saturating_sub(Self::N);
+        self.suffix.drain(..over);
+        self.suffix.extend(b);
     }
-    let mut out = b[..N].to_vec();
-    out.extend_from_slice(format!("\n... omitting {} bytes ...\n", b.len() - 2 * N).as_bytes());
-    out.extend_from_slice(&b[b.len() - N..]);
-    out
+
+    /// Reads `r` to its end, or to its first error.
+    fn read_from(mut r: impl Read) -> StderrSaver {
+        let mut s = StderrSaver::default();
+        let mut buf = [0; 8192];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => s.write(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        s
+    }
+
+    fn bytes(self) -> Vec<u8> {
+        let mut out = self.prefix;
+        let omitted = self.len - out.len() - self.suffix.len();
+        if omitted > 0 {
+            out.extend_from_slice(format!("\n... omitting {omitted} bytes ...\n").as_bytes());
+        }
+        out.extend(self.suffix);
+        out
+    }
 }
 
 /// The error of Go when a command cannot be started.
@@ -80,10 +120,16 @@ impl CmdExecution {
                 let status = child.wait();
                 (status, read.map(|_| out), Vec::new())
             }
-            None => match child.wait_with_output() {
-                Ok(o) => (Ok(o.status), Ok(o.stdout), o.stderr),
-                Err(e) => (Err(e), Ok(Vec::new()), Vec::new()),
-            },
+            None => {
+                // stderr is read by a thread of its own, as `wait_with_output` would, but only its ends are kept
+                let err = child.stderr.take().expect("stderr is piped");
+                let saver = std::thread::spawn(move || StderrSaver::read_from(err));
+                let mut out = Vec::new();
+                let read = child.stdout.take().expect("stdout is piped").read_to_end(&mut out);
+                let stderr = saver.join().map(StderrSaver::bytes).unwrap_or_default();
+                let status = child.wait();
+                (status, read.map(|_| out), stderr)
+            }
         };
         let _ = writer.join();
         let status = status.map_err(|e| gopath::errno_text(&e))?;
@@ -91,7 +137,7 @@ impl CmdExecution {
         if status.success() {
             return Ok(stdout);
         }
-        let stderr = if self.combine_output { stdout.clone() } else { go_saved_stderr(stderr) };
+        let stderr = if self.combine_output { stdout.clone() } else { stderr };
         let Some(code) = status.code() else {
             return Err(format!("{} was terminated. stderr: {}", self.cmd, go_quote_bytes(&stderr)));
         };
