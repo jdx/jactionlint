@@ -1,19 +1,30 @@
 //! The built-in replacements of actions that a local run cannot run as they are (shims.go, shim_cache.go):
-//! actions/checkout, the artifact actions and actions/cache.
-//!
-//! Not ported yet: no action is replaced.
+//! actions/checkout, the artifact actions and, when asked for, actions/cache.
 
-use std::collections::BTreeMap;
+mod cache;
+mod glob;
+#[cfg(test)]
+mod tests;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use jactionlint_core::gofmt::go_quote;
 use jactionlint_workflow::ast::Step;
 use jactionlint_workflow::uses::UsesRef;
 
-use crate::engine::Engine;
+use crate::engine::{Engine, lock};
+use crate::hashfiles::glob_match;
 use crate::job::{JobRun, StepResult};
 use crate::printer::Label;
-use crate::step::{Effects, Emit};
+use crate::rundir::copy_entry;
+use crate::step::{Effects, Emit, github_str};
+use crate::util::{
+    base, clean, dir, equal_fold, in_dir, is_abs, join2, lower, os_text, path_error, rel as filepath_rel, trim_space,
+};
 
-/// `shim`: runs a step in place of an action. None when the shim does not handle the step after all.
+/// `shim`: runs a step in place of an action. None (Go's `handled == false`) when it cannot do what the inputs ask,
+/// and then the real action runs.
 pub(crate) type Shim = fn(
     &mut JobRun,
     &Label,
@@ -23,7 +34,436 @@ pub(crate) type Shim = fn(
     &dyn Fn(&str),
 ) -> Option<(StepResult, Option<Effects>)>;
 
-/// `shimFor`: the built-in replacement of an action, if it has one and it is not turned off.
-pub(crate) fn shim_for(_e: &Engine, _r: &UsesRef) -> Option<Shim> {
-    None
+/// `shimFor`: the built-in replacement of an action, unless the user turned it off (--no-shim).
+pub(crate) fn shim_for(e: &Engine, r: &UsesRef) -> Option<Shim> {
+    let name = lower(&format!("{}/{}", r.owner, r.repo));
+    if e.cfg.no_shim.iter().any(|n| equal_fold(n, &name)) {
+        return None;
+    }
+    if name == "actions/cache" {
+        // off unless asked for: the real action works through the cache service
+        if !e.cfg.enable_shim.iter().any(|n| equal_fold(n, &name)) {
+            return None;
+        }
+        return match r.subpath.as_str() {
+            "" => Some(cache::shim_cache_main),
+            "restore" => Some(cache::shim_cache_restore),
+            "save" => Some(cache::shim_cache_save),
+            _ => None,
+        };
+    }
+    if !r.subpath.is_empty() {
+        return None;
+    }
+    match name.as_str() {
+        "actions/checkout" => Some(shim_checkout),
+        "actions/upload-artifact" => Some(shim_upload_artifact),
+        "actions/download-artifact" => Some(shim_download_artifact),
+        _ => None,
+    }
+}
+
+fn input<'a>(inputs: &'a BTreeMap<String, String>, k: &str) -> &'a str {
+    inputs.get(k).map_or("", String::as_str)
+}
+
+/// `shimCheckout`: the workspace of the job already is a copy of your checkout, which is what a checkout of this
+/// repository at the current commit gives. Anything else (another repository, a ref, a path) needs the real action.
+fn shim_checkout(
+    jr: &mut JobRun,
+    _n: &Label,
+    _step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    let cur = github_str(&jr.env, "repository");
+    let sha = github_str(&jr.env, "sha");
+    let r#ref = github_str(&jr.env, "ref");
+    let ref_name = github_str(&jr.env, "ref_name");
+    let repo = input(inputs, "repository");
+    let want = input(inputs, "ref");
+    let p = input(inputs, "path");
+    let p = p.strip_prefix("./").unwrap_or(p);
+    let path = p.strip_suffix('/').unwrap_or(p);
+    if (!repo.is_empty() && !equal_fold(repo, &cur))
+        || (!want.is_empty() && want != r#ref && want != ref_name && want != sha)
+        || (!path.is_empty() && path != ".")
+    {
+        say(
+            "actions/checkout with repository, ref or path other than this checkout needs the real action, which runs now",
+        );
+        return None;
+    }
+    say(&format!(
+        "actions/checkout is replaced by the workspace copy of your checkout ({}); use --no-shim actions/checkout to run the real action",
+        short_sha(&sha)
+    ));
+    let mut eff = Effects::default();
+    eff.outputs.insert("ref".into(), r#ref);
+    eff.outputs.insert("commit".into(), sha);
+    Some((StepResult::of("success", ""), Some(eff)))
+}
+
+/// `shortSHA`.
+fn short_sha(s: &str) -> &str {
+    if s.len() > 12 { s.get(..12).unwrap_or(s) } else { s }
+}
+
+/// `artifactCounter`.
+static ARTIFACT_COUNTER: AtomicI64 = AtomicI64::new(0);
+
+/// `filepath.EvalSymlinks`, with Go's error text.
+fn eval_symlinks(p: &str) -> Result<String, String> {
+    std::fs::canonicalize(p).map(|r| r.to_string_lossy().into_owned()).map_err(|e| path_error("lstat", p, &e))
+}
+
+/// `resolveInside`: resolves symlinks in p (relative to root) and reports an error when the result is not under root.
+/// The runner uses it before it reads or writes a path that a step could have turned into a link.
+pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
+    let p = if is_abs(p) { clean(p) } else { join2(root, p) };
+    let real_root = eval_symlinks(root)?;
+    // resolve the longest existing prefix, then append the rest
+    let (mut existing, mut rest) = (p.clone(), String::new());
+    loop {
+        if std::fs::symlink_metadata(&existing).is_ok() {
+            break;
+        }
+        let parent = dir(&existing);
+        if parent == existing {
+            break;
+        }
+        rest = join2(&base(&existing), &rest);
+        existing = parent;
+    }
+    let real_existing = eval_symlinks(&existing)?;
+    let full = join2(&real_existing, &rest);
+    if !in_dir(&real_root, &full) {
+        return Err(format!("{p} resolves outside the workspace (a symlink?)"));
+    }
+    Ok(full)
+}
+
+/// `rel`: a path of a pattern relative to the workspace, when it is an absolute path inside it.
+fn rel(work: &str, p: &str) -> String {
+    let p = p.strip_prefix("./").unwrap_or(p);
+    if is_abs(p)
+        && let Some(r) = filepath_rel(work, p)
+        && !r.starts_with("..")
+    {
+        return r;
+    }
+    p.to_string()
+}
+
+/// What [`walk_dir`] calls: the path, its type (None when the root cannot be read) and the error to read it.
+type WalkFn<'a> = dyn FnMut(&str, Option<std::fs::FileType>, Option<&std::io::Error>) -> Result<(), String> + 'a;
+
+/// `filepath.WalkDir` for the shims: calls `f` with each path under `root` (the root first) and its type, in lexical
+/// order, without following links. An error to read a directory is passed to `f` after the directory itself; `f`
+/// returns an error to stop.
+fn walk_dir(root: &str, f: &mut WalkFn) -> Result<(), String> {
+    match std::fs::symlink_metadata(root) {
+        Err(e) => f(root, None, Some(&e)),
+        Ok(st) => walk_entry(root, st.file_type(), f),
+    }
+}
+
+fn walk_entry(p: &str, ft: std::fs::FileType, f: &mut WalkFn) -> Result<(), String> {
+    f(p, Some(ft), None)?;
+    if !ft.is_dir() {
+        return Ok(());
+    }
+    let ents = match std::fs::read_dir(p) {
+        Ok(rd) => {
+            let mut v: Vec<(String, std::fs::FileType)> = Vec::new();
+            for e in rd {
+                match e {
+                    Ok(e) => {
+                        if let Ok(t) = e.file_type() {
+                            v.push((e.file_name().to_string_lossy().into_owned(), t));
+                        }
+                    }
+                    Err(err) => return f(p, Some(ft), Some(&err)),
+                }
+            }
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        }
+        Err(err) => return f(p, Some(ft), Some(&err)),
+    };
+    for (name, t) in ents {
+        walk_entry(&join2(p, &name), t, f)?;
+    }
+    Ok(())
+}
+
+/// `uploadFiles`: the regular files that the path patterns match, relative to work, without following links, and
+/// how many links were skipped.
+fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<String>, usize) {
+    let mut include: BTreeSet<String> = BTreeSet::new();
+    let mut exclude: Vec<String> = Vec::new();
+    let mut skipped_links = 0;
+    for pat in patterns {
+        let pat = trim_space(pat);
+        if pat.is_empty() {
+            continue;
+        }
+        if let Some(x) = pat.strip_prefix('!') {
+            exclude.push(rel(work, x));
+            continue;
+        }
+        let pat = rel(work, pat);
+        let matches = glob::glob(work, &pat).unwrap_or_default();
+        for m in matches {
+            let full = join2(work, &m);
+            let Ok(st) = std::fs::symlink_metadata(&full) else { continue };
+            let ft = st.file_type();
+            if ft.is_symlink() {
+                skipped_links += 1;
+            } else if ft.is_dir() {
+                let _ = walk_dir(&full, &mut |p, t, err| {
+                    let Some(t) = t else { return Ok(()) };
+                    if err.is_some() {
+                        return Ok(());
+                    }
+                    if t.is_symlink() {
+                        skipped_links += 1;
+                        return Ok(());
+                    }
+                    if !t.is_dir()
+                        && let Some(r) = filepath_rel(work, p)
+                    {
+                        include.insert(r);
+                    }
+                    Ok(())
+                });
+            } else if ft.is_file() {
+                include.insert(m);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    for f in include {
+        let mut skip = false;
+        for x in &exclude {
+            if glob_match(x, &f) || glob_match(&format!("{x}/**"), &f) {
+                skip = true;
+            }
+        }
+        if !hidden && f.split('/').any(|seg| seg.starts_with('.')) {
+            skip = true;
+        }
+        if !skip {
+            files.push(f);
+        }
+    }
+    (files, skipped_links)
+}
+
+/// `shimUploadArtifact`.
+fn shim_upload_artifact(
+    jr: &mut JobRun,
+    _n: &Label,
+    _step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    let e = jr.e.clone();
+    let mut eff = Effects::default();
+    let mut name = input(inputs, "name");
+    if name.is_empty() {
+        name = "artifact";
+    }
+    if name.contains(['"', '<', '>', '|', '*', '?', '\r', '\n', '\\', '/', ':']) {
+        let note = format!("the artifact name {} contains a character that is not allowed", go_quote(name));
+        return Some((StepResult::of("failure", note), Some(eff)));
+    }
+    let path_in = input(inputs, "path").replace("\r\n", "\n");
+    let patterns: Vec<&str> = path_in.split('\n').collect();
+    let hidden = equal_fold(input(inputs, "include-hidden-files"), "true");
+    let (files, links) = upload_files(&jr.work, &patterns, hidden);
+    if links > 0 {
+        eff.warn(format!("{links} symbolic link(s) were not uploaded"));
+    }
+    if files.is_empty() {
+        let msg = format!("no files were found with the provided path: {}", trim_space(input(inputs, "path")));
+        match lower(input(inputs, "if-no-files-found")).as_str() {
+            "error" => return Some((StepResult::of("failure", msg), Some(eff))),
+            "ignore" => {}
+            _ => eff.warn(format!("{msg}. No artifacts will be uploaded.")),
+        }
+        return Some((StepResult::of("success", ""), Some(eff)));
+    }
+    let dest = join2(&e.artifacts_dir(), name);
+    {
+        let _g = lock(&e.shared.artifacts);
+        if std::fs::metadata(&dest).is_ok() {
+            if !equal_fold(input(inputs, "overwrite"), "true") {
+                let note =
+                    format!("an artifact named {} already exists (pass overwrite: true to replace it)", go_quote(name));
+                return Some((StepResult::of("failure", note), Some(eff)));
+            }
+            let _ = std::fs::remove_dir_all(&dest);
+        }
+    }
+    // The paths are relative to the least common directory of the files, like the real action.
+    let common = common_dir(&files);
+    let mut total: u64 = 0;
+    for f in &files {
+        let src = match resolve_inside(&jr.work, f) {
+            Ok(s) => s,
+            Err(err) => {
+                eff.warn(format!("{err}: not uploaded"));
+                continue;
+            }
+        };
+        let r = filepath_rel(&common, f).unwrap_or_else(|| f.clone());
+        if let Err(err) = copy_entry(&src, &join2(&dest, &r)) {
+            return Some((StepResult::of("failure", err.to_string()), Some(eff)));
+        }
+        if let Ok(st) = std::fs::metadata(&src) {
+            total += st.len();
+        }
+    }
+    say(&format!(
+        "uploaded artifact {}: {} file(s), {total} bytes (kept in .jactionlint/artifacts after the run)",
+        go_quote(name),
+        files.len()
+    ));
+    let id = ARTIFACT_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
+    eff.outputs.insert("artifact-id".into(), id.to_string());
+    eff.outputs.insert("artifact-url".into(), format!("file://{dest}"));
+    Some((StepResult::of("success", ""), Some(eff)))
+}
+
+/// `commonDir`: the deepest directory (slash separated) that holds all the files; "" for the root.
+fn common_dir(files: &[String]) -> String {
+    let first = dir(&files[0]);
+    if first == "." {
+        return String::new();
+    }
+    let mut parts: Vec<&str> = first.split('/').collect();
+    let mut dirs = Vec::new();
+    for f in &files[1..] {
+        let d = dir(f);
+        if d == "." {
+            return String::new();
+        }
+        dirs.push(d);
+    }
+    for d in &dirs {
+        let d: Vec<&str> = d.split('/').collect();
+        let mut i = 0;
+        while i < parts.len() && i < d.len() && parts[i] == d[i] {
+            i += 1;
+        }
+        parts.truncate(i);
+    }
+    parts.join("/")
+}
+
+/// `shimDownloadArtifact`.
+fn shim_download_artifact(
+    jr: &mut JobRun,
+    _n: &Label,
+    _step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    let e = jr.e.clone();
+    let mut eff = Effects::default();
+    if !input(inputs, "run-id").is_empty() || !input(inputs, "repository").is_empty() {
+        say("actions/download-artifact with run-id or repository downloads from GitHub, so the real action runs now");
+        return None;
+    }
+    let root = e.artifacts_dir();
+    let mut target = input(inputs, "path");
+    if target.is_empty() {
+        target = ".";
+    }
+    let dest = match resolve_inside(&jr.work, target) {
+        Ok(d) => d,
+        Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
+    };
+    let want = input(inputs, "name");
+    let mut ents: Vec<(String, bool)> = std::fs::read_dir(&root)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir())))
+                .collect()
+        })
+        .unwrap_or_default();
+    ents.sort();
+    let mut names = Vec::new();
+    for (nm, is_dir) in ents {
+        if !is_dir {
+            continue;
+        }
+        if !want.is_empty() && nm != want {
+            continue;
+        }
+        let p = input(inputs, "pattern");
+        if !p.is_empty() && !glob_match(p, &nm) {
+            continue;
+        }
+        names.push(nm);
+    }
+    if !want.is_empty() && names.is_empty() {
+        let note = format!("unable to download artifact(s): artifact not found for name: {want}");
+        return Some((StepResult::of("failure", note), Some(eff)));
+    }
+    let merge = equal_fold(input(inputs, "merge-multiple"), "true");
+    for nm in &names {
+        let out = if want.is_empty() && !merge { join2(&dest, nm) } else { dest.clone() };
+        if let Err(err) = copy_dir(&join2(&root, nm), &out, &jr.work) {
+            return Some((StepResult::of("failure", err), Some(eff)));
+        }
+    }
+    say(&format!("downloaded {} artifact(s) to {target}", names.len()));
+    eff.outputs.insert("download-path".into(), dest);
+    Some((StepResult::of("success", ""), Some(eff)))
+}
+
+/// `copyDir`: copies the files of src into dst, refusing to write through a link that leads out of the root.
+fn copy_dir(src: &str, dst: &str, root: &str) -> Result<(), String> {
+    walk_dir(src, &mut |p, ft, err| {
+        if let Some(err) = err {
+            let op = if ft.is_some() { "open" } else { "lstat" };
+            return Err(path_error(op, p, err));
+        }
+        let Some(ft) = ft else { return Ok(()) };
+        let r = filepath_rel(src, p).unwrap_or_else(|| ".".to_string());
+        let target = join2(dst, &r);
+        let real = resolve_inside(root, &target)?;
+        if ft.is_dir() {
+            return crate::util::mkdir_all(&real);
+        }
+        if ft.is_symlink() {
+            return Ok(());
+        }
+        copy_file(p, &real)
+    })
+}
+
+/// The file part of `copyDir`: the permissions of the source with the owner's write bit, for a new file.
+fn copy_file(src: &str, dst: &str) -> Result<(), String> {
+    let mut input = std::fs::File::open(src).map_err(|e| path_error("open", src, &e))?;
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        input.metadata().map(|m| m.permissions().mode() & 0o777).unwrap_or(0) | 0o600
+    };
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(mode);
+    }
+    let mut out = o.open(dst).map_err(|e| path_error("open", dst, &e))?;
+    std::io::copy(&mut input, &mut out).map_err(|e| format!("read {src}: {}", os_text(&e)))?;
+    Ok(())
 }

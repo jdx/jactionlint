@@ -318,7 +318,7 @@ impl std::fmt::Display for WalkError {
 fn copy_tree(src: &str, dst: &str) -> io::Result<()> {
     let st = std::fs::symlink_metadata(src)?;
     if st.is_dir() {
-        std::fs::create_dir_all(dst)?;
+        crate::util::create_dir_all(dst)?;
         let mut names: Vec<String> = std::fs::read_dir(src)?
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -335,7 +335,7 @@ fn copy_tree(src: &str, dst: &str) -> io::Result<()> {
 /// `copyEntry`: copies a file, a symlink (as a link) or skips anything else (sockets, devices).
 pub(crate) fn copy_entry(src: &str, dst: &str) -> io::Result<()> {
     let st = std::fs::symlink_metadata(src)?;
-    std::fs::create_dir_all(dir(dst))?;
+    crate::util::create_dir_all(dir(dst))?;
     let ft = st.file_type();
     if ft.is_symlink() {
         let target = std::fs::read_link(src)?;

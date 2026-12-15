@@ -184,7 +184,6 @@ pub(crate) struct Shared {
     pub(crate) rd: Option<RunDir>,
     pub(crate) node: NodeProvider,
     /// What `e.mu` guards in the shims of v2 (the artifacts).
-    #[allow(dead_code)] // for the shims, which are not ported yet
     pub(crate) artifacts: Mutex<()>,
 }
 
@@ -572,7 +571,7 @@ impl Engine {
             return;
         }
         let dst = join(&[&self.cfg.root, ".jactionlint", "artifacts", &crate::util::base(&self.rd().root)]);
-        if std::fs::create_dir_all(crate::util::dir(&dst)).is_err() {
+        if crate::util::create_dir_all(crate::util::dir(&dst)).is_err() {
             return;
         }
         if let Err(e) = std::fs::rename(&src, &dst) {

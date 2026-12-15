@@ -599,7 +599,6 @@ fn on_stdout(e: &crate::engine::Engine, cs: &mut CmdState, line: &str, emit: &Em
 }
 
 /// The value of a key of the github context, for the shims.
-#[allow(dead_code)]
 pub(crate) fn github_str(ev: &Env, key: &str) -> String {
     ev.contexts.get("github").map_or(String::new(), |g| get_str(g, key))
 }

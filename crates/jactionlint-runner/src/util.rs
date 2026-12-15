@@ -128,7 +128,20 @@ pub(crate) fn path_error(op: &str, p: &str, e: &std::io::Error) -> String {
 
 /// `os.MkdirAll(p, 0o755)` with Go's error text.
 pub(crate) fn mkdir_all(p: &str) -> Result<(), String> {
-    std::fs::create_dir_all(p).map_err(|e| path_error("mkdir", p, &e))
+    create_dir_all(p).map_err(|e| path_error("mkdir", p, &e))
+}
+
+/// `os.MkdirAll(p, 0o755)`: the directories it creates have the mode 0o755 (less the umask), where
+/// `std::fs::create_dir_all` gives 0o777.
+pub(crate) fn create_dir_all(p: impl AsRef<Path>) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o755);
+    }
+    b.create(p)
 }
 
 /// `os.WriteFile` with the mode for a new file and Go's error text.
