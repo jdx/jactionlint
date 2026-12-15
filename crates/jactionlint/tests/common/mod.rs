@@ -95,6 +95,27 @@ fn matches(want: &str, have: &str) -> bool {
     }
 }
 
+/// The kinds of the regular expressions of the golden files which do not end with the kind
+/// (`/test\.yaml:5:14: label "macos-12" is unknown/`), by golden file under testdata. A line is compared when its
+/// kind is ported, whatever the port reports, so that a finding which goes missing fails the test.
+const KINDLESS_LINES: &[(&str, &str)] = &[
+    ("err/macos12_runner.out", "runner-label"),
+    ("err/outputs_map_object.out", "expression"),
+    ("err/workflow_call_secrets.out", "expression"),
+];
+
+/// Whether the line is a regular expression without the kind, of a ported kind (see [`KINDLESS_LINES`]).
+fn kindless_ported(golden: &Path, line: &str) -> bool {
+    if kind_of(line).is_some() || line.len() < 2 || !line.starts_with('/') || !line.ends_with('/') {
+        return false;
+    }
+    let name = golden.strip_prefix(testdata()).unwrap_or(golden).to_string_lossy().replace('\\', "/");
+    let Some((_, kind)) = KINDLESS_LINES.iter().find(|(f, _)| *f == name) else {
+        panic!("{}: add the kind of {line} to KINDLESS_LINES", golden.display());
+    };
+    ported_kinds().contains(*kind)
+}
+
 /// `checkErrors` on the findings of the ported rules: `None` when they match the golden file, else the difference.
 pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
     // Like the Go test, a golden file that cannot be read stops the test: reading it as empty would let a fixture
@@ -108,16 +129,8 @@ pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
         e.filepath = e.filepath.replace('\\', "/");
     }
     let actual: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
-    // A regular expression which does not end with the kind (`/test\.yaml:5:14: label "macos-12" is unknown/`) is
-    // compared when it matches a finding of a ported rule; otherwise it is about a rule which is not ported
-    let expected: Vec<String> = text
-        .lines()
-        .filter(|l| {
-            ported_line(l)
-                || (kind_of(l).is_none() && l.len() > 1 && l.starts_with('/') && actual.iter().any(|h| matches(l, h)))
-        })
-        .map(str::to_string)
-        .collect();
+    let expected: Vec<String> =
+        text.lines().filter(|l| ported_line(l) || kindless_ported(golden, l)).map(str::to_string).collect();
     if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
         return None;
     }
