@@ -424,7 +424,7 @@ fn join(a: &str, b: &str) -> String {
 /// The `name` of a package.json, as `json.Unmarshal` into a struct with a field `Name string \`json:"name"\`` reads
 /// it: every key that matches "name" without regard to case sets it in the order of the file, a null leaves it as it
 /// is, and any other value than a string is an error, as is a document that is not an object or null. Invalid UTF-8
-/// in a string becomes U+FFFD, as in Go. `None` on an error.
+/// in a string and a `\u` escape of a lone surrogate become U+FFFD, as in Go. `None` on an error.
 fn package_name(b: &[u8]) -> Option<String> {
     struct Name(String);
     impl<'de> serde::Deserialize<'de> for Name {
@@ -462,7 +462,50 @@ fn package_name(b: &[u8]) -> Option<String> {
             d.deserialize_any(V)
         }
     }
-    serde_json::from_str::<Name>(&String::from_utf8_lossy(b)).ok().map(|n| n.0)
+    serde_json::from_str::<Name>(&go_surrogates(&String::from_utf8_lossy(b))).ok().map(|n| n.0)
+}
+
+/// The JSON text with every `\u` escape of a surrogate that is not the first half of a pair followed by the second
+/// replaced by `\ufffd`, as Go's `unquote` decodes it, where serde_json rejects the document.
+fn go_surrogates(s: &str) -> std::borrow::Cow<'_, str> {
+    let b = s.as_bytes();
+    let hex4 = |i: usize| {
+        let h = b.get(i..i + 4)?;
+        if !h.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u32::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
+    };
+    let (mut out, mut last, mut i) = (String::new(), 0, 0);
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        // an escape of another character, `\\` among them, is skipped whole
+        let Some(r) = hex4(i + 2).filter(|_| b.get(i + 1) == Some(&b'u')) else {
+            i += 2;
+            continue;
+        };
+        if !(0xd800..0xe000).contains(&r) {
+            i += 6;
+            continue;
+        }
+        let low = (b.get(i + 6..i + 8) == Some(b"\\u")).then(|| hex4(i + 8)).flatten();
+        if r < 0xdc00 && low.is_some_and(|l| (0xdc00..0xe000).contains(&l)) {
+            i += 12;
+            continue;
+        }
+        out.push_str(&s[last..i]);
+        out.push_str("\\ufffd");
+        i += 6;
+        last = i;
+    }
+    if last == 0 {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    out.push_str(&s[last..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// `manifestTouched`: the script text may rewrite package.json.

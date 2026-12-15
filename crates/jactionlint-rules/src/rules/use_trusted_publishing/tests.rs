@@ -798,4 +798,18 @@ fn package_name_like_go() {
         assert_eq!(super::package_name(src.as_bytes()).as_deref(), *want, "{src}");
     }
     assert_eq!(super::package_name(b"{\"name\": \"a\xffb\"}").as_deref(), Some("a\u{fffd}b"));
+    // a `\u` escape of a lone surrogate becomes U+FFFD, as in Go's encoding/json
+    let surrogates: &[(&str, Option<&str>)] = &[
+        (r#"{"name": "@s/a\ud800"}"#, Some("@s/a\u{fffd}")),
+        (r#"{"name": "a\uDC00b"}"#, Some("a\u{fffd}b")),
+        (r#"{"name": "a\ud800\u0041"}"#, Some("a\u{fffd}A")),
+        (r#"{"name": "a\ud800\ud83d\ude00"}"#, Some("a\u{fffd}\u{1f600}")),
+        (r#"{"name": "\ud83d\ude00"}"#, Some("\u{1f600}")),
+        (r#"{"x": "\\ud800", "name": "a"}"#, Some("a")),
+        (r#"{"x": "\udc00\ud800", "name": "a"}"#, Some("a")),
+        (r#"{"name": "a\ud80"}"#, None),
+    ];
+    for (src, want) in surrogates {
+        assert_eq!(super::package_name(src.as_bytes()).as_deref(), *want, "{src}");
+    }
 }
