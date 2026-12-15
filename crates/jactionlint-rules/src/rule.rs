@@ -192,6 +192,12 @@ pub struct RuleEnv<'a> {
     /// `localActions`: the metadata of the local actions of the repository, shared by the files of a run. A file
     /// outside of a repository has a null cache, which finds nothing.
     pub local_actions: Arc<LocalActionsCache>,
+    /// The workflows of the repository as they are on the disk, set only when the configuration declares
+    /// "required-checks" (`checkWorkflows`).
+    pub check_workflows: Option<Arc<crate::rules::required_checks::CheckWorkflowFiles>>,
+    /// The path of the file relative to the root of the repository, empty when GitHub does not run the file as a
+    /// workflow. It is set with `check_workflows` (`checkRel`).
+    pub check_rel: String,
     /// The factory being run.
     name: &'static str,
 }
@@ -212,6 +218,8 @@ impl<'a> RuleEnv<'a> {
             err: None,
             log: None,
             local_actions: Arc::new(LocalActionsCache::null(None)),
+            check_workflows: None,
+            check_rel: String::new(),
             name: "",
         }
     }
@@ -323,6 +331,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::typosquat_uses::FACTORY,
     &crate::rules::ubuntu_slim_limits::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
+    &crate::rules::unreachable_required_check::FACTORY,
     &crate::rules::unsound_contains::FACTORY,
     &crate::rules::unsound_prefix_match::FACTORY,
     &crate::rules::untrusted_artifact::FACTORY,

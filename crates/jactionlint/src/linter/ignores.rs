@@ -213,7 +213,7 @@ impl Linter {
 
 /// `appendFileErrors`: the findings of a file which the run reports (a config file), added to the result of the file
 /// when the run has one already.
-fn append_file_errors(results: &mut Vec<FileResult>, r: FileResult) {
+pub(super) fn append_file_errors(results: &mut Vec<FileResult>, r: FileResult) {
     for x in results.iter_mut() {
         if x.path == r.path {
             x.errs.extend(r.errs);

@@ -609,7 +609,7 @@ pub fn is_statically_false(s: Option<&Str>) -> bool {
 }
 
 /// `evalLiteralBool`: the value of an expression of boolean literals, `!`, `&&` and `||`, or `None` when unknown.
-fn eval_literal_bool(n: &jactionlint_expr::ExprNode) -> Option<bool> {
+pub fn eval_literal_bool(n: &jactionlint_expr::ExprNode) -> Option<bool> {
     use jactionlint_expr::{ExprNode, LogicalOpKind};
     match n {
         ExprNode::Bool { value, .. } => Some(*value),

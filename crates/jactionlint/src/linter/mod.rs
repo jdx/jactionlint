@@ -9,6 +9,7 @@ pub(crate) mod context;
 mod generated;
 pub mod hint;
 mod ignores;
+mod required_checks;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,6 +35,7 @@ pub use baseline::WriteBaselineResult;
 use baseline::{LinterBaseline, SharedBaseline};
 use context::FindingContext;
 use ignores::IgnoreRun;
+use required_checks::RequiredChecksRun;
 
 use crate::diagnostic::{fill_region, source_lines};
 use crate::format::{FileResult, Printer, PrinterOptions, RunInfo};
@@ -204,7 +206,16 @@ pub struct Linter {
     /// The rule IDs which the port does not report yet. They count as rules which did not run, so that an ignore or
     /// a baseline entry of one is not reported as unused.
     unported: BTreeSet<String>,
+    /// The workflows of each repository, read once for unreachable-required-check (`checkWorkflows`, see
+    /// `check_workflows_of`).
+    check_workflows: Mutex<CheckWorkflowsByRoot>,
+    /// The configurations which declare "required-checks" in the run (`requiredChecks`).
+    required_checks: Mutex<RequiredChecksRun>,
 }
+
+/// The workflows of the repositories by their root, read once.
+type CheckWorkflowsByRoot =
+    HashMap<String, Arc<OnceLock<Arc<jactionlint_rules::rules::required_checks::CheckWorkflowFiles>>>>;
 
 /// Whether the colors of the text formats are on, as fatih/color decides: `--color=always` forces them, and otherwise
 /// `NO_COLOR`, `TERM=dumb` and an output which is not a terminal turn them off.
@@ -319,6 +330,8 @@ impl Linter {
             notes: Mutex::new(Vec::new()),
             shared: Mutex::new(HashSet::new()),
             unported,
+            check_workflows: Mutex::new(HashMap::new()),
+            required_checks: Mutex::new(RequiredChecksRun::default()),
         };
         if !opts.select.is_empty() {
             l.select_ids = Some(parse_select(&opts.select).map_err(LintError::usage)?);
@@ -733,8 +746,7 @@ impl Linter {
     /// `finishRun`: the results which belong to the run and not to a file: the problems of the ignores of the config
     /// files and the unused entries of the baselines.
     fn finish_run(&self, results: Vec<FileResult>) -> Vec<FileResult> {
-        // TODO(step 8): finishRequiredChecksRun, with the rule unreachable-required-check
-        self.with_baseline_results(self.finish_ignore_run(results))
+        self.with_baseline_results(self.finish_ignore_run(self.finish_required_checks_run(results)))
     }
 
     /// `lintFilesQuietly`: checks the files in parallel and returns their results, in the order of the paths, without
@@ -977,6 +989,18 @@ impl Linter {
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {
                 env.log = Some(&log);
+            }
+            if let (false, Some(p), Some(c)) = (is_action, project, &cfg)
+                && !c.required_checks.is_empty()
+                && c.rule_enabled(jactionlint_rules::rules::unreachable_required_check::ID)
+            {
+                env.check_workflows = Some(self.check_workflows_of(p));
+                env.check_rel = jactionlint_rules::rules::unreachable_required_check::check_workflow_rel(
+                    p.root_dir(),
+                    &self.abs_file_path(path),
+                )
+                .unwrap_or_default();
+                self.track_required_checks(c, p, &env.check_rel, Some(w));
             }
             let created = new_builtin_rules(&mut env);
             if let Some(e) = env.err.take() {

@@ -30,7 +30,7 @@ pub(crate) struct LinterBaseline {
     /// Leave the accepted findings out of the SARIF log instead of marking them suppressed.
     pub(crate) hide_in_sarif: bool,
     /// Set while [`Linter::write_baseline`] lints: nothing is applied then, so that every finding is seen.
-    writing: std::sync::atomic::AtomicBool,
+    pub(crate) writing: std::sync::atomic::AtomicBool,
     /// The identity of the findings while the baseline is written, by file, position and message: no two findings
     /// of a file have the same ones.
     infos: Mutex<HashMap<(String, usize, usize, String), BaselineInfo>>,
@@ -218,7 +218,7 @@ impl Linter {
         };
 
         let results = self.lint_files_quietly(&files, project.clone())?;
-        // TODO(step 8): finishRequiredChecksRun
+        let results = self.finish_required_checks_run(results);
 
         let mut bl = Baseline { version: jactionlint_config::baseline::BASELINE_VERSION, entries: Vec::new() };
         {
