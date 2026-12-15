@@ -10,7 +10,7 @@ use super::super::auth::{MAX_TOKEN_FILE_BYTES, REDACTED_TEXT, TokenDiscovery, lo
 use super::super::client::{HttpGitHubClient, HttpGitHubOptions, gh_hostname};
 use super::super::transport::{HttpRequest, TransportError};
 use super::super::{DefaultClientOptions, Env, new_default_client_in, online_api_defaults};
-use super::fake::{FakeGitHub, FnTransport, Resp, Server, TempDir, collector, env};
+use super::fake::{FakeGitHub, FnTransport, Gate, Resp, Server, TempDir, collector, env};
 use crate::client::{Ctx, GitHubClient};
 use crate::error::{NetFailure, Sentinel};
 use crate::session::{FailureKind, classify_failure};
@@ -155,12 +155,17 @@ fn backoff_is_bounded_and_jittered() {
 #[test]
 fn timeout_is_retried_once_then_classified() {
     let f = FakeGitHub::new();
-    f.handle("/repos/o/r", |_| {
-        std::thread::sleep(Duration::from_millis(150));
+    // The answers wait until the client has given up on both requests
+    let gate = Gate::default();
+    let g = gate.clone();
+    f.handle("/repos/o/r", move |_| {
+        g.wait();
         ok_repo()
     });
     let c = f.client(HttpGitHubOptions { timeout: Some(Duration::from_millis(30)), ..o() });
-    let e = c.repository(&Ctx::new(), "o", "r").unwrap_err();
+    let r = c.repository(&Ctx::new(), "o", "r");
+    gate.open();
+    let e = r.unwrap_err();
     assert_eq!(classify_failure(&e), FailureKind::Timeout, "want a timeout but got {e}");
     assert_eq!(f.total(), 2, "a timeout is repeated once");
 }

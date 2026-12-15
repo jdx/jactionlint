@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::super::util::base64_encode;
-use super::fake::{FakeRegistry, REGISTRY_TEST_DIGEST, Resp, registry_client, registry_client_timeout};
+use super::fake::{FakeRegistry, Gate, REGISTRY_TEST_DIGEST, Resp, registry_client, registry_client_timeout};
 use crate::client::Ctx;
 use crate::error::Sentinel;
 use crate::session::{
@@ -163,12 +163,16 @@ fn errors() {
     assert!(hub_digest(&hub).is_err(), "the answer is over the limit and cannot be a valid document");
     // a registry which does not answer
     let hub = FakeRegistry::new();
-    hub.manifest(|_| {
-        std::thread::sleep(Duration::from_millis(300));
+    let gate = Gate::default();
+    let g = gate.clone();
+    hub.manifest(move |_| {
+        g.wait();
         Resp::status(200)
     });
     let c = registry_client_timeout(Some(&hub), None, "", Some(Duration::from_millis(50)));
-    let e = c.image_digest(&Ctx::new(), REGISTRY_DOCKER_HUB, "library/alpine", "1").unwrap_err();
+    let r = c.image_digest(&Ctx::new(), REGISTRY_DOCKER_HUB, "library/alpine", "1");
+    gate.open();
+    let e = r.unwrap_err();
     assert_eq!(classify_failure(&e), FailureKind::Timeout, "a timeout is expected: {e}");
     // a canceled run
     let hub = FakeRegistry::new();
