@@ -210,29 +210,35 @@ fn fixed_tzset(s: &str) -> Option<i64> {
     Some(if neg { off } else { -off })
 }
 
-/// `time.Local` (`initLocal` on Unix): the zone of `TZ`, or of /etc/localtime when it is not set. `None` is UTC.
+/// `time.Local`: the local time zone of the machine (`initLocal`). `None` is UTC.
 pub fn local() -> Option<Arc<Location>> {
-    static LOCAL: LazyLock<Option<Arc<Location>>> = LazyLock::new(|| {
-        if !cfg!(unix) {
-            return None;
-        }
-        let read = |p: &str| std::fs::read(p).ok().and_then(|b| Location::from_tzif(&b));
-        match std::env::var("TZ") {
-            Err(_) => read("/etc/localtime"),
-            Ok(tz) => {
-                let tz = tz.strip_prefix(':').unwrap_or(&tz);
-                if tz.starts_with('/') {
-                    read(tz)
-                } else if !tz.is_empty() && tz != "UTC" {
-                    Location::load(tz)
-                } else {
-                    None
-                }
+    static LOCAL: LazyLock<Option<Arc<Location>>> = LazyLock::new(|| local_zone().map(Arc::new));
+    LOCAL.clone()
+}
+
+/// `initLocal` on Unix: the zone of `TZ`, or of /etc/localtime when it is not set. A name in `TZ` is looked up in
+/// the zoneinfo directories of the system only, not in `ZONEINFO`, and `Local` is a name like any other there.
+#[cfg(unix)]
+fn local_zone() -> Option<Location> {
+    let read = |p: &str| std::fs::read(p).ok().and_then(|b| Location::from_tzif(&b));
+    match std::env::var("TZ") {
+        Err(_) => read("/etc/localtime"),
+        Ok(tz) => {
+            let tz = tz.strip_prefix(':').unwrap_or(&tz);
+            if tz.starts_with('/') {
+                read(tz)
+            } else if !tz.is_empty() && tz != "UTC" {
+                PLATFORM_ZONE_SOURCES.iter().find_map(|d| read(&format!("{}/{tz}", d.trim_end_matches('/'))))
+            } else {
+                None
             }
         }
-        .map(Arc::new)
-    });
-    LOCAL.clone()
+    }
+}
+
+#[cfg(not(unix))]
+fn local_zone() -> Option<Location> {
+    None
 }
 
 /// Whether the name is one of the time zones which time/tzdata embeds.
@@ -295,6 +301,44 @@ mod tests {
         assert_eq!(fixed_tzset("UTC0"), Some(0));
         assert_eq!(fixed_tzset("EST5EDT,M3.2.0,M11.1.0"), None);
         assert_eq!(fixed_tzset("AB-1"), None);
+    }
+
+    /// Run by `local_named_local` in a process of its own, where `TZ` is set.
+    #[test]
+    fn local_in_child() {
+        if std::env::var_os("JACTIONLINT_LOCAL_CHILD").is_some() {
+            assert_eq!(local(), None);
+        }
+    }
+
+    /// `TZ=Local` is a name of the zoneinfo directories for Go, which have no such file, so the local zone is UTC.
+    /// Looking it up must not ask for the local zone while computing it. Go does not parse a POSIX TZ string such as
+    /// `JST-9` for the local zone either: it is UTC too.
+    #[cfg(unix)]
+    #[test]
+    fn local_named_local() {
+        use std::time::{Duration, Instant};
+        for tz in ["Local", ":Local", "JST-9"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "timezones::tests::local_in_child", "--quiet"])
+                .env("TZ", tz)
+                .env("JACTIONLINT_LOCAL_CHILD", "1")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed() > Duration::from_secs(30) {
+                    child.kill().unwrap();
+                    panic!("the local time zone hangs with TZ={tz}");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(status.success(), "TZ={tz}");
+        }
     }
 
     #[test]
