@@ -1,19 +1,18 @@
-name: Release v3
+name: Release assets
 
-# Builds the release of v3, the Rust port (docs/rust-port.md), and attaches it to the draft that release-plz made.
+# Builds the release of jactionlint from the Rust crates and attaches it to the draft that release-plz made.
 #
-# release-plz.yaml calls this workflow for a `jactionlint-v*` tag, after release-plz has published the crates, tagged
-# them and drafted the GitHub pre-release of `jactionlint`, and before it publishes that draft. A release is never
-# visible without its assets. It is the counterpart of release.yaml, which builds v2 from the Go code with GoReleaser
-# for the `v*.*.*` tags; the two never run for the same tag.
+# release-plz.yaml calls this workflow for a `vX.Y.Z` tag, after release-plz has published the crates, tagged them
+# and drafted the GitHub release of `jactionlint`, and before it publishes that draft. A release is never visible
+# without its assets.
 #
-# What it makes, like GoReleaser does for v2 (.goreleaser.yaml):
+# What it makes, as GoReleaser did for the Go releases of v2:
 # - the archives jactionlint_VERSION_OS_ARCH.tar.gz (.zip for Windows) for the eleven platforms of v2, with the same
 #   files, and jactionlint_VERSION_checksums.txt, on the draft, with a packslip;
-# - the image ghcr.io/jdx/jactionlint:VERSION, from those binaries (Dockerfile.v3). v2 pushes `X.Y.Z` and `latest`; a
-#   version of the port, such as 3.0.0-alpha.1, is neither, and this workflow never pushes `latest`;
-# - the Homebrew cask and the wheels for PyPI, as artifacts of the run. Neither is published until the switch to
-#   Rust: the cask of main and the PyPI project stay the ones of v2 (docs/rust-port.md says what the switch changes).
+# - the image ghcr.io/jdx/jactionlint:VERSION from those binaries (Dockerfile), and `latest` for a release that is not
+#   a pre-release;
+# - the Homebrew cask and the wheels for PyPI, as artifacts of the run, which release-plz.yaml commits to Casks/ on
+#   main and publishes to PyPI once the release is published.
 #
 # To build a release again after a failure, re-run the failed jobs of the release-plz run: the draft takes the assets
 # again (`--clobber`), and a published release refuses them.
@@ -22,7 +21,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: The tag of the release, jactionlint-vVERSION
+        description: The tag of the release, vVERSION
         required: true
         type: string
     secrets:
@@ -60,6 +59,7 @@ jobs:
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       version: ${{ steps.source.outputs.version }}
+      prerelease: ${{ steps.source.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,9 +72,9 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          version="${TAG#jactionlint-v}"
-          if [[ "$TAG" != jactionlint-v* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
-            echo "::error::$TAG is not a tag of the jactionlint crate, jactionlint-vX.Y.Z or jactionlint-vX.Y.Z-alpha.N"
+          version="${TAG#v}"
+          if [[ "$TAG" != v* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::$TAG is not a tag of the jactionlint crate, vX.Y.Z or vX.Y.Z-rc.N"
             exit 1
           fi
           crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/jactionlint/Cargo.toml | head -n 1)"
@@ -82,8 +82,13 @@ jobs:
             echo "::error::the tag $TAG names $version, and crates/jactionlint/Cargo.toml has $crate"
             exit 1
           fi
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          prerelease=false
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
 
   # The platforms of the archives of v2, by GoReleaser's names (OS_ARCH). The Linux binaries are static (musl), as the
   # Go ones are (CGO_ENABLED=0), and like the FreeBSD ones they are built by cross in its images. macOS and Windows
@@ -201,7 +206,7 @@ jobs:
         with:
           p12-file-base64: ${{ secrets.CERTIFICATES_P12 }}
           p12-password: ${{ secrets.CERTIFICATES_P12_PASS }}
-      # As in release.yaml: the certificate file holds two valid Developer ID certificates with the same name (a
+      # The certificate file holds two valid Developer ID certificates with the same name (a
       # renewal), so signing by name fails with "ambiguous". The SHA-1 hash of one of them is unambiguous. Apple
       # notarizes only a binary with the hardened runtime and a secure timestamp.
       - name: Sign the macOS binaries
@@ -214,7 +219,7 @@ jobs:
             codesign --force --sign "$identity" --options runtime --timestamp --prefix dev.jdx. "$binary"
             codesign --verify --verbose=2 "$binary"
           done
-      # As in release.yaml: Gatekeeper wants a notarization ticket for an archive downloaded in a browser. The ticket
+      # Gatekeeper wants a notarization ticket for an archive downloaded in a browser. The ticket
       # stays on Apple's side, keyed to the cdhash of the signed binary, so nothing here changes the binary. The binary
       # of the wheel is signed but not notarized, as pip sets no quarantine bit.
       - name: Notarize the macOS binary
@@ -304,14 +309,16 @@ jobs:
       - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
         with:
           ruby-version: '3.3'
-      # As in release.yaml: ronn-ng, the maintained fork, and only the roff page
+      # ronn-ng, the maintained fork, is installed by name on purpose, as scripts/build-man.bash does: the original ronn
+      # needs hpricot, which no longer builds. Only the roff page is shipped: the HTML page crashes with the current
+      # mustache gem.
       - run: gem install --no-document ronn-ng # jactionlint ignore=adhoc-packages
       - run: ronn --roff ./man/jactionlint.1.ronn
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           pattern: binary-*
-      # The files of the archives of .goreleaser.yaml, in the same places: the binary at the top, then the documents.
+      # The files of the archives of v2 (GoReleaser), in the same places: the binary at the top, then the documents.
       # Only the Markdown guides of docs/: its package.json in an archive makes installers such as pnpm take it as the
       # manifest of this package.
       - name: Make the archives
@@ -359,12 +366,12 @@ jobs:
           commit: ${{ needs.source.outputs.commit }}
           artifacts: dist/jactionlint_*.tar.gz dist/jactionlint_*.zip
           bin: jactionlint
-      # The cask of this release, for the switch to Rust to commit to Casks/ instead of GoReleaser. Until then Homebrew
-      # users get v2, and the cask is only an artifact of the run.
+      # The cask of this release, which the `homebrew` job of release-plz.yaml commits to Casks/ on main once the release
+      # is published (its URLs name the assets of the release)
       - name: Write the Homebrew cask
         run: |
           mkdir cask
-          bash ./scripts/homebrew-cask.bash "$VERSION" jactionlint-v "dist/jactionlint_${VERSION}_checksums.txt" > cask/jactionlint.rb
+          bash ./scripts/homebrew-cask.bash "$VERSION" v "dist/jactionlint_${VERSION}_checksums.txt" > cask/jactionlint.rb
           cat cask/jactionlint.rb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -373,8 +380,8 @@ jobs:
           if-no-files-found: error
 
   # The wheels of the binaries, in the layout of the go-to-wheel wheels of v2 (scripts/binary-to-wheel.py). They are
-  # built and installed here, and left as an artifact of the run: PyPI gets them at the switch to Rust (the pypi job
-  # of release-plz.yaml).
+  # built and installed here, and left as an artifact of the run, which the `pypi` job of release-plz.yaml publishes
+  # (a trusted publisher on PyPI cannot name a called workflow).
   wheels:
     name: Build the wheels
     needs: [source, build]
@@ -416,8 +423,7 @@ jobs:
           path: wheels/*.whl
           if-no-files-found: error
 
-  # The image of the port, from the static Linux binaries of the release. Its tag is the version of the release, such as
-  # 3.0.0-alpha.1, which no tag of v2 (2.X.Y and latest) can be.
+  # The image, from the static Linux binaries of the release: `X.Y.Z`, and `latest` unless it is a pre-release
   docker:
     name: Push the image
     needs: [source, build]
@@ -429,6 +435,7 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/jdx/jactionlint:${{ needs.source.outputs.version }}
+      LATEST: ${{ needs.source.outputs.prerelease != 'true' && 'ghcr.io/jdx/jactionlint:latest' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -438,7 +445,7 @@ jobs:
         with:
           path: artifacts
           pattern: binary-linux_*64
-      # The build context of BINARY=prebuilt in Dockerfile.v3
+      # The build context of BINARY=prebuilt in Dockerfile
       - name: Prepare the build context
         run: |
           for p in linux_amd64 linux_arm64; do
@@ -460,12 +467,14 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: context
-          file: Dockerfile.v3
+          file: Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: |
             BINARY=prebuilt
           push: true
-          tags: ${{ env.IMAGE }}
+          tags: |
+            ${{ env.IMAGE }}
+            ${{ env.LATEST }}
       - name: Check the image
         run: docker container run --rm
           --mount type=bind,source="$(pwd)",target=/mnt/app
