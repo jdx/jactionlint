@@ -188,7 +188,9 @@ v3 parses its command line with [usage](https://usage.jdx.dev), the framework of
   For more information, try '--help'.
   ```
 
+  <!-- legacy-options:start -->
   v2 printed `jactionlint: unknown option --form (try --help)`. `jactionlint -format json` now says `tip: jactionlint spells long options with two dashes: '--format'`, and `jactionlint run`, `jactionlint cache` and `jactionlint update` print the same kind of error.
+  <!-- legacy-options:end -->
 - **Help.** `--help` starts with the description, lists the subcommands and wraps to 80 columns, and the groups of options keep their names and order. `-h` prints a shorter page than `--help`. `--help` is read in order, so `jactionlint --help --nope` prints the help where v2 reported `--nope`. A bare `jactionlint cache` prints its help to stderr. [The command reference](./cli-reference.md) has every page.
 - **Switches** accept `=true` and `=false` only: `--oneline=1`, `--oneline=t` and `-v=false`, which pflag read as booleans, are invalid. `--online-github-com-fallback` and `update --freeze` keep their optional value, `[=BOOL]`, which also accepts `1`, `0`, `t` and `f`.
 - **Subcommands come first.** `jactionlint -v update` is an invalid command line; write `jactionlint update -v`. v2 checked a file named `update`. `jactionlint ci.yaml update` still checks two files.
