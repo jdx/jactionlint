@@ -3,6 +3,7 @@
 pub mod action;
 pub mod action_input_dependencies;
 pub mod adhoc_packages;
+pub mod agentic_actions;
 pub mod anonymous_definition;
 pub mod argument_injection;
 pub mod artipacked;
@@ -10,6 +11,7 @@ pub mod bot_conditions;
 pub mod cache_poisoning;
 pub mod checkout_static_credentials;
 pub mod command_injection;
+pub mod comment_trigger_authorization;
 pub mod concurrency_cancels_prs;
 pub mod concurrency_cancels_release;
 pub mod concurrency_deadlock;
@@ -78,6 +80,7 @@ pub mod shell_name;
 pub mod shell_syntax;
 pub mod superfluous_actions;
 pub mod taint;
+pub mod template_injection;
 pub mod timeout_check;
 #[cfg(test)]
 pub(crate) mod triggers_test;
