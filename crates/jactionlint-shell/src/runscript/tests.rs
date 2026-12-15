@@ -1934,3 +1934,65 @@ fn deep_nesting_is_an_error() {
         .join()
         .unwrap();
 }
+
+/// A link of a left-associative chain (`&&`, `||`, `|`, the operators of arithmetic) wraps the tree read before it,
+/// so chains around chains nest as deep as all of them together, though the parser never reads deeper than one of
+/// them. Such a tree is limited too: wrapping 50 links in a block 40 times was a stack overflow when the analysis
+/// walked the tree. The test runs on a thread with the default stack of a spawned thread (2 MiB).
+#[test]
+fn deep_trees_of_chains_are_an_error() {
+    type Shape = (&'static str, fn(usize) -> String, usize);
+    fn wrapped(n: usize, step: impl Fn(&str) -> String) -> String {
+        (0..n).fold("a".to_string(), |s, _| step(&s))
+    }
+    // name, the script with n steps, and the fewest steps a script of the shape must be able to have
+    let shapes: &[Shape] = &[
+        ("and in blocks", |n| wrapped(n, |s| format!("{{ {s}; }}{}", " && a".repeat(50))), 12),
+        ("pipes in subshells", |n| wrapped(n, |s| format!("( {s} ){}", " | a".repeat(50))), 12),
+        ("pipes in and", |n| wrapped(n, |s| format!("{{ {s}; }}{}{}", " | a".repeat(25), " || a".repeat(25))), 12),
+        ("and in substitutions", |n| wrapped(n, |s| format!("echo $({s}){}", " && a".repeat(50))), 10),
+        (
+            "arithmetic in parentheses",
+            |n| format!("echo $(({}))", wrapped(n, |s| format!("({s}){}", "+1".repeat(50)))),
+            12,
+        ),
+        (
+            "operators of arithmetic",
+            |n| {
+                let ops = ["*", "+", "<<", "<", "==", "&", "^", "|", "&&", "||", ","];
+                let expr: String = ops.iter().map(|op| format!("{op}1").repeat(n)).collect();
+                format!("echo $((1{expr}))")
+            },
+            65,
+        ),
+    ];
+    std::thread::Builder::new()
+        .spawn(move || {
+            for &(name, make, min) in shapes {
+                let limit = 200;
+                let err = syntax::parse(&make(limit)).expect_err(name);
+                assert!(err.to_string().contains("nested too deeply"), "{name}: {err}");
+                let (mut lo, mut hi) = (0, limit);
+                while lo + 1 < hi {
+                    let mid = (lo + hi) / 2;
+                    if syntax::parse(&make(mid)).is_ok() { lo = mid } else { hi = mid }
+                }
+                assert!(lo >= min, "{name} accepts only {lo} steps");
+                let f = syntax::parse(&make(lo)).unwrap();
+                let mut nodes = 0;
+                syntax::walk(syntax::Node::File(&f), &mut |_| {
+                    nodes += 1;
+                    true
+                });
+                assert!(nodes > 0);
+                let s = must_analyze(&make(lo));
+                check_invariants(&s).unwrap();
+                let _ = s.writes_to(&["GITHUB_ENV"]);
+                let _ = s.shell_pipes();
+                assert_eq!(syntax_error(&make(lo)), None, "{name}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
