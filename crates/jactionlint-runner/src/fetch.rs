@@ -219,7 +219,7 @@ fn fetch_repo_with(
         return Err(fail(format!("{} (is it private? set GITHUB_TOKEN for jactionlint)", status_text(resp.status()))));
     }
     let parent = dir.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|e| path_error("mkdir", parent, &e))?;
+    crate::util::create_dir_all(parent).map_err(|e| path_error("mkdir", parent, &e))?;
     let tmp = RemoveOnDrop(mkdir_temp(parent, ".incoming-")?);
     let body = CtxReader { ctx, r: resp.take(MAX_ARCHIVE_BYTES + 1) };
     extract_tar_gz(body, &tmp.0).map_err(|e| format!("cannot unpack {owner}/{repo}@{sha}: {e}"))?;
@@ -445,7 +445,7 @@ pub fn extract_tar_gz(r: impl Read, dst: &Path) -> Result<(), String> {
             return Err(unsafe_path());
         }
         match h.typeflag {
-            archive::TYPE_DIR => fs::create_dir_all(&target).map_err(|e| path_error("mkdir", &target, &e))?,
+            archive::TYPE_DIR => crate::util::create_dir_all(&target).map_err(|e| path_error("mkdir", &target, &e))?,
             archive::TYPE_REG => {
                 total += h.size;
                 if total > MAX_ARCHIVE_BYTES as i64 {
@@ -490,7 +490,7 @@ pub(crate) fn link_inside(root: &Path, target: &Path, link: &str) -> bool {
 
 pub(crate) fn make_parent(p: &Path) -> Result<(), String> {
     match p.parent() {
-        Some(d) => fs::create_dir_all(d).map_err(|e| path_error("mkdir", d, &e)),
+        Some(d) => crate::util::create_dir_all(d).map_err(|e| path_error("mkdir", d, &e)),
         None => Ok(()),
     }
 }

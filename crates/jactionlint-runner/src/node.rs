@@ -198,7 +198,7 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
     }
     let dest = clean_path(&tools.join("node").join(ver).join(arch));
     let parent = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
-    fs::create_dir_all(&parent).map_err(|e| path_error("mkdir", &parent, &e))?;
+    crate::util::create_dir_all(&parent).map_err(|e| path_error("mkdir", &parent, &e))?;
     let (tmp_path, mut tmp) = loop {
         let p = parent.join(format!(".download-{}", random_suffix()));
         match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
@@ -287,7 +287,7 @@ pub fn unpack_node(r: impl Read, dst: &Path) -> Result<(), String> {
             return Err(unsafe_path());
         }
         match h.typeflag {
-            archive::TYPE_DIR => fs::create_dir_all(&target).map_err(|e| path_error("mkdir", &target, &e))?,
+            archive::TYPE_DIR => crate::util::create_dir_all(&target).map_err(|e| path_error("mkdir", &target, &e))?,
             archive::TYPE_REG => {
                 make_parent(&target)?;
                 let mode = if h.mode & 0o111 != 0 { 0o755 } else { 0o644 };

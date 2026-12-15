@@ -89,16 +89,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
   editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
   and the new entries of "rules" would differ, as in v2 nothing else changes.
-- **What is not ported yet stops the command.** The subcommands `run`, `cache` and `update` stop at once, before
-  their options are read (so `--help` after them does not print their help either): their command lines come with
-  their machinery, `run` and `cache` in step 11 and `update` in step 12. The command exits with status 3 and `the
-  subcommand "<name>" is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
-  are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
-  status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without these
-  options the command runs what is ported. The external tools (step 9) and the online checks (step 12, see [The
-  online checks](#the-online-checks)) are ported.
+- **What is not ported yet stops the command.** The subcommand `update` stops at once, before its options are read
+  (so `--help` after it does not print its help either): its command line comes with its machinery in step 12. The
+  command exits with status 3 and `the subcommand "update" is not ported to this version of jactionlint yet. use
+  jactionlint v2 for it (see docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later
+  step parse like v2 and are validated like v2 (with the same messages and exit status 2 for a wrong value), and then
+  the command exits with status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2
+  for it (see docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without
+  these options the command runs what is ported. The external tools (step 9), the online checks (step 12, see [The
+  online checks](#the-online-checks)) and `jactionlint run` and `jactionlint run cache` (step 13) are ported.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
@@ -676,7 +675,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
-| 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
+| 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
@@ -798,6 +797,37 @@ Differences from v2, on purpose or unavoidable:
   socket with the protocol 0 or `IPPROTO_TCP`. v2 refuses datagram and raw sockets only, so a step could open an
   SCTP, MPTCP or DCCP socket, whose connections Landlock does not restrict, and reach any host past the proxy.
 
+The runner itself, `internal/runner`, is ported module by module into `jactionlint-runner`: `engine` (`engine.go`),
+`job`, `step`, `contexts`, `plan` and `matrix`, `action` (JavaScript and composite actions), `workflowcall`,
+`containers` (`containers.go`, `jobcontainer.go`, `dockeraction.go`), `shims` (the actions that run in-process:
+cache, checkout and the others of `shim*.go`), `fetch`, `node`, `netproxy`, `wfcmd` (`filecmd*.go` and the workflow
+commands), `hashfiles`, `rundir`, `bg`, `dryrun`, `explain`, `list`, `cli` (`cli.go`, with a clone of pflag in
+`flags`) and `cachecmd`. `jactionlint run` and `jactionlint cache` dispatch from `crates/jactionlint/src/cli/run.rs`,
+which also lints the workflow before a run, as v2 does. The tests:
+
+- the unit tests of `internal/runner/*_test.go`, next to their modules;
+- `crates/jactionlint/tests/run_*.rs`: the tests that run steps, through the binary, because the sandbox starts it
+  again as its helper. `run_golden.rs` is `TestGoldenTranscripts` on `internal/runner/testdata/run`, against v2's
+  transcripts. They skip where v2 skips: on Windows and where the sandbox is not available;
+- `crates/jactionlint-runner/tests/containers`, without libtest, which needs Docker or Podman for most of its cases
+  (it uses a fake engine for the others), and `remote_actions.rs`, which needs the network and skips without it.
+
+Differences from v2 in the runner, on purpose or unavoidable:
+
+- Go's maps have no order; where v2 prints or writes the keys of one in that random order (the inputs of a
+  dispatch, the outputs of a job, the env file of a container), the port uses the order of the file or sorts.
+- A step's name is cut to 77 bytes as v2 does, and a letter that the cut splits is printed as `�`.
+- The post step of an action runs with a fresh context where v2 uses `context.WithoutCancel`; both ignore the
+  cancellation of the job.
+- The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
+  the sizes that its messages print differ, and an archive saved by either binary restores with the other.
+- Fetching actions and the network proxy check for cancellation between requests and reads, not during one. The
+  status texts of HTTP errors are the standard reason phrases, and the texts of the errors of reqwest and serde are
+  their own. The proxy passes on the bytes a client sends right after `CONNECT`, closes the connection after a
+  request with a body, and adds no gzip. Names in a tar that are not UTF-8 are decoded lossily.
+- The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
+  between two checkouts.
+
 ## Decisions
 
 The maintainer decided these on 2026-12-14:
@@ -852,11 +882,11 @@ depend on each other are written in parallel and stacked after.
 | Linter and command line | `rust/s05-linter` | 7 |
 | Shared support of the rules | `rust/s06a-rule-infra` | 8a: `jactionlint_rules::support`, `jactionlint_workflow::uses` and `scalar_map`, the plan of the families |
 | Rules | `rust/s06-rules-*` | 8, one pull request per family, each based on `rust/s06a-rule-infra` |
-| Shell and taint analysis | `rust/s07-shell` | the rest of 9 |
+| External tools and `--changed-since` | `rust/s07-shell` | the rest of 9 |
 | Dependabot, action metadata, actions.lock | `rust/s08-dependabot` | 10 |
-| Fixes and `update` | `rust/s09-fix` | 11 |
 | Online checks | `rust/s10-online` | 12 |
 | `jactionlint run` | `rust/s11-run` | 13 |
+| Fixes and `update` | `rust/s09-fix` | 11, last of the ports: the pin fixes need actions.lock (10) and the online lookups (12) |
 | Release, playground, Docker | `rust/s12-release` | 14 |
 | Switch to Rust | `rust/s13-switch` | v3 releases from Rust; the Go code is deleted |
 
