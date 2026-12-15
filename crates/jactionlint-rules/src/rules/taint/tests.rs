@@ -12,6 +12,17 @@ use crate::rule::{RuleEnv, RuleFactory};
 /// (`rules: ...`), and returns the findings sorted by position and without duplicates, as the linter does. A path that ends with action.yml or action.yaml is
 /// read as the metadata of an action.
 pub(crate) fn lint_path(path: &str, factories: &[&RuleFactory], src: &str, config: &str) -> Vec<Error> {
+    lint_in(path, None, factories, src, config)
+}
+
+/// [`lint_path`] in a project with the root directory.
+pub(crate) fn lint_in(
+    path: &str,
+    root: Option<&str>,
+    factories: &[&RuleFactory],
+    src: &str,
+    config: &str,
+) -> Vec<Error> {
     let action = path.ends_with("action.yml") || path.ends_with("action.yaml");
     let (w, mut errs) =
         if action { jactionlint_workflow::action::parse_action(src) } else { jactionlint_workflow::parse(src) };
@@ -21,6 +32,7 @@ pub(crate) fn lint_path(path: &str, factories: &[&RuleFactory], src: &str, confi
     let mut env = RuleEnv::new(path, src.as_bytes(), "/");
     env.action = action;
     env.config = Some(cfg.clone());
+    env.project_root = root;
     let mut rules = Vec::new();
     for f in factories {
         if action && !f.runs_on_actions() {

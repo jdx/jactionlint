@@ -345,6 +345,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::unused_needs::FACTORY,
     &crate::rules::unused_workflow_input::FACTORY,
     &crate::rules::unused_workflow_secret::FACTORY,
+    &crate::rules::use_trusted_publishing::FACTORY,
     &crate::rules::workflow_run::FACTORY,
 ];
 

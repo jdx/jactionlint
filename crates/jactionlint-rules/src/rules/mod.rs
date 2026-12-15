@@ -71,4 +71,5 @@ pub mod unused_job_output;
 pub mod unused_needs;
 pub mod unused_workflow_input;
 pub mod unused_workflow_secret;
+pub mod use_trusted_publishing;
 pub mod workflow_run;
