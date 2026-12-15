@@ -474,6 +474,21 @@ and fails when the file is not what they give; `JACTIONLINT_UPDATE_RUST_UNTRUSTE
 TestRustUntrustedCases .` writes it again after a change of the rules or of their tests. untrusted-checkout judges every job in `visit_workflow_pre`, where it can hold the workflow (v2 keeps it in
 the rule between `VisitWorkflowPre` and `VisitJobPre`).
 
+**Status of the families:**
+
+- **triggers: done.** Every rule of the row is ported with its Go unit tests, the scenarios of cache_gate.go are in
+  `rules/cache_poisoning/gate.rs`, and the helpers of rule_release_commands.go in `rules/release_commands.rs`. The
+  call graph keeps the concurrency groups of the workflows (`CallGraph::with_groups`, given
+  `concurrency_deadlock::groups_of_workflow` by the linter, since jactionlint-workflow has no expression parser) and
+  the linter sets `Workflow::callee_groups`, v2's `calleeGroups`. The unsafe fixes of concurrency-cancels-release and
+  bot-conditions are attached as in v2. What waits: the fix of concurrency-limits, which edits the source with the
+  `srcDoc` of fix_source.go (step 11). Until then a finding which v2 fixes has no fix, and one for which v2 names a
+  reason found by `srcDoc` (an `on:` it does not understand) has no reason; the reasons found before (another
+  trigger, a job with its own concurrency or a release, anchors) are v2's. Compared with v2 on the 9,073 workflows
+  which the Go tests lint, with `--select` of the ported IDs, in the pedantic and the default profiles: identical but
+  for that fix and its reasons, and for 3 files whose differences are the parser's (a byte order mark, and the limit
+  of aliases above).
+
 **For a family:**
 
 - Base the branch on `rust/s06a-rule-infra`. Add the rules to `rules/mod.rs` and `PORTED` in `rule.rs`: those
