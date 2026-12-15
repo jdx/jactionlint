@@ -20,4 +20,5 @@ jactionlint-shell.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
