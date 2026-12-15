@@ -74,6 +74,19 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   first, at random. The port reports the first one in the order of the arguments.
 - **`--version`.** The third line says `built with rustc compiler for linux/amd64` (Go's names of the OS and the
   architecture) where v2 names its Go version.
+- **The workflow family of rules** (step 8):
+  - conflicting-runner-labels names the first of the job's other labels in the file; v2 names one of them at random
+    (a Go map).
+  - job-needs looks for cycles from the jobs in the order of the file, so of several cycles it reports the first;
+    v2 starts from the jobs in a random order.
+  - invisible-characters: on a file that is not valid UTF-8, a key quoted in a message shows the bytes which do not
+    decode as U+FFFD where v2 writes `\x` escapes.
+  - events (cron schedules): v2 computes the runs of a cron in the local time zone of the machine (`time.Local`), and
+    so does the port, reading the zone files of the system. A zone which only Go's bundled database has is accepted
+    as a valid name but computed in UTC; past the last transition of a zone file, a daylight-saving rule (the
+    `TZ`-style string at the end of the file) is not evaluated and the last offset is used; `TZ=` with no space
+    after the name, on which v2 panics, takes the rest of the spec as the name.
+  - unmatched-paths-filter runs `git ls-files` without the 30 second timeout of v2, as `git_read_command` does.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
@@ -228,8 +241,8 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules`, `finishRequiredChecksRun` and the shared findings of reusable workflows with their rules in step 8; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the actions family done |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the untrusted, triggers, actions and workflow families done |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
@@ -409,7 +422,7 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 | taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go` | nothing |
 | untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). Waits: the lookup of the environment gates (12: offline there are none, so an environment is a gate, as in v2 without `JACTIONLINT_ONLINE`; the fixtures `err/environment_gate_*_online` stay gaps until then); `LocalActionsCache.siblings` (below) |
 | triggers (5,363) | `rust/s06-rules-triggers` | `rule_concurrency_cancels_prs`, `rule_concurrency_cancels_release`, `rule_concurrency_deadlock`, `rule_concurrency_limits`, `rule_release_commands`, `rule_gate_job_skipped_on_failure`, `rule_unused_job_output`, `rule_unused_needs`, `rule_unused_workflow_input`, `rule_unused_workflow_secret`, `rule_duplicate_triggers`, `rule_event_name_never_received`, `rule_cache_poisoning`(`_credentials`), `rule_checkout_static_credentials`, `rule_github_app`, `rule_bot_conditions`, `rule_unsound_contains`, `rule_unsound_prefix_match` | the scenarios of `cache_gate.go` (the evaluator is `support::gate`); the `calleeGroups` of `Workflow` (a TODO in `ast.rs`) | the fix of concurrency-limits (`srcDoc`, 11) |
-| workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | `glob.go`, `required_checks.go`; `checkSourceRules` and `finishRequiredChecksRun` of the linter (the `TODO(step 8)` comments) | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
+| workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | **done**, see [The workflow family](#the-workflow-family). `glob.go` (`rules::glob_pattern`), `required_checks.go` (`rules::required_checks`); `checkSourceRules` and `finishRequiredChecksRun` of the linter | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
 | permissions (3,028) | `rust/s06-rules-permissions` | `rule_permissions`, `rule_require_permissions`, `rule_insufficient_permissions`, `rule_excessive_permissions`, `rule_undocumented_permissions`, `rule_workflow_call`, `rule_secrets_inherit`, `rule_secrets_outside_env`, `rule_workflow_secret_scope`, `rule_overprovisioned_secrets` | `action_permissions.go`; `reusable_workflow.go` (below) | the fix of require-permissions and `fix_permissions_table.go` (11); the remote workflows of `rule_workflow_call` (12) |
 
 The rules which report nothing without machinery of a later step are ported with it:
@@ -544,6 +557,38 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   instead of being copied.
 - v2 visits the maps of the syntax tree in a random order; the port visits them in the order of the file. Where a
   rule's findings depend on that order, the linter sorts them, as for v2.
+
+### The workflow family
+
+Every rule file of the row is ported, with the Go unit tests which test a rule alone, and no golden line of the
+family differs from v2 (the gaps lists stayed empty). The modules are named after the Go files; besides them:
+
+- `rules::glob_pattern` is glob.go (`validate_ref_glob`, `validate_path_glob`), `rules::events::cron` a port of the
+  parser and `Next` of robfig/cron, and `rules::runner_label_concat` holds no rule, as in v2.
+- `rules::required_checks` is required_checks.go: the names which the jobs report and the scenarios of the
+  declarations of "required-checks". The rule `unreachable_required_check` reports the filters of the linted workflow;
+  the linter (`linter::required_checks`) reads the workflows of each repository once (`checkWorkflowsOf`), tracks
+  the configurations which declare required checks, and reports the declarations which no job reports at the end of
+  the run (`finishRequiredChecksRun`), also when the baseline is written. The Go tests are in
+  `crates/jactionlint/tests/required_checks.rs`.
+- invisible-characters reads the bytes of every file, not the syntax tree: it is a `SourceRule` of `rule.rs`
+  (`SOURCE_RULES`, `check_source_rules`), which the linter calls in `finish_check` where v2 calls
+  `checkSourceRules`. Its character classes are written from Go's Unicode tables by `TestRustInvisibleTable`
+  (rust_invisible_table_test.go) into `rules/invisible_characters/table.rs`.
+- jactionlint-data has the time zones of `time.LoadLocation` (`timezones`, the names of Go's bundled tzdata
+  written by `TestRustData`) and `time.Local`, for the cron schedules of events.
+- `is_generated_source` moved from the linter to `support::generated`, since unmatched-paths-filter needs it, and
+  `eval_literal_bool` of `jactionlint_config::ignores` is public for required_checks.
+
+What waits: the fixes of anonymous-definition (they need `RenderYAMLValue`) and timeout-check (11); mutable-runner-label
+and invisible-characters have theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
+ported, and reports nothing for them, as v2 without the cache. None of these rules has an online check.
+
+Compared with v2 as below on 896 runs, 800 are identical. 86 differ only by the fix of anonymous-definition (json,
+sarif, jsonl, `--show-fix-status`); 2 by the harness (`-v` prints the files in the order they finish, and a
+`--baseline-write` that reused the file the Go run wrote); the other 8 are the ones of step 7 (runs without
+`--select`, templates, two unreadable files). unreachable-required-check, which no golden file covers, printed the
+same findings as v2 in 7,140 runs on repositories made from the workflows and configurations of its Go tests.
 
 ## How to port a rule
 
