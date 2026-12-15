@@ -421,27 +421,48 @@ fn join(a: &str, b: &str) -> String {
     gopath::clean(&format!("{a}/{b}"))
 }
 
-/// The `name` of a package.json, as `json.Unmarshal` into a struct with a field Name reads it: the key matches
-/// without regard to case, a null leaves it empty, and any other value than a string is an error. `None` when the
-/// file is not such a document. (Of two keys that differ in case only, v2 takes the last in the file; this takes
-/// the one spelled `name`, else the first in the order of the keys.)
+/// The `name` of a package.json, as `json.Unmarshal` into a struct with a field `Name string \`json:"name"\`` reads
+/// it: every key that matches "name" without regard to case sets it in the order of the file, a null leaves it as it
+/// is, and any other value than a string is an error, as is a document that is not an object or null. Invalid UTF-8
+/// in a string becomes U+FFFD, as in Go. `None` on an error.
 fn package_name(b: &[u8]) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_slice(b).ok()?;
-    let obj = match v {
-        serde_json::Value::Object(m) => m,
-        serde_json::Value::Null => return Some(String::new()),
-        _ => return None,
-    };
-    let key = if obj.contains_key("name") {
-        Some("name")
-    } else {
-        obj.keys().map(String::as_str).find(|k| go_equal_fold(k, "name"))
-    };
-    match key.and_then(|k| obj.get(k)) {
-        None | Some(serde_json::Value::Null) => Some(String::new()),
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(_) => None,
+    struct Name(String);
+    impl<'de> serde::Deserialize<'de> for Name {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Name, D::Error> {
+            struct V;
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = Name;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("an object or null")
+                }
+                fn visit_unit<E: serde::de::Error>(self) -> Result<Name, E> {
+                    Ok(Name(String::new()))
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Name, A::Error> {
+                    let mut name = String::new();
+                    let mut bad = false;
+                    while let Some(k) = m.next_key::<String>()? {
+                        let v: serde_json::Value = m.next_value()?;
+                        if !go_equal_fold(&k, "name") {
+                            continue;
+                        }
+                        match v {
+                            serde_json::Value::String(s) => name = s,
+                            serde_json::Value::Null => {}
+                            // Go records the error and decodes the rest of the document
+                            _ => bad = true,
+                        }
+                    }
+                    if bad {
+                        return Err(serde::de::Error::custom("name is not a string"));
+                    }
+                    Ok(Name(name))
+                }
+            }
+            d.deserialize_any(V)
+        }
     }
+    serde_json::from_str::<Name>(&String::from_utf8_lossy(b)).ok().map(|n| n.0)
 }
 
 /// `manifestTouched`: the script text may rewrite package.json.

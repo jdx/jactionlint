@@ -775,3 +775,27 @@ fn use_trusted_publishing_scoped_registry() {
     let src = tests[0].2;
     assert_eq!(count(&lint_in("test.yaml", None, &[&FACTORY], src, CONFIG), "use-trusted-publishing"), 0, "no project");
 }
+
+/// The name of a package.json is read as `json.Unmarshal` into a struct reads it.
+#[test]
+fn package_name_like_go() {
+    let cases: &[(&str, Option<&str>)] = &[
+        (r#"{"name": "a"}"#, Some("a")),
+        (r#"{"Name": "a"}"#, Some("a")),
+        (r#"{"name": "a", "NAME": "b"}"#, Some("b")),
+        (r#"{"NAME": "b", "name": "a"}"#, Some("a")),
+        (r#"{"name": "a", "name": null}"#, Some("a")),
+        (r#"{"name": 1}"#, None),
+        (r#"{"name": 1, "name": "a"}"#, None),
+        (r#"{"other": [1, {"name": 2}]}"#, Some("")),
+        ("null", Some("")),
+        ("[]", None),
+        ("\"x\"", None),
+        ("{", None),
+        (r#"{"name": "a"} x"#, None),
+    ];
+    for (src, want) in cases {
+        assert_eq!(super::package_name(src.as_bytes()).as_deref(), *want, "{src}");
+    }
+    assert_eq!(super::package_name(b"{\"name\": \"a\xffb\"}").as_deref(), Some("a\u{fffd}b"));
+}
