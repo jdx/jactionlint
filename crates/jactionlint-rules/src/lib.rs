@@ -9,6 +9,7 @@
 pub mod pass;
 pub mod rule;
 pub mod rules;
+pub mod support;
 
 pub use pass::{DebugLog, Pass, VisitResult, Visitor};
 pub use rule::{

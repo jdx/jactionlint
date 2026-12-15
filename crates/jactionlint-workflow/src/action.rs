@@ -31,8 +31,9 @@ pub fn parse_action(src: &str) -> (Option<Workflow>, Vec<Error>) {
             return (None, vec![Error::new(SYNTAX_CHECK_KIND, "yaml-syntax", e.line, e.column, m)]);
         }
     };
-    let mut p = Parser::new(yaml::source_lines(src), ACTION_SYNTAX_ID);
+    let mut p = Parser::new(src, yaml::source_lines(src), ACTION_SYNTAX_ID);
     let mut w = p.parse_action(&doc);
+    w.comments = crate::comments::CommentIndex::new(src);
     w.source = src.to_string();
     (Some(w), p.errors)
 }
