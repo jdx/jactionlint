@@ -57,7 +57,20 @@ impl Drop for TempDir {
 
 /// The root of the repository.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+/// The real path of an existing file, as a user would write it. On Windows `canonicalize` returns a verbatim path
+/// (`\\?\C:\...`), in which `/` is not a separator and `..` is not resolved; the drive path it names is the same file.
+pub fn canonical(p: &Path) -> PathBuf {
+    let real = p.canonicalize().unwrap();
+    #[cfg(windows)]
+    if let Some(drive) =
+        real.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| s.as_bytes().get(1) == Some(&b':'))
+    {
+        return PathBuf::from(drive);
+    }
+    real
 }
 
 /// The testdata directory of the Go implementation.
@@ -385,7 +398,7 @@ pub fn temp_dir(name: &str) -> PathBuf {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         match b.create(&d) {
-            Ok(()) => return d.canonicalize().unwrap(),
+            Ok(()) => return canonical(&d),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => panic!("{}: {e}", d.display()),
         }

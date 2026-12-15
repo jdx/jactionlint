@@ -16,8 +16,8 @@ use common::run::cannot_run_steps;
 /// `normalize`: removes what differs between machines from a transcript.
 fn normalize(s: &str, repo: &str, home: &str, state: &str) -> String {
     let mut s = s.replace("\r\n", "\n").replace(state, "<STATE>");
-    if let Ok(r) = std::fs::canonicalize(repo) {
-        s = s.replace(&*r.to_string_lossy(), "<REPO>");
+    if std::path::Path::new(repo).exists() {
+        s = s.replace(&*common::canonical(std::path::Path::new(repo)).to_string_lossy(), "<REPO>");
     }
     s = s.replace(repo, "<REPO>").replace(home, "<HOME>");
     let s = regex::Regex::new(r"<STATE>/home/[^/]+/home").unwrap().replace_all(&s, "<FAKEHOME>").into_owned();
