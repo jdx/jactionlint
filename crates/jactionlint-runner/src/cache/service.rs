@@ -35,6 +35,9 @@ struct Inner {
     /// The scopes a restore reads, in order: the current ref, then the default branch. Saves go to the first.
     scopes: Vec<String>,
     token: String,
+    /// The key of the signatures of blob URLs. Not the token: every step has the token, and with it a step could
+    /// sign the URL of any entry, past the scopes that a lookup checks. v2 signs with the token.
+    sign_key: [u8; 32],
     origin: String,
     log: Mutex<Option<LogFn>>,
     /// The requests being served, which `close` waits for.
@@ -61,10 +64,13 @@ impl Service {
         };
         let mut raw = [0u8; 32];
         getrandom::fill(&mut raw).map_err(|e| CacheError::Other(e.to_string()))?;
+        let mut sign_key = [0u8; 32];
+        getrandom::fill(&mut sign_key).map_err(|e| CacheError::Other(e.to_string()))?;
         let inner = Arc::new(Inner {
             store,
             scopes,
             token: hex(&raw),
+            sign_key,
             origin: format!("http://{addr}"),
             log: Mutex::new(None),
             active: (Mutex::new(0), Condvar::new()),
@@ -169,7 +175,7 @@ impl Drop for Service {
 }
 
 /// HMAC-SHA256 (RFC 2104).
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub(super) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let mut k = [0u8; 64];
     if key.len() > 64 {
         k[..32].copy_from_slice(&Sha256::digest(key));
@@ -324,7 +330,7 @@ impl Inner {
     }
 
     fn sign(&self, kind: &str, id: i64) -> String {
-        hex(&hmac_sha256(self.token.as_bytes(), format!("{kind}/{id}").as_bytes()))
+        hex(&hmac_sha256(&self.sign_key, format!("{kind}/{id}").as_bytes()))
     }
 
     fn authorized(&self, r: &Req) -> bool {

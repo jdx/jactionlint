@@ -389,7 +389,7 @@ fn v2_blocks_out_of_order() {
 
 #[test]
 fn auth_and_signatures() {
-    let (svc, _st, _dir) = new_service(false);
+    let (svc, st, _dir) = new_service(false);
     // every answer is JSON, because the client retries on a body that is not
     let token = svc.token().to_string();
     let cases: &[(&str, String, &str, u16)] = &[
@@ -419,6 +419,15 @@ fn auth_and_signatures() {
     assert_eq!(code, 403, "a signature of another id was accepted");
     let code = http("GET", &format!("{}/_blobs/dl/1?sig={}", svc.origin(), svc.sign("up", 1)), "", b"", &[]).0;
     assert_eq!(code, 403, "an upload signature downloaded");
+    // a step has the token, so a URL signed with it must not download an entry of a scope that lookups skip
+    let other = save(&st, "refs/heads/other", "k", "v", "secret");
+    let forged = store::hex(&service::hmac_sha256(svc.token().as_bytes(), format!("dl/{}", other.id).as_bytes()));
+    let code = http("GET", &format!("{}/_blobs/dl/{}?sig={forged}", svc.origin(), other.id), "", b"", &[]).0;
+    assert_eq!(code, 403, "a URL signed with the runtime token downloaded");
+    let code =
+        http("GET", &format!("{}/_blobs/dl/{}?sig={}", svc.origin(), other.id, svc.sign("dl", other.id)), "", b"", &[])
+            .0;
+    assert_eq!(code, 200, "a URL signed by the service did not download");
     let env = svc.env();
     assert!(env["ACTIONS_CACHE_URL"].ends_with('/'));
     assert_eq!(env["ACTIONS_CACHE_SERVICE_V2"], "true");
