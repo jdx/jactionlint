@@ -517,7 +517,8 @@ impl Checker<'_> {
                 continue;
             }
             if let Ok(src) = std::fs::read(gopath::join(&[root, &rel])) {
-                w = parse_action(&String::from_utf8_lossy(&src)).0.map(Arc::new);
+                // Decoded as the linter and yaml.v4 decode it: UTF-8, or UTF-16 with a byte order mark
+                w = jactionlint_yaml::decode_first_document(&src).ok().and_then(|s| parse_action(&s).0).map(Arc::new);
                 break;
             }
         }

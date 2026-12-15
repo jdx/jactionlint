@@ -114,3 +114,27 @@ fn go_unit_tests_of_the_untrusted_family() {
     }
     assert!(failed.is_empty(), "{} of {n} cases differ:\n{}", failed.len(), failed.join("\n"));
 }
+
+/// A local action in UTF-16 is read like v2's `ParseAction` reads it: the checkout in it is reported at the step
+/// which calls it, as for the case "head in the action itself" of the recorded cases.
+#[test]
+fn a_utf16_local_action_is_read() {
+    let action = "name: checkout-pr\ndescription: d\ninputs:\n  ref:\n    description: r\n    default: main\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v1\n      with:\n        ref: ${{ github.event.pull_request.head.sha }}\n";
+    let mut utf16 = vec![0xff, 0xfe];
+    utf16.extend(action.encode_utf16().flat_map(u16::to_le_bytes));
+    let root = temp_dir("untrusted-utf16");
+    std::fs::create_dir_all(root.join(".github/actions/checkout-pr")).unwrap();
+    std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    std::fs::write(root.join(".github/actions/checkout-pr/action.yml"), utf16).unwrap();
+    let src = "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/checkout-pr\n      - run: make\n";
+    let path = root.join(".github/workflows/main.yml");
+    std::fs::write(&path, src).unwrap();
+    let l = Linter::new(Output::discard(), Output::discard(), LinterOptions::default()).unwrap();
+    let proj =
+        Arc::new(Project::with_config(&root.to_string_lossy(), Some(config("rules:\n  untrusted-checkout: error\n"))));
+    let errs = l.lint(&path.to_string_lossy(), src.as_bytes(), Some(proj)).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    let found: Vec<(usize, usize)> =
+        errs.iter().filter(|e| e.id == "untrusted-checkout").map(|e| (e.line, e.column)).collect();
+    assert_eq!(found, [(6, 15)], "{errs:?}");
+}
