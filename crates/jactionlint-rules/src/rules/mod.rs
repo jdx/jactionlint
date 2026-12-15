@@ -1,6 +1,7 @@
 //! The rules, one module per rule implementation (one `rule_*.go` file of v2), named after the file.
 
 pub mod action;
+pub mod artipacked;
 pub mod bot_conditions;
 pub mod cache_poisoning;
 pub mod checkout_static_credentials;
@@ -13,6 +14,7 @@ pub mod docker_cli;
 pub mod duplicate_triggers;
 pub mod env_var;
 pub mod event_name_never_received;
+pub mod fail_fast_action_inputs;
 pub mod forbidden_uses;
 pub mod gate_job_skipped_on_failure;
 pub mod github_app;
