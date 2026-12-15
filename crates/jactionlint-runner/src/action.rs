@@ -297,7 +297,6 @@ pub(crate) struct ResolvedAction {
     pub(crate) owner: String,
     pub(crate) repo: String,
     pub(crate) r#ref: String,
-    #[allow(dead_code)]
     pub(crate) sha: String,
     pub(crate) spec: String,
 }

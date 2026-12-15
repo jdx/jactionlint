@@ -175,7 +175,6 @@ pub(crate) struct Shared {
     job_seq: Mutex<usize>,
     pub(crate) slots: Option<Slots>,
     pub(crate) ctr_eng: Mutex<Option<Arc<CtrEngine>>>,
-    #[allow(dead_code)] // for the containers, which are not ported yet
     ctr_seq: Mutex<usize>,
     pub(crate) cache_port: Option<u16>,
     pub(crate) cache_env: BTreeMap<String, String>,
@@ -609,7 +608,6 @@ impl Engine {
     }
 
     /// `nextContainerSeq`.
-    #[allow(dead_code)] // for the containers, which are not ported yet
     pub(crate) fn next_container_seq(&self) -> usize {
         let mut s = lock(&self.shared.ctr_seq);
         *s += 1;

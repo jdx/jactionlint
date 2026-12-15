@@ -33,3 +33,9 @@ libc.workspace = true
 [[test]]
 name = "sandbox_escape"
 harness = false
+
+# The container tests run jobs whose steps go through the sandbox, and set environment variables for the fake
+# engine: they have their own harness too.
+[[test]]
+name = "containers"
+harness = false

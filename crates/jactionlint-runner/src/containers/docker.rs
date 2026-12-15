@@ -1,0 +1,215 @@
+//! Docker actions (dockeraction.go).
+
+use std::collections::BTreeMap;
+
+use jactionlint_expr::eval::{Env, Value};
+use jactionlint_workflow::ast::Step;
+use sha2::{Digest, Sha256};
+
+use super::{check_image_trust, env_args, environ, hardening, remap_env, uid_gid};
+use crate::action::{ActionMeta, ResolvedAction, input_env};
+use crate::ctx::Context;
+use crate::job::{JobRun, StepResult};
+use crate::printer::Label;
+use crate::sandbox::{Net, POLICY_VERSION, Policy};
+use crate::step::{Effects, Emit};
+use crate::util::{in_dir, join2};
+
+// The paths that a Docker action sees, as on a hosted runner.
+const CTR_WORKSPACE: &str = "/github/workspace";
+const CTR_HOME: &str = "/github/home";
+const CTR_TEMP: &str = "/github/runner_temp";
+const CTR_FILES: &str = "/github/file_commands";
+const CTR_EVENT: &str = "/github/workflow/event.json";
+const CTR_TOOLS: &str = "/opt/hostedtoolcache";
+
+impl JobRun {
+    /// `runDockerAction`: runs `runs.using: docker` and `uses: docker://image`. The skip reason is set (and nothing
+    /// ran) when the engine is not available.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_docker_action(
+        &mut self,
+        n: &Label,
+        step: &Step,
+        ra: &ResolvedAction,
+        meta: &ActionMeta,
+        inputs: &BTreeMap<String, String>,
+        _id: &str,
+        ev: &Env,
+        emit: &Emit,
+        say: &dyn Fn(&str),
+        ctx: &Context,
+    ) -> (StepResult, Option<Effects>, String) {
+        let e = self.e.clone();
+        let cfg = e.cfg.clone();
+        let failf = |msg: String| {
+            emit(&format!("error: {msg}"));
+            (StepResult::of("failure", msg), Some(Effects::default()), String::new())
+        };
+        if cfg.no_containers {
+            return (StepResult::default(), None, "it is a Docker action and --no-containers is set".to_string());
+        }
+        let eng = match e.container_engine(ctx) {
+            Ok(eng) => eng,
+            Err(err) => return (StepResult::default(), None, format!("it is a Docker action: {err}")),
+        };
+
+        // the image: a registry image, or a Dockerfile built here
+        let image;
+        if let Some(img) = meta.image.strip_prefix("docker://") {
+            image = img.to_string();
+            if let Err(err) = check_image_trust(&image, cfg.trust_images || cfg.trust_actions) {
+                return failf(err);
+            }
+            if let Err(err) = eng.pull(ctx, &image, &cfg.platform, say) {
+                return failf(err);
+            }
+        } else if !meta.image.is_empty() {
+            let dockerfile = join2(&ra.dir, &meta.image);
+            if !in_dir(&ra.dir, &dockerfile) {
+                return failf(format!("the Dockerfile {} is outside the action", meta.image));
+            }
+            let sum = Sha256::digest(format!("{dockerfile}|{}|{}", ra.sha, cfg.platform).as_bytes());
+            image = format!("jactionlint-action:{}", sum[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
+            say(&format!("building the image of {}", ra.spec));
+            let mut args: Vec<&str> = vec!["build", "-q", "-t", &image, "-f", &dockerfile];
+            if !cfg.platform.is_empty() {
+                args.extend(["--platform", &cfg.platform]);
+            }
+            args.push(&ra.dir);
+            if let Err(err) = eng.output(ctx, &args) {
+                return failf(err);
+            }
+        } else {
+            return failf("the action has no runs.image".to_string());
+        }
+
+        let pr = match self.prepare_env(n, step, ev, &self.action_env()) {
+            Ok(p) => p,
+            Err(err) => return failf(err),
+        };
+        // inputs and the env of action.yml
+        let mut aenv = input_env(inputs);
+        let menv = meta.env.clone().unwrap_or_default();
+        let ienv = if !menv.is_empty() || !meta.args.is_empty() {
+            // Go copies the contexts and the status functions only
+            let mut c = Env { contexts: ev.contexts.clone(), status: ev.status.clone(), hash_files: None };
+            let inp: BTreeMap<String, Value> =
+                inputs.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+            c.contexts.insert("inputs".into(), Value::object(inp));
+            c
+        } else {
+            ev.clone()
+        };
+        for (k, v) in &menv {
+            match ienv.interpolate(v) {
+                Ok(s) => {
+                    aenv.insert(k.clone(), s);
+                }
+                Err(err) => return failf(err.to_string()),
+            }
+        }
+        let mut args = Vec::new();
+        for a in &meta.args {
+            match ienv.interpolate(a) {
+                Ok(s) => args.push(s),
+                Err(err) => return failf(err.to_string()),
+            }
+        }
+
+        // paths of this machine become the paths of a hosted runner inside the container
+        let files_dir = pr.files.dir.clone();
+        let rd = self.rd.clone();
+        let mounts: Vec<(String, String)> = [
+            (&pr.files.event, CTR_EVENT),
+            (&files_dir, CTR_FILES),
+            (&self.work, CTR_WORKSPACE),
+            (&rd.home, CTR_HOME),
+            (&rd.temp, CTR_TEMP),
+            (&rd.tool_cache, CTR_TOOLS),
+        ]
+        .into_iter()
+        .map(|(h, c)| (h.clone(), c.to_string()))
+        .collect();
+        let env = remap_env(&pr.env, &mounts);
+        // the image has its own PATH
+        let mut kept: Vec<String> = env.into_iter().filter(|kv| !kv.starts_with("PATH=")).collect();
+        kept.extend(aenv.iter().map(|(k, v)| format!("{k}={v}")));
+        let (ea, cenv) = match env_args(&rd.files, &format!("docker-action-{}.env", n.0.replace(' ', "-")), &kept) {
+            Ok(x) => x,
+            Err(err) => return failf(err),
+        };
+
+        let mut run: Vec<String> =
+            ["run", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE].map(String::from).into();
+        if let Some(c) = &self.ctr {
+            run.extend(["--network".to_string(), c.network.clone()]);
+        }
+        if !cfg.platform.is_empty() {
+            run.extend(["--platform".to_string(), cfg.platform.clone()]);
+        }
+        run.extend(hardening());
+        run.extend([
+            "-v".to_string(),
+            format!("{}:{CTR_WORKSPACE}", self.work),
+            "-v".to_string(),
+            format!("{}:{CTR_HOME}", rd.home),
+            "-v".to_string(),
+            format!("{}:{CTR_TEMP}", rd.temp),
+            "-v".to_string(),
+            format!("{files_dir}:{CTR_FILES}"),
+            "-v".to_string(),
+            format!("{}:{CTR_EVENT}:ro", pr.files.event),
+            "-v".to_string(),
+            format!("{}:{CTR_TOOLS}", rd.tool_cache),
+        ]);
+        run.extend(ea);
+        if !meta.entrypoint.is_empty() {
+            match ienv.interpolate(&meta.entrypoint) {
+                Ok(ep) => run.extend(["--entrypoint".to_string(), ep]),
+                Err(err) => return failf(err.to_string()),
+            }
+        }
+        run.push(image.clone());
+        run.extend(args);
+
+        let mut argv = vec![eng.bin.clone()];
+        argv.extend(run);
+        let mut denv = environ();
+        denv.extend(cenv);
+        let direct = Policy { version: POLICY_VERSION, net: Net::Open, argv, env: denv, ..Policy::default() };
+        let work = self.work.clone();
+        let (res, eff2) =
+            self.launch_policy(n, Some(step), &pr, direct.argv.clone(), &work, &[], Some(&direct), emit.clone(), ctx);
+        // files that root wrote in the mounted directories go back to the user
+        let (uid, gid) = uid_gid();
+        if uid != 0 {
+            let owner = format!("{uid}:{gid}");
+            let _ = eng.output(
+                &Context::background(),
+                &[
+                    "run",
+                    "--rm",
+                    "--entrypoint",
+                    "chown",
+                    "-v",
+                    &format!("{work}:{CTR_WORKSPACE}"),
+                    "-v",
+                    &format!("{}:{CTR_HOME}", rd.home),
+                    "-v",
+                    &format!("{}:{CTR_TEMP}", rd.temp),
+                    "-v",
+                    &format!("{files_dir}:{CTR_FILES}"),
+                    &image,
+                    "-R",
+                    &owner,
+                    CTR_WORKSPACE,
+                    CTR_HOME,
+                    CTR_TEMP,
+                    CTR_FILES,
+                ],
+            );
+        }
+        (res, Some(eff2), String::new())
+    }
+}

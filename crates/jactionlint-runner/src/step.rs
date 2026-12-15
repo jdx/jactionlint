@@ -25,7 +25,6 @@ pub(crate) type Emit = Arc<dyn Fn(&str) + Send + Sync>;
 /// `fileSet`: the set of files a step writes to talk to the runner.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FileSet {
-    #[allow(dead_code)] // for the shims, which are not ported yet
     pub(crate) dir: String,
     pub(crate) env: String,
     pub(crate) path: String,
