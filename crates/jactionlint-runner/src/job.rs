@@ -308,7 +308,7 @@ impl JobRun {
                 Err(err) => return self.fail_job(start, &err),
                 Ok(jc) => {
                     let jc = Arc::new(jc);
-                    _ctr_guard = Some(crate::containers::StopGuard(jc.clone(), ctx.clone()));
+                    _ctr_guard = Some(crate::containers::StopGuard(jc.clone()));
                     self.env.contexts.insert("job".into(), jc.job_context("success"));
                     self.ctr = Some(jc);
                 }
@@ -748,7 +748,6 @@ impl JobRun {
 
     /// `usePlatform`: makes the job a job of the platform of its container: the containers' tool cache of that
     /// platform, and runner.os, runner.arch and runner.tool_cache of that platform, as on GitHub.
-    #[allow(dead_code)] // for the containers, which are not ported yet
     pub(crate) fn use_platform(&mut self, p: Platform) -> Result<(), String> {
         let tc = join2(&dir(&self.rd.tool_cache), &format!("container-{p}"));
         crate::util::mkdir_all(&tc)?;
