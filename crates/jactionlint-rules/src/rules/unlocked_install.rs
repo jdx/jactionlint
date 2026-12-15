@@ -22,7 +22,7 @@ mod scripts;
 mod tests;
 
 use jactionlint_shell::runscript::{Command, Install, Script};
-use jactionlint_workflow::ast::{Exec, ExecRun, Job, Pos, Step, Str, Workflow, go_space};
+use jactionlint_workflow::ast::{Exec, ExecRun, Job, Step, Str, Workflow, go_space};
 use jactionlint_workflow::uses::UsesRef;
 
 use crate::pass::{Pass, VisitResult};
@@ -37,8 +37,9 @@ const ID: &str = "unlocked-install";
 /// What the rule reads of a step of the job before the step it checks (`rule.job.Steps` in Go).
 #[derive(Debug, Clone)]
 struct JobStep {
-    /// The identity of the step (Go compares the pointers).
-    pos: Pos,
+    /// The identity of the step: its address in the syntax tree, which the visitor does not move (Go compares the
+    /// pointers). Not its position, which an alias shares with its anchor.
+    id: *const Step,
     /// The script of a `run:` step.
     run: Option<String>,
     /// The `version` input of a `pnpm/action-setup` step.
@@ -115,7 +116,7 @@ impl RuleUnlockedInstall {
     /// stops at `st == step`).
     fn steps_before(&self, step: &Step) -> (&[JobStep], bool) {
         let Some(j) = &self.job else { return (&[], false) };
-        match j.steps.iter().position(|s| s.pos == step.pos) {
+        match j.steps.iter().position(|s| std::ptr::eq(s.id, step)) {
             Some(i) => (&j.steps[..i], true),
             None => (&j.steps, false),
         }
@@ -268,7 +269,7 @@ impl Pass for RuleUnlockedInstall {
             .iter()
             .flatten()
             .map(|s| JobStep {
-                pos: s.pos,
+                id: s,
                 run: match &s.exec {
                     Some(Exec::Run(ExecRun { run: Some(r), .. })) => Some(r.value.clone()),
                     _ => None,

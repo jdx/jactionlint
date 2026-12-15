@@ -469,6 +469,18 @@ fn release_age() {
             &[],
             1,
         ),
+        // an alias is a step of its own, though it has the position of its anchor
+        (
+            "env on, script off, then an alias of an earlier install",
+            src(wf(
+                "env:\n  npm_config_min_release_age: 7\n",
+                "      - &install {run: npm install left-pad}\n"
+                    + run("npm config set min-release-age 0")
+                    + src("      - *install\n"),
+            )),
+            &[],
+            1,
+        ),
         (
             "env off, script on",
             src(wf(
