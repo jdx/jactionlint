@@ -105,3 +105,8 @@ publish = true
 [[package]]
 name = "jactionlint-wasm"
 release = false
+
+# The tools of the repository (`cargo xtask`), never published (publish = false in its Cargo.toml)
+[[package]]
+name = "xtask"
+release = false
