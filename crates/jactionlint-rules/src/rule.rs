@@ -336,6 +336,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::ubuntu_slim_limits::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unreachable_required_check::FACTORY,
+    &crate::rules::unredacted_secrets::FACTORY,
     &crate::rules::unsound_contains::FACTORY,
     &crate::rules::unsound_prefix_match::FACTORY,
     &crate::rules::untrusted_artifact::FACTORY,

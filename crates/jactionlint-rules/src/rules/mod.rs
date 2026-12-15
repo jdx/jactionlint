@@ -61,6 +61,7 @@ pub mod typosquat_uses;
 pub mod ubuntu_slim_limits;
 pub mod unpinned_images;
 pub mod unreachable_required_check;
+pub mod unredacted_secrets;
 pub mod unsound_contains;
 pub mod unsound_prefix_match;
 pub mod untrusted;
