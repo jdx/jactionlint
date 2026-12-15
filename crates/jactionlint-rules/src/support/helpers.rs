@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use jactionlint_config::Config;
 use jactionlint_core::gofmt::go_to_lower;
 use jactionlint_data::runner_labels::{RunnerOsCompat, default_runner_os_compat};
 use jactionlint_expr::ExprNode;
@@ -12,6 +13,16 @@ use jactionlint_workflow::ast::{Event, Str, Workflow};
 use regex::Regex;
 
 use super::refs::{ExprRef, expr_refs, ref_covers, string_expr_refs};
+
+/// `Config.RuleEnabled` with a configuration which may be missing (Go calls the method on a nil `*Config`): the rule
+/// is enabled as with the default configuration. The factories call it with `env.config.as_deref()`, the rules with
+/// `self.base.config()`.
+pub fn rule_enabled(cfg: Option<&Config>, id: &str) -> bool {
+    match cfg {
+        Some(c) => c.rule_enabled(id),
+        None => Config::default().rule_enabled(id),
+    }
+}
 
 /// `quote` (rule_github_env.go): the text in double quotes, without escaping.
 pub fn quote(s: &str) -> String {

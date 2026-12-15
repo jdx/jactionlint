@@ -8,10 +8,10 @@ use jactionlint_workflow::ast::{Exec, ExecAction, ExecRun, Job, Pos, Step, Workf
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
 
-use super::download_util::rule_enabled;
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::quote;
+use crate::support::helpers::rule_enabled;
 use crate::support::run_context::RunContext;
 
 /// `floatingToolAction`: an action that downloads a tool at run time and uses the newest release of it unless a
@@ -328,7 +328,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "unpinned-tools") {
+        if !rule_enabled(env.config.as_deref(), "unpinned-tools") {
             return vec![];
         }
         vec![Box::new(RuleUnpinnedTools::new())]
