@@ -65,7 +65,8 @@ pub fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// `os.CreateTemp(dir, ".jactionlint-fix-*")`.
+/// `os.CreateTemp(dir, ".jactionlint-fix-*")`: a new file that only its owner may read (0600, as in Go), so that the
+/// content of a private file is not readable by others before its mode is restored.
 fn create_temp(dir: &Path) -> std::io::Result<(std::fs::File, std::path::PathBuf)> {
     use std::time::{SystemTime, UNIX_EPOCH};
     let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -74,11 +75,33 @@ fn create_temp(dir: &Path) -> std::io::Result<(std::fs::File, std::path::PathBuf
         let n =
             (seed.wrapping_mul(6364136223846793005).wrapping_add(i) ^ u128::from(std::process::id())) % 1_000_000_000;
         let name = dir.join(format!(".jactionlint-fix-{n}"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        match o.open(&name) {
             Ok(f) => return Ok((f, name)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(e),
         }
     }
     Err(last.unwrap_or_else(|| std::io::Error::other("no temporary file name")))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The temporary file is private from the start, whatever the umask, as `os.CreateTemp` makes it.
+    #[cfg(unix)]
+    #[test]
+    fn temp_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("jactionlint-fix-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (f, name) = super::create_temp(&dir).unwrap();
+        let mode = f.metadata().unwrap().permissions().mode() & 0o777;
+        drop(f);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(name.file_name().unwrap().to_str().unwrap().starts_with(".jactionlint-fix-"), "{name:?}");
+        assert_eq!(mode, 0o600, "{mode:o}");
+    }
 }
