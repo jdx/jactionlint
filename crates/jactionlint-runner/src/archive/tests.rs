@@ -281,7 +281,14 @@ fn tar_round_trip() {
             b"e".to_vec(),
         ),
         (
-            Header { typeflag: TYPE_SYMLINK, name: "top/link".into(), linkname: "a.txt".into(), ..Default::default() },
+            Header {
+                typeflag: TYPE_SYMLINK,
+                name: "top/link".into(),
+                linkname: "a.txt".into(),
+                // macOS refuses readlink on a link without read permission
+                mode: 0o777,
+                ..Default::default()
+            },
             vec![],
         ),
         (
@@ -384,16 +391,29 @@ fn tar_of_the_system() {
         }
         let got = entries(&out.stdout).unwrap_or_else(|e| panic!("{f:?}: {e}"));
         let find = |n: &str| got.iter().find(|(h, _)| h.name == n).unwrap_or_else(|| panic!("{f:?}: no {n}"));
+        // bsdtar's USTAR leaves out, with a warning but a success, the names that do not fit
+        let long_kept = got.iter().any(|(h, _)| h.name == format!("top/{long}"));
+        let ustar = f.contains(&"ustar") || f.contains(&"--format=ustar");
+        assert!(long_kept || ustar, "{f:?}: no top/{long}");
         assert_eq!(find("top/").0.typeflag, TYPE_DIR, "{f:?}");
-        assert_eq!(find("top/a.txt").1, b"hello");
+        // a.txt and hard are one file: the tar stores its data with whichever name it meets first (bsdtar walks
+        // the directory in the order of the file system), and the other name as a hard link
+        let data = |n: &str| got.iter().find(|(h, _)| h.name == n && h.typeflag == TYPE_REG).map(|(_, d)| d.clone());
+        assert_eq!(data("top/a.txt").or_else(|| data("top/hard")).as_deref(), Some(&b"hello"[..]), "{f:?}");
         assert_eq!(find("top/big").1, sample(300_000));
-        assert_eq!(find(&format!("top/{long}")).1, b"long", "{f:?}");
+        if long_kept {
+            assert_eq!(find(&format!("top/{long}")).1, b"long", "{f:?}");
+        }
         #[cfg(unix)]
         {
             assert_eq!(find("top/run.sh").0.mode & 0o111, 0o111);
             let l = &find("top/link").0;
             assert_eq!((l.typeflag, l.linkname.as_str()), (TYPE_SYMLINK, "a.txt"));
-            assert_eq!(find("top/longlink").0.linkname, long, "{f:?}");
+            if let Some((l, _)) = got.iter().find(|(h, _)| h.name == "top/longlink") {
+                assert_eq!(l.linkname, long, "{f:?}");
+            } else {
+                assert!(ustar, "{f:?}: no top/longlink");
+            }
             let hard = got.iter().find(|(h, _)| h.typeflag == TYPE_LINK).expect("a hard link");
             assert!(hard.0.linkname.starts_with("top/"), "{:?}", hard.0);
         }
