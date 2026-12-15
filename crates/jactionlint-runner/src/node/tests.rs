@@ -1,0 +1,162 @@
+//! `TestNodeInstallChecksum` of actions_test.go, and the pure functions of node.go.
+
+use std::io::Write;
+use std::sync::{Mutex, MutexGuard};
+
+use super::*;
+use crate::archive::{GzWriter, Header, TarWriter};
+use crate::fetch::tests::{TempDir, TestServer};
+use crate::platform::host_platform;
+
+struct Dist(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Dist {
+    fn set(url: &str) -> Dist {
+        static L: Mutex<()> = Mutex::new(());
+        let g = L.lock().unwrap_or_else(|e| e.into_inner());
+        set_node_dist(Some(url.to_string()));
+        Dist(g)
+    }
+}
+
+impl Drop for Dist {
+    fn drop(&mut self) {
+        set_node_dist(None);
+    }
+}
+
+#[test]
+fn majors() {
+    assert_eq!(major_of("node20"), Some(20));
+    assert_eq!(major_of(" Node24 "), Some(24));
+    assert_eq!(major_of("node"), None);
+    assert_eq!(major_of("node0"), None);
+    assert_eq!(major_of("composite"), None);
+    assert_eq!(major_of("node20x"), None);
+}
+
+#[cfg(unix)]
+fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `TestNodeInstallChecksum`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn node_install_checksum() {
+    let ver = "20.99.0";
+    let host = host_platform();
+    let file = format!("node-v{ver}-{}-{}.tar.gz", host.node_os(), host.node_arch());
+    let top = file.trim_end_matches(".tar.gz").to_string();
+    let script = format!("#!/bin/sh\necho v{ver}\n");
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    let reg = |name: String, size: usize, mode| Header {
+        typeflag: archive::TYPE_REG,
+        name,
+        size: size as i64,
+        mode,
+        ..Header::default()
+    };
+    tw.write_header(&reg(format!("{top}/bin/node"), script.len(), 0o755)).unwrap();
+    tw.write_all(script.as_bytes()).unwrap();
+    tw.write_header(&reg(format!("{top}/lib/node_modules/npm/bin/npm-cli.js"), 2, 0o644)).unwrap();
+    tw.write_all(b"//").unwrap();
+    tw.write_header(&Header {
+        typeflag: archive::TYPE_SYMLINK,
+        name: format!("{top}/bin/npm"),
+        linkname: "../lib/node_modules/npm/bin/npm-cli.js".into(),
+        ..Header::default()
+    })
+    .unwrap();
+    tw.write_header(&Header {
+        typeflag: archive::TYPE_SYMLINK,
+        name: format!("{top}/bin/out"),
+        linkname: "../../../etc/passwd".into(),
+        ..Header::default()
+    })
+    .unwrap();
+    let tarball = tw.finish().unwrap().finish().unwrap();
+    let good: String = Sha256::digest(&tarball).iter().map(|b| format!("{b:02x}")).collect();
+
+    let serve = |listed: String| {
+        let (file, tarball) = (file.clone(), tarball.clone());
+        TestServer::new(move |r| {
+            let p = r.path.as_str();
+            if p == "/index.json" {
+                let idx = format!(
+                    r#"[{{"version":"v21.0.0"}},{{"version":"v{ver}","lts":false}},{{"version":"v20.1.0"}},{{"version":"v18.0.0"}}]"#
+                );
+                (200, vec![], idx.into_bytes())
+            } else if p == format!("/v{ver}/SHASUMS256.txt") {
+                (200, vec![], format!("{listed}  {file}\n{}  other.tar.gz\n", "0".repeat(64)).into_bytes())
+            } else if p == format!("/v{ver}/{file}") {
+                (200, vec![], tarball.clone())
+            } else {
+                (404, vec![], vec![])
+            }
+        })
+    };
+    let ctx = Context::background();
+    let tools = TempDir::new();
+    let target = |tools: &Path| NodeTarget { tools: tools.to_path_buf(), plat: host.clone(), host: true };
+    let no_path: [&Path; 0] = [];
+    let bin = {
+        let srv = serve(good.clone());
+        let _d = Dist::set(&srv.url);
+        let mut said = Vec::new();
+        let bin = NodeProvider::new()
+            .ensure(&ctx, &target(&tools.0), 20, &no_path, &mut |s: &str| said.push(s.to_string()))
+            .unwrap();
+        assert!(said.first().is_some_and(|s| s.contains("downloading")), "no note about the download: {said:?}");
+        assert_eq!(latest_node(&ctx, 20).unwrap(), ver);
+        assert_eq!(latest_node(&ctx, 19).unwrap_err(), "no Node.js release with the major version 19");
+        bin
+    };
+    assert_eq!(bin, tools.0.join("node").join(ver).join(host.node_arch()).join("bin/node"));
+    assert_eq!(node_version_of(&bin).unwrap(), format!("v{ver}"));
+    let dest = bin.parent().unwrap().parent().unwrap();
+    assert!(fs::symlink_metadata(dest.join("bin/npm")).is_ok(), "the link inside was dropped");
+    assert!(fs::symlink_metadata(dest.join("bin/out")).is_err(), "the link outside was kept");
+    // only the installed release is left in node/
+    assert_eq!(fs::read_dir(tools.0.join("node")).unwrap().count(), 1);
+
+    // the second time, from the tool cache, without a server
+    let bin2 = NodeProvider::new().ensure(&ctx, &target(&tools.0), 20, &no_path, &mut |_: &str| {}).unwrap();
+    assert_eq!(bin2, bin);
+
+    // a wrong checksum is refused and nothing is installed
+    let srv = serve("f".repeat(64));
+    let d = Dist::set(&srv.url);
+    let tools2 = TempDir::new();
+    let err = NodeProvider::new().ensure(&ctx, &target(&tools2.0), 20, &no_path, &mut |_: &str| {}).unwrap_err();
+    assert!(err.contains("checksum"), "want a checksum error, got {err}");
+    assert!(!tools2.0.join("node").join(ver).join(host.node_arch()).exists());
+    assert_eq!(fs::read_dir(tools2.0.join("node").join(ver)).unwrap().count(), 0, "temporary files are left");
+    let err = install_node(&ctx, &tools2.0, ver, "plan9", "mips").unwrap_err();
+    assert_eq!(err, format!("node.js {ver} has no build node-v{ver}-plan9-mips.tar.gz"));
+    let err = install_node(&ctx, &tools2.0, "1.2.3", "linux", "x64").unwrap_err();
+    assert_eq!(err, "cannot read the checksums of Node.js 1.2.3: 404 Not Found");
+    drop(d);
+
+    // PATH wins when its node has the right major version
+    let dir = TempDir::new();
+    write_script(&dir.0.join("node"), "#!/bin/sh\necho v22.1.0\n");
+    let got = NodeProvider::new()
+        .ensure(&ctx, &target(&TempDir::new().0), 22, &[dir.0.as_path()], &mut |_: &str| {})
+        .unwrap();
+    assert_eq!(got, dir.0.join("node"));
+}
+
+/// `unpackNode` refuses entries that leave the directory.
+#[test]
+fn unpack_node_refuses_escapes() {
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    tw.write_header(&Header { typeflag: archive::TYPE_REG, name: "../evil".into(), size: 1, ..Header::default() })
+        .unwrap();
+    tw.write_all(b"x").unwrap();
+    let z = tw.finish().unwrap().finish().unwrap();
+    let dst = TempDir::new();
+    assert_eq!(unpack_node(&z[..], &dst.0).unwrap_err(), r#"unsafe path "../evil" in the Node.js archive"#);
+}
