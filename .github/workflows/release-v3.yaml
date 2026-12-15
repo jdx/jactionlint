@@ -270,7 +270,7 @@ jobs:
           for binary in out/*/"jactionlint$EXE"; do
             "$binary" --version
           done
-          out/release/"jactionlint$EXE" --version | grep -qx 'installed by downloading from release page'
+          grep -qx 'installed by downloading from release page' <<<"$(out/release/"jactionlint$EXE" --version)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.platform }}
@@ -408,7 +408,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --no-index wheels/*manylinux_2_17_x86_64.whl
           "$RUNNER_TEMP/venv/bin/jactionlint" --version
-          "$RUNNER_TEMP/venv/bin/jactionlint" --version | grep -qx 'installed from PyPI'
+          grep -qx 'installed from PyPI' <<<"$("$RUNNER_TEMP/venv/bin/jactionlint" --version)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels
