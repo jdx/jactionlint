@@ -266,7 +266,7 @@ pub fn main(args: &[String]) -> crate::Result {
     Ok(run(args, &mut std::io::stdout(), THE_URL)?)
 }
 
-/// Writes the table to its file in the repository, as `go generate` did.
+/// Writes the table to its file in the repository, as `go generate` did in v2.
 pub fn generate_default() -> crate::Result {
     let out = generate(&util::fetch(THE_URL)?)?;
     Ok(util::write_file(&util::repo_root().join(DEFAULT_OUTPUT), out.as_bytes())?)

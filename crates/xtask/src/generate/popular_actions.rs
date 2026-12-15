@@ -765,7 +765,7 @@ pub fn main(args: &[String]) -> crate::Result {
     }
 }
 
-/// Writes the table to its file in the repository, as `go generate` did.
+/// Writes the table to its file in the repository, as `go generate` did in v2.
 pub fn generate_default() -> crate::Result {
     let dst = util::repo_root().join(DEFAULT_OUTPUT).to_string_lossy().into_owned();
     main(&["-q".into(), dst])
