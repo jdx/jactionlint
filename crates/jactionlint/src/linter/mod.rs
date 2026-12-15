@@ -11,6 +11,7 @@ mod dependabot;
 mod generated;
 pub mod hint;
 mod ignores;
+pub mod online;
 mod required_checks;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -108,11 +109,21 @@ pub struct LinterOptions {
     pub working_dir: String,
     /// Hide the findings less severe than this. `Off` shows every finding.
     pub min_severity: Severity,
-    /// `--online` turns the online checks on. They are not ported: the command refuses the option, and the online
-    /// rules are not run.
+    /// `--online` turns the online checks on: the rules which ask GitHub (see [`LinterOptions::github_client`]).
     pub online: bool,
-    /// `--no-online`.
+    /// `--no-online`: the configuration cannot turn the online checks on. It wins over `online`.
     pub online_off: bool,
+    /// `GitHubClient`: replaces the built-in client of the GitHub API (the fixture client of the tests). It implies
+    /// nothing by itself: the online rules need `online` or the configuration.
+    pub github_client: Option<Arc<dyn jactionlint_github::GitHubClient>>,
+    /// `OnlineCacheTTL` in nanoseconds: how long the built-in client uses a cached answer without asking again.
+    /// Zero means one hour, a negative value revalidates every answer.
+    pub online_cache_ttl: i64,
+    /// `OnlineOptions`: the online options of the command line, over the "online-options" of the configuration. A
+    /// mode other than the default turns the online checks on.
+    pub online_options: jactionlint_config::online::OnlineOptions,
+    /// `Context`: stops the online lookups when it is canceled.
+    pub online_ctx: Option<jactionlint_github::Ctx>,
     /// `--profile`: the profile of every file, whatever the configuration says.
     pub profile: Option<Profile>,
     /// The current time, for the expiry of the ignores; the clock when `None`.
@@ -144,6 +155,18 @@ pub struct LinterOptions {
     pub changed_since: String,
     /// `--changed-scope`: "lines" (the default) or "files".
     pub changed_scope: String,
+}
+
+/// The online part of the options, for [`online::OnlineSettings::new`].
+fn opts_online_part(o: &LinterOptions) -> LinterOptions {
+    LinterOptions {
+        online: o.online,
+        online_off: o.online_off,
+        github_client: o.github_client.clone(),
+        online_cache_ttl: o.online_cache_ttl,
+        online_ctx: o.online_ctx.clone(),
+        ..Default::default()
+    }
 }
 
 /// An error which stops the run. `usage` is set when the value of an option is the cause (exit status 2 instead of 3).
@@ -225,8 +248,7 @@ pub struct Linter {
     on_dependabot_rules_created: Option<DependabotRulesHook>,
     config_file: String,
     min_severity: Severity,
-    online_enabled: bool,
-    online_off: bool,
+    online: online::OnlineSettings,
     baseline: LinterBaseline,
     warned_once: Mutex<BTreeSet<String>>,
     profile: Option<Profile>,
@@ -241,7 +263,7 @@ pub struct Linter {
     run_hints: bool,
     hint_baseline: AtomicBool,
     hint_beyond_correctness: AtomicBool,
-    notes: Mutex<Vec<String>>,
+    notes: Arc<Mutex<Vec<String>>>,
     /// The ID and the message of the findings which describe a thing many files share (`sharedFindings`).
     shared: Mutex<HashSet<(String, String)>>,
     /// The rule IDs which the port does not report yet. They count as rules which did not run, so that an ignore or
@@ -293,6 +315,10 @@ impl Linter {
         } else {
             LogLevel::None
         };
+
+        let mut online_options = opts.online_options.clone();
+        online_options.validate().map_err(|e| LintError::usage(format!("invalid online options: {e}")))?;
+        let online = online::OnlineSettings::new(&LinterOptions { online_options, ..opts_online_part(&opts) });
 
         let mut cfg: Cfg = None;
         if !opts.config_file.is_empty() {
@@ -366,8 +392,7 @@ impl Linter {
             on_dependabot_rules_created: opts.on_dependabot_rules_created,
             config_file: opts.config_file.clone(),
             min_severity: opts.min_severity,
-            online_enabled: !opts.online_off && opts.online,
-            online_off: opts.online_off,
+            online,
             baseline: LinterBaseline::default(),
             warned_once: Mutex::new(BTreeSet::new()),
             profile: None,
@@ -381,7 +406,7 @@ impl Linter {
             run_hints: opts.run_hints,
             hint_baseline: AtomicBool::new(false),
             hint_beyond_correctness: AtomicBool::new(false),
-            notes: Mutex::new(Vec::new()),
+            notes: Arc::new(Mutex::new(Vec::new())),
             shared: Mutex::new(HashSet::new()),
             unported,
             check_workflows: Mutex::new(HashMap::new()),
@@ -548,18 +573,6 @@ impl Linter {
         Some(c.clone())
     }
 
-    /// `onlineOn`: whether the online checks run for a file linted with the configuration.
-    fn online_on(&self, cfg: &Cfg) -> bool {
-        if self.online_enabled {
-            return true;
-        }
-        let Some(cfg) = cfg else { return false };
-        if self.online_off || (cfg.has_key("online") && !cfg.online) {
-            return false;
-        }
-        cfg.online || cfg.online_options.mode != jactionlint_config::online::OnlineMode::Default
-    }
-
     /// The rules which did not run for a file: the ones the port has not got yet, and the ones a factory skipped.
     fn skipped_rules(&self, skipped: &BTreeSet<String>) -> BTreeSet<String> {
         let mut s = self.unported.clone();
@@ -659,7 +672,12 @@ impl Linter {
         if self.run_hints {
             notes.extend(self.tools.notes());
         }
-        RunInfo { notes, tools: self.external_tools(), changed: self.changed_info(), ..Default::default() }
+        RunInfo {
+            notes,
+            tools: self.external_tools(),
+            changed: self.changed_info(),
+            online: self.online_coverage().map(|c| c.to_json()),
+        }
     }
 
     /// `ExternalTools`: whether shellcheck, pyflakes and node ran in this run, for the tools which some checked file
@@ -1166,7 +1184,9 @@ impl Linter {
             let dbg = self.debug_log();
             let cwd = self.cwd.clone();
             let log = |s: &str| self.log(s);
+            let sess = self.online_session(&cfg)?;
             let mut env = RuleEnv::new(path, content, &cwd);
+            env.online = sess;
             env.action = is_action;
             env.project_root = project.map(|p| p.root_dir());
             env.graph = graph_ref;

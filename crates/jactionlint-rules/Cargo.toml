@@ -17,6 +17,7 @@ jactionlint-core.workspace = true
 jactionlint-data.workspace = true
 jactionlint-dependabot.workspace = true
 jactionlint-expr.workspace = true
+jactionlint-github.workspace = true
 jactionlint-shell.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true

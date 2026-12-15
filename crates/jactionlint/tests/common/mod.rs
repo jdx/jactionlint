@@ -355,3 +355,17 @@ pub fn temp_dir(name: &str) -> PathBuf {
         }
     }
 }
+
+/// The fixture client of the GitHub API with testdata/online/github.json (`onlineFixtureClient`).
+pub fn online_fixture_client() -> std::sync::Arc<dyn jactionlint_github::GitHubClient> {
+    let b = std::fs::read(testdata().join("online").join("github.json")).unwrap();
+    std::sync::Arc::new(jactionlint_github::FixtureGitHubClient::new(&b).unwrap())
+}
+
+/// Points GITHUB_REPOSITORY at the repository whose environments the online fixtures have, as TestLinterLintError
+/// does for the `_online` fixtures (see `environmentGates`).
+pub fn set_online_repository() {
+    // SAFETY: the tests of this binary read no environment variable from another thread meanwhile, and only the
+    // environment gates of the online checks read this one
+    unsafe { std::env::set_var("GITHUB_REPOSITORY", "example/environments") };
+}

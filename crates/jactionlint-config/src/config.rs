@@ -373,6 +373,12 @@ impl Config {
     pub fn set_user_owned(&mut self, owned: bool) {
         self.user_owned = owned;
     }
+
+    /// `userOwned`: the configuration was chosen by the user (--config-file or the user-global one), not by the
+    /// repository.
+    pub fn user_owned(&self) -> bool {
+        self.user_owned
+    }
 }
 
 /// `ParseConfig`: the bytes of a config file. "extends" is an error here, since it needs the path of the file.

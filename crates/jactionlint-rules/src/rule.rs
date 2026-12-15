@@ -208,6 +208,8 @@ pub struct RuleEnv<'a> {
     pub actions_lock: Option<Arc<jactionlint_dependabot::ActionsLock>>,
     /// The workflows which run the action, for the Actions lock file, when the file is an action (`lockWorkflows`).
     pub lock_workflows: Vec<String>,
+    /// `online`: the session of the online checks, `None` unless they are on for the file.
+    pub online: Option<Arc<jactionlint_github::OnlineSession>>,
     /// The factory being run.
     name: &'static str,
 }
@@ -234,6 +236,7 @@ impl<'a> RuleEnv<'a> {
             external: Default::default(),
             actions_lock: None,
             lock_workflows: Vec::new(),
+            online: None,
             name: "",
         }
     }
