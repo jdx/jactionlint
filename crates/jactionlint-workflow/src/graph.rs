@@ -15,7 +15,7 @@ use jactionlint_core::gofmt::go_quote;
 
 use crate::action::{ACTION_FILE_NAMES, is_action_path, parse_action};
 use crate::ast::{Event, Exec, ExecAction, Job, Step, Workflow, walk_steps};
-use crate::git::git_read_command;
+use crate::git::{GRAPH_READ_TIMEOUT, git_read_command, output_until};
 use crate::gopath;
 use crate::parse::parse;
 
@@ -272,13 +272,14 @@ pub fn standard_action_dirs(root: &str) -> Vec<String> {
 /// list the files.
 pub fn git_action_files(root: &str) -> Option<Vec<String>> {
     fs::metadata(gopath::join(&[root, ".git"])).ok()?;
+    let deadline = std::time::Instant::now() + GRAPH_READ_TIMEOUT;
     let mut args = vec!["ls-files", "-z", "--cached"];
-    let show = git_read_command(root, ["config", "--get", "status.showUntrackedFiles"]).output();
+    let show = output_until(&mut git_read_command(root, ["config", "--get", "status.showUntrackedFiles"]), deadline);
     if !show.is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "no") {
         args.extend(["--others", "--exclude-standard"]);
     }
     args.extend(["--", ":(glob)**/action.yml", ":(glob)**/action.yaml"]);
-    let out = git_read_command(root, args).output().ok()?;
+    let out = output_until(&mut git_read_command(root, args), deadline).ok()?;
     if !out.status.success() {
         return None;
     }
