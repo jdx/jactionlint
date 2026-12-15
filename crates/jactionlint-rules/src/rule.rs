@@ -319,6 +319,8 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::glob::FACTORY,
     &crate::rules::id::FACTORY,
     &crate::rules::if_cond::FACTORY,
+    &crate::rules::insecure_ssh_keyscan::FACTORY,
+    &crate::rules::insecure_url_scheme::FACTORY,
     &crate::rules::job_needs::FACTORY,
     &crate::rules::local_action_checkout::FACTORY,
     &crate::rules::macos_gnu_flags::FACTORY,
@@ -348,6 +350,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::unused_needs::FACTORY,
     &crate::rules::unused_workflow_input::FACTORY,
     &crate::rules::unused_workflow_secret::FACTORY,
+    &crate::rules::unverified_download::FACTORY,
     &crate::rules::use_trusted_publishing::FACTORY,
     &crate::rules::workflow_run::FACTORY,
 ];
