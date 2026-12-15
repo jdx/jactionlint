@@ -4,85 +4,16 @@
 //! do not run, and where the sandbox is not available.
 #![cfg(unix)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jactionlint_runner::archive::{GzWriter, Header, TYPE_REG, TarWriter};
 use jactionlint_runner::cache::Store;
 use jactionlint_runner::contexts::{Inputs, github_context, read_repo_info};
-use jactionlint_runner::sandbox::{self, Net};
 use sha2::{Digest, Sha256};
 
-/// A repository under the home directory (not /tmp, which the sandbox lets steps write), removed at the end
-/// (`homeRepo`), with the state directory of jactionlint next to it.
-struct HomeRepo {
-    base: PathBuf,
-    dir: PathBuf,
-}
-
-impl Drop for HomeRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
-}
-
-impl HomeRepo {
-    fn state(&self) -> PathBuf {
-        self.base.join("state")
-    }
-
-    fn set_workflow(&self, wf: &str) {
-        std::fs::write(self.dir.join(".github/workflows/w.yml"), wf).unwrap();
-    }
-
-    /// `mustRun`: runs `jactionlint run -C <dir> w --no-lint <args>` and returns stdout and stderr.
-    fn must_run(&self, want_code: i32, args: &[&str]) -> String {
-        let out = Command::new(env!("CARGO_BIN_EXE_jactionlint"))
-            .args(["run", "-C"])
-            .arg(&self.dir)
-            .args(["w", "--no-lint"])
-            .args(args)
-            .env("JACTIONLINT_CACHE_DIR", self.state())
-            .output()
-            .unwrap();
-        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert_eq!(out.status.code(), Some(want_code), "stdout:\n{stdout}\nstderr:\n{stderr}");
-        format!("{stdout}{stderr}")
-    }
-}
-
-/// `actionRepo` without files: None (the test is skipped) when the sandbox cannot run steps here.
-fn action_repo(workflow: &str) -> Option<HomeRepo> {
-    if let Err(e) = sandbox::available(Net::Open) {
-        eprintln!("skipped: {e}");
-        return None;
-    }
-    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let base = Path::new(&home).join(format!(
-        ".jactionlint-test-{}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::SeqCst),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
-    ));
-    let dir = base.join("repo");
-    if std::fs::create_dir_all(dir.join(".github/workflows")).is_err() {
-        eprintln!("skipped: cannot create a directory under the home directory");
-        return None;
-    }
-    let r = HomeRepo { base, dir };
-    std::fs::create_dir(r.dir.join(".git")).unwrap();
-    r.set_workflow(workflow);
-    std::fs::write(r.dir.join("tracked.txt"), "original\n").unwrap();
-    Some(r)
-}
-
-fn assert_has(out: &str, wants: &[&str], what: &str) {
-    for w in wants {
-        assert!(out.contains(w), "{what} lacks {w:?}\n{out}");
-    }
-}
+use common::run::{HomeRepo, action_repo, assert_has};
 
 /// `TestArtifactsAndCheckoutShim`.
 #[test]
@@ -127,7 +58,7 @@ jobs:
           name: missing
         continue-on-error: true
 "#;
-    let Some(r) = action_repo(wf) else { return };
+    let Some(r) = action_repo(wf, &[]) else { return };
     let out = r.must_run(0, &[]);
     assert_has(
         &out,
@@ -182,7 +113,7 @@ jobs:
 /// `TestCacheShim`.
 #[test]
 fn cache_shim() {
-    let Some(r) = action_repo(CACHE_WF) else { return };
+    let Some(r) = action_repo(CACHE_WF, &[]) else { return };
     let shim = ["--shim", "actions/cache"];
     let out = r.must_run(0, &shim);
     assert_has(
@@ -242,7 +173,7 @@ jobs:
           key: poisoned-key
       - run: echo after
 "#;
-    let Some(r) = action_repo(wf) else { return };
+    let Some(r) = action_repo(wf, &[]) else { return };
     let home = std::env::var("HOME").unwrap();
     let victim = format!("{home}/.jactionlint-poison-victim-{}", std::process::id());
     let _ = std::fs::remove_file(&victim);
@@ -275,7 +206,7 @@ jobs:
 fn seed_cache(r: &HomeRepo, key: &str, version: &str, archive: &[u8]) {
     let repo = read_repo_info(&r.dir.to_string_lossy());
     let id = jactionlint_runner::engine::sanitize_name(&format!("{}-{}", repo.owner, repo.name));
-    let st = Store::open(r.state().join("cache").join(id)).unwrap();
+    let st = Store::open(r.state.join("cache").join(id)).unwrap();
     let gh = github_context(&Inputs { repo, ..Inputs::default() });
     let r#ref = jactionlint_runner::value::get_str(&gh, "ref");
     if !st.list().unwrap().is_empty() {
