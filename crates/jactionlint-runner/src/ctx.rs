@@ -25,6 +25,9 @@ impl std::error::Error for CtxError {}
 
 struct Inner {
     deadline: Option<Instant>,
+    /// Keeps the parent alive while this context lives: the parent holds only weak references to its children, and
+    /// a dropped parent could not pass its cancellation on (`root.child().child()`).
+    _parent: Option<Arc<Inner>>,
     state: Mutex<State>,
     cv: Condvar,
 }
@@ -53,12 +56,13 @@ impl Default for Context {
 impl Context {
     /// A context that is done only when it is cancelled (`context.Background` with `WithCancel`).
     pub fn background() -> Context {
-        Context::new(None)
+        Context::new(None, None)
     }
 
-    fn new(deadline: Option<Instant>) -> Context {
+    fn new(deadline: Option<Instant>, parent: Option<Arc<Inner>>) -> Context {
         Context(Arc::new(Inner {
             deadline,
+            _parent: parent,
             state: Mutex::new(State { err: None, children: Vec::new() }),
             cv: Condvar::new(),
         }))
@@ -84,7 +88,7 @@ impl Context {
     }
 
     fn child_with(&self, deadline: Option<Instant>) -> Context {
-        let c = Context::new(deadline);
+        let c = Context::new(deadline, Some(Arc::clone(&self.0)));
         let mut st = self.state();
         if let Some(err) = st.err {
             c.finish(err);
@@ -179,5 +183,15 @@ mod tests {
         assert_eq!(a.err(), Some(CtxError::Canceled));
         assert_eq!(a.child().err(), Some(CtxError::Canceled), "a child of a done context is done");
         assert_eq!(b.err(), Some(CtxError::DeadlineExceeded), "the first reason stays");
+    }
+
+    #[test]
+    fn cancel_reaches_a_child_of_a_dropped_child() {
+        let root = Context::background();
+        let work = root.child().child();
+        let timed = root.with_timeout(Duration::from_secs(60)).child();
+        root.cancel();
+        assert_eq!(work.err(), Some(CtxError::Canceled));
+        assert_eq!(timed.err(), Some(CtxError::Canceled));
     }
 }
