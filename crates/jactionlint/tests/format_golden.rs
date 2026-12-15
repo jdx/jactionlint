@@ -10,7 +10,7 @@
 //!   template the same JSON. This check must always pass.
 //! - `native_sarif_reproduces_the_fixes_golden`: the findings of fixes.json (safe, unsafe, conflicting and invalid
 //!   fixes, a reason without a fix and a baselined finding) printed in the native `sarif` format give fixes.sarif,
-//!   which `TestRustSARIFFixes` in rust_sarif_fixes_test.go writes with the SARIF printer of v2.
+//!   which the SARIF printer of v2 wrote.
 //! - `ported_findings_print_like_the_goldens`: test.yaml linted by the linter and printed in each format gives what
 //!   the goldens give for the findings of the ported rules. This check must always pass.
 //! - `lint_and_print`: test.yaml linted by the linter and printed must give the golden bytes. It needs every rule of

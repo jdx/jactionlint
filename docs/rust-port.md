@@ -36,7 +36,7 @@ edited with the Rust code. What was not ported is in [What v3 drops](#what-v3-dr
 
 ## Where the port differs from v2 on purpose
 
-Only on input where v2 crashes, runs out of memory or takes minutes. Each limit is far above real workflows:
+v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of memory or takes minutes (each limit is far above real workflows); bugs that v2 shares, mostly security issues in `jactionlint run` and findings that missed `parallel:` groups, fixed in v3 only; and changes that v3 makes as a major version, such as Tera templates:
 
 - **Expression nesting.** An expression nested deeper than 128 levels (parentheses, `!`, arguments, indexes, chains
   of operators or of `.a` and `[0]`) is an `expression-syntax` error. Go's stacks grow, Rust's do not, and GitHub
