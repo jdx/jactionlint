@@ -163,17 +163,22 @@ pub(crate) fn read_token_file_limited(name: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// `exec.LookPath` in the directories of `path` (the value of `PATH`).
-pub(crate) fn look_path(name: &str, path: &str) -> Option<std::path::PathBuf> {
+/// `exec.LookPath` in the directories of `path` (the value of `PATH`), with the text of Go's `*exec.Error`. As in Go,
+/// the first executable found is an error when its path is relative (`ErrDot`), as from `.` or an empty entry, so
+/// that a `gh` of the checked-out repository is never run.
+pub(crate) fn look_path(name: &str, path: &str) -> Result<std::path::PathBuf, String> {
     for dir in std::env::split_paths(path) {
         let dir = if dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { dir };
         for cand in candidates(&dir, name) {
             if is_executable(&cand) {
-                return Some(cand);
+                if !cand.is_absolute() {
+                    return Err(format!("exec: \"{name}\": cannot run executable found relative to current directory"));
+                }
+                return Ok(cand);
             }
         }
     }
-    None
+    Err(format!("exec: \"{name}\": executable file not found in $PATH"))
 }
 
 fn candidates(dir: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
@@ -211,7 +216,7 @@ pub(crate) fn run_gh_auth_token(
     env: &[(String, String)],
     keyring_only: bool,
 ) -> Result<String, String> {
-    let gh = look_path("gh", path).ok_or_else(|| "exec: \"gh\": executable file not found in $PATH".to_string())?;
+    let gh = look_path("gh", path)?;
     let env: Vec<(String, String)> = if keyring_only { without_token_variables(env) } else { env.to_vec() };
     let mut cmd = Command::new(gh);
     cmd.args(["auth", "token", "--hostname", host])

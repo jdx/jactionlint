@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use super::super::auth::{
-    MAX_TOKEN_FILE_BYTES, REDACTED_TEXT, TokenDiscovery, read_token_file_limited, run_gh_auth_token,
+    MAX_TOKEN_FILE_BYTES, REDACTED_TEXT, TokenDiscovery, look_path, read_token_file_limited, run_gh_auth_token,
 };
 use super::super::client::{HttpGitHubClient, HttpGitHubOptions, gh_hostname};
 use super::super::transport::{HttpRequest, TransportError};
@@ -534,6 +534,31 @@ fn run_gh_auth_token_with_a_fake_gh() {
     assert!(run_gh_auth_token(&ctx, "other.example.com", &dir.path(), &[], false).is_err(), "a failing gh");
     let empty = TempDir::new();
     assert!(run_gh_auth_token(&ctx, "ghe.example.com", &empty.path(), &[], false).is_err(), "a missing gh");
+}
+
+/// As Go's `exec.LookPath`, a `gh` found through a relative entry of PATH (`.`, an empty one, or another relative
+/// directory) is an error (`ErrDot`), even when a later entry has one, so that the `gh` of a checkout never runs.
+#[cfg(unix)]
+#[test]
+fn look_path_refuses_a_relative_gh() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let p = dir.join("gh");
+    std::fs::write(&p, "#!/bin/sh\necho ghp_fromgh\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ctx = Ctx::new();
+    // the same directory, relative to the current one
+    let cwd = std::env::current_dir().unwrap();
+    let rel = "../".repeat(cwd.components().count() - 1) + dir.0.strip_prefix("/").unwrap().to_str().unwrap();
+    let dot = "exec: \"gh\": cannot run executable found relative to current directory";
+    assert_eq!(look_path("gh", &rel), Err(dot.to_string()));
+    assert_eq!(look_path("gh", &format!("{rel}:{}", dir.path())), Err(dot.to_string()));
+    assert_eq!(run_gh_auth_token(&ctx, "github.com", &rel, &[], false), Err(dot.to_string()));
+    assert_eq!(look_path("gh", &format!("{}:{rel}", dir.path())), Ok(dir.0.join("gh")));
+    assert_eq!(
+        look_path("gh", "/this-directory-does-not-exist"),
+        Err("exec: \"gh\": executable file not found in $PATH".to_string())
+    );
 }
 
 #[test]
