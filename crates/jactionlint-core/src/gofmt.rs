@@ -46,6 +46,22 @@ pub fn go_quote(s: &str) -> String {
     b
 }
 
+/// `%q` of a byte slice: `strconv.Quote` of the bytes, where a byte which does not start a valid UTF-8 sequence is
+/// written `\x..`.
+pub fn go_quote_bytes(b: &[u8]) -> String {
+    let mut out = String::with_capacity(b.len() + 2);
+    out.push('"');
+    for chunk in b.utf8_chunks() {
+        let q = go_quote(chunk.valid());
+        out.push_str(&q[1..q.len() - 1]);
+        for x in chunk.invalid() {
+            let _ = write!(out, "\\x{x:02x}");
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// `strings.ToLower`, which maps each character by itself with the simple case mapping of Unicode. `str::to_lowercase`
 /// differs on 'İ' (one character in Go) and on a final 'Σ' (always 'σ' in Go).
 pub fn go_to_lower(s: &str) -> String {

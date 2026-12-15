@@ -29,6 +29,27 @@ pub fn testdata() -> PathBuf {
     root().join("testdata")
 }
 
+/// The path of the external tool, or `None` (with a line on stderr) when it is not installed: the tests which need it
+/// are skipped then, as in the Go tests.
+pub fn tool(name: &str) -> Option<String> {
+    match jactionlint_rules::external::look_path(name) {
+        Ok(p) => Some(p),
+        Err(_) => {
+            eprintln!("skipped because {name:?} command does not exist in system");
+            None
+        }
+    }
+}
+
+/// `skipWithoutNode`: whether node 20 or later is installed, for github-script-syntax.
+pub fn have_node() -> bool {
+    let ok = tool("node").is_some_and(|p| jactionlint_rules::rules::github_script_syntax::node_is_recent(&p));
+    if !ok {
+        eprintln!("skipped because node 20 or later is not installed");
+    }
+    ok
+}
+
 /// The kinds whose findings the port reports: the names of the ported rule implementations, the findings of the
 /// parsers, and the findings of the linter about the ignores and the baseline.
 pub fn ported_kinds() -> &'static BTreeSet<String> {

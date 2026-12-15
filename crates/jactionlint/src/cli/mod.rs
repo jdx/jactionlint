@@ -4,9 +4,7 @@
 //! The subcommands `run`, `cache` and `update` stop with an error which says they are not ported, before their options
 //! are read: their command lines come with their machinery. The options which the port does not have yet parse like v2
 //! and then stop with such an error, at the point where v2 would start the work (docs/rust-port.md lists them): `--fix`
-//! and `--diff`, the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`),
-//! `--changed-since`, and the external tools named on the command line (`--shellcheck=CMD`, `--pyflakes=CMD`, `--ruff`,
-//! `--shellcheck-rcfile`).
+//! and `--diff`, and the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`).
 
 pub mod completion;
 pub mod explain;
@@ -129,8 +127,6 @@ struct Run<'a> {
     fix: FixMode,
     baseline_write: &'a OptionalValue,
     online: bool,
-    changed_since: bool,
-    tools: Option<&'static str>,
     online_report: bool,
     working_dir: String,
 }
@@ -209,15 +205,8 @@ impl Command<'_> {
             }
             return Err(not_ported("--suggest-timeouts"));
         }
-        // The tools run with the rules, so what does not lint (the config, the facts) does not need them, as in v2
-        if let Some(t) = r.tools {
-            return Err(not_ported(t));
-        }
         if r.online {
             return Err(not_ported("the online checks (--online or JACTIONLINT_ONLINE)"));
-        }
-        if r.changed_since {
-            return Err(not_ported("--changed-since"));
         }
 
         let mut args = r.args;
@@ -365,6 +354,10 @@ impl Command<'_> {
             working_dir: self.working_dir.clone(),
             baseline_check: f.baseline_check,
             sarif_hide_baselined: f.sarif_hide_baselined,
+            shellcheck: f.shellcheck.clone(),
+            pyflakes: f.pyflakes.clone(),
+            ruff: f.ruff.clone(),
+            shellcheck_rc_file: f.shellcheck_rcfile.clone(),
             ..Default::default()
         };
 
@@ -409,7 +402,6 @@ impl Command<'_> {
             self.eprintln("--changed-scope can be used only with --changed-since");
             return EXIT_USAGE;
         }
-        let mut changed_since = false;
         if f.changed("changed-since") {
             if f.changed_since.is_empty() {
                 self.eprintln("--changed-since needs a revision, such as --changed-since origin/main");
@@ -450,7 +442,8 @@ impl Command<'_> {
                 self.eprintln("--changed-since cannot be used with stdin because there is no file to compare");
                 return EXIT_USAGE;
             }
-            changed_since = true;
+            opts.changed_since = f.changed_since.clone();
+            opts.changed_scope = f.changed_scope.clone();
         }
         for v in &f.select {
             opts.select.extend(v.split(',').map(str::to_string));
@@ -508,6 +501,9 @@ impl Command<'_> {
             return EXIT_USAGE;
         }
         opts.ignore_patterns = f.ignore.clone();
+        // A command the user named must exist: the default is looked up on PATH and a missing one only costs a note
+        opts.shellcheck_required = f.changed("shellcheck") && !opts.shellcheck.is_empty();
+        opts.pyflakes_required = f.changed("pyflakes") && !opts.pyflakes.is_empty();
         opts.run_hints = !f.no_hints && !hints_disabled_by_env();
 
         // The online options are checked like v2 does, though the online checks are not ported
@@ -577,18 +573,6 @@ impl Command<'_> {
             }
         }
 
-        // The external tools are not ported: one named on the command line must exist in v2, so it is an error here
-        let tools = if f.changed("shellcheck") && !f.shellcheck.is_empty() {
-            Some("--shellcheck (the shellcheck integration)")
-        } else if f.changed("pyflakes") && !f.pyflakes.is_empty() {
-            Some("--pyflakes (the pyflakes integration)")
-        } else if !f.shellcheck_rcfile.is_empty() {
-            Some("--shellcheck-rcfile (the shellcheck integration)")
-        } else if !f.ruff.is_empty() {
-            Some("--ruff (the ruff integration)")
-        } else {
-            None
-        };
         let run = Run {
             args: f.args.clone(),
             init_config: f.init_config,
@@ -599,8 +583,6 @@ impl Command<'_> {
             fix,
             baseline_write: &f.baseline_write,
             online: f.online.set || online_opts.mode != OnlineMode::Default,
-            changed_since,
-            tools,
             online_report: !f.online_report.is_empty(),
             working_dir: self.working_dir.clone(),
         };

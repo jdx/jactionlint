@@ -202,6 +202,8 @@ pub struct RuleEnv<'a> {
     /// `localReusableWorkflows`: the metadata of the local reusable workflows of the repository, shared by the files
     /// of a run. A file outside of a repository has a null cache, which finds nothing.
     pub local_reusable_workflows: Arc<LocalReusableWorkflowCache>,
+    /// The external commands of the run: shellcheck, pyflakes, ruff and node, with their tracking.
+    pub external: crate::external::ExternalEnv,
     /// The factory being run.
     name: &'static str,
 }
@@ -225,6 +227,7 @@ impl<'a> RuleEnv<'a> {
             check_workflows: None,
             check_rel: String::new(),
             local_reusable_workflows: Arc::new(LocalReusableWorkflowCache::null(None)),
+            external: Default::default(),
             name: "",
         }
     }
@@ -329,6 +332,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::gh_without_token::FACTORY,
     &crate::rules::github_app::FACTORY,
     &crate::rules::github_env::FACTORY,
+    &crate::rules::github_script_syntax::FACTORY,
     &crate::rules::glob::FACTORY,
     &crate::rules::id::FACTORY,
     &crate::rules::if_cond::FACTORY,
@@ -351,6 +355,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::paths_filter::FACTORY,
     &crate::rules::permissions::FACTORY,
     &crate::rules::pipeline_without_pipefail::FACTORY,
+    &crate::rules::pyflakes::FACTORY,
     &crate::rules::require_permissions::FACTORY,
     &crate::rules::required_actions::FACTORY,
     &crate::rules::run_policy::FACTORY,
@@ -361,6 +366,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::self_repository::FACTORY,
     &crate::rules::shell_name::FACTORY,
     &crate::rules::shell_syntax::FACTORY,
+    &crate::rules::shellcheck::FACTORY,
     &crate::rules::superfluous_actions::FACTORY,
     &crate::rules::timeout_check::FACTORY,
     &crate::rules::typosquat_uses::FACTORY,

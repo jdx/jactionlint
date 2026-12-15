@@ -5,13 +5,14 @@
 //! (the projects, the configurations, the call graphs, the state of the ignores and of the baseline) is behind locks.
 
 mod baseline;
+pub mod changed_since;
 pub(crate) mod context;
 mod generated;
 pub mod hint;
 mod ignores;
 mod required_checks;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
@@ -26,6 +27,7 @@ use jactionlint_config::{
 };
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_core::{Error, Severity, error};
+use jactionlint_rules::external::{ConcurrentProcess, ExternalEnv, ExternalTools};
 use jactionlint_rules::support::action_metadata::{LocalActionsCache, LocalActionsCacheFactory};
 use jactionlint_rules::support::reusable_workflow::{LocalReusableWorkflowCache, LocalReusableWorkflowCacheFactory};
 use jactionlint_rules::{DebugLog, Rule, RuleEnv, Visitor, new_builtin_rules, ported_rule_ids};
@@ -115,6 +117,21 @@ pub struct LinterOptions {
     pub sarif_hide_baselined: bool,
     /// Print the hint after a run with many findings, when stderr is read by a person.
     pub run_hints: bool,
+    /// The command of shellcheck: a name, a path or a command line. Empty turns the rule off.
+    pub shellcheck: String,
+    /// The command of pyflakes. Empty turns the rule off.
+    pub pyflakes: String,
+    /// `--shellcheck` or `--pyflakes` was given: the linter fails when the command cannot be found.
+    pub shellcheck_required: bool,
+    pub pyflakes_required: bool,
+    /// `--shellcheck-rcfile`: a shellcheckrc to read instead of `--norc`, relative to the working directory.
+    pub shellcheck_rc_file: String,
+    /// `--ruff`: the command of ruff, which checks the Python scripts instead of pyflakes.
+    pub ruff: String,
+    /// `--changed-since`: report only the findings on what changed since the revision.
+    pub changed_since: String,
+    /// `--changed-scope`: "lines" (the default) or "files".
+    pub changed_scope: String,
 }
 
 /// An error which stops the run. `usage` is set when the value of an option is the cause (exit status 2 instead of 3).
@@ -220,6 +237,17 @@ pub struct Linter {
     check_workflows: Mutex<CheckWorkflowsByRoot>,
     /// The configurations which declare "required-checks" in the run (`requiredChecks`).
     required_checks: Mutex<RequiredChecksRun>,
+    /// The commands of shellcheck, pyflakes and ruff, after `--select`.
+    shellcheck: String,
+    pyflakes: String,
+    ruff: String,
+    shellcheck_rc: String,
+    /// Whether shellcheck, pyflakes and node ran in this run (`tools`).
+    tools: Arc<ExternalTools>,
+    /// The notes about the tools were printed (`toolNoted`).
+    tool_noted: AtomicBool,
+    /// `--changed-since`, `None` when it is off.
+    changed: Option<changed_since::ChangedFilter>,
 }
 
 /// The workflows of the repositories by their root, read once.
@@ -341,9 +369,45 @@ impl Linter {
             unported,
             check_workflows: Mutex::new(HashMap::new()),
             required_checks: Mutex::new(RequiredChecksRun::default()),
+            shellcheck: opts.shellcheck.clone(),
+            pyflakes: opts.pyflakes.clone(),
+            ruff: opts.ruff.clone(),
+            shellcheck_rc: opts.shellcheck_rc_file.clone(),
+            tools: Arc::new(ExternalTools::new(
+                &opts.shellcheck,
+                opts.shellcheck_required,
+                &opts.pyflakes,
+                opts.pyflakes_required,
+                &opts.ruff,
+            )),
+            tool_noted: AtomicBool::new(false),
+            changed: None,
         };
         if !opts.select.is_empty() {
-            l.select_ids = Some(parse_select(&opts.select).map_err(LintError::usage)?);
+            let sel = parse_select(&opts.select).map_err(LintError::usage)?;
+            // A tool which no selected rule needs is not run at all
+            if !sel.contains("shellcheck") {
+                l.shellcheck.clear();
+            }
+            if !sel.contains("pyflakes") {
+                l.pyflakes.clear();
+                l.ruff.clear(); // ruff checks the same scripts, in the rule of pyflakes
+            }
+            l.select_ids = Some(sel);
+        }
+        if !opts.changed_since.is_empty() {
+            let scope = changed_since::ChangedScope::parse(&opts.changed_scope).map_err(LintError::usage)?;
+            l.changed = Some(changed_since::ChangedFilter::new(&opts.changed_since, scope));
+        }
+        l.tools.check_required()?;
+        jactionlint_config::shellcheck::shellcheck_rc_file(&opts.shellcheck_rc_file, &l.cwd, None, "")?;
+        if !opts.ruff.is_empty()
+            && let Err(e) = jactionlint_rules::external::resolve_external_command(&opts.ruff)
+        {
+            return Err(LintError::new(format!(
+                "--ruff={}: the command was not found or is not executable ({e})",
+                opts.ruff
+            )));
         }
         let pats = l.ignore_pats.clone();
         l.warn_retired_ignores(&pats);
@@ -574,7 +638,46 @@ impl Linter {
 
     /// `runInfo`: what the printers know about the run itself.
     fn run_info(&self) -> RunInfo {
-        RunInfo { notes: self.notifications(), ..Default::default() }
+        let mut notes = self.notifications();
+        if self.run_hints {
+            notes.extend(self.tools.notes());
+        }
+        RunInfo { notes, tools: self.external_tools(), changed: self.changed_info(), ..Default::default() }
+    }
+
+    /// `ExternalTools`: whether shellcheck, pyflakes and node ran in this run, for the tools which some checked file
+    /// needed. A tool which was not found checked nothing: `skipped_scripts` is the number of scripts it would have
+    /// checked.
+    pub fn external_tools(&self) -> BTreeMap<String, crate::format::ExternalToolStatus> {
+        self.tools
+            .statuses()
+            .into_iter()
+            .map(|(k, s)| {
+                let v = crate::format::ExternalToolStatus {
+                    status: s.status,
+                    command: s.command,
+                    scripts: s.scripts,
+                    skipped_scripts: s.skipped_scripts,
+                };
+                (k, v)
+            })
+            .collect()
+    }
+
+    /// The notes about the external tools which were not found (`tools.notes`).
+    pub fn tool_notes(&self) -> Vec<String> {
+        self.tools.notes()
+    }
+
+    /// `reportToolNotes`: one line on the log for each external linter which was not found, once per run, when the
+    /// caller asked for the hints and the format is not structured (which has the notes itself).
+    fn report_tool_notes(&self) {
+        if !self.run_hints || self.printer.structured() || self.tool_noted.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        for n in self.tools.notes() {
+            self.log_out.write_str(&format!("note: {n}\n"));
+        }
     }
 
     /// `GenerateDefaultConfig`: writes `.github/jactionlint.yaml` in the repository of the directory.
@@ -745,6 +848,7 @@ impl Linter {
         }
         let results = self.lint_files_quietly(paths, project)?;
         let results = self.finish_run(results);
+        self.changed_error()?;
         let total: usize = results.iter().map(|r| r.errs.len()).sum();
         let all: Vec<Error> = results.iter().flat_map(|r| r.errs.iter().cloned()).collect();
         self.print(&results)?;
@@ -757,7 +861,9 @@ impl Linter {
         let mut out = self.out.clone();
         self.printer.print(&mut out, results, &self.run_info()).map_err(LintError::from)?;
         self.report_baseline_note(results);
+        self.report_changed_note();
         self.report_run_hint(results);
+        self.report_tool_notes();
         Ok(())
     }
 
@@ -774,7 +880,9 @@ impl Linter {
     /// `finishRun`: the results which belong to the run and not to a file: the problems of the ignores of the config
     /// files and the unused entries of the baselines.
     fn finish_run(&self, results: Vec<FileResult>) -> Vec<FileResult> {
-        self.with_baseline_results(self.finish_ignore_run(self.finish_required_checks_run(results)))
+        self.filter_changed(
+            self.with_baseline_results(self.finish_ignore_run(self.finish_required_checks_run(results))),
+        )
     }
 
     /// `lintFilesQuietly`: checks the files in parallel and returns their results, in the order of the paths, without
@@ -797,11 +905,12 @@ impl Linter {
         // One cache of the metadata of local actions per repository (#173)
         let mut acf = LocalActionsCacheFactory::new(self.debug_log());
         let mut rwcf = LocalReusableWorkflowCacheFactory::new(&self.cwd, self.debug_log());
+        let proc = Arc::new(ConcurrentProcess::per_cpu());
         let caches: Vec<Caches> = projs
             .iter()
             .map(|p| {
                 let root = p.as_ref().map(|p| p.root_dir());
-                Caches { actions: acf.get_cache(root), workflows: rwcf.get_cache(root) }
+                Caches { actions: acf.get_cache(root), workflows: rwcf.get_cache(root), proc: proc.clone() }
             })
             .collect();
         let results: Vec<Mutex<Option<Result<FileResult, String>>>> = paths.iter().map(|_| Mutex::new(None)).collect();
@@ -818,10 +927,15 @@ impl Linter {
                 *results[i].lock().unwrap() = Some(r);
             }
         });
+        // Every process started for the files has finished, with its callback
+        proc.wait();
         let mut ws = Vec::with_capacity(paths.len());
         for r in results {
             ws.push(r.into_inner().unwrap().expect("every file is checked")?);
         }
+        // --changed-since first: of the copies of a shared finding the one that is shown is the first of those that
+        // are left, not the first of all (which may be in a file that did not change)
+        let mut ws = self.filter_changed(ws);
         self.drop_repeated_in_files(&mut ws);
         Ok(ws)
     }
@@ -844,8 +958,9 @@ impl Linter {
         let shown = self.rel_to_cwd(path);
         self.begin_run();
         let caches = self.local_caches(project.as_ref());
-        let errs = self.check(&shown, &src, project.as_ref(), &caches)?;
-        self.print_one(new_file_result(path, &shown, src, errs))
+        let errs = self.check(&shown, &src, project.as_ref(), &caches);
+        caches.proc.wait();
+        self.print_one(new_file_result(path, &shown, src, errs?))
     }
 
     /// `LintStdin`: checks what stdin holds, named by `--stdin-filename`.
@@ -869,8 +984,9 @@ impl Linter {
         }
         self.begin_run();
         let caches = self.local_caches(project.as_ref());
-        let errs = self.check(path, content, project.as_ref(), &caches)?;
-        self.print_one(new_file_result(path, path, content.to_vec(), errs))
+        let errs = self.check(path, content, project.as_ref(), &caches);
+        caches.proc.wait();
+        self.print_one(new_file_result(path, path, content.to_vec(), errs?))
     }
 
     /// Checks the content as the file at the path, like [`Linter::lint`], without looking for the repository of the
@@ -885,6 +1001,7 @@ impl Linter {
     /// `printOne`: prints the result of one file with the results of the run, and returns the findings to report.
     fn print_one(&self, r: FileResult) -> Result<Vec<Error>, LintError> {
         let results = self.finish_run(vec![r]);
+        self.changed_error()?;
         self.print(&results)?;
         Ok(results.iter().flat_map(|x| x.errs.iter().cloned()).collect())
     }
@@ -945,10 +1062,12 @@ impl Linter {
             Some(p) => Caches {
                 actions: Arc::new(LocalActionsCache::new(p.root_dir(), dbg.clone())),
                 workflows: Arc::new(LocalReusableWorkflowCache::new(p.root_dir(), &self.cwd, dbg)),
+                proc: Arc::new(ConcurrentProcess::per_cpu()),
             },
             None => Caches {
                 actions: Arc::new(LocalActionsCache::null(dbg.clone())),
                 workflows: Arc::new(LocalReusableWorkflowCache::null(dbg)),
+                proc: Arc::new(ConcurrentProcess::per_cpu()),
             },
         }
     }
@@ -1034,6 +1153,14 @@ impl Linter {
             env.graph = graph_ref;
             env.local_actions = caches.actions.clone();
             env.local_reusable_workflows = caches.workflows.clone();
+            env.external = ExternalEnv {
+                shellcheck: self.shellcheck.clone(),
+                pyflakes: self.pyflakes.clone(),
+                ruff: self.ruff.clone(),
+                shellcheck_rc_file: self.shellcheck_rc.clone(),
+                tools: Arc::new(self.tools.for_check()),
+                proc: caches.proc.clone(),
+            };
             env.config = cfg.clone();
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {
@@ -1052,6 +1179,15 @@ impl Linter {
                 self.track_required_checks(c, p, &env.check_rel, Some(w));
             }
             let created = new_builtin_rules(&mut env);
+            // The scripts which were counted are in the totals also when the visit fails (a command of shellcheck
+            // that fails ends it with an error): the note and the SARIF log say what was found
+            struct Record<'a>(&'a ExternalTools, &'a str, Arc<ExternalTools>);
+            impl Drop for Record<'_> {
+                fn drop(&mut self) {
+                    self.0.record(self.1, &self.2);
+                }
+            }
+            let _record = Record(&self.tools, path, env.external.tools.clone());
             if let Some(e) = env.err.take() {
                 return Err(e);
             }
@@ -1342,6 +1478,8 @@ impl Linter {
 struct Caches {
     actions: Arc<LocalActionsCache>,
     workflows: Arc<LocalReusableWorkflowCache>,
+    /// Bounds how many external commands run at once (`concurrentProcess`).
+    proc: Arc<ConcurrentProcess>,
 }
 
 /// What `finishCheck` needs to match the ignores of a file (`ignoreContext`).
