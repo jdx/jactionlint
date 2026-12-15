@@ -8,6 +8,9 @@
 //!   in each format, give the golden bytes. The templates of v2 which made test.md and test.sarif are Go templates;
 //!   their Tera versions (below and in tests/format/sarif_template.tera) must give the same text, and for the SARIF
 //!   template the same JSON. This check must always pass.
+//! - `native_sarif_reproduces_the_fixes_golden`: the findings of fixes.json (safe, unsafe, conflicting and invalid
+//!   fixes, a reason without a fix and a baselined finding) printed in the native `sarif` format give fixes.sarif,
+//!   which `TestRustSARIFFixes` in rust_sarif_fixes_test.go writes with the SARIF printer of v2.
 //! - `lint_and_print`: test.yaml linted by the port and printed. It needs the linter and the rules, so the files
 //!   which differ are listed in tests/format_golden_gaps.txt, like tests/golden_gaps.txt. Run with
 //!   `UPDATE_GOLDEN_GAPS=1` to rewrite the list.
@@ -18,7 +21,7 @@ use jactionlint::Error;
 use jactionlint::diagnostic::{fill_region, source_lines};
 use jactionlint::format::{FileResult, Printer, PrinterOptions, RunInfo};
 use jactionlint_config::registry::lookup_rule;
-use jactionlint_core::Severity;
+use jactionlint_core::{Fix, NoFix, NoFixCode, Severity, TextEdit};
 use serde_json::Value;
 
 const GAPS_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/format_golden_gaps.txt");
@@ -142,6 +145,74 @@ fn printers_reproduce_the_goldens() {
     // The oneline format is the first line of each finding
     let oneline: String = TEXT.lines().filter(|l| l.starts_with("testdata")).map(|l| format!("{l}\n")).collect();
     assert_eq!(print("oneline", &results, &[]), oneline);
+}
+
+/// A finding of fixes.json, which has the fields of `Error` in error.go as encoding/json reads them.
+fn error_of(f: &Value, baselined: bool) -> Error {
+    let s = |k: &str| f[k].as_str().unwrap_or_default().to_string();
+    let n = |k: &str| f[k].as_u64().unwrap_or_default() as usize;
+    let mut e = Error::new(&s("kind"), &s("id"), n("line"), n("column"), s("message"));
+    e.filepath = s("filepath");
+    e.severity = Severity::parse(&s("severity")).unwrap();
+    e.end_line = n("endLine");
+    e.end_column = n("endColumn");
+    e.baselined = baselined;
+    if let Some(fix) = f.get("fix") {
+        let edits = fix["edits"].as_array().unwrap().iter().map(|x| TextEdit {
+            start: x["start"].as_u64().unwrap() as usize,
+            end: x["end"].as_u64().unwrap() as usize,
+            new_text: x["new_text"].as_str().unwrap().to_string(),
+        });
+        e.fix = Some(Fix {
+            description: fix["description"].as_str().unwrap().to_string(),
+            unsafe_: fix["unsafe"].as_bool().unwrap_or_default(),
+            edits: edits.collect(),
+        });
+    }
+    if let Some(why) = f.get("noFix") {
+        let codes = [
+            NoFixCode::OptionRequired,
+            NoFixCode::OptionInvalid,
+            NoFixCode::OnlineRequired,
+            NoFixCode::LookupFailed,
+            NoFixCode::UnsupportedShape,
+            NoFixCode::NeedsJudgment,
+            NoFixCode::UnsafeEdit,
+            NoFixCode::EditConflict,
+            NoFixCode::InvalidEdit,
+        ];
+        e.no_fix = Some(NoFix {
+            code: codes.into_iter().find(|c| c.as_str() == why["code"]).unwrap(),
+            reason: why["reason"].as_str().unwrap().to_string(),
+            option: why["option"].as_str().unwrap_or_default().to_string(),
+        });
+    }
+    if let Some(events) = f["events"].as_array() {
+        e.events = events.iter().map(|v| v.as_str().unwrap().to_string()).collect();
+    }
+    if let Some(perms) = f["permissions"].as_object() {
+        e.permissions = perms.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
+    }
+    e
+}
+
+#[test]
+fn native_sarif_reproduces_the_fixes_golden() {
+    let path = "testdata/format/fixes.yaml";
+    let v: Value = serde_json::from_str(&read("testdata/format/fixes.json")).unwrap();
+    let findings = |k: &str, baselined: bool| -> Vec<Error> {
+        v[k].as_array().unwrap().iter().map(|f| error_of(f, baselined)).collect()
+    };
+    let results = [FileResult {
+        file: path.to_string(),
+        path: path.to_string(),
+        src: std::fs::read(root().join(path)).unwrap(),
+        errs: findings("errs", false),
+        baselined: findings("baselined", true),
+        ..Default::default()
+    }];
+    let want = read("testdata/format/fixes.sarif").replace("\r\n", "\n");
+    assert_eq!(print("sarif", &results, &[]), want);
 }
 
 /// What the linter adds to the findings of the parser and the rules: the level and the documentation of the rule,
