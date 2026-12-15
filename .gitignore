@@ -11,9 +11,7 @@
 /crashers
 /man/jactionlint.1
 /man/jactionlint.1.html
-/docs/public/playground/main.wasm
-/docs/public/playground/wasm_exec.js
-/docs/public/playground-rust
+/docs/public/playground
 /jactionlint-workflow-ast
 /.idea
 /coverage.out

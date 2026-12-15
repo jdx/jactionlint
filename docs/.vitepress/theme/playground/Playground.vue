@@ -4,7 +4,7 @@ import { useData, useRouter, withBase } from "vitepress";
 import { decodeSource, encodeSource } from "./codec";
 import { defaultSource } from "./sample";
 import { getRemoteSource, linkifyMessage } from "./remote";
-import { hooks, loadLinter, loadRustLinter, runLint, type LintError } from "./wasm";
+import { hooks, loadLinter, runLint, type LintError } from "./wasm";
 import type { Editor } from "./editor";
 import { version } from "../../version";
 
@@ -18,10 +18,6 @@ const errors = shallowRef<LintError[]>([]);
 const urlInput = ref("");
 const invalidInput = ref("");
 const permalinkLabel = ref("Permalink");
-
-// The Go build of v2 (playground/main.go). A site built with VITE_JACTIONLINT_PLAYGROUND=rust loads the build of the
-// Rust port instead (crates/jactionlint-wasm, `mise run docs:wasm-rust`), until v3 replaces v2 (docs/rust-port.md).
-const rustEngine = import.meta.env.VITE_JACTIONLINT_PLAYGROUND === "rust";
 
 let editor: Editor | null = null;
 let wasmReady = false;
@@ -79,16 +75,6 @@ function onEditorChange(paste: boolean) {
   // Mobile keyboards are slow, give them more time
   const delay = window.matchMedia("(pointer: coarse)").matches ? 1000 : 300;
   debounceId = window.setTimeout(startLint, delay);
-}
-
-function loadScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`Failed to load ${src}`));
-    document.head.appendChild(s);
-  });
 }
 
 async function checkUrl() {
@@ -183,15 +169,9 @@ onMounted(async () => {
   router.onBeforeRouteChange = onBeforeRouteChange;
 
   try {
-    if (rustEngine) {
-      const glue = await import(/* @vite-ignore */ withBase("/playground-rust/jactionlint_wasm.js"));
-      await loadRustLinter(glue, fetch(withBase("/playground-rust/jactionlint_wasm_bg.wasm")));
-    } else {
-      if (typeof (window as any).Go === "undefined") {
-        await loadScript(withBase("/playground/wasm_exec.js"));
-      }
-      await loadLinter((window as any).Go, fetch(withBase("/playground/main.wasm")));
-    }
+    // The linter compiled from crates/jactionlint-wasm, with its wasm-bindgen glue (`mise run docs:wasm`)
+    const glue = await import(/* @vite-ignore */ withBase("/playground/jactionlint_wasm.js"));
+    await loadLinter(glue, fetch(withBase("/playground/jactionlint_wasm_bg.wasm")));
     wasmReady = true;
     loading.value = false;
     startLint();
@@ -224,14 +204,6 @@ onBeforeUnmount(() => {
       <div class="jal-title">
         <h1>Playground</h1>
         <a
-          v-if="rustEngine"
-          class="jal-version"
-          rel="noopener"
-          href="https://github.com/jdx/jactionlint/blob/main/docs/rust-port.md"
-          >v3 (Rust port)</a
-        >
-        <a
-          v-else
           class="jal-version"
           rel="noopener"
           :href="`https://github.com/jdx/jactionlint/releases/tag/v${version}`"

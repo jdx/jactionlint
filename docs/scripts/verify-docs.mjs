@@ -8,7 +8,7 @@
 //   2. every target of the redirect map exists;
 //   3. every link between pages of the site points at an id that exists (without the help of the redirect map);
 //   4. every https://jactionlint.jdx.dev/page#id and docs/page.md#id written in a file of the repository resolves.
-//      Go sources may use a redirected location, because binaries that were released print it; every other file
+//      Rust sources may use a redirected location, because binaries that were released print it; every other file
 //      must name the final location.
 //
 // Usage: node scripts/verify-docs.mjs [--dist .vitepress/dist] [--baseline tests/anchors-baseline.json]
@@ -132,7 +132,9 @@ for (const file of tracked) {
   } catch {
     continue;
   }
-  const lenient = file.endsWith(".go");
+  // The source of the command: a released binary prints its URLs, so an id that moved may keep working through a
+  // redirect there. Everything else names the final location.
+  const lenient = file.endsWith(".rs");
   const refs = [];
   for (const m of text.matchAll(/jactionlint\.jdx\.dev(\/[A-Za-z0-9_./-]*)?#([A-Za-z0-9_%.-]+)/g)) refs.push([pagePath(m[1] || "/"), dec(m[2]), m[0]]);
   if (!file.startsWith("docs/")) for (const m of text.matchAll(/docs\/([a-z0-9-]+)\.md#([A-Za-z0-9_.-]+)/g)) refs.push(["/" + m[1], m[2], m[0]]);

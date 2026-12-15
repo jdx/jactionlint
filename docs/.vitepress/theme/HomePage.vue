@@ -140,7 +140,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <p class="jh-install-note" role="status">
           <template v-if="copied === 'hero'">{{ copyNote }}</template>
           <template v-else>
-            Install with mise, or with Homebrew, PyPI, Docker or Go.
+            Install with mise, or with Homebrew, PyPI, Docker or Cargo.
             <a href="/install#choose-a-method">All methods →</a>
           </template>
         </p>
@@ -575,7 +575,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       <p class="jh-install-note" role="status">
         <template v-if="copied === 'cta'">{{ copyNote }}</template>
         <template v-else>
-          Install with mise, or with Homebrew, PyPI, Docker or Go.
+          Install with mise, or with Homebrew, PyPI, Docker or Cargo.
           <a href="/install#choose-a-method">All methods →</a>
         </template>
       </p>
