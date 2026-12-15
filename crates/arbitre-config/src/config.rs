@@ -855,12 +855,47 @@ impl Config {
     }
 }
 
-/// `configFileNames`: the names of config files in `.github`, in order of precedence.
-pub const CONFIG_FILE_NAMES: &[&str] = &["arbitre.yaml", "arbitre.yml", "actionlint.yaml", "actionlint.yml"];
+/// `configFileNames`: the names of config files in `.github`, in order of precedence. The names of jactionlint, as
+/// arbitre was called before v3, are still read with a deprecation warning ([`LEGACY_CONFIG_FILE_NAMES`]).
+pub const CONFIG_FILE_NAMES: &[&str] =
+    &["arbitre.yaml", "arbitre.yml", "jactionlint.yaml", "jactionlint.yml", "actionlint.yaml", "actionlint.yml"];
+
+/// The names of the config files of jactionlint, the name of arbitre before v3. A file with one of them is read when
+/// no file of arbitre exists, with a warning that asks to rename it. v4 will stop reading them.
+pub const LEGACY_CONFIG_FILE_NAMES: &[&str] = &["jactionlint.yaml", "jactionlint.yml"];
 
 /// `globalConfigDirs`: the directories under `$XDG_CONFIG_HOME` and the names of the files in them.
-pub const GLOBAL_CONFIG_DIRS: &[(&str, &[&str])] =
-    &[("arbitre", &["arbitre.yaml", "arbitre.yml"]), ("actionlint", &["actionlint.yaml", "actionlint.yml"])];
+pub const GLOBAL_CONFIG_DIRS: &[(&str, &[&str])] = &[
+    ("arbitre", &["arbitre.yaml", "arbitre.yml"]),
+    ("jactionlint", LEGACY_CONFIG_FILE_NAMES),
+    ("actionlint", &["actionlint.yaml", "actionlint.yml"]),
+];
+
+/// The name of arbitre for a config file name of jactionlint (`jactionlint.yml` is `arbitre.yml`), or `None` for
+/// another name.
+fn renamed_config_file(name: &str) -> Option<String> {
+    LEGACY_CONFIG_FILE_NAMES.contains(&name).then(|| name.replacen("jactionlint", "arbitre", 1))
+}
+
+impl Config {
+    /// The warning that the config file `shown` has the name of jactionlint and is read in place of `renamed`.
+    fn note_legacy_file(&mut self, shown: &str, renamed: &str) {
+        self.deprecations.push(format!(
+            "config file {} has the name of jactionlint, which is now arbitre. rename it to {}: the file is still read in v3, but v4 will stop reading it",
+            go_quote(shown),
+            go_quote(renamed)
+        ));
+    }
+
+    /// The warning that the config file `ignored` of jactionlint is not read, because the file `read` of arbitre is.
+    fn note_ignored_legacy_file(&mut self, ignored: &str, read: &str) {
+        self.deprecations.push(format!(
+            "config file {} is ignored since {} exists. jactionlint is now arbitre: merge the old file into the new one and remove it",
+            go_quote(ignored),
+            go_quote(read)
+        ));
+    }
+}
 
 /// `loadRepoConfig`: the config file in `.github` of the repository at `root`, or `None` when there is none.
 pub fn load_repo_config(root: &str) -> Result<Option<Config>, ConfigError> {
@@ -870,7 +905,17 @@ pub fn load_repo_config(root: &str) -> Result<Option<Config>, ConfigError> {
             Err(e) if e.not_exist && !e.extends => continue,
             Err(e) => return Err(e),
             Ok(mut c) => {
-                c.note_actionlint_file(f, &format!(".github/{f}"));
+                let shown = format!(".github/{f}");
+                c.note_actionlint_file(f, &shown);
+                if let Some(renamed) = renamed_config_file(f) {
+                    c.note_legacy_file(&shown, &format!(".github/{renamed}"));
+                } else if f.starts_with("arbitre.") {
+                    for old in LEGACY_CONFIG_FILE_NAMES {
+                        if std::fs::metadata(gopath::join(&[root, ".github", old])).is_ok() {
+                            c.note_ignored_legacy_file(&format!(".github/{old}"), &shown);
+                        }
+                    }
+                }
                 return Ok(Some(c));
             }
         }
@@ -879,7 +924,8 @@ pub fn load_repo_config(root: &str) -> Result<Option<Config>, ConfigError> {
 }
 
 /// `loadGlobalConfig`: the user-global config file in `$XDG_CONFIG_HOME/arbitre/` (or `.config/arbitre/` in
-/// the home directory), with its path, or `None` when there is none.
+/// the home directory), with its path, or `None` when there is none. `$XDG_CONFIG_HOME/jactionlint/` is still read,
+/// with a warning, when the directory of arbitre has no config file.
 pub fn load_global_config() -> Result<Option<(Config, String)>, ConfigError> {
     let dir = match std::env::var("XDG_CONFIG_HOME") {
         Ok(d) if gopath::is_abs(&d) => d,
@@ -898,6 +944,16 @@ pub fn load_global_config() -> Result<Option<(Config, String)>, ConfigError> {
                 }
                 Ok(mut c) => {
                     c.note_actionlint_file(f, &p);
+                    if let Some(renamed) = renamed_config_file(f) {
+                        c.note_legacy_file(&p, &gopath::join(&[&dir, "arbitre", &renamed]));
+                    } else if *d == "arbitre" {
+                        for old in LEGACY_CONFIG_FILE_NAMES {
+                            let o = gopath::join(&[&dir, "jactionlint", old]);
+                            if std::fs::metadata(&o).is_ok() {
+                                c.note_ignored_legacy_file(&o, &p);
+                            }
+                        }
+                    }
                     return Ok(Some((c, p)));
                 }
             }

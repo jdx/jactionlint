@@ -93,7 +93,9 @@ fn is_explanatory_comment(text: &str) -> bool {
     if t.is_empty() {
         return false;
     }
-    !["arbitre", "zizmor", "actionlint", "yamllint", "prettier-ignore"].iter().any(|tool| t.starts_with(tool))
+    !["arbitre", "jactionlint", "zizmor", "actionlint", "yamllint", "prettier-ignore"]
+        .iter()
+        .any(|tool| t.starts_with(tool))
 }
 
 impl Pass for RuleUndocumentedPermissions {

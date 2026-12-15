@@ -75,7 +75,7 @@ Older spellings still work and print a warning once per run:
 
 ## Ignore comments
 
-An ignore comment sits next to the code it is about. Its form is `# arbitre ignore=PATTERN`, with more patterns after commas. The form `# actionlint ignore=PATTERN` is read in the same way, so comments that you wrote for actionlint keep working. Ignore comments work in workflow files, composite actions and `.github/dependabot.yml`.
+An ignore comment sits next to the code it is about. Its form is `# arbitre ignore=PATTERN`, with more patterns after commas. The form `# actionlint ignore=PATTERN` is read in the same way, so comments that you wrote for actionlint keep working. The form `# jactionlint ignore=PATTERN`, from before v3 when arbitre was called jactionlint, also works, but it is deprecated: arbitre prints a warning with the file and the line of each such comment, and v4 will stop reading it. Rename it to `# arbitre ignore=`. Ignore comments work in workflow files, composite actions and `.github/dependabot.yml`.
 
 ### Forms and scope
 

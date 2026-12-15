@@ -1,5 +1,5 @@
-//! Inline ignore comments (inline_ignore.go): `# arbitre ignore=<pattern>,...` (or `# actionlint ignore=...`) on
-//! a line of its own, which covers the next line of YAML and the lines nested under it, or at the end of a line,
+//! Inline ignore comments (inline_ignore.go): `# arbitre ignore=<pattern>,...` (or `# actionlint ignore=...`, or
+//! `# jactionlint ignore=...`, the deprecated spelling of arbitre's name before v3) on a line of its own, which covers the next line of YAML and the lines nested under it, or at the end of a line,
 //! which covers that line and the lines nested under it. The zizmor ignore comments of [`crate::zizmor`] are
 //! entries of the same set.
 //!
@@ -22,11 +22,11 @@ use crate::zizmor::{ZizmorAlias, ZizmorScope};
 
 /// `inlineIgnoreRe`: a comment line which suppresses findings.
 static INLINE_IGNORE_RE: LazyLock<GoRegexp> =
-    LazyLock::new(|| GoRegexp::compile(r"^\s*#\s*(?:arbitre|actionlint)\s+ignore=(.*)$").expect("valid regexp"));
+    LazyLock::new(|| GoRegexp::compile(r"^\s*#\s*(?:arbitre|j?actionlint)\s+ignore=(.*)$").expect("valid regexp"));
 
 /// `trailingIgnoreRe`: the directive in a comment which follows YAML content on its line.
 static TRAILING_IGNORE_RE: LazyLock<GoRegexp> =
-    LazyLock::new(|| GoRegexp::compile(r"(?:^|\s)#\s*(?:arbitre|actionlint)\s+ignore=(.*)$").expect("valid regexp"));
+    LazyLock::new(|| GoRegexp::compile(r"(?:^|\s)#\s*(?:arbitre|j?actionlint)\s+ignore=(.*)$").expect("valid regexp"));
 
 /// One pattern of an inline ignore comment, or one audit name of a zizmor ignore comment (`inlineIgnoreEntry`).
 #[derive(Debug, Clone)]
@@ -128,6 +128,9 @@ pub struct InlineIgnores {
     comments: Vec<IgnoreComment>,
     /// The invalid-ignore-comment findings: patterns which are invalid regular expressions.
     pub errors: Vec<Error>,
+    /// The lines of the comments written `# jactionlint ignore=`, with the name of arbitre before v3. They work as
+    /// `# arbitre ignore=`, and the linter warns that the spelling is deprecated.
+    pub legacy: Vec<usize>,
 }
 
 /// `splitIgnoreList`: the comma-separated patterns. Commas inside (), [] and {} or escaped with a backslash do not
@@ -276,6 +279,9 @@ impl InlineIgnores {
         let after = &line[dir_start..];
         // The name follows the '#' and the white space after it
         let name = after.len() - after[1..].trim_start().len();
+        if after[name..].starts_with("jactionlint") {
+            self.legacy.push(i + 1);
+        }
         let col = chars(&line[..dir_start + name]) + 1;
         let ci = self.comments.len();
         let mut cm = IgnoreComment {
@@ -565,11 +571,26 @@ mod tests {
         let src = "a:\n  # actionlint ignore=x\n  b: 1\n  # arbitre ignore=y\n  c: 2\n";
         let ig = InlineIgnores::parse(src);
         assert_eq!(ranges(&ig), [(3, 3), (5, 5)]);
+        assert!(ig.legacy.is_empty());
+    }
+
+    /// `# jactionlint ignore=`, the spelling of the name before v3, works as `# arbitre ignore=`, and its lines are
+    /// recorded for the deprecation warning.
+    #[test]
+    fn legacy_name() {
+        let src = "a:\n  # jactionlint ignore=x\n  b: 1\n  c: 2 #jactionlint ignore=y\n  d: 3 # arbitre ignore=z\n";
+        let ig = InlineIgnores::parse(src);
+        assert_eq!(ranges(&ig), [(3, 3), (4, 4), (5, 5)]);
+        assert_eq!(ig.legacy, [2, 4]);
+        let cols: Vec<usize> = ig.entries.iter().map(|e| e.col).collect();
+        assert_eq!(cols, [24, 28, 25]);
+        let ig = InlineIgnores::parse("# jactionlint ignore=(\nb: 1\n");
+        assert_eq!(ig.errors[0].column, 3);
     }
 
     #[test]
     fn invalid_pattern_column() {
-        for c in ["# arbitre ignore=(", "# actionlint ignore=("] {
+        for c in ["# arbitre ignore=(", "# actionlint ignore=(", "# jactionlint ignore=("] {
             let ig = InlineIgnores::parse(&format!("{c}\nb: 1\n"));
             assert_eq!(ig.errors.len(), 1, "{c}");
             assert_eq!(ig.errors[0].column, 3, "{c}");

@@ -602,7 +602,7 @@ fn fix_offsets_count_the_byte_order_mark() {
 /// spelling `# actionlint ignore=`, or `# zizmor: ignore[`.
 fn is_ignore_directive(trimmed: &str) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^#\s*((?:arbitre|actionlint)\s+ignore=|zizmor:\s*ignore\[)").unwrap()
+        regex::Regex::new(r"^#\s*((?:arbitre|j?actionlint)\s+ignore=|zizmor:\s*ignore\[)").unwrap()
     });
     RE.is_match(trimmed)
 }

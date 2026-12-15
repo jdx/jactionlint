@@ -68,8 +68,8 @@ To rewrite a file that uses [deprecated keys](#deprecated-keys), run `arbitre --
 arbitre uses one config file per project and never merges these files. It uses the first of these that exists, even when that file is broken: a parse error, or a missing file in its `extends`, stops the run with exit status 3 and arbitre does not try the next one:
 
 1. The file of `--config-file` (`-c`). It replaces both files below, and its `extends` entries still apply.
-2. The repository config file: the first that exists of `.github/arbitre.yaml`, `.github/arbitre.yml`, `.github/actionlint.yaml` and `.github/actionlint.yml`.
-3. The user-global config file: the first that exists of `arbitre/arbitre.yaml`, `arbitre/arbitre.yml`, `actionlint/actionlint.yaml` and `actionlint/actionlint.yml` in your user config directory.
+2. The repository config file: the first that exists of `.github/arbitre.yaml`, `.github/arbitre.yml`, `.github/jactionlint.yaml`, `.github/jactionlint.yml`, `.github/actionlint.yaml` and `.github/actionlint.yml`.
+3. The user-global config file: the first that exists of `arbitre/arbitre.yaml`, `arbitre/arbitre.yml`, `jactionlint/jactionlint.yaml`, `jactionlint/jactionlint.yml`, `actionlint/actionlint.yaml` and `actionlint/actionlint.yml` in your user config directory.
 
 The user config directory is `$XDG_CONFIG_HOME` when that variable holds an absolute path. Otherwise it is `$HOME/.config`, on every platform (`%USERPROFILE%\.config` on Windows), so the usual user-global config file is `$HOME/.config/arbitre/arbitre.yaml`. A relative `$XDG_CONFIG_HOME` is ignored, as the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires.
 
@@ -78,6 +78,8 @@ The project of a linted file is the nearest parent directory that is a repositor
 The user-global file applies to a project that has no repository config file, and to input that arbitre reads from stdin, which belongs to a project only when `--stdin-filename` names an existing file in it. Use the user-global file for personal or organization defaults that many repositories share, or for a CI base image that needs a config without a file in every checkout. A repository config file always wins over the user-global file. To build on a shared file instead of replacing it, list it in [`extends`](#extending-config-files).
 
 `--profile` applies on top of whichever file is used.
+
+The names `jactionlint.yaml` and `jactionlint.yml` are the ones of arbitre before v3, when it was called jactionlint. They are deprecated and v4 will stop reading them: arbitre reads such a file when no `arbitre` file exists and prints a warning that asks to rename it, and when both exist it reads the `arbitre` file and warns that the old one is ignored. [jactionlint is now arbitre](./v3-migration.md#jactionlint-is-now-arbitre) lists the other new names.
 
 The names `actionlint.yaml` and `actionlint.yml` are the ones that actionlint reads, so an existing actionlint config keeps working. A file with such a name that sets no `profile` runs under the `default` profile, which has more rules than actionlint, and arbitre prints a `note:` line that says so. [A config file written for actionlint](./actionlint.md#a-config-file-written-for-actionlint) explains the differences.
 

@@ -634,6 +634,16 @@ impl Linter {
         }
     }
 
+    /// The ignore comments written `# jactionlint ignore=`, with the name of arbitre before v3: they still work, with
+    /// a warning for each.
+    fn warn_legacy_ignore_comments(&self, path: &str, lines: &[usize]) {
+        for l in lines {
+            self.warn_once(format!(
+                "{path}:{l}: \"# jactionlint ignore=\" has the name of jactionlint, which is now arbitre. write \"# arbitre ignore=\" instead: the comment still works in v3, but v4 will stop reading it"
+            ));
+        }
+    }
+
     /// `warnKindPatterns`: an ignore pattern which is the legacy kind of some findings instead of a rule ID.
     fn warn_kind_patterns(&self, errs: &[Error], pats: &[&IgnorePattern]) {
         for p in pats {
@@ -1358,6 +1368,7 @@ impl Linter {
         let ignore_errs = std::mem::take(&mut inline.errors);
         let pats: Vec<IgnorePattern> = inline.entries.iter().map(|e| e.pat.clone()).collect();
         self.warn_retired_ignores(&pats);
+        self.warn_legacy_ignore_comments(path, &inline.legacy);
         let inline_pats: Vec<&IgnorePattern> =
             inline.ignores.iter().flat_map(|ig| ig.entries.iter().map(|&i| &inline.entries[i].pat)).collect();
         self.warn_kind_patterns(&all, &inline_pats);
