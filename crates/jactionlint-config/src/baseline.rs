@@ -833,9 +833,9 @@ pub fn baseline_file_key(root: &str, cwd: &str, path: &str) -> String {
         && let Some(rel) = gopath::rel(root, &abs)
         && !rel.starts_with("..")
     {
-        return rel;
+        return gopath::to_slash(&rel);
     }
-    path.to_string()
+    gopath::to_slash(path)
 }
 
 /// `contextFallbackExcluded`: the rules whose message tells what the finding is about while the context is only the

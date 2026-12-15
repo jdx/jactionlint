@@ -1,60 +1,53 @@
-//! Paths handled like Go's `path/filepath` on Unix, so that the paths in messages match v2: `Join` and `Dir` clean
-//! their result (`a/./b` is `a/b`), and `Rel` works on cleaned paths.
+//! Paths handled like Go's `path/filepath`, so that the paths in messages match v2: `Join` and `Dir` clean their
+//! result (`a/./b` is `a/b`), and `Rel` works on cleaned paths. On Windows they follow filepath on Windows: `\` and
+//! `/` both separate, the separator they write is `\`, and volume names (`C:`, `\\host\share`) are kept.
+//!
+//! The functions of [`imp`] take the platform as an argument, so that the tests check both on any host.
 
 use std::io;
 use std::path::Path;
 
+/// `filepath.Separator`.
+pub const SEPARATOR: char = if cfg!(windows) { '\\' } else { '/' };
+
+const WINDOWS: bool = cfg!(windows);
+
 /// `filepath.Clean`.
 pub fn clean(p: &str) -> String {
-    if p.is_empty() {
-        return ".".to_string();
-    }
-    let rooted = p.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for seg in p.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|l| *l != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
-                }
-            }
-            s => parts.push(s),
-        }
-    }
-    let joined = parts.join("/");
-    match (rooted, joined.is_empty()) {
-        (true, _) => format!("/{joined}"),
-        (false, true) => ".".to_string(),
-        (false, false) => joined,
-    }
+    imp::clean(p, WINDOWS)
 }
 
-/// `filepath.Join`: the non-empty elements joined with `/` and cleaned.
+/// `filepath.Join`: the non-empty elements joined with the separator and cleaned.
 pub fn join(elems: &[&str]) -> String {
-    let parts: Vec<&str> = elems.iter().copied().filter(|e| !e.is_empty()).collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    clean(&parts.join("/"))
+    imp::join(elems, WINDOWS)
 }
 
 /// `filepath.Dir`.
 pub fn dir(p: &str) -> String {
-    let i = p.rfind('/').map(|i| i + 1).unwrap_or(0);
-    clean(&p[..i])
+    imp::dir(p, WINDOWS)
 }
 
 /// `filepath.IsAbs`.
 pub fn is_abs(p: &str) -> bool {
-    p.starts_with('/')
+    imp::is_abs(p, WINDOWS)
 }
 
-/// `filepath.Abs`: the path joined to the working directory and cleaned. The path is returned cleaned when there is
-/// no working directory.
+/// `filepath.ToSlash`.
+pub fn to_slash(p: &str) -> String {
+    if WINDOWS { p.replace('\\', "/") } else { p.to_string() }
+}
+
+/// `filepath.Abs`: the path joined to the working directory and cleaned. The path is returned as it is when there
+/// is no working directory.
 pub fn abs(p: &str) -> String {
+    if WINDOWS {
+        // syscall.FullPath, which is GetFullPathNameW, as std::path::absolute on Windows
+        let p = if p.is_empty() { "." } else { p };
+        return match std::path::absolute(p) {
+            Ok(a) => clean(&a.to_string_lossy()),
+            Err(_) => p.to_string(),
+        };
+    }
     if is_abs(p) {
         return clean(p);
     }
@@ -65,37 +58,348 @@ pub fn abs(p: &str) -> String {
 }
 
 /// `filepath.Rel`: the path of `target` relative to `base`. `None` when it cannot be made relative (one is absolute
-/// and the other is not, or `base` has `..` which `target` cannot follow).
+/// and the other is not, they are on different volumes, or `base` has `..` which `target` cannot follow).
 pub fn rel(base: &str, target: &str) -> Option<String> {
-    let base = clean(base);
-    let targ = clean(target);
-    if targ == base {
-        return Some(".".to_string());
-    }
-    let base = if base == "." { String::new() } else { base };
-    let targ_s = if targ == "." { String::new() } else { targ.clone() };
-    if base.starts_with('/') != targ_s.starts_with('/') {
-        return None;
-    }
-    let bl: Vec<&str> = base.split('/').filter(|s| !s.is_empty()).collect();
-    let tl: Vec<&str> = targ_s.split('/').filter(|s| !s.is_empty()).collect();
-    let mut i = 0;
-    while i < bl.len() && i < tl.len() && bl[i] == tl[i] {
-        i += 1;
-    }
-    if bl[i..].contains(&"..") {
-        return None;
-    }
-    let mut out: Vec<&str> = vec![".."; bl.len() - i];
-    out.extend_from_slice(&tl[i..]);
-    Some(if out.is_empty() { ".".to_string() } else { out.join("/") })
+    imp::rel(base, target, WINDOWS)
 }
 
 /// `isPathInDir`: whether the path is the directory or inside it.
 pub fn is_path_in_dir(dir: &str, path: &str) -> bool {
     match rel(dir, path) {
-        Some(r) => r != ".." && !r.starts_with("../") && !is_abs(&r),
+        Some(r) => r != ".." && !r.starts_with(&format!("..{SEPARATOR}")) && !is_abs(&r),
         None => false,
+    }
+}
+
+/// The functions of `internal/filepathlite` and `path/filepath`, for Unix (`win` false) or Windows (`win` true).
+mod imp {
+    use jactionlint_core::gofmt::go_equal_fold;
+
+    fn separator(win: bool) -> u8 {
+        if win { b'\\' } else { b'/' }
+    }
+
+    /// `IsPathSeparator`.
+    fn is_sep(c: u8, win: bool) -> bool {
+        c == b'/' || (win && c == b'\\')
+    }
+
+    /// `FromSlash`.
+    fn from_slash(p: &str, win: bool) -> String {
+        if win { p.replace('/', "\\") } else { p.to_string() }
+    }
+
+    /// `sameWord`: path elements compare without regard to case on Windows.
+    fn same_word(a: &str, b: &str, win: bool) -> bool {
+        if win { go_equal_fold(a, b) } else { a == b }
+    }
+
+    /// `volumeNameLen`: the length of the volume name at the start of the path, always 0 on Unix.
+    pub(super) fn volume_name_len(path: &str, win: bool) -> usize {
+        if !win {
+            return 0;
+        }
+        let b = path.as_bytes();
+        if b.len() >= 2 && b[1] == b':' {
+            // a drive letter
+            return 2;
+        }
+        if b.is_empty() || !is_sep(b[0], win) {
+            return 0;
+        }
+        if has_prefix_fold(b, b"\\\\.") || has_prefix_fold(b, b"\\\\?") || has_prefix_fold(b, b"\\??") {
+            // a device path: \\.\, \\?\ or \??\, with the next element (or the host and share of UNC)
+            if b.len() == 3 {
+                return 3;
+            }
+            if has_prefix_fold(&b[4..], b"UNC") {
+                return valid_volume_name_len(b, unc_len(b, 8));
+            }
+            return match b[4..].iter().position(|&c| is_sep(c, true)) {
+                None => valid_volume_name_len(b, b.len()),
+                Some(i) => valid_volume_name_len(b, 4 + i),
+            };
+        }
+        if b.len() >= 2 && is_sep(b[1], true) {
+            // \\host\share
+            return valid_volume_name_len(b, unc_len(b, 2));
+        }
+        0
+    }
+
+    /// `validVolumeNameLen`: n, or 0 when the volume name has a `..` element.
+    fn valid_volume_name_len(b: &[u8], n: usize) -> usize {
+        if b[..n].split(|&c| is_sep(c, true)).any(|part| part == b"..") { 0 } else { n }
+    }
+
+    /// `pathHasPrefixFold`.
+    fn has_prefix_fold(s: &[u8], prefix: &[u8]) -> bool {
+        if s.len() < prefix.len() {
+            return false;
+        }
+        for (&c, &p) in s.iter().zip(prefix) {
+            if is_sep(p, true) {
+                if !is_sep(c, true) {
+                    return false;
+                }
+            } else if !c.eq_ignore_ascii_case(&p) {
+                return false;
+            }
+        }
+        s.len() == prefix.len() || is_sep(s[prefix.len()], true)
+    }
+
+    /// `uncLen`: the length of the volume name of a UNC path whose host starts at `prefix_len`.
+    fn unc_len(b: &[u8], prefix_len: usize) -> usize {
+        let mut count = 0;
+        for (i, &c) in b.iter().enumerate().skip(prefix_len) {
+            if is_sep(c, true) {
+                count += 1;
+                if count == 2 {
+                    return i;
+                }
+            }
+        }
+        b.len()
+    }
+
+    /// `lazybuf`: the output of `Clean`, which knows whether it still is a prefix of the input.
+    struct LazyBuf<'a> {
+        path: &'a [u8],
+        buf: Vec<u8>,
+        w: usize,
+        diverged: bool,
+    }
+
+    impl LazyBuf<'_> {
+        fn append(&mut self, c: u8) {
+            if !self.diverged {
+                if self.w < self.path.len() && self.path[self.w] == c {
+                    self.buf.truncate(self.w);
+                    self.buf.push(c);
+                    self.w += 1;
+                    return;
+                }
+                // Go allocates the buffer here, with the bytes written so far
+                self.buf.truncate(self.w);
+                self.diverged = true;
+            }
+            if self.w < self.buf.len() {
+                self.buf[self.w] = c;
+            } else {
+                self.buf.push(c);
+            }
+            self.w += 1;
+        }
+    }
+
+    /// `Clean`.
+    pub(super) fn clean(path: &str, win: bool) -> String {
+        let vol_len = volume_name_len(path, win);
+        let p = &path.as_bytes()[vol_len..];
+        if p.is_empty() {
+            let b = path.as_bytes();
+            if vol_len > 1 && is_sep(b[0], win) && is_sep(b[1], win) {
+                // UNC
+                return from_slash(path, win);
+            }
+            return format!("{path}.");
+        }
+        let sep = separator(win);
+        let rooted = is_sep(p[0], win);
+        let n = p.len();
+        let mut out = LazyBuf { path: p, buf: Vec::new(), w: 0, diverged: false };
+        let (mut r, mut dotdot) = (0, 0);
+        if rooted {
+            out.append(sep);
+            (r, dotdot) = (1, 1);
+        }
+        while r < n {
+            if is_sep(p[r], win) {
+                // an empty element
+                r += 1;
+            } else if p[r] == b'.' && (r + 1 == n || is_sep(p[r + 1], win)) {
+                // .
+                r += 1;
+            } else if p[r] == b'.' && p[r + 1] == b'.' && (r + 2 == n || is_sep(p[r + 2], win)) {
+                // ..: back to the last separator
+                r += 2;
+                if out.w > dotdot {
+                    out.w -= 1;
+                    while out.w > dotdot && !is_sep(out.buf[out.w], win) {
+                        out.w -= 1;
+                    }
+                } else if !rooted {
+                    if out.w > 0 {
+                        out.append(sep);
+                    }
+                    out.append(b'.');
+                    out.append(b'.');
+                    dotdot = out.w;
+                }
+            } else {
+                if (rooted && out.w != 1) || (!rooted && out.w != 0) {
+                    out.append(sep);
+                }
+                while r < n && !is_sep(p[r], win) {
+                    out.append(p[r]);
+                    r += 1;
+                }
+            }
+        }
+        if out.w == 0 {
+            out.append(b'.');
+        }
+        if win && vol_len == 0 && out.diverged {
+            // postClean: keep a relative path relative. A ':' in its first element would make a volume name of
+            // it (a/../c: is .\c:), and \??\ would be a device path
+            let first_colon = out.buf.iter().take_while(|&&c| !is_sep(c, win)).any(|&c| c == b':');
+            if first_colon {
+                out.buf.splice(0..0, [b'.', sep]);
+                out.w += 2;
+            } else if out.buf.len() >= 3 && is_sep(out.buf[0], win) && out.buf[1] == b'?' && out.buf[2] == b'?' {
+                out.buf.splice(0..0, [sep, b'.']);
+                out.w += 2;
+            }
+        }
+        let mut s = path.as_bytes()[..vol_len].to_vec();
+        s.extend_from_slice(&out.buf[..out.w]);
+        // only whole elements were copied or dropped, at ASCII separators
+        from_slash(&String::from_utf8(s).expect("valid UTF-8"), win)
+    }
+
+    /// `join`.
+    pub(super) fn join(elems: &[&str], win: bool) -> String {
+        if !win {
+            return match elems.iter().position(|e| !e.is_empty()) {
+                Some(i) => clean(&elems[i..].join("/"), win),
+                None => String::new(),
+            };
+        }
+        let mut b = String::new();
+        let mut last = 0u8;
+        for e in elems {
+            let mut e: &str = e;
+            if b.is_empty() {
+                // the first non-empty element as it is
+            } else if is_sep(last, win) {
+                // no UNC path out of elements which are not
+                e = e.trim_start_matches(['/', '\\']);
+                if b.len() == 1 && e.starts_with("??") && (e.len() == 2 || is_sep(e.as_bytes()[2], win)) {
+                    b.push_str(".\\");
+                }
+            } else if last == b':' {
+                // C: and f is C:f, relative to the working directory of the drive
+            } else {
+                b.push('\\');
+                last = b'\\';
+            }
+            if let Some(&l) = e.as_bytes().last() {
+                b.push_str(e);
+                last = l;
+            }
+        }
+        if b.is_empty() { b } else { clean(&b, win) }
+    }
+
+    /// `Dir`.
+    pub(super) fn dir(path: &str, win: bool) -> String {
+        let vol_len = volume_name_len(path, win);
+        let vol = from_slash(&path[..vol_len], win);
+        let b = path.as_bytes();
+        let mut i = b.len();
+        while i > vol_len && !is_sep(b[i - 1], win) {
+            i -= 1;
+        }
+        let d = clean(&path[vol_len..i], win);
+        if d == "." && vol_len > 2 {
+            // UNC
+            return vol;
+        }
+        vol + &d
+    }
+
+    /// `IsAbs`.
+    pub(super) fn is_abs(path: &str, win: bool) -> bool {
+        let b = path.as_bytes();
+        if !win {
+            return b.first() == Some(&b'/');
+        }
+        let l = volume_name_len(path, win);
+        if l == 0 {
+            return false;
+        }
+        if is_sep(b[0], win) && is_sep(b[1], win) {
+            return true;
+        }
+        b.get(l).is_some_and(|&c| is_sep(c, win))
+    }
+
+    /// `Rel`.
+    pub(super) fn rel(base_path: &str, targ_path: &str, win: bool) -> Option<String> {
+        let base_vol = from_slash(&base_path[..volume_name_len(base_path, win)], win);
+        let targ_vol = from_slash(&targ_path[..volume_name_len(targ_path, win)], win);
+        let base_clean = clean(base_path, win);
+        let targ_clean = clean(targ_path, win);
+        if same_word(&targ_clean, &base_clean, win) {
+            return Some(".".to_string());
+        }
+        let sep = separator(win);
+        let sep_str = if win { "\\" } else { "/" };
+        let mut base = &base_clean[base_vol.len()..];
+        let targ = &targ_clean[targ_vol.len()..];
+        if base == "." {
+            base = "";
+        } else if base.is_empty() && volume_name_len(&base_vol, win) > 2 {
+            // \\host\share is the root of the share
+            base = sep_str;
+        }
+        // not IsAbs: \a and a are both relative on Windows
+        let base_slashed = base.as_bytes().first() == Some(&sep);
+        let targ_slashed = targ.as_bytes().first() == Some(&sep);
+        if base_slashed != targ_slashed || !same_word(&base_vol, &targ_vol, win) {
+            return None;
+        }
+        let (bb, tb) = (base.as_bytes(), targ.as_bytes());
+        let (bl, tl) = (bb.len(), tb.len());
+        let (mut b0, mut bi, mut t0, mut ti) = (0, 0, 0, 0);
+        loop {
+            while bi < bl && bb[bi] != sep {
+                bi += 1;
+            }
+            while ti < tl && tb[ti] != sep {
+                ti += 1;
+            }
+            if !same_word(&targ[t0..ti], &base[b0..bi], win) {
+                break;
+            }
+            if bi < bl {
+                bi += 1;
+            }
+            if ti < tl {
+                ti += 1;
+            }
+            b0 = bi;
+            t0 = ti;
+        }
+        if &base[b0..bi] == ".." {
+            return None;
+        }
+        if b0 != bl {
+            // up out of the rest of base, then down into the rest of targ
+            let seps = bb[b0..].iter().filter(|&&c| c == sep).count();
+            let mut buf = String::from("..");
+            for _ in 0..seps {
+                buf.push_str(sep_str);
+                buf.push_str("..");
+            }
+            if t0 != tl {
+                buf.push_str(sep_str);
+                buf.push_str(&targ[t0..]);
+            }
+            return Some(clean(&buf, win));
+        }
+        Some(targ[t0..].to_string())
     }
 }
 
@@ -182,6 +486,46 @@ mod tests {
         assert_eq!(rel("/a", "b"), None);
         assert!(is_path_in_dir("/a", "/a/b"));
         assert!(!is_path_in_dir("/a", "/b"));
+    }
+
+    #[test]
+    fn windows_like_go() {
+        // Cases of the tests of path/filepath on Windows (Go 1.27), which these functions pass on any host
+        let w = true;
+        assert_eq!(imp::clean(r"C:\a\..\b", w), r"C:\b");
+        assert_eq!(imp::clean("a/b/", w), r"a\b");
+        assert_eq!(imp::clean("c:", w), "c:.");
+        assert_eq!(imp::clean(r"\\host\share\..\x", w), r"\\host\share\x");
+        assert_eq!(imp::clean("a/../c:", w), r".\c:");
+        assert_eq!(imp::clean(r"\a\..\??\c:\x", w), r"\.\??\c:\x");
+        assert_eq!(imp::join(&[r"C:\repo\.github", "base.yaml"], w), r"C:\repo\.github\base.yaml");
+        assert_eq!(imp::join(&["C:", "f"], w), "C:f");
+        assert_eq!(imp::join(&[r"\", "??", "x"], w), r"\.\??\x");
+        assert_eq!(imp::join(&["//", "host", "share"], w), r"\\host\share");
+        assert_eq!(imp::dir(r"C:\repo\.github\jactionlint.yaml", w), r"C:\repo\.github");
+        assert_eq!(imp::dir("C:/repo/x.yaml", w), r"C:\repo");
+        assert_eq!(imp::dir("c:a", w), "c:.");
+        assert_eq!(imp::dir(r"\\host\share\a", w), r"\\host\share\");
+        for (p, abs) in [
+            (r"C:\x", true),
+            ("C:/x", true),
+            (r"\\host\share\x", true),
+            (r"\\?\c:\x", true),
+            (r"\x", false),
+            ("/x", false),
+            ("C:x", false),
+            ("x", false),
+        ] {
+            assert_eq!(imp::is_abs(p, w), abs, "{p}");
+        }
+        assert_eq!(imp::rel(r"C:\Projects", r"c:\projects\src", w), Some("src".to_string()));
+        assert_eq!(imp::rel("C:/a/b", "C:/a/c/d", w), Some(r"..\c\d".to_string()));
+        assert_eq!(imp::rel(r"C:\", r"D:\", w), None);
+        assert_eq!(imp::rel(r"\\host\share", r"\\host\share\file.txt", w), Some("file.txt".to_string()));
+        // and on Unix, a backslash is a character of a name
+        assert_eq!(imp::clean(r"a\..\b", false), r"a\..\b");
+        assert!(!imp::is_abs(r"C:\x", false));
+        assert_eq!(imp::dir(r"C:\a\b", false), ".");
     }
 
     #[test]
