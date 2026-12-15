@@ -30,6 +30,7 @@ pub mod environment_file_redirect;
 pub mod event_name_never_received;
 pub mod events;
 pub mod excessive_permissions;
+pub mod expression;
 pub mod expression_delimiters;
 pub mod fail_fast_action_inputs;
 pub mod forbidden_uses;

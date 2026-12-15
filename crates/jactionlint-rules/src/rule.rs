@@ -320,6 +320,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::event_name_never_received::FACTORY,
     &crate::rules::events::FACTORY,
     &crate::rules::excessive_permissions::FACTORY,
+    &crate::rules::expression::FACTORY,
     &crate::rules::expression_delimiters::FACTORY,
     &crate::rules::fail_fast_action_inputs::FACTORY,
     &crate::rules::forbidden_uses::FACTORY,
