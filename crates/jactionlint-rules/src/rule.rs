@@ -279,28 +279,30 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 /// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
 /// when it is ported (docs/rust-port.md, "How to port a rule").
 static PORTED: &[&RuleFactory] = &[
-    &crate::rules::dangerous_triggers::FACTORY,
-    &crate::rules::env_var::FACTORY,
-    &crate::rules::untrusted_artifact::FACTORY,
-    &crate::rules::untrusted_checkout::FACTORY,
-    &crate::rules::workflow_run::FACTORY,
+    &crate::rules::bot_conditions::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
     &crate::rules::checkout_static_credentials::FACTORY,
-    &crate::rules::bot_conditions::FACTORY,
     &crate::rules::concurrency_cancels_prs::FACTORY,
     &crate::rules::concurrency_cancels_release::FACTORY,
     &crate::rules::concurrency_deadlock::FACTORY,
     &crate::rules::concurrency_limits::FACTORY,
+    &crate::rules::dangerous_triggers::FACTORY,
     &crate::rules::duplicate_triggers::FACTORY,
+    &crate::rules::env_var::FACTORY,
     &crate::rules::event_name_never_received::FACTORY,
+    &crate::rules::forbidden_uses::FACTORY,
     &crate::rules::gate_job_skipped_on_failure::FACTORY,
     &crate::rules::github_app::FACTORY,
+    &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unsound_contains::FACTORY,
     &crate::rules::unsound_prefix_match::FACTORY,
+    &crate::rules::untrusted_artifact::FACTORY,
+    &crate::rules::untrusted_checkout::FACTORY,
     &crate::rules::unused_job_output::FACTORY,
     &crate::rules::unused_needs::FACTORY,
     &crate::rules::unused_workflow_input::FACTORY,
     &crate::rules::unused_workflow_secret::FACTORY,
+    &crate::rules::workflow_run::FACTORY,
 ];
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
