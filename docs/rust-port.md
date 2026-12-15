@@ -96,11 +96,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
   are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
   status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; and the online
-  checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`). `--online-report` stops the
-  command when the work is done, where v2 writes the report: `--init-config`, `--migrate-config` and
-  `--export-facts` do their work with it. Without these options the command runs what is ported. A config file which
-  turns the online checks on does not stop the command: the online rules are not run.
+  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without these
+  options the command runs what is ported. The external tools (step 9) and the online checks (step 12, see [The
+  online checks](#the-online-checks)) are ported.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
@@ -668,7 +666,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11, the drift of the lock file (`actions-lock-drift`) for step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
-| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
+| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`), see [The online checks](#the-online-checks); unmatched-branch-filter waits for the rebase on main |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
@@ -892,7 +890,7 @@ The rules which report nothing without machinery of a later step are ported with
   `shell-syntax` is silent when shellcheck runs, as in v2.
 - step 10 (done): `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
   update, registry credentials).
-- step 12, online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
+- step 12 (done, see [The online checks](#the-online-checks)), online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
   `rule_ref_confusion`, `rule_repojacking`, `rule_stale_action_refs`, `rule_unpinnable_action`,
   `rule_action_release_cooldown`, `rule_ref_version_mismatch`, and the helpers of `rule_online.go` (its
   `commentVersion` is in `support::popular`).
@@ -1146,6 +1144,72 @@ sarif, jsonl, `--show-fix-status`); 2 by the harness (`-v` prints the files in t
 `--baseline-write` that reused the file the Go run wrote); the other 8 are the ones of step 7 (runs without
 `--select`, templates, two unreadable files). unreachable-required-check, which no golden file covers, printed the
 same findings as v2 in 7,140 runs on repositories made from the workflows and configurations of its Go tests.
+
+## The online checks
+
+Step 12 (`rust/s10-online`) ported the online checks:
+
+- **`jactionlint-github`** has every GitHub call of the port:
+  - `client.rs`: Go's `GitHubClient` and its optional interfaces, as one trait. Its optional methods default to v2's
+    sentinel errors, and `supports(Capability)` replaces the type assertions.
+  - `error.rs`: `GhError`, the text of a Go error with the causes along its `%w` chain, for `errors.Is` and `As`.
+  - `session.rs`: the `onlineSession` of v2, with its memo, failure accounting, blocking, allow and deny lists,
+    and the coverage. `OnlineSession::ext::<T>()` keeps the caches of callers, such as the remote metadata and pins.
+  - `fixture.rs`: the fixture client.
+  - `version.rs`: github_version.go.
+  - `names.rs`: github_names.go.
+  - `http/`: the HTTP clients of GitHub and the registries (behind the default feature `http`, the only user of
+    reqwest). The rules crate depends on `jactionlint-github` without it, so the playground can build without HTTP.
+- **The rules:** the nine online rules, `support::online` (`RemoteAction` and `RemoteWorkflow`),
+  `support::online_uses` (rule_online.go), `support::online_pins`, `support::pin_version` and the online parts of the
+  families (above).
+- **The linter:** `linter::online` (the settings, the session, the coverage and `--online-report`),
+  `linter::immutable`, `linter::pin` and `linter::image_pin`, and `linter::timeouts` (`--suggest-timeouts`, with a
+  port of Go's text/tabwriter for its text).
+- **Tests:** the `_online` goldens run with the fixture client of `testdata/online/github.json`, the clock of v2's
+  `releaseNow` and `GITHUB_REPOSITORY=example/environments`, as TestLinterLintError. The Go tests are in
+  `tests/online.rs`, `tests/online_families.rs`, `tests/online_pin.rs` and `tests/suggest_timeouts.rs`, and next to
+  the HTTP client (fake servers on 127.0.0.1). No test reaches the network.
+
+On purpose:
+
+- The disk cache keeps v2's format and keys, so a cache written by v2 serves `--online=cache` in v3.
+- The messages of a failed connection are reqwest's, not Go's.
+- `Ctx` is a cancel flag with no deadline.
+- The command does not catch Ctrl-C: v2 cancels the lookups so as not to stop in the middle of a cache write, and
+  the port has no signal handling without a new crate.
+- `RecordingGitHubClient` (which writes fixtures from real answers) is not ported.
+- v2 runs some lookups in parallel, so when several "was not found" warnings are due it prints the first that
+  finishes. The port prints the one that v2 prints most of the time.
+
+**For step 11** (`--fix`, `--diff` and `update`):
+
+- The pin fixes are already attached to the findings: `linter::pin::pin_fix`, `linter::image_pin::image_fix` and the
+  fix of missing-version-comment.
+- `support::scan::{scan_uses_value, scan_value, line_starts}` and `support::pin_fix::no_fix_of` are what the update
+  command needs too.
+- The lookups are on the session: `tag_commit`, `branch_commit`, `tags` (a `TagIndex` by name and by SHA),
+  `image_digest` and `parse_registry_image`.
+- The pick of a version comment is `support::pin_version::{pick_version_tag, specific_version_tag}`.
+
+**What waits:**
+
+- unmatched-branch-filter, whose online part came to main after the base of this stack: it waits for the rebase.
+- `lockListsWorkflow` and the online part of actions-lock-drift: these wait for step 10, which calls
+  `OnlineSession::{commit_origin, repository, tag_commit}`.
+- The fixes of the other rules: step 11.
+
+On the 16 `testdata/err/*_online.yaml`, both binaries were run against a fake GitHub REST API built from
+`testdata/online/github.json`, in 6 modes (plain, json, sarif, `--online=strict`, `--online-report` and `-v`), with
+their configs, and with `--suggest-timeouts`. With the `fix` fields of step 11 and the notes of step 9 set aside,
+96 of the 108 runs print the same bytes. The remaining runs differ only in:
+
+- the order of v2's racy warnings;
+- reqwest's text for a refused proxy;
+- one cache answer that v2 counts as network or cache, depending on timing.
+
+A live run with `--online`, read-only, on five projects of testdata/projects gave the same findings, the same pin
+fixes, the same stderr apart from step 9's notes, and the same `--online-report`.
 
 ## How to port a rule
 
