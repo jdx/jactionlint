@@ -1,0 +1,181 @@
+//! Unit tests of the shims. The tests of actions_test.go that run whole workflows (`TestArtifactsAndCheckoutShim`,
+//! `TestCacheShim`, `TestCacheShimRefusesPoisonedArchive`) are in crates/jactionlint/tests/run_shims.rs, which runs
+//! the binary, because the sandbox starts the binary again as its helper.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+
+use super::cache::{extract_cache, new_cache_plan, write_cache_archive};
+use super::*;
+use crate::archive::{GzWriter, Header, TYPE_REG, TarWriter};
+use crate::fetch::tests::TempDir;
+use sha2::Digest;
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+fn write(root: &str, rel: &str, body: &str) {
+    let p = join2(root, rel);
+    std::fs::create_dir_all(dir(&p)).unwrap();
+    std::fs::write(p, body).unwrap();
+}
+
+fn real(t: &TempDir) -> String {
+    std::fs::canonicalize(&t.0).unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn common_dir_of_files() {
+    assert_eq!(common_dir(&s(&["a/b/c.txt", "a/b/d/e.txt"])), "a/b");
+    assert_eq!(common_dir(&s(&["a/b/c.txt", "a/x/e.txt"])), "a");
+    assert_eq!(common_dir(&s(&["a/b/c.txt", "x/e.txt"])), "");
+    assert_eq!(common_dir(&s(&["a/b/c.txt", "e.txt"])), "");
+    assert_eq!(common_dir(&s(&["c.txt"])), "");
+    assert_eq!(common_dir(&s(&["a/c.txt"])), "a");
+}
+
+#[test]
+fn rel_to_the_workspace() {
+    assert_eq!(rel("/w", "./dist/a"), "dist/a");
+    assert_eq!(rel("/w", "/w/dist"), "dist");
+    assert_eq!(rel("/w", "/other/dist"), "/other/dist");
+    assert_eq!(rel("/w", "dist/**"), "dist/**");
+}
+
+#[cfg(unix)]
+#[test]
+fn upload_files_skips_links_hidden_and_excluded() {
+    let t = TempDir::new();
+    let w = real(&t);
+    write(&w, "dist/a.txt", "a");
+    write(&w, "dist/sub/b.txt", "b");
+    write(&w, "dist/sub/skip/c.txt", "c");
+    write(&w, "dist/.secret", "s");
+    std::os::unix::fs::symlink("/etc/passwd", join2(&w, "dist/link")).unwrap();
+    let (files, links) = upload_files(&w, &["dist/", "!dist/sub/skip", ""], false);
+    assert_eq!(files, s(&["dist/a.txt", "dist/sub/b.txt"]));
+    assert_eq!(links, 1);
+    let (files, _) = upload_files(&w, &[" dist/** ", "!dist/sub/**"], true);
+    assert_eq!(files, s(&["dist/.secret", "dist/a.txt"]));
+    let (files, links) = upload_files(&w, &[&format!("{w}/dist/link"), "../x", "/etc/passwd"], false);
+    assert!(files.is_empty());
+    assert_eq!(links, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_inside_refuses_links_out() {
+    let t = TempDir::new();
+    let w = real(&t);
+    std::fs::create_dir_all(join2(&w, "in")).unwrap();
+    std::os::unix::fs::symlink("/etc", join2(&w, "out")).unwrap();
+    assert_eq!(resolve_inside(&w, "in/new/file").unwrap(), join2(&w, "in/new/file"));
+    assert_eq!(resolve_inside(&w, ".").unwrap(), w);
+    let err = resolve_inside(&w, "out/x").unwrap_err();
+    assert_eq!(err, format!("{w}/out/x resolves outside the workspace (a symlink?)"));
+    assert!(resolve_inside(&w, "../x").is_err());
+}
+
+#[test]
+fn cache_plan() {
+    let m = |kv: &[(&str, &str)]| kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>();
+    let p = new_cache_plan(&m(&[("path", "a\r\n \n b \n"), ("key", " k "), ("restore-keys", "x-\ny-")])).unwrap();
+    assert_eq!(p.patterns, s(&["a", "b"]));
+    assert_eq!(p.key, "k");
+    assert_eq!(p.restore, s(&["x-", "y-"]));
+    // sha256("a|b|gzip|jactionlint-shim-1"), what v2 computes
+    assert_eq!(p.version, crate::hashfiles::hex(&sha2::Sha256::digest(b"a|b|gzip|jactionlint-shim-1")));
+    assert_eq!(new_cache_plan(&m(&[("key", "k")])).unwrap_err(), "input required and not supplied: path");
+    assert_eq!(new_cache_plan(&m(&[("path", "a")])).unwrap_err(), "input required and not supplied: key");
+    assert_eq!(
+        new_cache_plan(&m(&[("path", "a"), ("key", "a,b")])).unwrap_err(),
+        "key \"a,b\" must not contain commas"
+    );
+    let long = "k".repeat(513);
+    assert_eq!(new_cache_plan(&m(&[("path", "a"), ("key", &long)])).unwrap_err(), "key must be at most 512 characters");
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_archive_round_trip() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    write(&w, "build/out/keep.txt", "keep");
+    write(&w, "build/out/skip.txt", "skip");
+    write(&h, ".cache/demo/stamp", "stamp");
+    std::os::unix::fs::symlink("keep.txt", join2(&w, "build/out/link")).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", join2(&w, "build/out/outside")).unwrap();
+    let arch = join2(&root, "a.tgz");
+    let pats = s(&["~/.cache/demo", "build/out", "!build/out/skip.txt", "/etc/hostname"]);
+    let n = write_cache_archive(&arch, &pats, &w, &h).unwrap();
+    // h/.cache/demo, its stamp, w/build/out, keep.txt, link, outside
+    assert_eq!(n, 6);
+    assert_eq!(write_cache_archive(&join2(&root, "b.tgz"), &s(&["nothing"]), &w, &h).unwrap(), 0);
+    assert_eq!(
+        write_cache_archive(&arch, &s(&["a["]), &w, &h).unwrap_err(),
+        "bad path pattern \"a[\": syntax error in pattern"
+    );
+    write_cache_archive(&arch, &pats, &w, &h).unwrap();
+
+    let (w2, h2) = (join2(&root, "w2"), join2(&root, "h2"));
+    std::fs::create_dir_all(&w2).unwrap();
+    std::fs::create_dir_all(&h2).unwrap();
+    extract_cache(&arch, &w2, &h2).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w2, "build/out/keep.txt")).unwrap(), "keep");
+    assert_eq!(std::fs::read_to_string(join2(&h2, ".cache/demo/stamp")).unwrap(), "stamp");
+    assert!(std::fs::metadata(join2(&w2, "build/out/skip.txt")).is_err());
+    assert_eq!(std::fs::read_link(join2(&w2, "build/out/link")).unwrap().to_string_lossy(), "keep.txt");
+    // a link that leaves the directory is not restored
+    assert!(std::fs::symlink_metadata(join2(&w2, "build/out/outside")).is_err());
+}
+
+fn archive_of(hdrs: &[Header]) -> Vec<u8> {
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    for h in hdrs {
+        tw.write_header(h).unwrap();
+        tw.write_all(b"x").unwrap();
+    }
+    tw.finish().unwrap().finish().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn extract_refuses_poisoned_entries() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let victim = join2(&root, "victim");
+    let reg =
+        |name: &str| Header { name: name.to_string(), typeflag: TYPE_REG, mode: 0o644, size: 1, ..Header::default() };
+    for (name, want) in [
+        (format!("a/{victim}"), "outside the workspace and the home directory"),
+        ("w/../../../escape".to_string(), "outside the workspace and the home directory"),
+        (victim.clone(), "outside the workspace and the home directory"),
+    ] {
+        let arch = join2(&root, "p.tgz");
+        std::fs::write(&arch, archive_of(&[reg(&name)])).unwrap();
+        let err = extract_cache(&arch, &w, &h).unwrap_err();
+        assert!(err.contains(want), "{name}: {err}");
+        assert!(std::fs::metadata(&victim).is_err());
+    }
+    // a link planted in the workspace is not written through
+    std::os::unix::fs::symlink(&root, join2(&w, "planted")).unwrap();
+    let arch = join2(&root, "p.tgz");
+    std::fs::write(&arch, archive_of(&[reg("w/planted/victim")])).unwrap();
+    let err = extract_cache(&arch, &w, &h).unwrap_err();
+    assert!(
+        err.starts_with("w/planted/victim: ") && err.ends_with("resolves outside the workspace (a symlink?)"),
+        "{err}"
+    );
+    assert!(std::fs::metadata(&victim).is_err());
+}
+
+#[test]
+fn short_sha_keeps_twelve() {
+    assert_eq!(short_sha("0123456789abcdef"), "0123456789ab");
+    assert_eq!(short_sha("abc"), "abc");
+}

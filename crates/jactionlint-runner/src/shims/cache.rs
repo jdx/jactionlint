@@ -1,0 +1,434 @@
+//! The native actions/cache (shim_cache.go).
+//!
+//! It is opt-in (--shim actions/cache): the real action works through the cache service and is what runs by default.
+//! The shim needs no Node.js, and its archives are written and read by the runner itself, so they are bounded by this
+//! code and not by tar. Its entries use a version of their own, so they are not shared with the entries of the real
+//! action.
+//!
+//! An archive holds entries named w/<path> (under the workspace), h/<path> (under the home directory) and nothing
+//! else: restoring never writes anywhere else, whatever a poisoned entry says.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+use sha2::{Digest, Sha256};
+
+use jactionlint_core::gofmt::go_quote;
+use jactionlint_workflow::ast::Step;
+
+use super::{input, resolve_inside, walk_dir};
+use crate::action::{PostStep, ResolvedAction};
+use crate::archive::{GzReader, GzWriter, Header, TYPE_DIR, TYPE_REG, TYPE_SYMLINK, TarReader, TarWriter};
+use crate::cache::{CacheError, Store};
+use crate::engine::{cache_scopes, lock};
+use crate::hashfiles::{glob_match, hex};
+use crate::job::{JobRun, JobShared, StepResult};
+use crate::printer::{Label, Printer};
+use crate::step::{Effects, Emit};
+use crate::util::{base, clean, dir, equal_fold, in_dir, is_abs, join2, os_text, path_error, rel, trim_space};
+
+/// `shimCacheSalt`.
+const SHIM_CACHE_SALT: &str = "jactionlint-shim-1";
+
+/// `cachePlan`.
+#[derive(Debug, Clone)]
+pub(crate) struct CachePlan {
+    pub(crate) patterns: Vec<String>,
+    pub(crate) key: String,
+    pub(crate) restore: Vec<String>,
+    pub(crate) version: String,
+}
+
+fn lines(s: &str) -> Vec<String> {
+    s.replace("\r\n", "\n").split('\n').map(trim_space).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// `newCachePlan`.
+pub(crate) fn new_cache_plan(inputs: &BTreeMap<String, String>) -> Result<CachePlan, String> {
+    let key = trim_space(input(inputs, "key")).to_string();
+    let patterns = lines(input(inputs, "path"));
+    let restore = lines(input(inputs, "restore-keys"));
+    if patterns.is_empty() {
+        return Err("input required and not supplied: path".to_string());
+    }
+    if key.is_empty() {
+        return Err("input required and not supplied: key".to_string());
+    }
+    if key.contains(',') {
+        return Err(format!("key {} must not contain commas", go_quote(&key)));
+    }
+    if key.len() > 512 {
+        return Err("key must be at most 512 characters".to_string());
+    }
+    let sum = Sha256::digest(format!("{}|gzip|{SHIM_CACHE_SALT}", patterns.join("|")).as_bytes());
+    Ok(CachePlan { patterns, key, restore, version: hex(&sum) })
+}
+
+/// What the cache shim needs of the job, also after the job's steps ran (in the post step).
+#[derive(Clone)]
+struct CacheJob {
+    work: String,
+    home: String,
+    pr: Arc<Printer>,
+    shared: Arc<Mutex<JobShared>>,
+}
+
+pub(super) fn shim_cache_main(
+    jr: &mut JobRun,
+    n: &Label,
+    step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    Some(run_cache_shim(jr, n, step, inputs, say, true, true))
+}
+
+pub(super) fn shim_cache_restore(
+    jr: &mut JobRun,
+    n: &Label,
+    step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    Some(run_cache_shim(jr, n, step, inputs, say, true, false))
+}
+
+pub(super) fn shim_cache_save(
+    jr: &mut JobRun,
+    n: &Label,
+    step: &Step,
+    inputs: &BTreeMap<String, String>,
+    _emit: &Emit,
+    say: &dyn Fn(&str),
+) -> Option<(StepResult, Option<Effects>)> {
+    Some(run_cache_shim(jr, n, step, inputs, say, false, false))
+}
+
+/// `runCacheShim`.
+fn run_cache_shim(
+    jr: &mut JobRun,
+    n: &Label,
+    step: &Step,
+    inputs: &BTreeMap<String, String>,
+    say: &dyn Fn(&str),
+    restore: bool,
+    post_save: bool,
+) -> (StepResult, Option<Effects>) {
+    let mut eff = Effects::default();
+    let plan = match new_cache_plan(inputs) {
+        Ok(p) => p,
+        Err(err) => return (StepResult::of("failure", err), Some(eff)),
+    };
+    // cacheReady
+    let Some(store) = jr.e.shared.cache_store.clone() else {
+        say("the cache is off (--cache=off), so nothing is restored or saved");
+        return (StepResult::of("success", ""), Some(eff));
+    };
+    let scopes = cache_scopes(&jr.e.cfg);
+    let cj = CacheJob { work: jr.work.clone(), home: jr.rd.home.clone(), pr: jr.pr.clone(), shared: jr.shared.clone() };
+    if !restore {
+        let (res, eff) = save_cache(&cj, &store, &scopes, &plan);
+        return (res, Some(eff));
+    }
+    let mut hit = false;
+    eff.outputs.insert("cache-primary-key".into(), plan.key.clone());
+    let ent = match store.lookup(&scopes, &plan.key, &plan.restore, &plan.version) {
+        Ok(e) => e,
+        Err(err) => return (StepResult::of("failure", err.to_string()), Some(eff)),
+    };
+    match ent {
+        None => {
+            if equal_fold(input(inputs, "fail-on-cache-miss"), "true") {
+                let note = format!("failed to restore: cache entry not found for input keys: {}", plan.key);
+                return (StepResult::of("failure", note), Some(eff));
+            }
+            let mut keys = vec![plan.key.clone()];
+            keys.extend(plan.restore.iter().cloned());
+            say(&format!("cache not found for input keys: {}", keys.join(", ")));
+        }
+        Some(ent) => {
+            hit = ent.key == plan.key;
+            eff.outputs.insert("cache-matched-key".into(), ent.key.clone());
+            eff.outputs.insert("cache-hit".into(), if hit { "true" } else { "false" }.into());
+            if equal_fold(input(inputs, "lookup-only"), "true") {
+                say(&format!("cache found ({}); lookup only, not restoring", ent.key));
+            } else {
+                if let Err(err) = extract_cache(&store.path(&ent).to_string_lossy(), &cj.work, &cj.home) {
+                    return (StepResult::of("failure", format!("cache restore failed: {err}")), Some(eff));
+                }
+                say(&format!("cache restored from key: {} ({} bytes)", ent.key, ent.size));
+            }
+        }
+    }
+    if post_save {
+        let exact = hit;
+        let run = move |_ctx: &crate::ctx::Context| -> (StepResult, Option<Effects>) {
+            if exact {
+                return (StepResult::of("success", "cache hit on the primary key, not saving"), None);
+            }
+            if lock(&cj.shared).failed {
+                return (StepResult::of("success", "the job failed, not saving"), None);
+            }
+            let (res, eff) = save_cache(&cj, &store, &scopes, &plan);
+            (res, Some(eff))
+        };
+        lock(&jr.shared).posts.push(PostStep {
+            n: Label(format!("post {}", n.0)),
+            name: "Post Cache".to_string(),
+            step: step.clone(),
+            ra: ResolvedAction::default(),
+            meta: None,
+            inputs: BTreeMap::new(),
+            state: BTreeMap::new(),
+            run: Some(Arc::new(run)),
+        });
+    }
+    (StepResult::of("success", ""), Some(eff))
+}
+
+/// `saveCache`.
+fn save_cache(cj: &CacheJob, store: &Store, scopes: &[String], plan: &CachePlan) -> (StepResult, Effects) {
+    let mut eff = Effects::default();
+    if store.read_only {
+        return (StepResult::of("success", "the cache is read-only, not saving"), eff);
+    }
+    let pend = match store.reserve(&scopes[0], &plan.key, &plan.version) {
+        Ok(p) => p,
+        Err(CacheError::Exists) => {
+            cj.pr.note(
+                2,
+                &format!("unable to reserve cache with key {}, another job may be creating this cache", plan.key),
+            );
+            return (StepResult::of("success", ""), eff);
+        }
+        Err(err) => return (StepResult::of("failure", err.to_string()), eff),
+    };
+    let files = match write_cache_archive(&pend.path.to_string_lossy(), &plan.patterns, &cj.work, &cj.home) {
+        Ok(n) => n,
+        Err(err) => {
+            store.abort(&pend);
+            return (StepResult::of("failure", err), eff);
+        }
+    };
+    if files == 0 {
+        store.abort(&pend);
+        eff.warn(format!("path specified in the cache step does not match any files: {}", plan.patterns.join(", ")));
+        return (StepResult::of("success", ""), eff);
+    }
+    let ent = match store.commit(&pend, -1) {
+        Ok(e) => e,
+        Err(err) => {
+            store.abort(&pend);
+            if matches!(err, CacheError::Exists) {
+                return (StepResult::of("success", ""), eff);
+            }
+            return (StepResult::of("failure", err.to_string()), eff);
+        }
+    };
+    cj.pr.note(2, &format!("cache saved with key: {} ({files} files, {} bytes)", ent.key, ent.size));
+    (StepResult::of("success", ""), eff)
+}
+
+/// `expandCachePaths`: turns the path patterns into files, by archive name: ~ is the home directory, relative paths
+/// are relative to the workspace, ** and ! work, and symlinks are never followed.
+fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    let roots = [("w", work), ("h", home)];
+    let name_of = |p: &str| -> Option<String> {
+        for (prefix, d) in roots {
+            if in_dir(d, p) {
+                let r = rel(d, p).unwrap_or_default();
+                if r == "." {
+                    return Some(prefix.to_string());
+                }
+                return Some(format!("{prefix}/{r}"));
+            }
+        }
+        None
+    };
+    let abs = |pat: &str| -> String {
+        let pat = trim_space(pat);
+        if pat == "~" || pat.starts_with("~/") {
+            let p = &pat[1..];
+            return join2(home, p.strip_prefix('/').unwrap_or(p));
+        }
+        if is_abs(pat) {
+            return clean(pat);
+        }
+        join2(work, pat.strip_prefix("./").unwrap_or(pat))
+    };
+    let excludes: Vec<String> = patterns.iter().filter_map(|p| p.strip_prefix('!')).map(abs).collect();
+    let excluded = |p: &str| excludes.iter().any(|x| glob_match(x, p) || in_dir(x, p));
+    for pat in patterns {
+        if pat.starts_with('!') {
+            continue;
+        }
+        let matches =
+            super::glob::filepath_glob(&abs(pat)).map_err(|e| format!("bad path pattern {}: {e}", go_quote(pat)))?;
+        for m in matches {
+            let _ = walk_dir(&m, &mut |p, ft, err| {
+                if ft.is_none() || err.is_some() || excluded(p) {
+                    return Ok(());
+                }
+                // outside the workspace and the home: not cached
+                if let Some(name) = name_of(p) {
+                    files.insert(name, p.to_string());
+                }
+                Ok(())
+            });
+        }
+    }
+    Ok(files)
+}
+
+/// `writeCacheArchive`: how many entries it wrote.
+pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, home: &str) -> Result<usize, String> {
+    let files = expand_cache_paths(patterns, work, home)?;
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let f = std::fs::File::create(dst).map_err(|e| path_error("open", dst, &e))?;
+    let mut tw = TarWriter::new(GzWriter::new(std::io::BufWriter::new(f)));
+    let mut count = 0;
+    // the names are sorted: a BTreeMap
+    for (name, p) in &files {
+        let Ok(st) = std::fs::symlink_metadata(p) else { continue };
+        let mut hdr = Header { name: name.clone(), mode: perm(&st) as i64, mtime: mod_time(&st), ..Header::default() };
+        let ft = st.file_type();
+        if ft.is_dir() {
+            hdr.typeflag = TYPE_DIR;
+            hdr.name.push('/');
+        } else if ft.is_symlink() {
+            let Ok(target) = std::fs::read_link(p) else { continue };
+            hdr.typeflag = TYPE_SYMLINK;
+            hdr.linkname = target.to_string_lossy().into_owned();
+        } else if ft.is_file() {
+            hdr.typeflag = TYPE_REG;
+            hdr.size = st.len() as i64;
+        } else {
+            continue;
+        }
+        tw.write_header(&hdr).map_err(|e| e.to_string())?;
+        if hdr.typeflag == TYPE_REG {
+            let input = std::fs::File::open(p).map_err(|e| path_error("open", p, &e))?;
+            let want = st.len();
+            let copied = std::io::copy(&mut input.take(want), &mut tw)
+                .map_err(|e| format!("{p} changed while it was being saved: {}", os_text(&e)))?;
+            if copied < want {
+                return Err(format!("{p} changed while it was being saved: EOF"));
+            }
+        }
+        count += 1;
+    }
+    let gz = tw.finish().map_err(|e| e.to_string())?;
+    let mut w = gz.finish().map_err(|e| e.to_string())?;
+    w.flush().map_err(|e| e.to_string())?;
+    Ok(count)
+}
+
+/// `fs.FileMode.Perm`.
+fn perm(st: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        st.permissions().mode() & 0o777
+    }
+    #[cfg(not(unix))]
+    {
+        if st.permissions().readonly() { 0o444 } else { 0o666 }
+    }
+}
+
+/// The modification time in seconds, rounded as Go's tar writer does when no format is asked for.
+fn mod_time(st: &std::fs::Metadata) -> i64 {
+    let Ok(t) = st.modified() else { return 0 };
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64 + i64::from(d.subsec_nanos() >= 500_000_000),
+        Err(e) => {
+            let d = e.duration();
+            -(d.as_secs() as i64) - i64::from(d.subsec_nanos() > 500_000_000)
+        }
+    }
+}
+
+/// `path.Clean`.
+fn path_clean(p: &str) -> String {
+    clean(p)
+}
+
+/// `extractCache`.
+pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(), String> {
+    let f = std::fs::File::open(archive).map_err(|e| path_error("open", archive, &e))?;
+    let gz = GzReader::new(std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
+    let mut tr = TarReader::new(gz);
+    loop {
+        let h = match tr.next() {
+            Ok(Some(h)) => h,
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let name = path_clean(h.name.strip_suffix('/').unwrap_or(&h.name));
+        let (prefix, rest) = name.split_once('/').unwrap_or((name.as_str(), ""));
+        let root = match prefix {
+            "w" => Some(work),
+            "h" => Some(home),
+            _ => None,
+        };
+        let Some(root) = root.filter(|_| !name.starts_with('/') && rest != ".." && !rest.starts_with("../")) else {
+            return Err(format!(
+                "the archive has an entry {} outside the workspace and the home directory",
+                go_quote(&h.name)
+            ));
+        };
+        let mut target = if rest.is_empty() { root.to_string() } else { join2(root, rest) };
+        // Never write through a link: resolve the directory that holds the entry.
+        let real = resolve_inside(root, &dir(&target)).map_err(|e| format!("{}: {e}", h.name))?;
+        target = join2(&real, &base(&target));
+        match h.typeflag {
+            TYPE_DIR => crate::util::mkdir_all(&target)?,
+            TYPE_REG => {
+                go_remove(&target);
+                crate::util::mkdir_all(&dir(&target))?;
+                let mut o = std::fs::OpenOptions::new();
+                o.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    o.mode((h.mode as u32 & 0o777) | 0o200);
+                }
+                let mut out = o.open(&target).map_err(|e| path_error("open", &target, &e))?;
+                std::io::copy(&mut tr, &mut out).map_err(|e| e.to_string())?;
+            }
+            TYPE_SYMLINK => {
+                let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(&target), &h.linkname) };
+                if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
+                    continue; // a link that leaves the directory is not restored
+                }
+                go_remove(&target);
+                symlink(&h.linkname, &target)?;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `os.Remove`: a file, a link or an empty directory.
+fn go_remove(p: &str) {
+    if std::fs::remove_file(p).is_err() {
+        let _ = std::fs::remove_dir(p);
+    }
+}
+
+#[cfg(unix)]
+fn symlink(old: &str, new: &str) -> Result<(), String> {
+    std::os::unix::fs::symlink(old, new).map_err(|e| format!("symlink {old} {new}: {}", os_text(&e)))
+}
+
+#[cfg(not(unix))]
+fn symlink(old: &str, new: &str) -> Result<(), String> {
+    std::os::windows::fs::symlink_file(old, new).map_err(|e| format!("symlink {old} {new}: {}", os_text(&e)))
+}
