@@ -87,7 +87,8 @@ jobs:
 
   # The platforms of the archives of v2, by GoReleaser's names (OS_ARCH). The Linux binaries are static (musl), as the
   # Go ones are (CGO_ENABLED=0), and like the FreeBSD ones they are built by cross in its images. macOS and Windows
-  # build natively. `wheel` marks the six platforms of the wheels of v2.
+  # build natively; the Windows binaries link the C runtime in (.cargo/config.toml), so they need no Visual C++
+  # redistributable. `wheel` marks the six platforms of the wheels of v2.
   build:
     name: Build ${{ matrix.platform }}
     needs: source
