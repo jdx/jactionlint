@@ -846,14 +846,14 @@ pub fn load_repo_config(root: &str) -> Result<Option<Config>, ConfigError> {
     Ok(None)
 }
 
-/// `loadGlobalConfig`: the user-global config file in `$XDG_CONFIG_HOME/jactionlint/` (or `~/.config/jactionlint/`),
-/// with its path, or `None` when there is none.
+/// `loadGlobalConfig`: the user-global config file in `$XDG_CONFIG_HOME/jactionlint/` (or `.config/jactionlint/` in
+/// the home directory), with its path, or `None` when there is none.
 pub fn load_global_config() -> Result<Option<(Config, String)>, ConfigError> {
     let dir = match std::env::var("XDG_CONFIG_HOME") {
         Ok(d) if gopath::is_abs(&d) => d,
-        _ => match std::env::var("HOME") {
-            Ok(h) if !h.is_empty() => gopath::join(&[&h, ".config"]),
-            _ => return Ok(None),
+        _ => match gopath::user_home_dir() {
+            Some(h) => gopath::join(&[&h, ".config"]),
+            None => return Ok(None),
         },
     };
     for (d, files) in GLOBAL_CONFIG_DIRS {

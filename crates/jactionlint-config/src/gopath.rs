@@ -99,6 +99,25 @@ pub fn is_path_in_dir(dir: &str, path: &str) -> bool {
     }
 }
 
+/// `os.UserHomeDir`: `%USERPROFILE%` on Windows, `$HOME` elsewhere. `None` when it is not set or empty.
+pub fn user_home_dir() -> Option<String> {
+    user_home_dir_from(|k| std::env::var(k).ok())
+}
+
+fn user_home_dir_from(getenv: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    if let Some(h) = getenv(var).filter(|h| !h.is_empty()) {
+        return Some(h);
+    }
+    if cfg!(target_os = "android") {
+        Some("/sdcard".to_string())
+    } else if cfg!(target_os = "ios") {
+        Some("/".to_string())
+    } else {
+        None
+    }
+}
+
 /// The text of an error of a file operation as Go's `*fs.PathError` prints it: `open a.yml: no such file or
 /// directory`.
 pub fn path_error(op: &str, path: &str, err: &io::Error) -> String {
@@ -163,5 +182,20 @@ mod tests {
         assert_eq!(rel("/a", "b"), None);
         assert!(is_path_in_dir("/a", "/a/b"));
         assert!(!is_path_in_dir("/a", "/b"));
+    }
+
+    #[test]
+    fn home_like_go() {
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+        };
+        let (home, other) = if cfg!(windows) { ("USERPROFILE", "HOME") } else { ("HOME", "USERPROFILE") };
+        let both: &'static [(&'static str, &'static str)] =
+            if cfg!(windows) { &[("USERPROFILE", "h"), ("HOME", "x")] } else { &[("HOME", "h"), ("USERPROFILE", "x")] };
+        assert_eq!(user_home_dir_from(env(both)), Some("h".to_string()));
+        let only_other: &'static [(&'static str, &'static str)] =
+            if cfg!(windows) { &[("HOME", "x")] } else { &[("USERPROFILE", "x")] };
+        assert_eq!(user_home_dir_from(env(only_other)), None, "{other} is not the home of {home}");
+        assert_eq!(user_home_dir_from(env(&[("HOME", ""), ("USERPROFILE", "")])), None);
     }
 }
