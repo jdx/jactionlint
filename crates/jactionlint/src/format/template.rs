@@ -94,23 +94,46 @@ const GO_ACTIONS: &[&str] = &["range", "end", "if", "else", "with", "define", "t
 const TERA_WORDS: &[&str] = &["and", "or", "not", "in", "is", "if", "else", "as"];
 
 /// The text of the `{{ }}` tags of the template, with their string literals emptied. The text of `{% raw %}`
-/// blocks is not looked at.
+/// blocks and of `{# #}` comments is not looked at, as Tera's lexer skips it.
 fn tags(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = s;
-    while let Some(i) = rest.find("{{") {
-        let before = &rest[..i];
-        // Skip a raw block which starts before the tag
-        if let Some(r) = raw_start(before) {
-            match rest[r..].find("endraw") {
-                Some(e) => {
-                    rest = &rest[r + e + "endraw".len()..];
-                    continue;
-                }
+    while let Some(i) = rest.find('{') {
+        let at = &rest[i..];
+        if let Some(comment) = at.strip_prefix("{#") {
+            // A comment ends at the first `#}`
+            match comment.find("#}") {
+                Some(e) => rest = &comment[e + 2..],
                 None => break,
             }
+            continue;
         }
-        let body = &rest[i + 2..];
+        if let Some(tag) = at.strip_prefix("{%") {
+            if let Some(body) = tera_tag(at, "raw") {
+                // A raw block ends at the first `{% endraw %}` tag
+                let mut end = None;
+                let mut off = 0;
+                while let Some(j) = body[off..].find("{%") {
+                    if let Some(after) = tera_tag(&body[off + j..], "endraw") {
+                        end = Some(after);
+                        break;
+                    }
+                    off += j + 2;
+                }
+                match end {
+                    Some(after) => rest = after,
+                    None => break,
+                }
+            } else {
+                rest = tag;
+            }
+            continue;
+        }
+        if !at.starts_with("{{") {
+            rest = &at[1..];
+            continue;
+        }
+        let body = &at[2..];
         let mut tag = String::new();
         let mut quote: Option<char> = None;
         let mut end = body.len();
@@ -143,18 +166,16 @@ fn tags(s: &str) -> Vec<String> {
     out
 }
 
-/// The offset of a `{% raw %}` tag in the text, if it has one.
-fn raw_start(s: &str) -> Option<usize> {
-    let mut off = 0;
-    while let Some(i) = s[off..].find("{%") {
-        let at = off + i;
-        let t = s[at + 2..].trim_start_matches('-').trim_start();
-        if t.starts_with("raw") && !t[3..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
-            return Some(at);
-        }
-        off = at + 2;
-    }
-    None
+/// The text after a `{% name %}` tag at the start of `s`, if it starts with one (`skip_tag` in Tera's lexer:
+/// `{%`, an optional `-`, ASCII spaces, the name, ASCII spaces, an optional `-` and `%}`).
+fn tera_tag<'a>(s: &'a str, name: &str) -> Option<&'a str> {
+    let t = s.strip_prefix("{%")?;
+    let t = t.strip_prefix('-').unwrap_or(t);
+    let t = t.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let t = t.strip_prefix(name)?;
+    let t = t.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let t = t.strip_prefix('-').unwrap_or(t);
+    t.strip_prefix("%}")
 }
 
 fn is_ident(c: char) -> bool {

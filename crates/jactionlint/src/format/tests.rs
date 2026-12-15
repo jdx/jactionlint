@@ -219,6 +219,8 @@ fn go_templates_are_recognized() {
         "{{ end }}",
         "{{ allKinds }}",
         "{{ json \"x\" }}",
+        "{% raw %}{{ x }}{% endraw %}{{.Message}}",
+        "{# a comment #}{{.Message}}",
     ] {
         let p = Printer::new(t, &PrinterOptions::default());
         let e = p.expect_err(t);
@@ -231,6 +233,10 @@ fn go_templates_are_recognized() {
         "{{ \"$x.Field\" }}",
         "{{ 1.5 }}",
         "{% raw %}{{.Message}}{% endraw %}",
+        "{% raw %}endraw {{.Message}}{% endraw %}",
+        "{%- raw -%}{% endraw x %}{{range .}}{%- endraw -%}",
+        "{# {{.Message}} #}{{ findings | length }}",
+        "{#- {{range $e := .}} -#}",
         "{% for i in range(end=2) %}{{ i }}{% endfor %}",
         "{{ not findings }}",
         "{% for f in findings %}{{ f.message | replace(from=\".\", to=\"!\") }}{% endfor %}",
