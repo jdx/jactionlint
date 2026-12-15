@@ -1,8 +1,6 @@
 //! The port of rule_action.go: the `uses:` of steps (the format of the value, the pinning policy of
 //! `unpinned-uses`), the inputs of popular actions and of local actions, and the metadata of local actions.
 //!
-//! TODO(step 12): `checkRemoteAction`, the inputs of an action which is not in the data set, checked against its
-//! action.yml read from GitHub with --online.
 
 use std::sync::{Arc, LazyLock};
 
@@ -10,6 +8,7 @@ use jactionlint_config::gopath;
 use jactionlint_core::Error;
 use jactionlint_core::gofmt::{go_quote, go_to_lower, sorted_quotes};
 use jactionlint_data::popular_actions::popular_action;
+use jactionlint_github::OnlineSession;
 use jactionlint_workflow::ast::{Exec, ExecAction, Pos, Step, Workflow};
 use jactionlint_workflow::comments::CommentIndex;
 use jactionlint_workflow::uses::{
@@ -23,6 +22,7 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::actions_lock::WorkflowLock;
 use crate::rules::unpinned_images::config_or_default;
 use crate::support::action_metadata::{ActionMetadata, ActionMetadataRuns, LocalActionsCache};
+use crate::support::online::{remote_action, remote_action_lookup};
 use crate::support::popular::{PopularRefSource, known_popular_action, resolve_popular_spec};
 use crate::support::unpinned_uses::{reads_actions_lock, unpinned_uses_message};
 
@@ -354,6 +354,9 @@ pub struct RuleAction {
     comments: Option<CommentIndex>,
     /// The Actions lock file as it applies to the workflow, `None` when it does not (see `WorkflowLock::of`).
     lock: Option<WorkflowLock>,
+    /// `online`: reads the metadata of the actions which are not in the data set; `None` when the online checks are
+    /// off.
+    online: Option<Arc<OnlineSession>>,
 }
 
 impl RuleAction {
@@ -368,6 +371,7 @@ impl RuleAction {
             shared: Vec::new(),
             comments: None,
             lock: None,
+            online: None,
         }
     }
 
@@ -397,7 +401,7 @@ impl RuleAction {
             if self.base.debug_enabled() {
                 self.base.debug(&format!("This action is not found in popular actions data set: {spec}"));
             }
-            // TODO(step 12): checkRemoteAction, with --online
+            self.check_remote_action(r, exec, pos);
             return;
         };
         let Some(meta) = popular_action(&ps.key) else {
@@ -432,6 +436,38 @@ impl RuleAction {
             })
             .collect();
         self.check_action(&inputs, exec, pos, &ps.describe(spec));
+    }
+
+    /// `checkRemoteAction`: checks the inputs of an action which is not in the data set against its action.yml at the
+    /// pinned ref, read from GitHub with --online. When the metadata cannot be read nothing is reported.
+    fn check_remote_action(&mut self, r: &UsesRef, exec: &ExecAction, pos: Pos) {
+        let Some(online) = self.online.clone() else { return };
+        if !remote_action_lookup(r) {
+            return;
+        }
+        let meta = match remote_action(&online, &r.owner, &r.repo, &r.subpath, &r.reference) {
+            Ok(Some(m)) => m,
+            res => {
+                if self.base.debug_enabled() {
+                    let err = match res {
+                        Err(e) => e.to_string(),
+                        _ => "<nil>".to_string(),
+                    };
+                    self.base.debug(&format!("{}: no action metadata to check the inputs against: {err}", r.raw));
+                }
+                return;
+            }
+        };
+        if self.base.debug_enabled() {
+            self.base.debug(&format!("Checking the inputs of {} against its metadata read from GitHub", r.raw));
+        }
+        let inputs = local_inputs(&meta);
+        self.check_action(
+            &inputs,
+            exec,
+            pos,
+            &format!("{} (action.yml read from GitHub with --online)", go_quote(&r.raw)),
+        );
     }
 
     /// `checkURLAction`: `uses: https://{host}/{owner}/{repo}[/{path}]@{ref}`, which Forgejo and Gitea accept. It
@@ -1148,10 +1184,10 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ],
     action: ActionScope::Applies,
     action_except: &[],
-    // TODO(step 12): `r.online = env.online`
     new: |env| {
         let mut r = RuleAction::new(env.local_actions.clone());
         r.lock = WorkflowLock::of(env);
+        r.online = env.online.clone();
         vec![Box::new(r)]
     },
 };
