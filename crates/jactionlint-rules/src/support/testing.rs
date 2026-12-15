@@ -9,9 +9,15 @@ use crate::rule::{RuleEnv, RuleFactory};
 
 /// The findings of the rules of the factory for the workflow, with the configuration (YAML) if any.
 pub fn lint(factory: &RuleFactory, src: &str, cfg: Option<&str>) -> Vec<Error> {
-    let (w, errs) = jactionlint_workflow::parse(src);
+    let (_, errs) = jactionlint_workflow::parse(src);
     assert!(errs.is_empty(), "{errs:?}");
-    let w = w.unwrap();
+    lint_with_syntax_errors(factory, src, cfg)
+}
+
+/// [`lint`] of a workflow which may have syntax errors, as the linter runs the rules on what the parser could read.
+pub fn lint_with_syntax_errors(factory: &RuleFactory, src: &str, cfg: Option<&str>) -> Vec<Error> {
+    let (w, _) = jactionlint_workflow::parse(src);
+    let w = w.expect("the workflow has a syntax tree");
     let cfg = cfg.map(|c| Arc::new(jactionlint_config::parse_config(c.as_bytes()).unwrap()));
     let mut env = RuleEnv::new("ci.yaml", src.as_bytes(), ".");
     env.config = cfg.clone();
