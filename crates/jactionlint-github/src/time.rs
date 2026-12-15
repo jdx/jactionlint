@@ -50,7 +50,9 @@ pub fn from_unix(secs: i64, nanos: u32) -> SystemTime {
 /// s)` does.
 pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
     let b = s.as_bytes();
-    if b.len() < 20
+    // no RFC 3339 time has other characters, and the slices below are of bytes
+    if !s.is_ascii()
+        || b.len() < 20
         || b[4] != b'-'
         || b[7] != b'-'
         || !(b[10] == b'T' || b[10] == b't')
@@ -169,5 +171,15 @@ mod tests {
         assert!(parse_rfc3339("2026-10-13").is_none());
         let old = parse_rfc3339("1960-01-01T00:00:00Z").unwrap();
         assert_eq!(format_rfc3339_utc(old), "1960-01-01T00:00:00Z");
+    }
+
+    /// A time with other characters than ASCII is rejected, not a panic of a slice inside a character.
+    #[test]
+    fn non_ascii() {
+        for s in
+            ["2026-01-02T03:04:0éZ", "2026-01-02T03:04:05.é1Z", "2026-01-02T03:04:05+0é:00", "2026-01-02T03:04:05Zé"]
+        {
+            assert!(parse_rfc3339(s).is_none(), "{s}");
+        }
     }
 }
