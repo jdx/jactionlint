@@ -1,6 +1,7 @@
 //! The support code which the rules of two or more families share (docs/rust-port.md, "The families of rules").
 //! Code which one family alone uses lives with that family's rules.
 
+pub mod environment_gate;
 pub mod exprs;
 pub mod gate;
 pub mod helpers;
