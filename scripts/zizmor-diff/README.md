@@ -1,5 +1,8 @@
 # zizmor-diff
 
+> [!NOTE]
+> **Not ported to Rust yet.** zizmor-diff was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Its data stays: [mapping.json](./mapping.json) (which the upstream manager of `scripts/upstream` and [jactionlint and zizmor](../../docs/zizmor-parity.md) read), [corpus.txt](./corpus.txt) and [pedantic.yaml](./pedantic.yaml). Until the port, run zizmor and jactionlint on the same checkouts and compare their findings by hand. The rest of this page describes the tool of v2, which a v2 checkout still runs.
+
 `zizmor-diff` compares findings from [zizmor](https://docs.zizmor.sh/) and jactionlint across a corpus of repositories. Its report lists matching findings, findings that only one tool reports, and Zizmor audits with no jactionlint rule. Run it when you compare a rule with its Zizmor audit.
 
 ## When to run it
@@ -108,7 +111,7 @@ An audit without an entry shows up under "Unmapped zizmor audits" and is never m
 - Write in `notes` what differs, and update it when a rule changes. The note of `unsound-condition` says that `if-always-true` ignores the trailing newlines of a block scalar, which GitHub trims and zizmor reports.
 - The pinned zizmor version appears in the default of `--zizmor` here and in [fix-corpus](../fix-corpus/README.md), in `mise.toml`, in `mapping.json` and in the sentences of [the parity page](../../docs/zizmor-parity.md) and [the measurements ledger](../../docs/zizmor-measurements.md) that name the compared version. Change all of them together when you pin another version.
 
-The output shapes of both tools are read in [adapter.go](./adapter.go) and nowhere else. When the JSON output of jactionlint changes, edit `jactionlintArgs` and `parseJactionlint` there. When the SARIF of zizmor changes, edit `parseZizmor`.
+The output shapes of both tools are read in `adapter.go` of v2 and nowhere else. When the JSON output of jactionlint changes, edit `jactionlintArgs` and `parseJactionlint` there. When the SARIF of zizmor changes, edit `parseZizmor`.
 
 ## Tests
 

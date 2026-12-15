@@ -46,7 +46,7 @@ Each table lists the options of one group of `jactionlint --help`, in the order 
 | Option | Short | Value | Default | Effect |
 | --- | --- | --- | --- | --- |
 | `--help` | `-h` | | | Print the usage and the option list, then exit. |
-| `--version` | `-V` | | | Print the version, how this binary was installed, and the Go version and platform it was built for, then exit. |
+| `--version` | `-V` | | | Print the version, how this binary was installed, and the platform it was built for, then exit. |
 | `--verbose` | `-v` | | | Log to stderr what jactionlint does: the repository, the collected files and the time spent on each file. |
 | `--debug` | | | | Log debug output to stderr. It is meant for developing jactionlint. |
 | `--completion` | | `SHELL` | | Print the completion script of a shell and exit. SHELL is `bash`, `zsh`, `fish` or `powershell`; `pwsh` is accepted as `powershell`. Any other value exits with status 2. See [shell completion](./usage.md#shell-completion). |
@@ -56,7 +56,7 @@ Each table lists the options of one group of `jactionlint --help`, in the order 
 
 | Option | Short | Value | Default | Effect |
 | --- | --- | --- | --- | --- |
-| `--format` | `-f` | `FORMAT` | `text` | Output format: `text`, `oneline`, `json`, `jsonl`, `sarif`, `gcc`, `github`, `summary`, or a Go template that contains `{{ }}`. Any other value, and a template that does not parse, exits with status 2. See [the output formats](./output.md#format-error-messages). |
+| `--format` | `-f` | `FORMAT` | `text` | Output format: `text`, `oneline`, `json`, `jsonl`, `sarif`, `gcc`, `github`, `summary`, or a [Tera](https://keats.github.io/tera/docs/) template that contains `{{ }}` or `{% %}`. Any other value, a template that does not parse, and a Go template of v2 exit with status 2. See [the output formats](./output.md#format-error-messages). |
 | `--oneline` | | | | Print one line per finding. Same as `--format oneline`. |
 | `--rule-ids` | | | | Accepted for compatibility and without effect: the text formats always end a finding with its rule ID. |
 | `--color` | | `[=WHEN]` | `auto` | Colorize the output. WHEN is `always`, `never` or `auto`, which colors only on a terminal. `yes` and `true` mean `always`, `no` and `false` mean `never`, and a bare `--color` means `always`. A non-empty `NO_COLOR` turns color off in every mode, `always` included. Only `text` and `oneline` use color. |

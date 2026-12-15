@@ -65,7 +65,7 @@ Every option of actionlint has a two-dash spelling in jactionlint. The table nam
 | Print the help | `--help` (`-h`) | Prints to stdout. actionlint prints to stderr. |
 | Print the version | `--version` (`-V`) | |
 | Print verbose or debug logs | `--verbose` (`-v`), `--debug` | |
-| Choose the output format | `--format FORMAT` (`-f`) | Also takes the names `text`, `oneline`, `json`, `jsonl`, `sarif`, `gcc`, `github` and `summary`. A value that contains `{{ }}` is a Go template. |
+| Choose the output format | `--format FORMAT` (`-f`) | Also takes the names `text`, `oneline`, `json`, `jsonl`, `sarif`, `gcc`, `github` and `summary`. A value that contains `{{ }}` is a [Tera](./output.md#custom-templates) template. |
 | Print one line per finding | `--oneline` | Same as `--format oneline`. |
 | Force or disable color | `--color`, `--no-color` | `--color` takes a value only as `--color=never`, `--color=always` or `--color=auto`. A bare `--color` means always. |
 | Ignore findings | `--ignore PATTERN` (`-i`) | A regular expression on the message, or a rule ID. Repeatable. |
@@ -96,7 +96,7 @@ jactionlint parses the file strictly. A key that it does not know, such as the t
 <a id="from-the-checks-of-actionlint-to-rule-ids"></a>
 ## Find the rule behind a finding
 
-A finding of jactionlint ends with the ID of its rule, where actionlint prints its kind. The kind is still on every finding: it is the `kind` field of `--format json` and `{{.Kind}}` in a template. The table maps each kind of actionlint to the rules that report it, and [Rules](./rules.md) has the group, level and profile of each.
+A finding of jactionlint ends with the ID of its rule, where actionlint prints its kind. The kind is still on every finding: it is the `kind` field of `--format json` and `{{ f.kind }}` in a template. The table maps each kind of actionlint to the rules that report it, and [Rules](./rules.md) has the group, level and profile of each.
 
 | Label in actionlint | What it covers | Rules of jactionlint |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ The table lists what you can rely on besides the findings, checked by running bo
 | --- | --- | --- |
 | Text format | `file:line:col: message [label]`, followed by an excerpt of the source | The label is the rule ID, where actionlint prints the kind. |
 | Exit status | 0 for no findings, 1 for findings, 2 for an invalid option and 3 for a fatal error | A finding of level `warn` or `info` does not fail the run ([exit status](./cli.md#exit-status)). |
-| Templates | `--format` takes a Go template with the fields `Message`, `Filepath`, `Line`, `Column` and `Kind`, and `{{json .}}` keeps its keys | A finding has more fields, such as the rule ID, the severity and the documentation URL ([output formats](./output.md#format-error-messages)). |
+| Templates | `--format` takes a Go template with the fields `Message`, `Filepath`, `Line`, `Column` and `Kind`, and `{{json .}}` keeps its keys | `--format` takes a [Tera](./output.md#custom-templates) template, with the fields of `--format json` (`message`, `filepath`, `line`, `column`, `kind`) and more, such as the rule ID, the severity and the documentation URL. [Migrating to v3](./v3-migration.md#format-templates-use-tera) rewrites the Go templates in Tera. |
 | Ignore patterns | A regular expression on the message in `--ignore` and in `paths` | Some messages are reworded, and a pattern can be a rule ID. |
 | Config keys | `self-hosted-runner`, `config-variables` and `paths` | jactionlint has more keys, and it rejects keys that it does not know ([config file](#a-config-file-written-for-actionlint)). |
 
@@ -176,7 +176,7 @@ actionlint prints the same finding with another label and another wording:
   |   ^~
 ```
 
-`go test` runs the `correctness` profile on the workflow files and expected outputs that come from the tests of actionlint, with the config file of a workflow file when it has one. For each line of an expected output, jactionlint must report a finding with the same message, line, column and kind, and findings that the output does not list are not checked, because the profile may report more. The test has two limits. Where jactionlint words a message differently or accepts a construct that actionlint rejects, the expected output of the file was edited, so the test shows that the profile covers the checks of actionlint, not that every message is identical. It calls the library only, so the command line, exit statuses, output formats, config discovery and the online checks are not part of it.
+`cargo test` runs the `correctness` profile on the workflow files and expected outputs that come from the tests of actionlint, with the config file of a workflow file when it has one. For each line of an expected output, jactionlint must report a finding with the same message, line, column and kind, and findings that the output does not list are not checked, because the profile may report more. The test has two limits. Where jactionlint words a message differently or accepts a construct that actionlint rejects, the expected output of the file was edited, so the test shows that the profile covers the checks of actionlint, not that every message is identical. It calls the linter directly, so the command line, exit statuses, output formats, config discovery and the online checks are not part of it.
 
 <a id="what-is-stricter-than-actionlint"></a>
 ## Where jactionlint differs
@@ -275,7 +275,7 @@ The names of the action, the image, the hook and the problem matcher differ from
 
 ## Go programs that import actionlint
 
-A Go program that imports `github.com/rhysd/actionlint` imports `github.com/jdx/jactionlint/v2` instead, and the package is named `jactionlint`. A program that sets no profile runs the `default` profile. Set `Config.Profile` or `LinterOptions.Profile` to `ProfileCorrectness` to keep the checks of actionlint. [Go API](./api.md#go-api) describes the library.
+jactionlint v3 is written in Rust and has no Go library. A Go program that imports `github.com/rhysd/actionlint` can run the `jactionlint` command and read `--format json` instead, or import the library of v2, `github.com/jdx/jactionlint/v2`, which stays at the last release of v2. [Go API](./api.md#go-api) describes both.
 
 ## Next steps
 

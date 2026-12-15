@@ -6,8 +6,8 @@ description: jactionlint checks GitHub Actions workflows, composite actions and 
 ---
 
 <!--
-The page is drawn by theme/HomePage.vue, and the code blocks below fill its slots. TestDocsDemoIsCurrent
-(docs_demo_test.go) runs jactionlint on the demo:input block and compares its output with the demo:* blocks here and in
+The page is drawn by theme/HomePage.vue, and the code blocks below fill its slots. docs_demo_is_current
+(crates/jactionlint/tests/repo_guards.rs) runs jactionlint on the demo:input block and compares its output with the demo:* blocks here and in
 README.md, and home.data.ts reads the findings of demo:output to mark them in the workflow. The release workflow
 updates the pin of jdx/jactionlint in the CI workflow.
 

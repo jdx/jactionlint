@@ -179,6 +179,8 @@ The repository provides these hooks. They differ in where the jactionlint execut
 
 Without a shellcheck, the `jactionlint` hook does not check the shell scripts and prints a note, as [Companion programs](./install.md#companion-programs) describes.
 
+`jactionlint` and `jactionlint-shellcheck` build v2 from its Go source, so they work only with a `rev` of v2. v3 is written in Rust and has no Go source to build: with a `rev` of v3, use `jactionlint-docker` or `jactionlint-system`, or move to hk as described above.
+
 ### Pass options
 
 pre-commit puts `args` before the file names, so a hook accepts every option of `jactionlint`:

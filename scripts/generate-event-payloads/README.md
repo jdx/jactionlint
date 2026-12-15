@@ -9,7 +9,7 @@ The shapes say which properties an object has. They do not say anything about th
 Run it when GitHub adds an event or a property, or when the check reports a property that GitHub does send. You rarely start it by hand:
 
 - `cargo xtask generate` runs it with the other generators, and `mise run generate` runs `cargo xtask generate`. `cargo xtask generate event-payloads` runs it alone and writes the table in the repository.
-- The `generate` job of [release-please.yaml](../../.github/workflows/release-please.yaml) runs `cargo xtask generate` in every run of the workflow: on a push to `main`, on a weekly schedule and by hand. The job commits the result to the release pull request, and only while one is open.
+- The workflow [generate.yaml](../../.github/workflows/generate.yaml) runs `cargo xtask generate` every Saturday and opens a pull request with the changes (the branch `ci/generate`). Run it by hand when you need newer data sooner.
 
 The output is sorted and names the commit of octokit/webhooks and the version of the OpenAPI description, so a pull request that changes the file shows what changed upstream.
 

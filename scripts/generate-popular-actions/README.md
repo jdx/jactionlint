@@ -8,7 +8,7 @@ jactionlint reads the data set to check the inputs of popular actions ([Popular 
 
 - When you add an action or a tag to the registry: edit `popular_actions.json`, then regenerate the table.
 - `cargo xtask generate` runs it with the other generators, and `mise run generate` runs `cargo xtask generate`. `cargo xtask generate popular-actions` runs it alone and writes the table in the repository.
-- The `generate` job of [release-please.yaml](../../.github/workflows/release-please.yaml) runs it in every run of the workflow: on a push to `main`, on a weekly schedule and by hand. It first detects and registers new releases, then runs `cargo xtask generate`, and it commits the result to the release pull request, and only while one is open. A new release does not fail the job, because `-w` registers it instead of exiting with status 2, although a failed request still does. The output of the detection goes into the commit message and a comment of the pull request.
+- The workflow [generate.yaml](../../.github/workflows/generate.yaml) runs the detection below and then `cargo xtask generate` every Saturday, and opens a pull request with the changes and the output of the detection. Run it by hand when you need newer data sooner: `cargo xtask popular-actions -d -w -r scripts/generate-popular-actions/popular_actions.json` detects and registers new releases, then `cargo xtask generate popular-actions` writes the table. A new release does not fail the detection with `-w`, because `-w` registers it instead of exiting with status 2, although a failed request still does.
 
 ## Prerequisites
 
@@ -52,7 +52,7 @@ Detect new releases on GitHub:
 cargo xtask popular-actions -d
 ```
 
-Detect new releases and register them in the registry file, which adds the new tag to `tags` and advances `next`. This is the command that the `generate` job runs:
+Detect new releases and register them in the registry file, which adds the new tag to `tags` and advances `next`. This is the command that the workflow `generate.yaml` runs:
 
 ```sh
 cargo xtask popular-actions -d -w -r scripts/generate-popular-actions/popular_actions.json

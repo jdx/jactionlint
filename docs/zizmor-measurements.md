@@ -2,6 +2,9 @@
 
 This page is the dated ledger of the comparison between jactionlint and zizmor, for maintainers who decide whether a rule is ready for the default profile. It records the corpus, the commands, the figures and the cause of every difference, and it marks each figure that the repository cannot reproduce. Users who move from zizmor read [jactionlint and zizmor](./zizmor-parity.md) instead.
 
+> [!NOTE]
+> Every figure on this page was measured with jactionlint v2, the Go version, and its Go harness `scripts/zizmor-diff`. The harness is not ported to Rust yet, so `mise run zizmor-diff` and the `go run` commands below work only in a checkout of a v2 tag. Its inputs (`mapping.json`, `corpus.txt` and `pedantic.yaml`) stay in `scripts/zizmor-diff/`, and the rules of v3 report the same findings as v2 on the golden tests, so the figures still describe v3. [scripts/zizmor-diff/README.md](https://github.com/jdx/jactionlint/blob/main/scripts/zizmor-diff/README.md) says what is left.
+
 ## Record of the runs
 
 The page holds the figures of two runs and of a refresh. The first run ran on 2026-10-13 for this page and is reproducible with the repository and a local corpus. The second is the 1,109-repository run: its figures were committed between 2026-10-09 and 2026-10-12, and neither its corpus nor the jactionlint commit it ran with is recorded. The refresh repeated the harness on three smaller corpora after more pull requests had merged; it was recorded by commit `6c37517a` (#267) on 2026-10-13, and two of its corpora are not in the repository (see [the refresh on smaller corpora](#refresh-on-smaller-corpora)).
@@ -399,7 +402,7 @@ These reviews were recorded with the commits named in each entry. None of them c
 
 ## Lessons applied
 
-The issue tracker of zizmor is a list of false positives and false negatives that a rule of the same shape can have. Each row names the zizmor issue, what went wrong there, what jactionlint does and the test that pins it. "Handled" means jactionlint avoids the problem, "Not affected" means the fixture passes without a special case and is kept, and "Open" means the behavior of zizmor is not matched. The tests are in [`pitfalls_test.go`](https://github.com/jdx/jactionlint/blob/main/pitfalls_test.go) except where the last column names another file: four rows (#1481, #1619, #2130, #2210) are covered elsewhere.
+The issue tracker of zizmor is a list of false positives and false negatives that a rule of the same shape can have. Each row names the zizmor issue, what went wrong there, what jactionlint does and the test that pins it. "Handled" means jactionlint avoids the problem, "Not affected" means the fixture passes without a special case and is kept, and "Open" means the behavior of zizmor is not matched. The tests are in [`pitfalls_test.go`](https://github.com/jdx/jactionlint/blob/v2.7.2/pitfalls_test.go) except where the last column names another file: four rows (#1481, #1619, #2130, #2210) are covered elsewhere.
 
 | zizmor | What went wrong there | jactionlint | Test |
 | --- | --- | --- | --- |

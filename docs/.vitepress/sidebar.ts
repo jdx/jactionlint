@@ -39,6 +39,7 @@ export const sidebar: SidebarItem[] = [
     text: "Moving to jactionlint",
     items: [
       { text: "Coming from actionlint", link: "/actionlint" },
+      { text: "Migrating to v3", link: "/v3-migration" },
       { text: "Migrating to v2", link: "/v2-migration" },
       { text: "jactionlint and zizmor", link: "/zizmor-parity" },
       { text: "zizmor comparison details", link: "/zizmor-measurements" },

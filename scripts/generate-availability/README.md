@@ -9,7 +9,7 @@ GitHub Actions limits contexts and functions to certain places. For example, onl
 Run it when GitHub changes the table or when you change the script. You rarely start it by hand:
 
 - `cargo xtask generate` runs it with the other generators, and `mise run generate` runs `cargo xtask generate`. `cargo xtask generate availability` runs it alone and writes the table in the repository.
-- The `generate` job of [release-please.yaml](../../.github/workflows/release-please.yaml) runs `cargo xtask generate` in every run of the workflow: on a push to `main`, on a weekly schedule and by hand. The job commits the result to the release pull request, and only while one is open.
+- The workflow [generate.yaml](../../.github/workflows/generate.yaml) runs `cargo xtask generate` every Saturday and opens a pull request with the changes (the branch `ci/generate`). Run it by hand when you need newer data sooner.
 
 ## Prerequisites
 

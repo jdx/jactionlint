@@ -32,7 +32,7 @@ The step does not run in the pre-commit hook. A failure means one of these:
 cargo xtask check-checks [-fix] [-quiet] FILE
 ```
 
-The tool takes exactly one file. The flags take one dash or two (`-fix`, `--fix`), as the flag package of Go reads them in v2.
+The tool takes exactly one file. The flags of check-checks take one dash or two (`-fix`, `--fix`), as the flag package of Go read them in v2.
 
 | Command | What it does |
 | --- | --- |
@@ -227,7 +227,7 @@ The link goes to the site root on purpose. A script of the home page moves a has
 - `Example config:` and `Example file:` go between the input and `Output:`, and a section must not repeat the config in another block: the copy is not checked and goes stale.
 - A skipped playground link is not a reason to skip the output. Only `<!-- Skip update output -->` stops the check, and `checks_page_skips_no_output` rejects it on the checks page.
 - Do not edit a generated block or a `[Playground]` link by hand. The next run overwrites them.
-- The index at the top of the page is written by hand. The tool leaves everything above the first anchor alone, and `TestChecksIndexListsEverySection` keeps the index complete.
+- The index at the top of the page is written by hand. The tool leaves everything above the first anchor alone, and `checks_index_lists_every_section` keeps the index complete.
 - A change to the message of any rule changes the output of every example that shows it. Review the diff before you commit it.
 - An example input always makes jactionlint report something. To show code that jactionlint accepts, put it in a fence that no `Example input:` line precedes. The tool ignores such a fence.
 
@@ -235,11 +235,11 @@ The link goes to the site root on purpose. A script of the home page moves a has
 
 `cargo test -p xtask check_checks` runs the tool over the fixtures in `scripts/check-checks/testdata`: each `ok/*.in` must become the matching `ok/*.out` (comparing the content of a new link, not its bytes), each `ok/*.out` must be current, and each `err/*.md` must fail. `checks_page_is_current` checks the checks page. Other tests read the checks page itself:
 
-- `TestEveryRuleCanBeExplained` and `TestRuleRegistryIsWellFormed` require an anchor for the `DocsAnchor` of every rule.
-- `TestActionScopeIsDocumented` requires the section `check-composite-actions` to name every rule ID in backticks.
-- `TestChecksIndexListsEverySection` requires the index above the first anchor of the page to link every section and every subsection that has an anchor of its own. Add the link there when you add a section.
+- `every_rule_can_be_explained` (`crates/jactionlint/src/cli/explain.rs`) and `rule_registry_is_well_formed` (`crates/jactionlint/tests/repo_guards.rs`) require an anchor for the `docs_anchor` of every rule.
+- `action_scope_is_documented` (`repo_guards.rs`) requires the section `check-composite-actions` to name every rule ID in backticks.
+- `checks_index_lists_every_section` (`repo_guards.rs`) requires the index above the first anchor of the page to link every section and every subsection that has an anchor of its own. Add the link there when you add a section.
 - `checks_page_skips_no_output` (in `check_checks/tests.rs`) fails when the checks page has an `<!-- Skip update output -->` line.
-- `TestActionsLockDocsExample` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
+- `docs_example` of `crates/jactionlint/tests/actions_lock.rs` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
 
 ## Next steps
 

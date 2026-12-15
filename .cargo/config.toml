@@ -1,11 +1,15 @@
-
-# The release (release-v3.yaml) and the Windows tests build with it.
+[alias]
 # The tools of the repository (crates/xtask): `cargo xtask help` lists them
+xtask = "run --quiet --package xtask --"
+
 # Windows (MSVC): link the C runtime into the executable, as the Go binaries of v2 are self-contained. Without it the
 # binary needs the Visual C++ redistributable (vcruntime140.dll), which Windows Server Core and fresh machines lack.
-[alias]
-[target.aarch64-pc-windows-msvc]
-[target.i686-pc-windows-msvc]
+# The release (release-v3.yaml) and the Windows tests build with it.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
-xtask = "run --quiet --package xtask --"
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

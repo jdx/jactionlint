@@ -3,8 +3,15 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing rules. Follow the
 [upstream feature review guide](docs/upstream-feature-review.md) when updating or porting analyzers.
 
+jactionlint is written in Rust: a Cargo workspace with the crates in `crates/` (v2 was Go; see
+[docs/rust-port.md](docs/rust-port.md)). Rules live in `crates/jactionlint-rules`, their metadata in
+`crates/jactionlint-config/src/rule_table.rs`, and the tools of the repository in `crates/xtask` (`cargo xtask help`).
+
 For upstream tracking changes, run `mise run upstream:setup`, `mise run upstream:check` and `mise run upstream:test`. For
-feature changes, run focused Go tests and `mise run test`. A pin does not replace feature review or implementation.
+feature changes, run focused tests (`cargo test -p <crate> <name>`), then `mise run test` (`cargo test --workspace`) and
+`mise run lint` (`hk check --all`: `cargo fmt`, clippy with `-D warnings`, and the checks of the generated docs). A pin
+does not replace feature review or implementation. Upstream actionlint is Go: porting one of its features means writing
+it in Rust, with the messages and positions its tests show.
 
 Keep rule IDs stable and record intentional differences in `scripts/zizmor-diff/mapping.json` and `docs/zizmor-parity.md`.
 Report what you measured. When asked to implement a feature, add tests and docs and prepare a PR unless the user requests a
