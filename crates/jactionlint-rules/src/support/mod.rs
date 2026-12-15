@@ -15,5 +15,7 @@ pub mod refs;
 pub mod run_context;
 pub mod sites;
 pub mod source;
+#[cfg(test)]
+pub mod testing;
 pub mod unpinned_uses;
 pub mod walk;

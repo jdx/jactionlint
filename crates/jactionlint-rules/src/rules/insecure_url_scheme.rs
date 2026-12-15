@@ -8,9 +8,10 @@ use jactionlint_shell::runscript::{Command, Word};
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow, go_space};
 use regex::Regex;
 
-use super::download_util::{ShellScope, is_local_host, rule_enabled, url_parts};
+use super::download_util::{ShellScope, is_local_host, url_parts};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::helpers::rule_enabled;
 
 /// `RuleInsecureURLScheme`: reports the URLs that `curl`, `wget`, `git` and the package managers are given in a
 /// `run:` script, and inputs of actions in `with:` whose whole value is such a URL. URLs of hosts that cannot be
@@ -224,7 +225,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "insecure-url-scheme") {
+        if !rule_enabled(env.config.as_deref(), "insecure-url-scheme") {
             return vec![];
         }
         vec![Box::new(RuleInsecureUrlScheme::new())]

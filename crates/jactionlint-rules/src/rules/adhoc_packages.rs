@@ -7,10 +7,10 @@ use std::sync::Arc;
 use jactionlint_shell::runscript::{self, Command, Install, KIND_PATH, Word};
 use jactionlint_workflow::ast::{Exec, ExecRun, Job, Pos, Step, Workflow, go_space};
 
-use super::download_util::rule_enabled;
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::quote;
+use crate::support::helpers::rule_enabled;
 use crate::support::run_context::{RunContext, script_origin};
 
 /// `RuleAdhocPackages`: a package installed by name is usually not pinned, and even when it is, its dependencies are
@@ -271,7 +271,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "adhoc-packages") {
+        if !rule_enabled(env.config.as_deref(), "adhoc-packages") {
             return vec![];
         }
         vec![Box::new(RuleAdhocPackages::new())]

@@ -4,9 +4,10 @@ use jactionlint_core::gofmt::{go_quote, go_to_lower};
 use jactionlint_shell::runscript::Script;
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 
-use super::download_util::{ShellScope, rule_enabled};
+use super::download_util::ShellScope;
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::helpers::rule_enabled;
 
 /// `RuleInsecureSSHKeyscan`: the scan trusts whatever key the server presents when the job runs (trust on first
 /// use). A script that prints the fingerprints of the scanned keys with `ssh-keygen -l` is assumed to compare them,
@@ -114,7 +115,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "insecure-ssh-keyscan") {
+        if !rule_enabled(env.config.as_deref(), "insecure-ssh-keyscan") {
             return vec![];
         }
         vec![Box::new(RuleInsecureSshKeyscan::new())]

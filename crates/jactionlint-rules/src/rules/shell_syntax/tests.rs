@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::pass::Visitor;
-use crate::rule::new_builtin_rules;
+use crate::rule::{RuleEnv, new_builtin_rules};
+use jactionlint_config::Config;
 use jactionlint_config::registry::Profile;
 use jactionlint_core::Error;
 

@@ -8,9 +8,10 @@ use jactionlint_shell::runscript::{Command, ShellPipe, Word};
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 use regex::Regex;
 
-use super::download_util::{ShellScope, is_local_host, matches_allowed_url, rule_enabled, url_parts};
+use super::download_util::{ShellScope, is_local_host, matches_allowed_url, url_parts};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::helpers::rule_enabled;
 use crate::support::run_context::AnalyzedRun;
 
 /// `RuleUnverifiedDownload`: reports
@@ -650,7 +651,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "unverified-download") {
+        if !rule_enabled(env.config.as_deref(), "unverified-download") {
             return vec![];
         }
         vec![Box::new(RuleUnverifiedDownload::new())]

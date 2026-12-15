@@ -16,14 +16,14 @@
 //! replaced by underscores of the same length before parsing (see [`sanitize_script_expressions`]), so the offset of
 //! an error is also an offset of the script in the workflow.
 
-use jactionlint_config::Config;
 use jactionlint_shell::runscript::syntax_error;
 use jactionlint_workflow::ast::{Defaults, Exec, ExecRun, Job, Pos, Runner, Step, Str, Workflow};
 
 use crate::pass::{Pass, VisitResult};
-use crate::rule::{ActionScope, Rule, RuleBase, RuleEnv, RuleFactory};
+use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::pipeline_without_pipefail::{RunnerLabelKind, classify_runner_label};
 use crate::support::exprs::placeholders;
+use crate::support::helpers::rule_enabled;
 use crate::support::run_context::RunContext;
 
 /// The parts of the job which the rule reads besides the [`RunContext`].
@@ -210,13 +210,6 @@ fn known_unix_runner(r: Option<&Runner>) -> bool {
 /// removes this constant, and the factory then stays silent when shellcheck runs.
 const SHELLCHECK_PORTED: bool = false;
 
-fn rule_enabled(env: &RuleEnv<'_>, id: &str) -> bool {
-    match &env.config {
-        Some(c) => c.rule_enabled(id),
-        None => Config::default().rule_enabled(id),
-    }
-}
-
 /// The factory of the rule, which `rule::PORTED` lists.
 pub static FACTORY: RuleFactory = RuleFactory {
     name: "shell-syntax",
@@ -224,13 +217,14 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        if !rule_enabled(env, "shell-syntax") {
+        if !rule_enabled(env.config.as_deref(), "shell-syntax") {
             return vec![];
         }
         // shellcheck reports the same mistakes (SC1xxx) when it runs. The factory of shellcheck runs before this one
         // and records that it could not be created; a rule which is switched off in the configuration still runs the
         // command, but its findings are dropped, so the built-in parser is needed then too.
-        if SHELLCHECK_PORTED && !env.skipped.contains("shellcheck") && rule_enabled(env, "shellcheck") {
+        if SHELLCHECK_PORTED && !env.skipped.contains("shellcheck") && rule_enabled(env.config.as_deref(), "shellcheck")
+        {
             return vec![];
         }
         vec![Box::new(RuleShellSyntax::new())]

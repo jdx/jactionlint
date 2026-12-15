@@ -3,20 +3,10 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use jactionlint_config::Config;
 use jactionlint_core::gofmt::{go_equal_fold, go_to_lower};
 use jactionlint_workflow::ast::{ExecRun, Job, Workflow, go_space};
 
-use crate::rule::RuleEnv;
 use crate::support::run_context::{AnalyzedRun, analyze_script};
-
-/// `env.config.RuleEnabled(id)` of a factory: without a configuration, the rule runs as with the default one.
-pub(crate) fn rule_enabled(env: &RuleEnv<'_>, id: &str) -> bool {
-    match &env.config {
-        Some(c) => c.rule_enabled(id),
-        None => Config::default().rule_enabled(id),
-    }
-}
 
 /// `shellScope`: tracks the shell that a `run:` step uses, so that a rule analyzes only the scripts that are written
 /// for bash or sh. The default shell of Windows runners is pwsh, and the analyzer does not understand it, so such
@@ -279,44 +269,7 @@ mod tests {
 /// The linting of a workflow by one rule, for the tests of the rules of this family.
 #[cfg(test)]
 pub(crate) mod testing {
-    use std::sync::Arc;
-
-    use jactionlint_core::Error;
-
-    use crate::pass::Visitor;
-    use crate::rule::{RuleEnv, RuleFactory};
-
-    /// The findings of the rules of the factory for the workflow, with the configuration (YAML) if any.
-    pub fn lint(factory: &RuleFactory, src: &str, cfg: Option<&str>) -> Vec<Error> {
-        let (w, errs) = jactionlint_workflow::parse(src);
-        assert!(errs.is_empty(), "{errs:?}");
-        let w = w.unwrap();
-        let cfg = cfg.map(|c| Arc::new(jactionlint_config::parse_config(c.as_bytes()).unwrap()));
-        let mut env = RuleEnv::new("ci.yaml", src.as_bytes(), ".");
-        env.config = cfg.clone();
-        let mut rules = (factory.new)(&mut env);
-        for r in &mut rules {
-            if let Some(c) = &cfg {
-                r.base_mut().set_config(c.clone());
-            }
-        }
-        let mut v = Visitor::new();
-        for r in &mut rules {
-            v.add_pass(r.as_mut());
-        }
-        v.visit(&w).unwrap();
-        drop(v);
-        let mut out = Vec::new();
-        for r in &mut rules {
-            out.extend(r.base_mut().take_errs());
-        }
-        out
-    }
-
-    /// The lines of the findings with the ID.
-    pub fn lines(errs: &[Error], id: &str) -> Vec<usize> {
-        errs.iter().filter(|e| e.id == id).map(|e| e.line).collect()
-    }
+    pub use crate::support::testing::{lines, lint};
 
     /// `downloadWorkflow`: the script in a one step workflow. Line 7 of the result is the first line of the script.
     pub fn download_workflow(script: &str) -> String {

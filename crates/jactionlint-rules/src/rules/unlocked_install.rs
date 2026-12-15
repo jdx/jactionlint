@@ -21,7 +21,6 @@ mod scripts;
 #[cfg(test)]
 mod tests;
 
-use jactionlint_config::Config;
 use jactionlint_shell::runscript::{Command, Install, Script};
 use jactionlint_workflow::ast::{Exec, ExecRun, Job, Pos, Step, Str, Workflow, go_space};
 use jactionlint_workflow::uses::UsesRef;
@@ -30,6 +29,7 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::repo_files::{RepoFiles, command_dirs, go_is_abs, go_is_local, go_join};
 use crate::support::helpers::quote;
+use crate::support::helpers::rule_enabled;
 use crate::support::run_context::{AnalyzedRun, RunContext};
 
 const ID: &str = "unlocked-install";
@@ -331,11 +331,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action: ActionScope::Applies,
     action_except: &[],
     new: |env| {
-        let enabled = match &env.config {
-            Some(c) => c.rule_enabled(ID),
-            None => Config::default().rule_enabled(ID),
-        };
-        if !enabled {
+        if !rule_enabled(env.config.as_deref(), ID) {
             return Vec::new();
         }
         vec![Box::new(RuleUnlockedInstall::new(env.project_root.unwrap_or_default()))]
