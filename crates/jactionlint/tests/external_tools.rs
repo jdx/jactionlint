@@ -232,7 +232,13 @@ fn failing_shellcheck_is_an_error() {
     let file = tool_project("failing_shellcheck");
     let (status, _, stderr) = run(Path::new("/bin:/usr/bin"), None, &["--shellcheck=false", "--pyflakes=", f(&file)]);
     assert_eq!(status, 3, "{stderr}");
-    assert!(stderr.contains("did not run successfully while checking script at line 11"), "{stderr}");
+    // Both bash scripts (lines 11 and 12) run at once, and the error is the one of whichever fails first, as in v2
+    assert!(
+        ["11", "12"]
+            .iter()
+            .any(|l| stderr.contains(&format!("did not run successfully while checking script at line {l},"))),
+        "{stderr}"
+    );
     assert!(stderr.contains("exited with status 1 but stdout was empty"), "{stderr}");
 }
 
