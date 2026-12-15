@@ -8,7 +8,7 @@ use jactionlint_yaml::{Kind, Node};
 
 /// The Go value of a scalar (`resolve` in resolver.go).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Scalar {
+pub enum Scalar {
     Null,
     Bool(bool),
     /// A Go `int` (or `int64`, the same on 64-bit platforms).
@@ -24,7 +24,7 @@ pub(crate) enum Scalar {
 }
 
 /// `strconv.ParseInt(s, 0, 64)`, then `strconv.ParseUint(s, 0, 64)`.
-pub(crate) fn parse_go_int(s: &str) -> Option<Scalar> {
+pub fn parse_go_int(s: &str) -> Option<Scalar> {
     let (neg, rest) = match s.as_bytes().first() {
         Some(b'+') => (false, &s[1..]),
         Some(b'-') => (true, &s[1..]),
@@ -68,7 +68,7 @@ fn parse_go_uint(s: &str) -> Option<u64> {
 
 /// The resolved value of a scalar node. The tag of the node is the one jactionlint-yaml resolved, like the tag yaml.v4
 /// puts in the node.
-pub(crate) fn scalar(n: &Node) -> Scalar {
+pub fn scalar(n: &Node) -> Scalar {
     match n.tag.as_str() {
         "!!null" => Scalar::Null,
         "!!bool" => Scalar::Bool(matches!(n.value.as_str(), "true" | "True" | "TRUE")),
@@ -102,7 +102,7 @@ fn tag_of(n: &Node) -> String {
 
 /// Collects the errors of one decode, as the `Constructor` of yaml.v4 does.
 #[derive(Debug, Default)]
-pub(crate) struct Ctor {
+pub struct Ctor {
     pub errors: Vec<String>,
 }
 
@@ -309,7 +309,7 @@ impl Ctor {
 }
 
 /// `time.ParseDuration`, in nanoseconds.
-pub(crate) fn parse_duration(s: &str) -> Option<i64> {
+pub fn parse_duration(s: &str) -> Option<i64> {
     let orig = s;
     let mut s = s;
     let mut neg = false;
@@ -414,7 +414,7 @@ pub(crate) fn parse_duration(s: &str) -> Option<i64> {
 
 /// A value decoded into `any`: what the options of a rule are before they are checked.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Any {
+pub enum Any {
     Null,
     Bool(bool),
     Int(i64),
@@ -470,7 +470,7 @@ impl Ctor {
 }
 
 /// Formats a float64 like Go's `%v`: the shortest representation, with an exponent from 1e21 and below 1e-4.
-pub(crate) fn go_v_float(f: f64) -> String {
+pub fn go_v_float(f: f64) -> String {
     if f.is_nan() {
         return "NaN".to_string();
     }

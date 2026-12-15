@@ -25,6 +25,7 @@ use jactionlint_config::{
 };
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_core::{Error, Severity, error};
+use jactionlint_rules::support::action_metadata::{LocalActionsCache, LocalActionsCacheFactory};
 use jactionlint_rules::{DebugLog, Rule, RuleEnv, Visitor, new_builtin_rules, ported_rule_ids};
 use jactionlint_workflow::ast::Workflow;
 use jactionlint_workflow::graph::{CallGraph, project_workflow_files};
@@ -752,6 +753,10 @@ impl Linter {
                 None => self.project_at(p)?,
             });
         }
+        // One cache of the metadata of local actions per repository (#173)
+        let mut acf = LocalActionsCacheFactory::new(self.debug_log());
+        let caches: Vec<Arc<LocalActionsCache>> =
+            projs.iter().map(|p| acf.get_cache(p.as_ref().map(|p| p.root_dir()))).collect();
         let results: Vec<Mutex<Option<Result<FileResult, String>>>> = paths.iter().map(|_| Mutex::new(None)).collect();
         let next = AtomicUsize::new(0);
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paths.len());
@@ -763,7 +768,7 @@ impl Linter {
                         if i >= paths.len() {
                             break;
                         }
-                        let r = self.lint_one_quietly(&paths[i], projs[i].as_ref());
+                        let r = self.lint_one_quietly(&paths[i], projs[i].as_ref(), &caches[i]);
                         *results[i].lock().unwrap() = Some(r);
                     }
                 });
@@ -777,10 +782,16 @@ impl Linter {
         Ok(ws)
     }
 
-    fn lint_one_quietly(&self, file: &str, proj: Option<&Arc<Project>>) -> Result<FileResult, String> {
+    fn lint_one_quietly(
+        &self,
+        file: &str,
+        proj: Option<&Arc<Project>>,
+        actions: &Arc<LocalActionsCache>,
+    ) -> Result<FileResult, String> {
         let src = gopath::read_file(file).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(file)))?;
         let path = self.rel_to_cwd(file);
-        let errs = self.check(&path, &src, proj).map_err(|e| format!("fatal error while checking {path}: {e}"))?;
+        let errs =
+            self.check(&path, &src, proj, actions).map_err(|e| format!("fatal error while checking {path}: {e}"))?;
         Ok(new_file_result(file, &path, src, errs))
     }
 
@@ -792,7 +803,8 @@ impl Linter {
         };
         let src = gopath::read_file(path).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(path)))?;
         let shown = self.rel_to_cwd(path);
-        let errs = self.check(&shown, &src, project.as_ref())?;
+        let actions = self.local_actions_cache(project.as_ref());
+        let errs = self.check(&shown, &src, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, &shown, src, errs))
     }
 
@@ -815,7 +827,8 @@ impl Linter {
         {
             project = self.project_at(path)?;
         }
-        let errs = self.check(path, content, project.as_ref())?;
+        let actions = self.local_actions_cache(project.as_ref());
+        let errs = self.check(path, content, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }
 
@@ -874,8 +887,22 @@ impl Linter {
         Ok(out)
     }
 
+    /// `NewLocalActionsCache`: the cache of the metadata of local actions for a file linted alone.
+    fn local_actions_cache(&self, project: Option<&Arc<Project>>) -> Arc<LocalActionsCache> {
+        Arc::new(match project {
+            Some(p) => LocalActionsCache::new(p.root_dir(), self.debug_log()),
+            None => LocalActionsCache::null(self.debug_log()),
+        })
+    }
+
     /// `check`: the findings of one file, after the ignores and the baseline. The path is the one shown.
-    fn check(&self, path: &str, content: &[u8], project: Option<&Arc<Project>>) -> Result<Vec<Error>, String> {
+    fn check(
+        &self,
+        path: &str,
+        content: &[u8],
+        project: Option<&Arc<Project>>,
+        actions: &Arc<LocalActionsCache>,
+    ) -> Result<Vec<Error>, String> {
         let start = Instant::now();
         self.log(&format!("Linting {path}"));
         if let Some(p) = project {
@@ -945,6 +972,7 @@ impl Linter {
             env.action = is_action;
             env.project_root = project.map(|p| p.root_dir());
             env.graph = graph_ref;
+            env.local_actions = actions.clone();
             env.config = cfg.clone();
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {

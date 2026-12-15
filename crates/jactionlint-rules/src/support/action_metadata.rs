@@ -1,0 +1,512 @@
+//! The metadata of local actions (action_metadata.go): `ActionMetadata`, decoded from an action.yml as yaml.v4 decodes
+//! it into the Go structs of v2, and `LocalActionsCache`, which reads the metadata of the actions of one repository
+//! once for all the files linted with it.
+//!
+//! The linter creates one cache per repository for a run over several files (`LocalActionsCacheFactory`) and one
+//! for each file linted alone, and hands it to the factories of the rules in [`crate::RuleEnv::local_actions`].
+
+use std::any::Any as StdAny;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use indexmap::IndexMap;
+use jactionlint_config::construct::{Any, Ctor};
+use jactionlint_config::gopath;
+use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use jactionlint_workflow::uses::canon_local_uses_spec;
+use jactionlint_yaml::{Kind, Node};
+
+use crate::pass::DebugLog;
+
+/// `ActionMetadataInput`: an input of the `inputs` section of action.yml.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ActionMetadataInput {
+    /// The name as it is written.
+    pub name: String,
+    /// The input is mandatory: `required: true` without a `default`.
+    pub required: bool,
+    /// The input has a `deprecationMessage` key.
+    pub deprecated: bool,
+    /// The deprecation message without the spaces around it.
+    pub deprecation_message: String,
+}
+
+/// `ActionMetadataOutput`: an output of the `outputs` section of action.yml.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ActionMetadataOutput {
+    pub name: String,
+}
+
+/// `ActionMetadataRuns`: the `runs` section of action.yml. A string which is not written is empty; a list or a
+/// mapping which is not written (or is null) is `None`, as a nil slice or map of Go.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionMetadataRuns {
+    pub using: String,
+    pub main: String,
+    pub pre: String,
+    pub pre_if: String,
+    pub post: String,
+    pub post_if: String,
+    /// The steps of a composite action, each decoded into Go's `any`.
+    pub steps: Option<Vec<Any>>,
+    pub image: String,
+    pub pre_entrypoint: String,
+    pub entrypoint: String,
+    pub post_entrypoint: String,
+    pub args: Option<Vec<Any>>,
+    /// A `map[string]any`, in the order of the file.
+    pub env: Option<Vec<(String, Any)>>,
+}
+
+/// `ActionMetadataBranding`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ActionMetadataBranding {
+    pub icon: String,
+    pub color: String,
+}
+
+/// `ActionMetadata`: what jactionlint reads of an action.yml. The inputs and outputs are keyed by their names in lower
+/// case, since they are case-insensitive, and kept in the order of the file (v2 keeps them in a Go map).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionMetadata {
+    dir: String,
+    file: String,
+    pub name: String,
+    pub description: String,
+    /// `None` when the file has no `inputs` (a nil map of Go).
+    pub inputs: Option<IndexMap<String, ActionMetadataInput>>,
+    pub outputs: Option<IndexMap<String, ActionMetadataOutput>>,
+    pub skip_inputs: bool,
+    pub skip_outputs: bool,
+    pub runs: ActionMetadataRuns,
+    pub branding: ActionMetadataBranding,
+}
+
+impl ActionMetadata {
+    /// `Dir`: the directory of the action.
+    pub fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    /// `Path`: the path of the metadata file.
+    pub fn path(&self) -> String {
+        gopath::join(&[&self.dir, &self.file])
+    }
+
+    /// The inputs, in the order of the file.
+    pub fn inputs(&self) -> impl Iterator<Item = (&String, &ActionMetadataInput)> {
+        self.inputs.iter().flat_map(|m| m.iter())
+    }
+
+    /// The input with the ID in lower case.
+    pub fn input(&self, id: &str) -> Option<&ActionMetadataInput> {
+        self.inputs.as_ref().and_then(|m| m.get(id))
+    }
+
+    /// The outputs, in the order of the file.
+    pub fn outputs(&self) -> impl Iterator<Item = (&String, &ActionMetadataOutput)> {
+        self.outputs.iter().flat_map(|m| m.iter())
+    }
+}
+
+/// `expectedMapping` (reusable_workflow.go).
+fn expected_mapping(what: &str, n: &Node) -> String {
+    format!(
+        "yaml: {what} must be mapping node but {} node was found at line {}, column {}",
+        n.kind.name(),
+        n.line,
+        n.column
+    )
+}
+
+/// The fields of a mapping decoded into a Go struct (`mappingStruct` of yaml.v4), in the order they are set: the keys
+/// of the mapping, then the keys of a merge (`<<`) which the mapping does not set. `None` for a null node or an error.
+fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(String, &'a Node)>> {
+    let pairs = c.mapping(n, go_type)?;
+    let mut fields: Vec<(String, &'a Node)> = Vec::new();
+    let mut merge = None;
+    for (k, v) in &pairs {
+        if k.kind == Kind::Scalar && k.tag == "!!merge" {
+            merge = Some(*v);
+            continue;
+        }
+        if let Some(name) = c.key(k) {
+            fields.push((name, v));
+        }
+    }
+    if let Some(m) = merge {
+        let maps: Vec<&Node> = match m.kind {
+            Kind::Mapping => vec![m],
+            Kind::Sequence if m.content.iter().all(|x| x.kind == Kind::Mapping) => {
+                m.content.iter().map(|x| &**x).collect()
+            }
+            _ => {
+                c.custom_error(m, "map merge requires map or sequence of maps as the value");
+                return Some(fields);
+            }
+        };
+        for mm in maps {
+            if let Some(more) = struct_fields(c, mm, go_type) {
+                for (k, v) in more {
+                    if !fields.iter().any(|(f, _)| *f == k) {
+                        fields.push((k, v));
+                    }
+                }
+            }
+        }
+    }
+    Some(fields)
+}
+
+/// Decodes into a Go `string`, the empty string for null.
+fn string_field(c: &mut Ctor, n: &Node) -> String {
+    c.string(n, "string").unwrap_or_default()
+}
+
+/// Decodes into a `[]any`.
+fn any_slice(c: &mut Ctor, n: &Node) -> Option<Vec<Any>> {
+    let items = c.sequence(n, "[]interface {}")?;
+    Some(items.iter().map(|i| c.any(i)).collect())
+}
+
+/// Decodes into a `map[string]any`.
+fn any_map(c: &mut Ctor, n: &Node) -> Option<Vec<(String, Any)>> {
+    let pairs = c.mapping(n, "map[string]interface {}")?;
+    let mut m: Vec<(String, Any)> = Vec::new();
+    for (k, v) in pairs {
+        let Some(k) = c.key(k) else { continue };
+        let v = c.any(v);
+        match m.iter_mut().find(|(x, _)| *x == k) {
+            Some(e) => e.1 = v,
+            None => m.push((k, v)),
+        }
+    }
+    Some(m)
+}
+
+/// `ActionMetadataInputs.UnmarshalYAML`. An error is added to the constructor; the inputs are returned with the
+/// error about an unexpected key, which does not stop the decoding.
+fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetadataInput>> {
+    if n.is_null() {
+        return None;
+    }
+    if n.kind != Kind::Mapping {
+        c.custom_error(n, expected_mapping("inputs", n));
+        return None;
+    }
+    let mut err = None;
+    let mut md: IndexMap<String, ActionMetadataInput> = IndexMap::new();
+    for p in n.content.chunks(2).filter(|p| p.len() == 2) {
+        let (k, v) = (&p[0].value, &*p[1]);
+
+        // v.Decode(&m) into `actionInputMetadata`: a decode of its own, whose errors are returned as they are
+        let mut d = Ctor::default();
+        let (mut required, mut has_default, mut deprecation) = (false, false, String::new());
+        if let Some(fields) = struct_fields(&mut d, v, "jactionlint.actionInputMetadata") {
+            for (name, f) in fields {
+                match name.as_str() {
+                    "required" => {
+                        if let Some(b) = d.bool(f) {
+                            required = b;
+                        }
+                    }
+                    "default" => {
+                        if d.string(f, "string").is_some() {
+                            has_default = true;
+                        }
+                    }
+                    "deprecationMessage" => deprecation = string_field(&mut d, f),
+                    _ => {}
+                }
+            }
+        }
+        if !d.errors.is_empty() {
+            c.errors.extend(d.errors);
+            return None;
+        }
+
+        let id = go_to_lower(k);
+        if md.contains_key(&id) {
+            c.custom_error(n, format!("input {} is duplicated", go_quote(k)));
+            return None;
+        }
+
+        // The value of `deprecationMessage: ` is null, so whether the key exists is told from the keys
+        let mut dep = false;
+        if v.kind == Kind::Mapping {
+            for kv in v.content.iter().step_by(2) {
+                match kv.value.as_str() {
+                    "deprecationMessage" => dep = true,
+                    "description" | "required" | "default" => {}
+                    // Not returned at once, so that the metadata is still returned with the error (lenient decoding)
+                    other => {
+                        err =
+                            Some(format!("unexpected key {} for definition of input {}", go_quote(other), go_quote(k)))
+                    }
+                }
+            }
+        }
+
+        md.insert(
+            id,
+            ActionMetadataInput {
+                name: k.clone(),
+                required: required && !has_default,
+                deprecated: dep,
+                deprecation_message: deprecation.trim().to_string(),
+            },
+        );
+    }
+    if let Some(e) = err {
+        c.custom_error(n, e);
+    }
+    Some(md)
+}
+
+/// `ActionMetadataOutputs.UnmarshalYAML`.
+fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetadataOutput>> {
+    if n.is_null() {
+        return None;
+    }
+    if n.kind != Kind::Mapping {
+        c.custom_error(n, expected_mapping("outputs", n));
+        return None;
+    }
+    let mut md = IndexMap::new();
+    for k in n.content.iter().step_by(2) {
+        let id = go_to_lower(&k.value);
+        if md.contains_key(&id) {
+            c.custom_error(n, format!("output {} is duplicated", go_quote(&k.value)));
+            return None;
+        }
+        md.insert(id, ActionMetadataOutput { name: k.value.clone() });
+    }
+    Some(md)
+}
+
+fn decode_runs(c: &mut Ctor, n: &Node, r: &mut ActionMetadataRuns) {
+    let Some(fields) = struct_fields(c, n, "jactionlint.ActionMetadataRuns") else { return };
+    for (name, v) in fields {
+        match name.as_str() {
+            "using" => r.using = string_field(c, v),
+            "main" => r.main = string_field(c, v),
+            "pre" => r.pre = string_field(c, v),
+            "pre-if" => r.pre_if = string_field(c, v),
+            "post" => r.post = string_field(c, v),
+            "post-if" => r.post_if = string_field(c, v),
+            "steps" => r.steps = any_slice(c, v),
+            "image" => r.image = string_field(c, v),
+            "pre-entrypoint" => r.pre_entrypoint = string_field(c, v),
+            "entrypoint" => r.entrypoint = string_field(c, v),
+            "post-entrypoint" => r.post_entrypoint = string_field(c, v),
+            "args" => r.args = any_slice(c, v),
+            "env" => r.env = any_map(c, v),
+            _ => {}
+        }
+    }
+}
+
+fn decode_branding(c: &mut Ctor, n: &Node, b: &mut ActionMetadataBranding) {
+    let Some(fields) = struct_fields(c, n, "jactionlint.ActionMetadataBranding") else { return };
+    for (name, v) in fields {
+        match name.as_str() {
+            "icon" => b.icon = string_field(c, v),
+            "color" => b.color = string_field(c, v),
+            _ => {}
+        }
+    }
+}
+
+/// `yaml.Unmarshal` of action.yml into an `ActionMetadata`: the metadata, with the errors of the constructor of
+/// yaml.v4 (each `line N: message`), or the message of a YAML syntax error.
+fn unmarshal(b: &[u8]) -> Result<(ActionMetadata, Vec<String>), String> {
+    let yaml_err = |e: jactionlint_yaml::YamlError| {
+        if e.line == 0 {
+            format!("yaml: {}", e.message)
+        } else {
+            format!("go-yaml load error at L{}.C{}: {}", e.line, e.column, e.message)
+        }
+    };
+    let src = jactionlint_yaml::decode_first_document(b).map_err(yaml_err)?;
+    let doc = jactionlint_yaml::load(&src).map_err(yaml_err)?;
+    let mut meta = ActionMetadata::default();
+    let mut c = Ctor::default();
+    if let Some(root) = doc.root.content.first()
+        && let Some(fields) = struct_fields(&mut c, root, "jactionlint.ActionMetadata")
+    {
+        for (name, v) in fields {
+            match name.as_str() {
+                "name" => meta.name = string_field(&mut c, v),
+                "description" => meta.description = string_field(&mut c, v),
+                "inputs" => meta.inputs = decode_inputs(&mut c, v),
+                "outputs" => meta.outputs = decode_outputs(&mut c, v),
+                "runs" => decode_runs(&mut c, v, &mut meta.runs),
+                "branding" => decode_branding(&mut c, v, &mut meta.branding),
+                _ => {}
+            }
+        }
+    }
+    Ok((meta, c.errors))
+}
+
+/// `decodeActionMetadata`: parses the content of an action.yml. The error says what is wrong with the file in one
+/// line, without the name of the file. With `lenient` the metadata of a file whose only problem is a key of an input
+/// which GitHub does not document (many actions write `type: string` there) is returned.
+pub fn decode_action_metadata(b: &[u8], lenient: bool) -> Result<ActionMetadata, String> {
+    let (meta, errs) = unmarshal(b)?;
+    if errs.is_empty() {
+        return Ok(meta);
+    }
+    // onlyUnexpectedInputKeys: the messages without their `line N: `
+    if lenient && errs.iter().all(|e| e.split_once(": ").is_some_and(|(_, m)| m.starts_with("unexpected key "))) {
+        return Ok(meta);
+    }
+    // A single error is reported as `line N: message`, several as yaml.v4 joins them
+    if errs.len() == 1 {
+        return Err(errs.into_iter().next().unwrap_or_default());
+    }
+    Err(format!("yaml: construct errors: {}", errs.join("; ")).replace('\n', ""))
+}
+
+/// `LocalActionsCache`: the metadata of the local actions of one repository, read once. A cache without a
+/// repository (`newNullLocalActionsCache`) finds nothing.
+#[derive(Default)]
+pub struct LocalActionsCache {
+    /// The root directory of the repository, `None` for the null cache.
+    root: Option<String>,
+    /// The metadata by the canonical `./path` form of `uses:`; `None` when the action was not found or is invalid.
+    cache: Mutex<HashMap<String, Option<Arc<ActionMetadata>>>>,
+    /// The errors of the entries which are `None` because the metadata is invalid.
+    errs: Mutex<HashMap<String, String>>,
+    /// What the untrusted rules read once from the workflows of the repository (`siblings`).
+    sib: Mutex<Option<Arc<dyn StdAny + Send + Sync>>>,
+    dbg: Option<DebugLog>,
+}
+
+impl LocalActionsCache {
+    /// `NewLocalActionsCache`: the cache of the repository at the root directory.
+    pub fn new(root: &str, dbg: Option<DebugLog>) -> LocalActionsCache {
+        LocalActionsCache { root: Some(root.to_string()), dbg, ..Default::default() }
+    }
+
+    /// `newNullLocalActionsCache`: a cache which never finds an action, for a file outside of a repository.
+    pub fn null(dbg: Option<DebugLog>) -> LocalActionsCache {
+        LocalActionsCache { dbg, ..Default::default() }
+    }
+
+    /// The root directory of the repository (`proj.RootDir()`), `None` for the null cache.
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
+    }
+
+    /// `siblings`: the value which one run reads once from the workflows of the repository, for all the files linted
+    /// with this cache. It is created empty at the first call; every call must ask for the same type.
+    pub fn siblings<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut s = self.sib.lock().unwrap();
+        if let Some(v) = s.as_ref()
+            && let Ok(t) = v.clone().downcast::<T>()
+        {
+            return t;
+        }
+        let t = Arc::new(T::default());
+        *s = Some(t.clone());
+        t
+    }
+
+    fn debug(&self, msg: &str) {
+        if let Some(d) = &self.dbg {
+            d(&format!("[LocalActionsCache] {msg}\n"));
+        }
+    }
+
+    /// `Lookup`: like [`LocalActionsCache::find_metadata`], but it returns the error every time the metadata is
+    /// invalid instead of only at the first search. The rules use it so that every use of a broken action reports
+    /// the same finding; the linter keeps the first one in the order of the files. `Ok(None)` when the action is
+    /// not found.
+    pub fn lookup(&self, spec: &str) -> Result<Option<Arc<ActionMetadata>>, String> {
+        let (m, _) = self.find_metadata(spec)?;
+        if m.is_some() {
+            return Ok(m);
+        }
+        let Some(key) = canon_local_uses_spec(spec) else { return Ok(None) };
+        match self.errs.lock().unwrap().get(&key) {
+            Some(e) => Err(e.clone()),
+            None => Ok(None),
+        }
+    }
+
+    /// `FindMetadata`: the metadata of the local action of the spec (`./path` or `$/path`), and whether it came from
+    /// the cache. The metadata is `None` when the action is not found, which is not an error: the action may be
+    /// put there by an earlier step (a submodule, a private repository). An invalid action is an error at the first
+    /// search only, and `None` afterwards, so that the same error is not reported from several places.
+    pub fn find_metadata(&self, spec: &str) -> Result<(Option<Arc<ActionMetadata>>, bool), String> {
+        let Some(root) = &self.root else { return Ok((None, false)) };
+        // Keyed by the canonical form so that both spellings share one entry, while `spec` stays as written for the log
+        let Some(key) = canon_local_uses_spec(spec) else { return Ok((None, false)) };
+
+        if let Some(m) = self.cache.lock().unwrap().get(&key).cloned() {
+            if self.dbg.is_some() {
+                let shown = m.as_ref().map_or_else(|| "<nil>".to_string(), |m| format!("&{m:?}"));
+                self.debug(&format!("Cache hit for {spec}: {shown}"));
+            }
+            return Ok((m, true));
+        }
+
+        let dir = gopath::join(&[root, &key]);
+        let Some((b, file)) = read_local_action_metadata_file(&dir) else {
+            self.debug(&format!("No action metadata found in {dir}"));
+            // Remember that the action was not found. It is not reported (#25, #40): a local action is often cloned
+            // at run time (a Git submodule, a private repository)
+            self.cache.lock().unwrap().insert(key, None);
+            return Ok((None, false));
+        };
+
+        let mut meta = match decode_action_metadata(&b, false) {
+            Ok(m) => m,
+            Err(e) => {
+                let e = format!("could not parse action metadata in {}: {e}", go_quote(key.trim_end_matches('/')));
+                // Remember that the action is invalid, and why
+                self.cache.lock().unwrap().insert(key.clone(), None);
+                self.errs.lock().unwrap().insert(key, e.clone());
+                return Err(e);
+            }
+        };
+        meta.file = file.to_string();
+        meta.dir = dir;
+
+        self.debug(&format!("New metadata parsed from action {}: &{meta:?}", meta.dir));
+        let meta = Arc::new(meta);
+        self.cache.lock().unwrap().insert(key, Some(meta.clone()));
+        Ok((Some(meta), false))
+    }
+}
+
+/// `readLocalActionMetadataFile`: the content of action.yaml or action.yml in the directory, and its name.
+fn read_local_action_metadata_file(dir: &str) -> Option<(Vec<u8>, &'static str)> {
+    ["action.yaml", "action.yml"].into_iter().find_map(|f| std::fs::read(gopath::join(&[dir, f])).ok().map(|b| (b, f)))
+}
+
+/// `LocalActionsCacheFactory`: one cache per repository, by its root directory.
+#[derive(Default)]
+pub struct LocalActionsCacheFactory {
+    caches: HashMap<String, Arc<LocalActionsCache>>,
+    dbg: Option<DebugLog>,
+}
+
+impl LocalActionsCacheFactory {
+    pub fn new(dbg: Option<DebugLog>) -> LocalActionsCacheFactory {
+        LocalActionsCacheFactory { caches: HashMap::new(), dbg }
+    }
+
+    /// `GetCache`: the cache of the repository at the root, or a null cache without one.
+    pub fn get_cache(&mut self, root: Option<&str>) -> Arc<LocalActionsCache> {
+        let Some(root) = root else { return Arc::new(LocalActionsCache::null(self.dbg.clone())) };
+        self.caches
+            .entry(root.to_string())
+            .or_insert_with(|| Arc::new(LocalActionsCache::new(root, self.dbg.clone())))
+            .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests;

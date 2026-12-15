@@ -17,6 +17,7 @@ use jactionlint_workflow::ast::Pos;
 use jactionlint_workflow::graph::CallGraph;
 
 use crate::pass::{DebugLog, Pass};
+use crate::support::action_metadata::LocalActionsCache;
 
 /// The state every rule has (`RuleBase`): its name and description, the findings it reported, the configuration and
 /// the debug log. A rule embeds it and returns it from [`Rule::base`] and [`Rule::base_mut`].
@@ -188,6 +189,9 @@ pub struct RuleEnv<'a> {
     pub err: Option<String>,
     /// The verbose log of the linter, if it is on.
     pub log: Option<&'a dyn Fn(&str)>,
+    /// `localActions`: the metadata of the local actions of the repository, shared by the files of a run. A file
+    /// outside of a repository has a null cache, which finds nothing.
+    pub local_actions: Arc<LocalActionsCache>,
     /// The factory being run.
     name: &'static str,
 }
@@ -207,6 +211,7 @@ impl<'a> RuleEnv<'a> {
             observers: Vec::new(),
             err: None,
             log: None,
+            local_actions: Arc::new(LocalActionsCache::null(None)),
             name: "",
         }
     }

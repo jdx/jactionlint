@@ -453,6 +453,15 @@ The rules which report nothing without machinery of a later step are ported with
   `first_key_line`, `larger_runner_compat`, `untrusted_string`, `SECRET_REF_RE`, ...). `RuleBase::pedantic` is
   audit_pedantic.go.
 
+**`LocalActionsCache`** (action_metadata.go) is `support::action_metadata`, ported by the actions family: the linter
+creates one per repository for a run (`LocalActionsCacheFactory`) and one per file linted alone, and hands it to the
+factories in `RuleEnv::local_actions`. `lookup` and `find_metadata` return what `Lookup` and `FindMetadata` do;
+`ActionMetadata` keeps its inputs and outputs in the order of the file, `runs.steps` and `args` as `construct::Any`
+values. `siblings::<T>()` creates the value of the untrusted family once per cache, whatever its type. action.yml is
+decoded with the `construct` emulation of yaml.v4 (now public in jactionlint-config), with v2's messages; a YAML
+syntax error in it reads `go-yaml load error at L2.C4: <message>`, without the stage and the context of libyaml,
+as for config files.
+
 **Not ported in 8a:** the metadata caches of the linter, `LocalActionsCache` (action_metadata.go: rule_action,
 action-input-dependencies, the expression rule, ubuntu-slim-limits, and `siblings` for untrusted-checkout,
 untrusted-artifact and workflow-run) and `LocalReusableWorkflowCache` (reusable_workflow.go: the expression rule,
