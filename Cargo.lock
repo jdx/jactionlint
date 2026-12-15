@@ -556,6 +556,7 @@ dependencies = [
  "jactionlint-core",
  "jactionlint-data",
  "jactionlint-rules",
+ "jactionlint-runner",
  "jactionlint-workflow",
  "jactionlint-yaml",
  "regex",
@@ -636,8 +637,14 @@ name = "jactionlint-runner"
 version = "0.0.1"
 dependencies = [
  "getrandom 0.4.4",
+ "indexmap",
+ "jactionlint-config",
  "jactionlint-core",
+ "jactionlint-expr",
+ "jactionlint-workflow",
+ "jactionlint-yaml",
  "libc",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",

@@ -10,6 +10,7 @@
 pub mod completion;
 pub mod explain;
 pub mod options;
+mod run;
 
 use std::io::Read;
 
@@ -251,7 +252,10 @@ impl Command<'_> {
 
     /// `Main`: runs the command with the arguments, the program name first, and returns the exit status.
     pub fn main(&mut self, args: &[String]) -> i32 {
-        if let Some(sub) = args.get(1).filter(|a| matches!(a.as_str(), "run" | "cache" | "update")) {
+        if let Some(code) = run::main(args, &self.stdout, &self.stderr) {
+            return code;
+        }
+        if let Some(sub) = args.get(1).filter(|a| a.as_str() == "update") {
             self.eprintln(&not_ported(&format!("the subcommand {}", go_quote(sub))).message);
             return EXIT_FAILURE;
         }

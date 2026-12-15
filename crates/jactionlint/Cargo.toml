@@ -22,6 +22,7 @@ jactionlint-config.workspace = true
 jactionlint-core.workspace = true
 jactionlint-data.workspace = true
 jactionlint-rules.workspace = true
+jactionlint-runner.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
 regex.workspace = true

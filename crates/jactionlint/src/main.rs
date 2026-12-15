@@ -7,6 +7,8 @@ use jactionlint::Output;
 use jactionlint::cli::Command;
 
 fn main() -> ExitCode {
+    // The sandbox of `jactionlint run` starts this program again as its helper: that must happen before anything else.
+    jactionlint_runner::sandbox::maybe_helper();
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     let stdout = Output::new(std::io::stdout(), std::io::stdout().is_terminal());
     let stderr = Output::new(std::io::stderr(), std::io::stderr().is_terminal());
