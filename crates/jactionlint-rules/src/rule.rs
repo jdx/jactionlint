@@ -18,6 +18,7 @@ use jactionlint_workflow::graph::CallGraph;
 
 use crate::pass::{DebugLog, Pass};
 use crate::support::action_metadata::LocalActionsCache;
+use crate::support::reusable_workflow::LocalReusableWorkflowCache;
 
 /// The state every rule has (`RuleBase`): its name and description, the findings it reported, the configuration and
 /// the debug log. A rule embeds it and returns it from [`Rule::base`] and [`Rule::base_mut`].
@@ -198,6 +199,9 @@ pub struct RuleEnv<'a> {
     /// The path of the file relative to the root of the repository, empty when GitHub does not run the file as a
     /// workflow. It is set with `check_workflows` (`checkRel`).
     pub check_rel: String,
+    /// `localReusableWorkflows`: the metadata of the local reusable workflows of the repository, shared by the files
+    /// of a run. A file outside of a repository has a null cache, which finds nothing.
+    pub local_reusable_workflows: Arc<LocalReusableWorkflowCache>,
     /// The factory being run.
     name: &'static str,
 }
@@ -220,6 +224,7 @@ impl<'a> RuleEnv<'a> {
             local_actions: Arc::new(LocalActionsCache::null(None)),
             check_workflows: None,
             check_rel: String::new(),
+            local_reusable_workflows: Arc::new(LocalReusableWorkflowCache::null(None)),
             name: "",
         }
     }
