@@ -111,7 +111,6 @@ impl Linter {
     /// `checkActionsLock`: the findings of the Actions lock file.
     ///
     /// TODO(step 11): the fixes which prune the stale entries, attached after the ignores (`attachPruneFixes`).
-    /// TODO(step 12): the online checks of `actions-lock-drift`.
     pub(super) fn check_actions_lock(
         &self,
         path: &str,
@@ -128,7 +127,8 @@ impl Linter {
             project.map(|p| p.root_dir()),
             graph.as_ref().and_then(|g| g.get()),
             cfg.as_ref(),
-        );
+            &|| self.online_session(cfg),
+        )?;
         self.log(&format!("Found {} errors in {} ms for {path}", errs.len(), start.elapsed().as_millis()));
         let ic = IgnoreContext { project: project.cloned(), scopes: None, skipped: BTreeSet::new(), finding: None };
         Ok(self.finish_check(path, content, errs, cfg, bl, start, false, Some(&ic)))

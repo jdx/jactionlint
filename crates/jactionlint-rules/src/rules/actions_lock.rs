@@ -7,7 +7,7 @@
 //! TODO(step 11): the fixes which prune the stale entries (`attachPruneFixes` and the lock editor of
 //! actions_lock_fix.go). The findings are reported; v2 attaches the fixes, or a reason for having none, after the
 //! ignores.
-//! TODO(step 12): `checkOnline`, the rule `actions-lock-drift`, with --online.
+//! With --online, `checkOnline` (the rule `actions-lock-drift`) compares the pins of the lock file with GitHub.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
@@ -26,8 +26,11 @@ use regex::Regex;
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleEnv, RuleFactory};
+use crate::support::github::{valid_github_owner, valid_github_repo};
 use crate::support::helpers::rule_enabled;
 use crate::support::popular::comment_version;
+use jactionlint_github::OnlineSession;
+use jactionlint_github::session::{CommitOrigin, DEFAULT_IMPOSTOR_MAX_BRANCHES, short_sha};
 
 /// The rule ID of the offline checks (`actionsLockID`).
 pub const ID: &str = "actions-lock";
@@ -320,15 +323,20 @@ struct LockFileChecks<'a> {
     graph: Option<&'a CallGraph>,
 }
 
-/// `checkActionsLock` without the online checks and the fixes: the findings of the lock file at the path with the
-/// content. The linter adds what every file gets.
+/// The online session of the linter for the lock file, asked for only when actions-lock-drift runs: `None` without
+/// the online checks, an error when they cannot run.
+pub type OnlineOf<'a> = &'a dyn Fn() -> Result<Option<Arc<OnlineSession>>, String>;
+
+/// `checkActionsLock` without the fixes: the findings of the lock file at the path with the content. The linter adds
+/// what every file gets.
 pub fn check_lock_file(
     path: &str,
     content: &[u8],
     root: Option<&str>,
     graph: Option<&CallGraph>,
     cfg: Option<&Arc<Config>>,
-) -> Vec<Error> {
+    online: OnlineOf<'_>,
+) -> Result<Vec<Error>, String> {
     let mut c = LockFileChecks {
         base: RuleBase::new(ID, "Checks the Actions lock file"),
         lock: ActionsLock::parse_content(path, content),
@@ -341,8 +349,102 @@ pub fn check_lock_file(
     if rule_enabled(cfg.map(|c| c.as_ref()), ID) {
         c.run();
     }
-    // TODO(step 12): checkOnline, when actions-lock-drift is enabled, the lock file is usable and --online is given
-    c.base.take_errs()
+    if rule_enabled(cfg.map(|c| c.as_ref()), DRIFT_ID)
+        && c.lock.usable()
+        && let Some(sess) = online()?
+    {
+        c.check_online(&sess);
+    }
+    Ok(c.base.take_errs())
+}
+
+/// `reFullVersion`: a version with all three numbers, v4.2.1, which names one release for good.
+static RE_FULL_VERSION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[vV]?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$").unwrap());
+
+impl LockFileChecks<'_> {
+    /// `checkOnline`: compares the pins of the lock file with GitHub: the repository is the one which was locked (it
+    /// was not deleted and created again under the same name), it was not renamed or transferred, the commit is part
+    /// of the history of the repository, and a version tag still points at the locked commit.
+    fn check_online(&mut self, sess: &OnlineSession) {
+        let limit = match self.base.config().and_then(|c| c.rule_option_number("impostor-commit", "max-branches")) {
+            Some(v) => usize::try_from(v as i64).unwrap_or(0),
+            None => DEFAULT_IMPOSTOR_MAX_BRANCHES,
+        };
+        let mut deps = self.lock.dependencies.clone();
+        deps.sort_by_key(|d| d.line);
+        for d in &deps {
+            if (!d.hostname.is_empty() && d.hostname != "github.com") || sess.stopped().is_some() {
+                continue; // Another instance than the one the client talks to
+            }
+            let hex = lock_commit_hex(&d.commit);
+            if hex.is_empty() || !valid_github_owner(&d.pin.owner) || !valid_github_repo(&d.pin.repo) {
+                continue;
+            }
+            let sha = hex.to_lowercase();
+            let (owner, repo) = (d.pin.owner.as_str(), d.pin.repo.as_str());
+            let slug = format!("{owner}/{repo}");
+
+            let Ok(info) = sess.repository(owner, repo) else {
+                continue; // Not found can be a private repository: no verdict
+            };
+            let owner_id = info.owner.as_ref().map_or(0, |o| o.id);
+            if info.id != 0 && d.repo_id > 0 && info.id != d.repo_id {
+                // The ID stays when a repository is renamed or transferred, so another one means another repository
+                let m = format!(
+                    "{slug} is not the repository which was locked any more: the lock file has repo_id {}, GitHub has repo_id {} for the name. it was deleted and created again, or the name was taken over. do not run `gh actions-lock --relock` before you know why",
+                    d.repo_id, info.id
+                );
+                self.report_drift(d, m);
+                continue;
+            }
+            if (owner_id != 0 && d.owner_id > 0 && owner_id != d.owner_id)
+                || (!info.full_name.is_empty() && !jactionlint_core::gofmt::go_equal_fold(&info.full_name, &slug))
+            {
+                let now = if info.full_name.is_empty() {
+                    format!("{slug} (owner_id {owner_id} now, the lock file has {})", d.owner_id)
+                } else {
+                    info.full_name.clone()
+                };
+                let m = format!(
+                    "{slug} was renamed or transferred to {now}. the lock file still has the old name, which the runner refuses. update `uses:` and run `gh actions-lock`"
+                );
+                self.report_drift(d, m);
+                continue;
+            }
+
+            if sha.len() != 40 {
+                continue; // The client looks commits up by SHA-1: the identity of the repository was checked above
+            }
+            if d.has_ref
+                && RE_FULL_VERSION.is_match(&d.reference)
+                && let Ok((tag_sha, true)) = sess.tag_commit(owner, repo, &d.reference)
+                && !tag_sha.eq_ignore_ascii_case(&sha)
+            {
+                let m = format!(
+                    "tag {} of {slug} points to commit {} now, but the lock file has {}. a version tag was moved, which is how a compromised release can look. check the tag before you run `gh actions-lock --relock`",
+                    go_quote(&d.reference),
+                    short_sha(&tag_sha),
+                    short_sha(&sha)
+                );
+                self.report_drift(d, m);
+                continue;
+            }
+            if let Ok(CommitOrigin::Impostor) = sess.commit_origin(owner, repo, &sha, limit) {
+                let m = format!(
+                    "the locked commit {} is on no branch or tag of {slug}. it can come from a fork of the repository, where anyone can create a commit that looks like part of it (an impostor commit), or the branch which had it was rewritten",
+                    short_sha(&sha)
+                );
+                self.report_drift(d, m);
+            }
+        }
+    }
+
+    /// `reportDrift`.
+    fn report_drift(&mut self, d: &LockDependency, msg: String) {
+        let pos = jactionlint_workflow::ast::Pos::new(d.line.max(1), d.col.max(1));
+        self.base.report_id(DRIFT_ID, pos, msg);
+    }
 }
 
 impl LockFileChecks<'_> {

@@ -66,11 +66,16 @@ impl Linter {
 
     /// `lockListsWorkflow`: whether the Actions lock file of the project holds the file to itself: a workflow which it
     /// lists, or an action which a workflow that it lists runs.
-    ///
-    /// TODO(step 10): the Actions lock file is ported on its own branch (`actions_lock_of`); until it is here no
-    /// workflow is held to it, which v2 also says of a project without the file.
-    pub(crate) fn lock_lists_workflow(&self, _project: Option<&Project>, _file: &str) -> bool {
-        false
+    pub(crate) fn lock_lists_workflow(&self, project: Option<&Project>, file: &str) -> bool {
+        let Some(project) = project else { return false };
+        let Some(lock) = self.actions_lock_of(project).filter(|l| l.usable()) else { return false };
+        if self.is_action_file(file) {
+            let graph = self.call_graph_of(project);
+            return self.lock_workflows_of(project, graph.get(), file).iter().any(|k| lock.lists_workflow(k));
+        }
+        let key =
+            jactionlint_rules::rules::actions_lock::workflow_key_of(project.root_dir(), &self.abs_file_path(file));
+        lock.lists_workflow(&key)
     }
 }
 

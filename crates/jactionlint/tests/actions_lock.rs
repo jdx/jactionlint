@@ -22,6 +22,18 @@ fn linter(root: &str, cfg: Config) -> Linter {
     Linter::new(Output::discard(), Output::discard(), opts).unwrap()
 }
 
+/// A linter with the online checks served by testdata/online/github.json.
+fn online_linter(root: &str, cfg: Config) -> Linter {
+    let opts = LinterOptions {
+        working_dir: root.to_string(),
+        config: Some(cfg),
+        online: true,
+        github_client: Some(common::online_fixture_client()),
+        ..Default::default()
+    };
+    Linter::new(Output::discard(), Output::discard(), opts).unwrap()
+}
+
 fn write(root: &Path, rel: &str, content: &str) {
     let p = root.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -39,8 +51,12 @@ fn lint_lock_project(root: &Path, cfg: Config) -> Vec<Error> {
 /// `lintLockRepository`: the files of the repository the way the repository mode lints them: the workflows, the lock
 /// file and the actions.
 fn lint_lock_repository(root: &Path, cfg: Config) -> Vec<Error> {
+    lint_lock_repository_with(root, cfg, false)
+}
+
+fn lint_lock_repository_with(root: &Path, cfg: Config, online: bool) -> Vec<Error> {
     let root = root.to_string_lossy().into_owned();
-    let l = linter(&root, cfg);
+    let l = if online { online_linter(&root, cfg) } else { linter(&root, cfg) };
     let proj = Arc::new(Project::with_config(&root, None));
     let mut files = project_workflow_files(&proj.workflows_dir()).unwrap();
     files.extend(proj.actions_lock_files());
@@ -91,15 +107,20 @@ fn lock_file_checks_match_golden_files() {
     }
 }
 
-/// `TestActionsLockDriftOnline`, offline: without the online checks nothing is looked up, and so nothing is reported.
-/// TODO(step 12): the comparison with check_online.out, with the recorded answers of GitHub.
+/// The online rules which would report the `uses:` of the workflows too.
+const DRIFT_ONLY: &str = "rules:\n  actions-lock-drift: error\n  impostor-commit: off\n  stale-action-refs: off\n  ref-version-mismatch: off\n  ref-confusion: off\n  archived-uses: off\n  known-vulnerable-actions: off\n";
+
+/// `TestActionsLockDriftOnline`: the pins of the lock file compared with the fixtures of GitHub. Without the online
+/// checks nothing is looked up, and so nothing is reported.
 #[test]
-fn drift_is_not_checked_offline() {
-    let cfg = parse(
-        "rules:\n  actions-lock-drift: error\n  impostor-commit: off\n  stale-action-refs: off\n  ref-version-mismatch: off\n  ref-confusion: off\n  archived-uses: off\n  known-vulnerable-actions: off\n",
-    );
-    let errs = lint_lock_repository(&lock_dir().join("check_online"), cfg);
-    assert!(errs.is_empty(), "{errs:?}");
+fn drift_online() {
+    let root = lock_dir().join("check_online");
+    let errs = lint_lock_repository_with(&root, parse(DRIFT_ONLY), true);
+    if let Some(d) = compare(&lock_dir().join("check_online.out"), &errs) {
+        panic!("check_online:\n{d}");
+    }
+    let errs = lint_lock_repository(&root, parse(DRIFT_ONLY));
+    assert!(errs.is_empty(), "offline: {errs:?}");
 }
 
 /// `TestActionsLockCheckNeverFiresWithoutLockFile`.
@@ -452,8 +473,8 @@ fn every_caller_of_a_local_action() {
     assert!(missing == 1 && other == 1 && comment == 1 && errs.len() == 3, "{errs:?}");
 }
 
-/// `TestActionsLockSHA256`, offline: a SHA-256 commit is a full commit hash, so a key which is one is compared with
-/// its commit. TODO(step 12): the finding of actions-lock-drift for the replaced repository.
+/// `TestActionsLockSHA256`: a SHA-256 commit is a full commit hash, so a key which is one is compared with its commit,
+/// and the identity of the repository is checked online for its pin.
 #[test]
 fn sha256_commits() {
     let h = "a".repeat(64);
@@ -479,6 +500,45 @@ fn sha256_commits() {
     let cfg = parse("rules:\n  actions-lock: error\n  actions-lock-drift: error\n");
     let errs = lint_lock_repository(&root, cfg);
     assert!(errs.len() == 1 && errs[0].message.contains("is another commit"), "{errs:?}");
+
+    let cfg = parse(&format!("{DRIFT_ONLY}  actions-lock: error\n"));
+    let errs = lint_lock_repository_with(&root, cfg, true);
+    let mismatch = errs.iter().filter(|e| e.message.contains("is another commit")).count();
+    let replaced = errs.iter().filter(|e| e.message.contains("not the repository which was locked")).count();
+    assert!(mismatch == 1 && replaced == 1 && errs.len() == 2, "{errs:?}");
+}
+
+/// `lockListsWorkflow`: a workflow which the lock file lists gets no pin fix, since a commit SHA in `uses:` can fail
+/// the lock check; a workflow which it does not list gets the fix.
+#[test]
+fn no_pin_fix_for_a_locked_workflow() {
+    let root = temp_dir("lock-pin-fix");
+    // The lock file pins checkout, not setup-node, which unpinned-uses reports
+    let wf = "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n";
+    write(&root, ".github/workflows/locked.yml", wf);
+    write(&root, ".github/workflows/free.yml", wf);
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/locked.yml':\n        - 'actions/checkout@v4'\ndependencies:\n    'actions/checkout@v4':\n        ref: 'v4'\n        commit: 'sha1-1111111111111111111111111111111111111111'\n        owner_id: 44036562\n        repo_id: 197814629\n",
+    );
+    let r = root.to_string_lossy().into_owned();
+    let lint = |name: &str, cfg: &str| {
+        let l = online_linter(&r, parse(cfg));
+        let proj = Arc::new(Project::with_config(&r, None));
+        l.lint_file(&format!("{r}/.github/workflows/{name}"), Some(proj)).unwrap()
+    };
+    let reason = |errs: &[Error]| -> Vec<String> {
+        errs.iter()
+            .filter(|e| e.id == "unpinned-uses")
+            .map(|e| e.no_fix.as_ref().map(|n| n.reason.clone()).unwrap_or_default())
+            .collect()
+    };
+    let cfg = "rules:\n  unpinned-uses: error\n";
+    let locked = reason(&lint("locked.yml", cfg));
+    let free = reason(&lint("free.yml", cfg));
+    assert!(!locked.is_empty() && locked.iter().all(|r| r.contains("which pins the version")), "{locked:?}");
+    assert!(!free.is_empty() && free.iter().all(|r| !r.contains("which pins the version")), "{free:?}");
 }
 
 /// `TestActionsLockIsScopedToTheLinter`: another Linter over the same project reads the lock file again.

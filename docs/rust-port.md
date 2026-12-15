@@ -664,7 +664,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
-| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11, the drift of the lock file (`actions-lock-drift`) for step 12 |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`), see [The online checks](#the-online-checks); unmatched-branch-filter waits for the rebase on main |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
@@ -912,8 +912,8 @@ action), and the golden harness makes only the path of a finding portable, not t
   of `unpinned-uses` and `unpinned-images` which the linter attaches (`attachPinFixes` in `linter::pin`,
   `attachImageFixes` in `linter::image_pin`, after the ignores in `finish_check`), with their lookups, warnings and
   debug lines; offline they carry v2's "online-required" reasons. The scanning of the value and the reasons are
-  `support::scan` and `support::pin_fix`, which the update command will use too. Waits for step 10:
-  `lockListsWorkflow` (a workflow which the Actions lock file lists gets no pin fix), which is false until then.
+  `support::scan` and `support::pin_fix`, which the update command will use too. `lockListsWorkflow` (a workflow
+  which the Actions lock file lists gets no pin fix) reads the lock file of step 10.
 - step 12 (done): `checkRemoteAction` (the inputs of an action read from GitHub with --online), and
   `acceptImmutableReleases` of the linter (`linter::immutable`).
 - the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports (ported since).
@@ -1195,8 +1195,6 @@ On purpose:
 **What waits:**
 
 - unmatched-branch-filter, whose online part came to main after the base of this stack: it waits for the rebase.
-- `lockListsWorkflow` and the online part of actions-lock-drift: these wait for step 10, which calls
-  `OnlineSession::{commit_origin, repository, tag_commit}`.
 - The fixes of the other rules: step 11.
 
 On the 16 `testdata/err/*_online.yaml`, both binaries were run against a fake GitHub REST API built from
@@ -1284,8 +1282,12 @@ What waits:
   workflow). The findings have no `fix`, and a reason for having none only where it comes from the options of the
   rule (cooldown's `option-required` and `option-invalid`) or the shape of the file (missing-actions-update's
   `unsupported-shape`); `TODO(step 11)` marks the rest.
-- step 12: `actions-lock-drift` and the checks of `checkOnline` (the refs and commits of the lock file read from
-  GitHub, the `sha256` commits), and testdata/actions_lock/check_online.
+- step 12 (done): `actions-lock-drift`, `checkOnline` in `rules::actions_lock` on the online session (the identity
+  of the repository, a moved version tag and an impostor commit; a `sha256` commit is checked for the identity
+  only, as v2's client looks commits up by SHA-1), with testdata/actions_lock/check_online, and `lockListsWorkflow`
+  of the pin fixes. Compared with v2 against the fake GitHub API on check_online (with its config and with the
+  defaults) and on generated lock files with drifted, replaced, renamed, `sha256` and other-host entries and a listed
+  workflow without a pin fix, in 7 modes: 35 of 35 runs identical.
 
 Compared with v2 by a script like the one below on 1,862 runs of generated repositories (every `dependabot_*`
 fixture of testdata as `.github/dependabot.yml`, 16 generated configurations with every key, wrong types and values,
