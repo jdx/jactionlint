@@ -4759,6 +4759,18 @@ cmd 0 0-36@1:1 name="echo" tool="" wrappers=[] decl=false tested=false andonly=f
   assigns=[] redirects=[]
   replace="" stdin=false shell=false
 positions 4:5:true 4:1:false 5:12:false 5:13:false 4:17:true 4:13:false 5:24:false 5:25:false 4:23:true 4:19:false 5:30:false 5:31:false 4:41:true 4:37:false 5:48:false 5:49:false 4:41:true 4:37:false 5:48:false 5:49:false 4:5:true 4:1:false 5:12:false 5:13:false 4:41:true 4:37:false 5:48:false 5:49:false
+=== testdata/format/fixes.yaml:6 26
+echo "こんにちは😀"
+---
+cmd 0 0-26@1:1 name="echo" tool="" wrappers=[] decl=false tested=false andonly=false loopcond=false loopbody=false infunc=false cond=false pipe=- verb="こんにちは😀" sub1=""
+  word {0-4@1:1 raw="echo" value="echo" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
+  word {5-26@1:6 raw="\"こんにちは😀\"" value="こんにちは😀" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
+  nameword 0
+  arg {5-26@1:6 raw="\"こんにちは😀\"" value="こんにちは😀" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
+  pos {5-26@1:6 raw="\"こんにちは😀\"" value="こんにちは😀" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
+  assigns=[] redirects=[]
+  replace="" stdin=false shell=false
+positions 4:5:true 4:1:false 5:12:false 5:13:false 4:13:true 4:9:false 5:20:false 5:21:false 4:14:true 4:10:false 5:21:false 5:22:false 4:18:true 4:14:false 5:25:false 5:26:false 4:18:true 4:14:false 5:25:false 5:26:false 4:5:true 4:1:false 5:12:false 5:13:false 4:18:true 4:14:false 5:25:false 5:26:false
 === testdata/examples/composite_actions.yaml:14 32
 ./build.sh "${{ inputs.tokan }}"
 ---
@@ -6693,36 +6705,3 @@ cmd 0 0-12@1:1 name="echo" tool="" wrappers=[] decl=false tested=false andonly=f
   assigns=[] redirects=[]
   replace="" stdin=false shell=false
 positions 4:5:true 4:1:false 5:12:false 5:13:false 4:9:true 4:5:false 5:16:false 5:17:false 4:11:true 4:7:false 5:18:false 5:19:false 4:17:true 4:13:false 5:24:false 5:25:false 4:17:true 4:13:false 5:24:false 5:25:false 4:5:true 4:1:false 5:12:false 5:13:false 4:17:true 4:13:false 5:24:false 5:25:false
-=== testdata/fix/aube-bun-lock-import_node-addon-impl.fixed.yaml:107:sanitized 174
-codesign --force --sign 'Developer ID Application: Jeffrey Dickey (4993Y37DX6)' \
-  --options runtime --timestamp \
-  'target/____________________/napi/____________________'
-
----
-cmd 0 0-173@1:1 name="codesign" tool="" wrappers=[] decl=false tested=false andonly=false loopcond=false loopbody=false infunc=false cond=false pipe=- verb="Developer ID Application: Jeffrey Dickey (4993Y37DX6)" sub1="runtime"
-  word {0-8@1:1 raw="codesign" value="codesign" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {9-16@1:10 raw="--force" value="--force" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {17-23@1:18 raw="--sign" value="--sign" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {24-79@1:25 raw="'Developer ID Application: Jeffrey Dickey (4993Y37DX6)'" value="Developer ID Application: Jeffrey Dickey (4993Y37DX6)" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  word {84-93@2:3 raw="--options" value="--options" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {94-101@2:13 raw="runtime" value="runtime" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {102-113@2:21 raw="--timestamp" value="--timestamp" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  word {118-173@3:3 raw="'target/____________________/napi/____________________'" value="target/____________________/napi/____________________" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  nameword 0
-  arg {9-16@1:10 raw="--force" value="--force" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  arg {17-23@1:18 raw="--sign" value="--sign" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  arg {24-79@1:25 raw="'Developer ID Application: Jeffrey Dickey (4993Y37DX6)'" value="Developer ID Application: Jeffrey Dickey (4993Y37DX6)" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  arg {84-93@2:3 raw="--options" value="--options" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  arg {94-101@2:13 raw="runtime" value="runtime" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  arg {102-113@2:21 raw="--timestamp" value="--timestamp" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  arg {118-173@3:3 raw="'target/____________________/napi/____________________'" value="target/____________________/napi/____________________" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  flag "--force" word={9-16@1:10 raw="--force" value="--force" exprs=[] vars=[] [literal] var="" varname="",false subs=[]} value=nil
-  flag "--sign" word={17-23@1:18 raw="--sign" value="--sign" exprs=[] vars=[] [literal] var="" varname="",false subs=[]} value=nil
-  flag "--options" word={84-93@2:3 raw="--options" value="--options" exprs=[] vars=[] [literal] var="" varname="",false subs=[]} value=nil
-  flag "--timestamp" word={102-113@2:21 raw="--timestamp" value="--timestamp" exprs=[] vars=[] [literal] var="" varname="",false subs=[]} value=nil
-  pos {24-79@1:25 raw="'Developer ID Application: Jeffrey Dickey (4993Y37DX6)'" value="Developer ID Application: Jeffrey Dickey (4993Y37DX6)" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  pos {94-101@2:13 raw="runtime" value="runtime" exprs=[] vars=[] [literal] var="" varname="",false subs=[]}
-  pos {118-173@3:3 raw="'target/____________________/napi/____________________'" value="target/____________________/napi/____________________" exprs=[] vars=[] [quoted literal] var="" varname="",false subs=[]}
-  assigns=[] redirects=[]
-  replace="" stdin=false shell=false
-positions 4:5:true 4:1:false 5:12:false 5:13:false 4:63:true 4:59:false 5:70:false 5:71:false 5:10:true 5:6:false 6:6:false 6:6:false 7:5:true 7:1:false 8:1:false 8:1:false 7:5:true 7:1:false 8:1:false 8:1:false 4:5:true 4:1:false 5:12:false 5:13:false 6:62:true 6:58:false 7:58:false 7:58:false
