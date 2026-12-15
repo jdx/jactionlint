@@ -119,6 +119,15 @@ mod tests {
     }
 
     #[test]
+    fn repository_slugs() {
+        assert!(valid_repository_slug("o/r"));
+        assert!(valid_repository_slug("example/environments"));
+        for bad in ["", "o", "o/", "/r", "o/r/x", "-o/r", "o/.."] {
+            assert!(!valid_repository_slug(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn repository_of_a_clone() {
         let dir = std::env::temp_dir().join(format!("jal-github-repo-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();

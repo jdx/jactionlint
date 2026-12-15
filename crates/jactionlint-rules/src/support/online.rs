@@ -169,4 +169,70 @@ mod tests {
         assert!(!remote_action_lookup(&UsesRef::parse("o/r@abc1234")));
         assert!(remote_workflow_lookup(&UsesRef::parse("o/r/.github/workflows/x.yml@v1")));
     }
+
+    /// `TestRemoteActionLookupAcceptsOnlyPlainNames`.
+    #[test]
+    fn remote_action_lookup_accepts_only_plain_names() {
+        let sha = format!("o/r@{}", "a".repeat(40));
+        for (uses, want) in [
+            ("o/r@v1", true),
+            ("o/r/sub@v1", true),
+            ("o/r/sub/dir/@main", true),
+            ("o/r.x/.github/a@v1.2.3", true),
+            (sha.as_str(), true),
+            ("o/r@feature/x", true),
+            ("o/r@abcdef1", false),
+            ("o/r/a b@v1", false),
+            ("o/r/..@v1", false),
+            ("o/r/a/../b@v1", false),
+            ("o/r@v1..2", false),
+            ("o/r@${{ x }}", false),
+            ("./o", false),
+            ("docker://o:1", false),
+            ("o/r/x.yml@v1", false), // a workflow, not an action
+            ("-o/r@v1", false),
+            ("o/r@", false),
+        ] {
+            assert_eq!(remote_action_lookup(&UsesRef::parse(uses)), want, "{uses}");
+        }
+    }
+
+    /// The cases of `TestRemoteWorkflowIsNotLookedUpWhenThereIsNothingToCheckAgainst`, on the lookup itself.
+    #[test]
+    fn remote_workflow_lookup_accepts_only_plain_names() {
+        for (uses, want) in [
+            ("o/w/.github/workflows/ci.yml@v1", true),
+            ("o/w/.github/workflows/ci.yaml@main", true),
+            ("./.github/workflows/ci.yml", false),
+            ("$/.github/workflows/ci.yml", false),
+            ("o/w/.github/workflows/ci.yml@${{ vars.REF }}", false),
+            ("o/w/.github/workflows/${{ vars.F }}.yml@v1", false),
+            ("o/w/.github/workflows/ci.yml@abcdef1", false),
+            ("o/w/.github/workflows/ci.txt@v1", false),
+            ("o/w/sub@v1", false),
+            ("o/w/.github/work flows/ci.yml@v1", false),
+            ("o/w/.github/../ci.yml@v1", false),
+            ("o/w/.github/workflows/ci.yml", false),
+            ("-o/w/.github/workflows/ci.yml@v1", false),
+        ] {
+            assert_eq!(remote_workflow_lookup(&UsesRef::parse(uses)), want, "{uses}");
+        }
+    }
+
+    /// `TestDecodeActionMetadataLenient`: many actions write `type: string` in an input, which GitHub does not
+    /// document. The metadata of another repository is read as far as it goes; the file of the repository being
+    /// linted is still reported.
+    #[test]
+    fn decode_action_metadata_lenient() {
+        let with_type = b"name: x\ninputs:\n  a:\n    type: string\n    required: true\n  b:\n    description: d\nruns:\n  using: node20\n  main: i.js\n";
+        let e = decode_action_metadata(with_type, false).unwrap_err();
+        assert!(e.contains("unexpected key \"type\""), "{e}");
+        let m = decode_action_metadata(with_type, true).unwrap();
+        assert_eq!(m.inputs().count(), 2);
+        assert!(m.input("a").unwrap().required);
+        assert_eq!(m.runs.using, "node20");
+        for bad in ["inputs: [a]\n", "a: [\n", "name: x\ninputs:\n  a: 1\n", "outputs: [x]\n"] {
+            assert!(decode_action_metadata(bad.as_bytes(), true).is_err(), "{bad:?}");
+        }
+    }
 }

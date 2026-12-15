@@ -148,6 +148,18 @@ pub(crate) fn uses_ref_at(src: &[u8], line_start: usize, col: usize) -> Option<U
 mod tests {
     use super::*;
 
+    /// `TestUsesRefAt`.
+    #[test]
+    fn uses_ref_at_go_cases() {
+        let src = b"steps:\n  - uses: o/r@v1\n  - uses: \"o/r@v2\" # c\n  - uses: 'o/r@v3\n  - uses: ${{ x }}\n  - uses: \xc3\xa9 o/r@v4\n";
+        let starts = line_starts(src);
+        for (line, col, want) in [(2, 11, "o/r@v1"), (3, 11, "o/r@v2"), (4, 11, ""), (5, 11, "")] {
+            let got = uses_ref_at(src, starts[line - 1], col).map(|r| r.raw).unwrap_or_default();
+            assert_eq!(got, want, "line {line}");
+        }
+        assert!(uses_ref_at(src, starts[1], 200).is_none(), "a column outside the line");
+    }
+
     #[test]
     fn uses_ref_at_plain_and_quoted() {
         let src = b"steps:\n  - uses: a/b@v1 # c\n  - uses: \"a/b@v2\"\n  - uses: 'x/y@v3'\r\n  - uses: \"a/b\n";
