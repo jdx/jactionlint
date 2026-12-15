@@ -374,13 +374,21 @@ pub fn decode_action_metadata(b: &[u8], lenient: bool) -> Result<ActionMetadata,
 pub struct LocalActionsCache {
     /// The root directory of the repository, `None` for the null cache.
     root: Option<String>,
-    /// The metadata by the canonical `./path` form of `uses:`; `None` when the action was not found or is invalid.
-    cache: Mutex<HashMap<String, Option<Arc<ActionMetadata>>>>,
-    /// The errors of the entries which are `None` because the metadata is invalid.
-    errs: Mutex<HashMap<String, String>>,
+    /// The entries and their errors, under one lock (`mu`).
+    entries: Mutex<Entries>,
     /// What the untrusted rules read once from the workflows of the repository (`siblings`).
     sib: Mutex<Option<Arc<dyn StdAny + Send + Sync>>>,
     dbg: Option<DebugLog>,
+}
+
+/// The entries of a [`LocalActionsCache`]. An invalid entry and its error are written together, so that a search
+/// never sees the entry without the error and takes a broken action for a missing one.
+#[derive(Default)]
+struct Entries {
+    /// The metadata by the canonical `./path` form of `uses:`; `None` when the action was not found or is invalid.
+    cache: HashMap<String, Option<Arc<ActionMetadata>>>,
+    /// The errors of the entries which are `None` because the metadata is invalid.
+    errs: HashMap<String, String>,
 }
 
 impl LocalActionsCache {
@@ -429,7 +437,7 @@ impl LocalActionsCache {
             return Ok(m);
         }
         let Some(key) = canon_local_uses_spec(spec) else { return Ok(None) };
-        match self.errs.lock().unwrap().get(&key) {
+        match self.entries.lock().unwrap().errs.get(&key) {
             Some(e) => Err(e.clone()),
             None => Ok(None),
         }
@@ -444,7 +452,8 @@ impl LocalActionsCache {
         // Keyed by the canonical form so that both spellings share one entry, while `spec` stays as written for the log
         let Some(key) = canon_local_uses_spec(spec) else { return Ok((None, false)) };
 
-        if let Some(m) = self.cache.lock().unwrap().get(&key).cloned() {
+        let hit = self.entries.lock().unwrap().cache.get(&key).cloned();
+        if let Some(m) = hit {
             if self.dbg.is_some() {
                 let shown = m.as_ref().map_or_else(|| "<nil>".to_string(), |m| format!("&{m:?}"));
                 self.debug(&format!("Cache hit for {spec}: {shown}"));
@@ -457,7 +466,7 @@ impl LocalActionsCache {
             self.debug(&format!("No action metadata found in {dir}"));
             // Remember that the action was not found. It is not reported (#25, #40): a local action is often cloned
             // at run time (a Git submodule, a private repository)
-            self.cache.lock().unwrap().insert(key, None);
+            self.entries.lock().unwrap().cache.insert(key, None);
             return Ok((None, false));
         };
 
@@ -465,9 +474,10 @@ impl LocalActionsCache {
             Ok(m) => m,
             Err(e) => {
                 let e = format!("could not parse action metadata in {}: {e}", go_quote(key.trim_end_matches('/')));
-                // Remember that the action is invalid, and why
-                self.cache.lock().unwrap().insert(key.clone(), None);
-                self.errs.lock().unwrap().insert(key, e.clone());
+                // Remember that the action is invalid, and why (`writeInvalid`)
+                let mut entries = self.entries.lock().unwrap();
+                entries.cache.insert(key.clone(), None);
+                entries.errs.insert(key, e.clone());
                 return Err(e);
             }
         };
@@ -476,7 +486,7 @@ impl LocalActionsCache {
 
         self.debug(&format!("New metadata parsed from action {}: &{meta:?}", meta.dir));
         let meta = Arc::new(meta);
-        self.cache.lock().unwrap().insert(key, Some(meta.clone()));
+        self.entries.lock().unwrap().cache.insert(key, Some(meta.clone()));
         Ok((Some(meta), false))
     }
 }

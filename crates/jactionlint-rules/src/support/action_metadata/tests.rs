@@ -177,6 +177,25 @@ fn broken_metadata() {
     assert_eq!(c.lookup("$/broken").unwrap_err(), e);
 }
 
+/// Workers which look up the same broken action at once all see its error: the cache never shows an invalid entry
+/// without the error, as the lock of v2's `writeInvalid` ensures.
+#[test]
+fn broken_metadata_from_several_threads() {
+    for _ in 0..200 {
+        let c = LocalActionsCache::new(&testdir(), None);
+        let barrier = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    barrier.wait();
+                    let r = c.lookup("./broken");
+                    assert!(r.is_err(), "a broken action was looked up as {r:?}");
+                });
+            }
+        });
+    }
+}
+
 #[test]
 fn duplicate_inputs_outputs() {
     let c = LocalActionsCache::new(&testdir(), None);
