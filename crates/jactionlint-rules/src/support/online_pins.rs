@@ -249,3 +249,100 @@ pub fn docker_image_ref(image: &str) -> Option<UsesRef> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use jactionlint_github::client::{
+        CompareStatus, GitHubAdvisory, GitHubBranchList, GitHubRepo, GitHubTagList, RefNamespace,
+    };
+    use jactionlint_github::session::SessionOptions;
+    use jactionlint_github::{Capability, Ctx, GhError, GitHubClient, Sentinel};
+
+    use super::*;
+
+    const SHA1: &str = "1111111111111111111111111111111111111111";
+
+    /// `filesClient`: serves the action.yml files of the map and counts the lookups.
+    struct Files {
+        files: HashMap<String, String>,
+        calls: AtomicUsize,
+    }
+
+    fn nothing<T>() -> GhResult<T> {
+        Err(GhError::sentinel(Sentinel::NotFound))
+    }
+
+    impl GitHubClient for Files {
+        fn repository(&self, _: &Ctx, _: &str, _: &str) -> GhResult<GitHubRepo> {
+            nothing()
+        }
+        fn tags(&self, _: &Ctx, _: &str, _: &str) -> GhResult<GitHubTagList> {
+            nothing()
+        }
+        fn resolve_ref(&self, _: &Ctx, _: &str, _: &str, _: RefNamespace, _: &str) -> GhResult<(String, bool)> {
+            nothing()
+        }
+        fn branches(&self, _: &Ctx, _: &str, _: &str, _: usize) -> GhResult<GitHubBranchList> {
+            nothing()
+        }
+        fn compare(&self, _: &Ctx, _: &str, _: &str, _: &str, _: &str) -> GhResult<CompareStatus> {
+            nothing()
+        }
+        fn advisories(&self, _: &Ctx, _: &str, _: &str) -> GhResult<Vec<GitHubAdvisory>> {
+            nothing()
+        }
+        fn supports(&self, cap: Capability) -> bool {
+            cap == Capability::Files
+        }
+        fn file_content(&self, _: &Ctx, owner: &str, repo: &str, git_ref: &str, path: &str) -> GhResult<Vec<u8>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let key = format!("{owner}/{repo}@{git_ref}:{path}");
+            self.files.get(&key).map(|s| s.as_bytes().to_vec()).ok_or_else(|| GhError::with(key, Sentinel::NotFound))
+        }
+    }
+
+    fn composite_of(steps: &[&str]) -> String {
+        let steps: String = steps.iter().map(|s| format!("    - uses: {s}\n")).collect();
+        format!(
+            "name: x\ndescription: d\nruns:\n  using: composite\n  steps:\n{steps}    - run: echo\n      shell: bash\n"
+        )
+    }
+
+    /// The second half of TestPinWalkIsDepthLimitedAndCycleSafe: without the depth limit a cycle still ends.
+    #[test]
+    fn a_cycle_ends() {
+        let x = format!("o/x@{SHA1}");
+        let y = format!("o/y@{SHA1}");
+        let files = HashMap::from([
+            (format!("{x}:action.yml"), composite_of(&[&y, "o/x@v1"])),
+            (format!("{y}:action.yml"), composite_of(&[&x, "docker://alpine"])),
+        ]);
+        let c = Arc::new(Files { files, calls: AtomicUsize::new(0) });
+        let s = OnlineSession::new(c.clone(), SessionOptions::default());
+        let mut w = PinWalk { s: &s, max: 100, seen: HashSet::new() };
+        let ps = w.walk("o", "x", "", SHA1, 1, "").unwrap();
+        assert_eq!(ps.len(), 2, "{ps:?}");
+        assert_eq!(c.calls.load(Ordering::SeqCst), 2, "lookups for a cycle of two");
+    }
+
+    #[test]
+    fn steps_uses_reads_parallel_groups_and_maps_of_any_keys() {
+        let steps = vec![
+            Any::StrMap(vec![("uses".into(), Any::Str("a/b@v1".into()))]),
+            Any::NonStrMap(vec![
+                (Any::Int(1), Any::Str("ignored".into())),
+                (
+                    Any::Str("parallel".into()),
+                    Any::Seq(vec![Any::StrMap(vec![("uses".into(), Any::Str("c/d@v2".into()))])]),
+                ),
+            ]),
+            Any::Str("not a step".into()),
+        ];
+        assert_eq!(steps_uses(&steps), ["a/b@v1", "c/d@v2"]);
+        assert!(docker_image_ref("Dockerfile").is_none());
+        assert_eq!(docker_image_ref("ghcr.io/o/i:1").unwrap().tag, "1");
+    }
+}
