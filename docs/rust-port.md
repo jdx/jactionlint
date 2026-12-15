@@ -827,6 +827,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   request with a body, and adds no gzip. Names in a tar that are not UTF-8 are decoded lossily.
 - The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
   between two checkouts.
+- The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the
+  sandbox of the step and with its environment. v2 runs it directly, with the rights and the variables of the runner.
 
 ## Decisions
 

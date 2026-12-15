@@ -107,7 +107,9 @@ fn node_install_checksum() {
         let _d = Dist::set(&srv.url);
         let mut said = Vec::new();
         let bin = NodeProvider::new()
-            .ensure(&ctx, &target(&tools.0), 20, &no_path, &mut |s: &str| said.push(s.to_string()))
+            .ensure(&ctx, &target(&tools.0), 20, &no_path, &mut node_version_of, &mut |s: &str| {
+                said.push(s.to_string())
+            })
             .unwrap();
         assert!(said.first().is_some_and(|s| s.contains("downloading")), "no note about the download: {said:?}");
         assert_eq!(latest_node(&ctx, 20).unwrap(), ver);
@@ -123,14 +125,18 @@ fn node_install_checksum() {
     assert_eq!(fs::read_dir(tools.0.join("node")).unwrap().count(), 1);
 
     // the second time, from the tool cache, without a server
-    let bin2 = NodeProvider::new().ensure(&ctx, &target(&tools.0), 20, &no_path, &mut |_: &str| {}).unwrap();
+    let bin2 = NodeProvider::new()
+        .ensure(&ctx, &target(&tools.0), 20, &no_path, &mut node_version_of, &mut |_: &str| {})
+        .unwrap();
     assert_eq!(bin2, bin);
 
     // a wrong checksum is refused and nothing is installed
     let srv = serve("f".repeat(64));
     let d = Dist::set(&srv.url);
     let tools2 = TempDir::new();
-    let err = NodeProvider::new().ensure(&ctx, &target(&tools2.0), 20, &no_path, &mut |_: &str| {}).unwrap_err();
+    let err = NodeProvider::new()
+        .ensure(&ctx, &target(&tools2.0), 20, &no_path, &mut node_version_of, &mut |_: &str| {})
+        .unwrap_err();
     assert!(err.contains("checksum"), "want a checksum error, got {err}");
     assert!(!tools2.0.join("node").join(ver).join(host.node_arch()).exists());
     assert_eq!(fs::read_dir(tools2.0.join("node").join(ver)).unwrap().count(), 0, "temporary files are left");
@@ -144,7 +150,7 @@ fn node_install_checksum() {
     let dir = TempDir::new();
     write_script(&dir.0.join("node"), "#!/bin/sh\necho v22.1.0\n");
     let got = NodeProvider::new()
-        .ensure(&ctx, &target(&TempDir::new().0), 22, &[dir.0.as_path()], &mut |_: &str| {})
+        .ensure(&ctx, &target(&TempDir::new().0), 22, &[dir.0.as_path()], &mut node_version_of, &mut |_: &str| {})
         .unwrap();
     assert_eq!(got, dir.0.join("node"));
 }

@@ -89,13 +89,15 @@ impl NodeProvider {
 
     /// `ensure` returns the path of a node binary of the major version for the target: the one on PATH when it
     /// matches, otherwise one downloaded into the target's tool cache (and checked against the SHASUMS256.txt of that
-    /// release).
+    /// release). `version` runs a node on PATH for its version (`nodeVersionOf`); the runner runs it as the step
+    /// would, since a step may have put it there.
     pub fn ensure<P: AsRef<Path>>(
         &self,
         ctx: &Context,
         t: &NodeTarget,
         major: i64,
         path_dirs: &[P],
+        version: &mut dyn FnMut(&Path) -> Result<String, String>,
         say: &mut dyn FnMut(&str),
     ) -> Result<PathBuf, String> {
         let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,7 +110,7 @@ impl NodeProvider {
             if fs::metadata(&bin).map_or(true, |m| m.is_dir()) {
                 continue;
             }
-            if let Ok(v) = node_version_of(&bin)
+            if let Ok(v) = version(&bin)
                 && v.starts_with(&format!("v{major}."))
             {
                 found.insert(key, bin.clone());

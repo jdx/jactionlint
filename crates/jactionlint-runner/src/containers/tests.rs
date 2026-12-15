@@ -286,10 +286,10 @@ fn node_on_host_path_stays_on_the_host() {
     let ctx = Context::background();
     let np = crate::node::NodeProvider::new();
     let target = |host_job| crate::node::NodeTarget { tools: tools.clone(), plat: host.clone(), host: host_job };
-    let got = np.ensure(&ctx, &target(true), 22, &[&path_dir], &mut |_: &str| {});
+    let got = np.ensure(&ctx, &target(true), 22, &[&path_dir], &mut crate::node::node_version_of, &mut |_: &str| {});
     assert_eq!(got.unwrap(), path_dir.join("node"), "host job");
     let none: [&std::path::Path; 0] = [];
-    let got = np.ensure(&ctx, &target(false), 22, &none, &mut |_: &str| {});
+    let got = np.ensure(&ctx, &target(false), 22, &none, &mut crate::node::node_version_of, &mut |_: &str| {});
     assert_eq!(got.unwrap(), cached, "container job: want the tool cache's");
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -288,6 +288,25 @@ impl JobRun {
         self.launch(n, Some(step), &pr, spec.command(&script_path), &dir, &[], emit, ctx)
     }
 
+    /// What `node --version` prints for the node at `bin`, run as a step would run it: in the sandbox of the step (or
+    /// as the step runs without one) and with its environment. A step can put any program named node on the PATH
+    /// with GITHUB_PATH, so the probe must not run it with the rights and the variables of the runner. v2 runs it
+    /// directly.
+    pub(crate) fn node_version(&self, pr: &Prepared, bin: &std::path::Path, ctx: &Context) -> Result<String, String> {
+        let mut pol = self.policy_for(&pr.files, &self.work, &pr.final_path);
+        pol.argv = vec![bin.to_string_lossy().into_owned(), "--version".to_string()];
+        pol.env = pr.env.clone();
+        pol.dir = self.work.clone();
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let io = Io { stdin: None, stdout: Some(out.clone() as sandbox::Output), stderr: None };
+        let r = if self.e.cfg.sandbox { sandbox::run(ctx, &pol, io) } else { sandbox::run_unrestricted(ctx, &pol, io) };
+        match r {
+            Ok(0) => Ok(String::from_utf8_lossy(&lock(&out)).trim().to_string()),
+            Ok(code) => Err(format!("exit status {code}")),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// `launch`: starts a process of a step in the sandbox and collects its output, its exit status and the files it
     /// wrote.
     #[allow(clippy::too_many_arguments)]

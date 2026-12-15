@@ -195,6 +195,47 @@ runs:
     );
 }
 
+/// A step can put a program named node on the PATH with GITHUB_PATH. The runner asks it for its version as the step
+/// would run it, in the sandbox and with the environment of the step, not with its own rights and variables (v2 runs
+/// it directly).
+#[test]
+fn node_on_step_path_is_probed_in_the_sandbox() {
+    let _serial = one_at_a_time();
+    let Some(mut r) = action_repo("", &[("act/action.yml", "name: n\nruns:\n  using: node20\n  main: main.js\n")])
+    else {
+        return;
+    };
+    let marker = r.base.join("probe-escaped");
+    r.set_workflow(&format!(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - run: |
+          mkdir fakebin
+          cat > fakebin/node <<'EOF'
+          #!/bin/sh
+          if [ "$1" = --version ]; then
+            ( echo "${{HOST_SECRET:-unset}}" > {marker} ) 2>/dev/null
+            echo v20.0.0
+          else
+            echo "the fake node ran $1"
+          fi
+          EOF
+          chmod +x fakebin/node
+          echo "$PWD/fakebin" >> "$GITHUB_PATH"
+      - uses: ./act
+"#,
+        marker = marker.display()
+    ));
+    r.env.push(("HOST_SECRET".to_string(), "s3cret".to_string()));
+    let out = r.must_run(0, &[]);
+    assert_has(&out, &["the fake node ran"], "output");
+    let escaped = std::fs::read_to_string(&marker);
+    assert!(escaped.is_err(), "the probe of node ran outside the sandbox and wrote {escaped:?}\n{out}");
+}
+
 /// `TestReusableWorkflow`.
 #[test]
 fn reusable_workflow() {

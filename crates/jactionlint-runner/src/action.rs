@@ -578,11 +578,13 @@ impl JobRun {
                     Err(err) => return (StepResult::of("failure", err), Effects::default()),
                 };
                 let mut sayf = |s: &str| say(s);
+                let mut version = |bin: &std::path::Path| jr.node_version(&pr, bin, cx);
                 let bin = match e.shared.node.ensure(
                     cx,
                     &jr.node_target(),
                     major,
                     &jr.node_search_path(&pr.final_path),
+                    &mut version,
                     &mut sayf,
                 ) {
                     Ok(b) => b.to_string_lossy().into_owned(),
@@ -707,11 +709,13 @@ impl JobRun {
                     let major = crate::node::major_of(&meta.using).unwrap_or(0);
                     let (npr, ind) = (self.pr.clone(), p.n.indent() + 1);
                     let mut say = |s: &str| npr.note(ind, s);
+                    let mut version = |bin: &std::path::Path| self.node_version(&pr, bin, &run_ctx);
                     match e.shared.node.ensure(
                         &run_ctx,
                         &self.node_target(),
                         major,
                         &self.node_search_path(&pr.final_path),
+                        &mut version,
                         &mut say,
                     ) {
                         Err(nerr) => (StepResult::of("failure", nerr), None),
