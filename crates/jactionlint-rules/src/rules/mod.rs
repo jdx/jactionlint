@@ -19,10 +19,16 @@ pub mod forbidden_uses;
 pub mod gate_job_skipped_on_failure;
 pub mod github_app;
 pub mod image_ref;
+pub mod misfeature;
 pub(crate) mod release_commands;
+pub mod required_actions;
+pub mod runner_labels_static;
+pub mod self_repository;
+pub mod superfluous_actions;
 #[cfg(test)]
 pub(crate) mod triggers_test;
 pub(crate) mod triggers_util;
+pub mod typosquat_uses;
 pub mod unpinned_images;
 pub mod unsound_contains;
 pub mod unsound_prefix_match;
