@@ -1,12 +1,14 @@
 package jactionlint
 
 import (
+	"archive/zip"
 	"fmt"
 	"go/ast"
 	goparser "go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +26,7 @@ func TestRustData(t *testing.T) {
 		"webhooks_data.rs":        rustWebhooks(),
 		"availability_data.rs":    rustAvailability(t),
 		"runner_labels_data.rs":   rustRunnerLabels(t),
+		"timezones_data.rs":       rustTimezones(t),
 		"facts_schema.json":       string(FactsSchema()),
 	}
 	update := os.Getenv("JACTIONLINT_UPDATE_RUST_DATA") == "1"
@@ -309,6 +312,33 @@ func rustRunnerLabels(t *testing.T) string {
 	for _, r := range runnerLabelRetirements {
 		fmt.Fprintf(&b, "    RunnerLabelRetirement {\n        label: %s,\n        deprecated: %s,\n        retired: %s,\n        use_instead: %s,\n        note: %s,\n        source: %s,\n    },\n",
 			rustQuote(r.label), rustQuote(r.deprecated), rustQuote(r.retired), rustStrs(r.use), rustQuote(r.note), rustQuote(r.source))
+	}
+	b.WriteString("];\n")
+	return b.String()
+}
+
+// rustTimezones lists the names of the time zones which time/tzdata, imported by cmd/jactionlint, embeds: the zip of
+// the Go installation, which the package is generated from. time.LoadLocation falls back to them when the system has
+// no zoneinfo file of the name.
+func rustTimezones(t *testing.T) string {
+	z, err := zip.OpenReader(filepath.Join(runtime.GOROOT(), "lib", "time", "zoneinfo.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var names []string
+	for _, f := range z.File {
+		if !strings.HasSuffix(f.Name, "/") {
+			names = append(names, f.Name)
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	rustDataHeader(&b, "the zoneinfo.zip of Go, which time/tzdata embeds")
+	b.WriteString("/// The names of the time zones of time/tzdata, sorted.\n")
+	b.WriteString("pub(crate) static EMBEDDED_TIMEZONES: &[&str] = &[\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "    %s,\n", rustQuote(n))
 	}
 	b.WriteString("];\n")
 	return b.String()

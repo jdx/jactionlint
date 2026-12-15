@@ -10,6 +10,7 @@
 //! - [`availability`]: availability.go, where contexts and special functions are available
 //! - [`runner_labels`]: the labels of runners of rule_runner_label.go, runner_label_providers.go and
 //!   runner_label_retirement.go
+//! - [`timezones`]: the time zones of `time.LoadLocation`, with the names which time/tzdata embeds
 //! - [`facts`]: the types of the document of `--export-facts` (facts.go) and its schema (facts_schema.go)
 //!
 //! The shapes of the webhook payloads (event_payloads.go) are in jactionlint-expr, which types `github.event` with
@@ -19,6 +20,7 @@ pub mod availability;
 pub mod facts;
 pub mod popular_actions;
 pub mod runner_labels;
+pub mod timezones;
 pub mod webhooks;
 
 #[rustfmt::skip]
@@ -27,5 +29,7 @@ mod availability_data;
 mod popular_actions_data;
 #[rustfmt::skip]
 mod runner_labels_data;
+#[rustfmt::skip]
+mod timezones_data;
 #[rustfmt::skip]
 mod webhooks_data;
