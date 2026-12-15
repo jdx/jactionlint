@@ -814,6 +814,13 @@ impl Linter {
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }
 
+    /// Checks the content as the file at the path, like [`Linter::lint`], without looking for the repository of the
+    /// path: no configuration, baseline or call graph of a repository applies.
+    pub(crate) fn lint_content(&self, path: &str, content: &[u8]) -> Result<Vec<Error>, LintError> {
+        let errs = self.check(path, content, None)?;
+        self.print_one(new_file_result(path, path, content.to_vec(), errs))
+    }
+
     /// `printOne`: prints the result of one file with the results of the run, and returns the findings to report.
     fn print_one(&self, r: FileResult) -> Result<Vec<Error>, LintError> {
         let results = self.finish_run(vec![r]);

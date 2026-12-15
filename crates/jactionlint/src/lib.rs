@@ -35,11 +35,20 @@ pub fn ported_rule_ids() -> BTreeSet<&'static str> {
 }
 
 /// Checks the bytes of one workflow file with the default configuration and returns its findings, with `filepath` set
-/// to `path`, sorted and without duplicates. Nothing is printed.
+/// to `path`, sorted and without duplicates. Nothing is printed and no file is read: neither the user-global
+/// configuration nor the repository of `path` (its configuration, baseline and call graph) applies.
+///
+/// # Panics
+///
+/// When a rule fails, which is a bug: with the default configuration nothing else can stop the run.
 pub fn lint_bytes(path: &str, src: &[u8]) -> Vec<Error> {
-    let opts = LinterOptions { working_dir: ".".to_string(), ..Default::default() };
-    let l = Linter::new(Output::discard(), Output::discard(), opts).expect("the default options are valid");
-    l.lint(path, src, None).unwrap_or_default()
+    let opts = LinterOptions {
+        working_dir: ".".to_string(),
+        config: Some(jactionlint_config::Config::default()),
+        ..Default::default()
+    };
+    let l = Linter::new(Output::discard(), Output::discard(), opts).expect("the default configuration is valid");
+    l.lint_content(path, src).unwrap_or_else(|e| panic!("could not lint {path}: {e}"))
 }
 
 /// Checks one workflow file, like [`lint_bytes`].
