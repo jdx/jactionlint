@@ -84,7 +84,9 @@ pub(in crate::sandbox) fn landlock_abi() -> Result<i64, String> {
             _ => format!("landlock is unavailable: {}", errno_text(&e)),
         });
     }
-    Ok(v)
+    // A c_long, which is 32 bits wide on 32-bit targets
+    #[allow(clippy::useless_conversion)]
+    Ok(i64::from(v))
 }
 
 fn fs_handled(abi: i64) -> u64 {
