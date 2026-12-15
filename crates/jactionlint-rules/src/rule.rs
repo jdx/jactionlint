@@ -281,6 +281,7 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 static PORTED: &[&RuleFactory] = &[
     &crate::rules::action::FACTORY,
     &crate::rules::action_input_dependencies::FACTORY,
+    &crate::rules::anonymous_definition::FACTORY,
     &crate::rules::artipacked::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
@@ -289,6 +290,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::concurrency_cancels_release::FACTORY,
     &crate::rules::concurrency_deadlock::FACTORY,
     &crate::rules::concurrency_limits::FACTORY,
+    &crate::rules::continue_on_error::FACTORY,
     &crate::rules::credentials::FACTORY,
     &crate::rules::dangerous_triggers::FACTORY,
     &crate::rules::deprecated_node_runtime::FACTORY,
@@ -303,11 +305,14 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::github_app::FACTORY,
     &crate::rules::glob::FACTORY,
     &crate::rules::id::FACTORY,
+    &crate::rules::if_cond::FACTORY,
+    &crate::rules::job_needs::FACTORY,
     &crate::rules::local_action_checkout::FACTORY,
     &crate::rules::matrix::FACTORY,
     &crate::rules::misfeature::FACTORY,
     &crate::rules::missing_version_comment::FACTORY,
     &crate::rules::mutable_runner_label::FACTORY,
+    &crate::rules::parallel_steps::FACTORY,
     &crate::rules::paths_filter::FACTORY,
     &crate::rules::required_actions::FACTORY,
     &crate::rules::runner_label::FACTORY,
@@ -328,6 +333,26 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::unused_workflow_secret::FACTORY,
     &crate::rules::workflow_run::FACTORY,
 ];
+
+/// A rule which reads the bytes of every file the linter checks instead of the syntax tree (`sourceRule` of
+/// rule_invisible_characters.go): it also checks files which do not parse, comments and keys, in workflows, actions
+/// and Dependabot configurations. A rule which the configuration turns off reports nothing.
+pub struct SourceRule {
+    /// The name of the rule, the kind of its findings.
+    pub name: &'static str,
+    /// The rule IDs it reports. Each must be in the registry of jactionlint-config.
+    pub ids: &'static [&'static str],
+    /// Checks the content of a file with its configuration.
+    pub check: fn(&[u8], &Config) -> Vec<Error>,
+}
+
+/// The source rules (`sourceRules`), in the order they run.
+static SOURCE_RULES: &[&SourceRule] = &[&crate::rules::invisible_characters::SOURCE_RULE];
+
+/// `checkSourceRules`: the findings of the source rules for the content of a file.
+pub fn check_source_rules(src: &[u8], cfg: &Config) -> Vec<Error> {
+    SOURCE_RULES.iter().flat_map(|r| (r.check)(src, cfg)).collect()
+}
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
 /// decides which of two findings at the same position comes first.
@@ -361,6 +386,7 @@ pub fn new_builtin_rules(env: &mut RuleEnv<'_>) -> Vec<(&'static RuleFactory, Bo
 pub fn ported_kinds() -> BTreeSet<&'static str> {
     let mut s: BTreeSet<&'static str> = factories().iter().map(|f| f.name).collect();
     s.extend(ported_rule_ids());
+    s.extend(SOURCE_RULES.iter().map(|r| r.name));
     s.insert(SYNTAX_CHECK_KIND);
     s
 }
@@ -370,6 +396,9 @@ pub fn ported_rule_ids() -> BTreeSet<&'static str> {
     let mut s: BTreeSet<&'static str> = SYNTAX_CHECK_IDS.iter().copied().collect();
     for f in factories() {
         s.extend(f.ids.iter().copied());
+    }
+    for r in SOURCE_RULES {
+        s.extend(r.ids.iter().copied());
     }
     s
 }
@@ -392,6 +421,13 @@ mod tests {
             }
             for id in f.action_except {
                 assert!(f.ids.contains(id), "{id:?} of the action exceptions of {:?} is not its ID", f.name);
+            }
+        }
+        for r in SOURCE_RULES {
+            assert!(names.insert(r.name), "source rule {:?} is registered twice", r.name);
+            for id in r.ids {
+                assert!(lookup_rule(id).is_some(), "{id:?} of {:?} is not in the registry", r.name);
+                assert!(ids.insert(*id), "{id:?} is reported by two rules");
             }
         }
         for id in SYNTAX_CHECK_IDS {

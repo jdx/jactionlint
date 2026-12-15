@@ -1062,7 +1062,7 @@ impl Linter {
         ic: Option<&IgnoreContext>,
     ) -> Vec<Error> {
         self.note_run_profile(cfg);
-        // TODO(step 8): checkSourceRules (invisible-characters), the rules which read the source and not the tree
+        all.extend(jactionlint_rules::check_source_rules(content, or_default(cfg)));
         if let Some(sc) = ic.and_then(|ic| ic.scopes.as_ref()) {
             drop_unreachable(&mut all, sc);
         }

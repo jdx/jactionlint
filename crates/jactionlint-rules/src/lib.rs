@@ -13,6 +13,6 @@ pub mod support;
 
 pub use pass::{DebugLog, Pass, VisitResult, Visitor};
 pub use rule::{
-    ActionScope, Rule, RuleBase, RuleEnv, RuleFactory, SYNTAX_CHECK_IDS, SYNTAX_CHECK_KIND, factories,
-    new_builtin_rules, ported_kinds, ported_rule_ids,
+    ActionScope, Rule, RuleBase, RuleEnv, RuleFactory, SYNTAX_CHECK_IDS, SYNTAX_CHECK_KIND, SourceRule,
+    check_source_rules, factories, new_builtin_rules, ported_kinds, ported_rule_ids,
 };
