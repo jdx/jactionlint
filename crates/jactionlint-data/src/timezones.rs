@@ -2,7 +2,7 @@
 //! zone of Go (`time.Local`), in which v2 computes the runs of a schedule.
 //!
 //! Go looks a name up in the directory of `ZONEINFO`, then in the zoneinfo directories of the system, then in the
-//! database which time/tzdata embeds in the binary of v2 ([`crate::timezones_data`], written by TestRustData). The
+//! database which time/tzdata embeds in the binary of v2 ([`crate::timezones_data`], the names of Go 1.27, edited by hand). The
 //! port has the names of that database, not its data: a zone which only it has is known, and [`Location::load`] does
 //! not load it.
 

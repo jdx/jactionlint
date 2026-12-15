@@ -93,7 +93,7 @@ jobs:
     uses: ./.github/workflows/release-v3.yaml
     with:
       tag: ${{ needs.release.outputs.tag }}
-    # The macOS binaries are signed and notarized, as in release.yaml
+    # The macOS binaries are signed and notarized
     secrets:
       CERTIFICATES_P12: ${{ secrets.CERTIFICATES_P12 }}
       CERTIFICATES_P12_PASS: ${{ secrets.CERTIFICATES_P12_PASS }}

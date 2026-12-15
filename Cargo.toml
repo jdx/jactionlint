@@ -52,7 +52,7 @@ tiny_http = "0.12"
 unicode-general-category = "1"
 unicode-segmentation = "1"
 # The WebAssembly playground (crates/jactionlint-wasm). wasm-bindgen is pinned: the wasm-bindgen command that writes
-# the JavaScript glue (the docs:wasm-rust task of mise.toml) must have the same version.
+# the JavaScript glue (the docs:wasm task of mise.toml) must have the same version.
 wasm-bindgen = "=0.2.130"
 web-time = "1"
 

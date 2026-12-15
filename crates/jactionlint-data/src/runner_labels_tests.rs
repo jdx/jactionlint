@@ -16,7 +16,7 @@ fn all_github_hosted_runner_labels() {
 }
 
 // TestLatestRunnerLabelsArePinned, for the data: the test of v2 records the last verified mapping, which this one
-// repeats, so that a change of the Go table which TestRustData copies here is reviewed here as well.
+// repeats, so that a change of runner_labels_data.rs is reviewed here as well.
 #[test]
 fn latest_runner_labels_are_pinned() {
     for (label, want) in [
