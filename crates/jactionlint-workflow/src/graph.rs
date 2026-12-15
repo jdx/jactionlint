@@ -371,9 +371,10 @@ pub struct CallGraph {
     memo: Mutex<Memo>,
 }
 
-/// Reads a file as text. A file which is not UTF-8 is not valid YAML for the parsers of the graph either.
+/// Reads a YAML file as text, decoded like the linter and yaml.v4 decode it (UTF-8, or UTF-16 with a byte order
+/// mark). A file which does not decode is not valid YAML for the parsers of the graph either.
 fn read_text(path: &str) -> Option<String> {
-    String::from_utf8(fs::read(path).ok()?).ok()
+    jactionlint_yaml::decode_first_document(&fs::read(path).ok()?).ok()
 }
 
 impl CallGraph {
@@ -487,7 +488,9 @@ impl CallGraph {
             let Ok(src) = fs::read(gopath::join(&[&self.root, &rel])) else { continue };
             // A file that does not parse is still linted, which reports why, and has no steps to follow
             self.action_files.insert(n.path.clone(), rel);
-            let Some(w) = String::from_utf8(src).ok().and_then(|s| parse_action(&s).0) else { return };
+            let Some(w) = jactionlint_yaml::decode_first_document(&src).ok().and_then(|s| parse_action(&s).0) else {
+                return;
+            };
             for j in w.jobs.iter().flat_map(|m| m.values()) {
                 self.add_step_edges(n, j.steps.as_deref().unwrap_or_default(), queue);
             }

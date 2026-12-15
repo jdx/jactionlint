@@ -174,6 +174,35 @@ fn call_graph_cycles_and_missing_targets() {
 }
 
 #[test]
+fn call_graph_reads_utf16_files() {
+    fn utf16le(s: &str) -> Vec<u8> {
+        let mut b = vec![0xff, 0xfe];
+        b.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
+        b
+    }
+    let root = TempDir::new();
+    write_tree(root.path(), &[("b/action.yml", "runs:\n  using: node20\n  main: a.js\n")]);
+    let files = [
+        (
+            ".github/workflows/ci.yml",
+            "on: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./a\n",
+        ),
+        ("a/action.yml", "runs:\n  using: composite\n  steps:\n    - uses: ./b\n"),
+    ];
+    for (p, c) in files {
+        let full = Path::new(root.path()).join(p);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, utf16le(c)).unwrap();
+    }
+    let g = CallGraph::new(root.path());
+    for d in ["a", "b"] {
+        let c = g.callers_of(d);
+        assert_eq!(caller_names(&c), [".github/workflows/ci.yml"], "{d}");
+        assert_eq!(c.dangerous().map(|(_, t)| t), Some("pull_request_target"), "{d}: the triggers are read");
+    }
+}
+
+#[test]
 fn discovers_actions() {
     let root = TempDir::new();
     let node = "runs:\n  using: node20\n  main: a.js\n";
