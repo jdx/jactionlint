@@ -262,7 +262,7 @@ fn translate(s: &str) -> Result<String, SyntaxError> {
                         cur(&mut stack).push(operand(text));
                         t = rest;
                         done = true;
-                    } else if let Some(text) = perl_class(&t[..2]) {
+                    } else if let Some(text) = t.get(..2).and_then(perl_class) {
                         let text = if let Some(neg) = text.strip_prefix('^') {
                             format!("[^{neg}]")
                         } else {
@@ -709,6 +709,10 @@ mod tests {
             ("(?i)*", "error parsing regexp: missing argument to repetition operator: `*`"),
             ("x{99999999999}", "error parsing regexp: invalid repeat count: `{99999999999}`"),
             ("[\\Q]", "error parsing regexp: invalid escape sequence: `\\Q`"),
+            // an escaped character which is not ASCII
+            ("\\é", "error parsing regexp: invalid escape sequence: `\\é`"),
+            ("a\\日", "error parsing regexp: invalid escape sequence: `\\日`"),
+            ("[\\é]", "error parsing regexp: invalid escape sequence: `\\é`"),
         ] {
             assert_eq!(compile_err(src), want, "{src}");
         }

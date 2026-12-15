@@ -70,7 +70,9 @@ impl ShellcheckConfig {
                 name = &name[..i];
             }
             if !name.starts_with("--") && name.len() > 2 {
-                name = &name[..2];
+                // -fjson: the option letter with its value attached. Go cuts two bytes; when they end inside a
+                // character, as in "-é", the name is no option
+                name = name.get(..2).unwrap_or("");
             }
             if let Some(why) = managed_option(name) {
                 return Err(format!("invalid argument {} in \"shellcheck.args\": {why}", go_quote(a)));
@@ -140,5 +142,25 @@ pub fn shellcheck_rc_file(flag: &str, cwd: &str, cfg: Option<&crate::Config>, ro
     match std::fs::metadata(&p) {
         Ok(m) if !m.is_dir() => Ok(gopath::abs(&p)),
         _ => Err(format!("{from}: the shellcheckrc {} does not exist or is not a file", go_quote(&p))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn validate(arg: &str) -> Result<(), String> {
+        ShellcheckConfig { args: Some(vec![arg.to_string()]), ..Default::default() }.validate()
+    }
+
+    #[test]
+    fn option_names_which_are_not_ascii() {
+        // v2 cuts the first two bytes: "-é" is no option, and "-fé" is -f with its value
+        assert_eq!(validate("-é"), Ok(()));
+        assert_eq!(validate("-é=x"), Ok(()));
+        assert_eq!(
+            validate("-fé"),
+            Err("invalid argument \"-fé\" in \"shellcheck.args\": jactionlint reads the JSON output".to_string())
+        );
     }
 }
