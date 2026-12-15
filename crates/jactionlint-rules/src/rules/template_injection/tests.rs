@@ -703,6 +703,50 @@ fn code_exec_table_is_consistent() {
     }
 }
 
+/// Settings nested up to Go's limit of 10,000 levels are read without overflowing the stack, and deep values are
+/// checked as shallow ones are.
+#[test]
+fn json_deep_nesting() {
+    let nest = |n: usize, open: &str, inner: &str, close: &str| format!("{}{inner}{}", open.repeat(n), close.repeat(n));
+    let doc = json::parse(nest(10000, "[", "", "]").as_bytes()).unwrap();
+    assert!(matches!(doc, json::J::Arr(_)));
+    assert!(json::parse(nest(10001, "[", "", "]").as_bytes()).is_err());
+    let doc = format!(r#"{{"tools": {{"allowed": ["a"]}}, "x": {}}}"#, nest(9998, r#"{"a": "#, "{}", "}"));
+    let d = json::parse(doc.as_bytes()).unwrap();
+    assert_eq!(
+        json::strings(json::field(json::field(&d, "tools").unwrap().unwrap(), "allowed").unwrap()).unwrap(),
+        ["a"]
+    );
+    assert!(json::parse(format!(r#"{{"x": {}}}"#, nest(10000, r#"{"a": "#, "{}", "}")).as_bytes()).is_err());
+    for inner in [
+        "",
+        "1",
+        "[]",
+        "{}",
+        "[1, [2, {\"a\": [null, true, \"x\"]}], -1.5e3]",
+        " { \"a\" : { } , \"b\" : [ ] } ",
+        "[1,]",
+        "[,1]",
+        "[1 2]",
+        "{\"a\" 1}",
+        "{\"a\": 1,}",
+        "{,}",
+        "{1: 2}",
+        "[\"a]",
+        "[}",
+        "{]",
+        "[[]",
+        "[]]",
+        "{\"a\": }",
+    ] {
+        let shallow = json::parse(format!("[{inner}]").as_bytes());
+        let deep = json::parse(nest(100, "[", inner, "]").as_bytes());
+        assert_eq!(shallow.is_ok(), deep.is_ok(), "{inner:?}");
+        let deep = json::parse(nest(100, r#"{"k": "#, &format!("[{inner}]"), "}").as_bytes());
+        assert_eq!(shallow.is_ok(), deep.is_ok(), "{inner:?} in objects");
+    }
+}
+
 /// `TestStripLooseJSON`.
 #[test]
 fn strip_loose_json_cases() {

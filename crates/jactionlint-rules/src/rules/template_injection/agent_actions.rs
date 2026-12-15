@@ -843,6 +843,9 @@ pub(crate) mod json {
         Ok(v)
     }
 
+    /// The levels of arrays and objects that are kept; deeper ones are checked without recursion (`Parser::skip`).
+    const KEEP: usize = 64;
+
     struct Parser<'b> {
         b: &'b [u8],
         i: usize,
@@ -870,6 +873,9 @@ pub(crate) mod json {
         }
 
         fn value(&mut self) -> Result<J, ()> {
+            if self.depth >= KEEP && matches!(self.peek(), Some(b'[' | b'{')) {
+                return self.skip();
+            }
             match self.peek().ok_or(())? {
                 b'n' => self.lit(b"null", J::Null),
                 b't' => self.lit(b"true", J::Bool),
@@ -944,6 +950,72 @@ pub(crate) mod json {
         fn enter(&mut self) -> Result<(), ()> {
             self.depth += 1;
             if self.depth > 10000 { Err(()) } else { Ok(()) }
+        }
+
+        /// An array or object below `KEEP` levels: checked as `value` checks it, up to Go's limit of 10,000 levels,
+        /// but without recursion, so that a deep document cannot overflow the stack, and kept as an empty one of its
+        /// kind, as no setting is read that deep.
+        fn skip(&mut self) -> Result<J, ()> {
+            let kept = if self.peek() == Some(b'[') { J::Arr(Vec::new()) } else { J::Obj(Vec::new()) };
+            // the closing bracket of every container that is open
+            let mut open = Vec::new();
+            loop {
+                // at the start of a value
+                match self.peek().ok_or(())? {
+                    c @ (b'[' | b'{') => {
+                        self.enter()?;
+                        self.i += 1;
+                        let close = if c == b'[' { b']' } else { b'}' };
+                        open.push(close);
+                        self.ws();
+                        if self.peek() != Some(close) {
+                            if close == b'}' {
+                                self.key()?;
+                            }
+                            continue;
+                        }
+                    }
+                    _ => {
+                        self.value()?;
+                    }
+                }
+                // after a value: close the containers it ends, or go on to the next member
+                loop {
+                    self.ws();
+                    let Some(&close) = open.last() else { return Ok(kept) };
+                    match self.peek() {
+                        Some(b',') => {
+                            self.i += 1;
+                            self.ws();
+                            if close == b'}' {
+                                self.key()?;
+                            }
+                            break;
+                        }
+                        Some(c) if c == close => {
+                            self.i += 1;
+                            open.pop();
+                            self.depth -= 1;
+                        }
+                        _ => return Err(()),
+                    }
+                }
+            }
+        }
+
+        /// The key of a member and its colon, with the white space after it.
+        fn key(&mut self) -> Result<(), ()> {
+            if self.peek() != Some(b'"') {
+                return Err(());
+            }
+            self.string()?;
+            self.ws();
+            if self.peek() != Some(b':') {
+                return Err(());
+            }
+            self.i += 1;
+            self.ws();
+            Ok(())
         }
 
         fn digits(&mut self) -> usize {
