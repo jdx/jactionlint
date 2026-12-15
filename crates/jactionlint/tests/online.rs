@@ -15,6 +15,7 @@ use jactionlint::project::Project;
 use jactionlint::{Error, Linter, LinterOptions, Output};
 use jactionlint_config::{Config, parse_config};
 use jactionlint_core::{NoFixCode, Severity};
+use jactionlint_fix::engine::{FixMode, apply_fixes};
 use jactionlint_github::client::{
     CompareStatus, GitHubAdvisory, GitHubBranchList, GitHubBranchScan, GitHubOwner, GitHubReleaseDate, GitHubRepo,
     GitHubTagList, RefNamespace,
@@ -1122,16 +1123,10 @@ fn tags_client() -> Arc<dyn GitHubClient> {
     ))
 }
 
-/// Applies the edits of the fixes of the findings (`applyFixes` with the unsafe mode, for one fix of one finding).
-fn apply_fix(src: &str, e: &Error) -> String {
-    let fix = e.fix.as_ref().expect("a fix");
-    let mut out = src.as_bytes().to_vec();
-    let mut edits = fix.edits.clone();
-    edits.sort_by_key(|x| std::cmp::Reverse(x.start));
-    for ed in edits {
-        out.splice(ed.start..ed.end, ed.new_text.bytes());
-    }
-    String::from_utf8(out).unwrap()
+/// `applyFixes` with the mode: the source with the fixes applied, and how many were.
+fn apply(src: &str, errs: &[Error], mode: FixMode) -> (String, usize) {
+    let (out, n) = apply_fixes(src.as_bytes(), errs, mode);
+    (String::from_utf8(out).unwrap(), n)
 }
 
 #[test]
@@ -1172,7 +1167,10 @@ fn ref_version_mismatch_fix() {
             e.message,
             fix.description
         );
-        let got = apply_fix(&src, e);
+        // Plain --fix leaves it, --fix=unsafe applies it
+        assert_eq!(apply(&src, &errs, FixMode::Safe), (src.clone(), 0), "{name}: the safe mode applied a fix");
+        let (got, n) = apply(&src, &errs, FixMode::Unsafe);
+        assert_eq!(n, 1, "{name}: fixes applied");
         assert_eq!(got, workflow_with(&[&want]), "{name}");
         let rest = lint_ref_version_mismatch(online_fixture_client(), &got);
         assert!(rest.is_empty(), "{name}: still reported after the fix: {rest:?}");
@@ -1186,7 +1184,7 @@ fn ref_version_mismatch_fix_keeps_crlf_and_multibyte() {
     );
     let errs = lint_ref_version_mismatch(online_fixture_client(), &src);
     assert!(errs.len() == 1 && errs[0].fix.is_some(), "no fix: {errs:?}");
-    assert_eq!(apply_fix(&src, &errs[0]), src.replacen("# v3 ", "# v4.2.2 ", 1));
+    assert_eq!(apply(&src, &errs, FixMode::Unsafe), (src.replacen("# v3 ", "# v4.2.2 ", 1), 1));
 }
 
 #[test]

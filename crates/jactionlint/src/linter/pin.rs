@@ -181,7 +181,7 @@ fn comment_names_ref(comment: &str, r: &UsesRef) -> bool {
 
 /// `pinCommentVersion`: the version to name in the comment of the pin of the tag: the most specific version tag of
 /// the commit, else the tag as it was written.
-fn pin_comment_version(sess: &OnlineSession, r: &UsesRef, sha: &str, short: bool) -> String {
+pub(crate) fn pin_comment_version(sess: &OnlineSession, r: &UsesRef, sha: &str, short: bool) -> String {
     if short || r.ref_kind != RefKind::SemverTag {
         return r.reference.clone();
     }

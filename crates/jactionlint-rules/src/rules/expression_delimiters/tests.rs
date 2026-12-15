@@ -139,21 +139,34 @@ fn expression_delimiters_pedantic() {
     }
 }
 
-// TestExpressionDelimitersFix: the fixes which only remove text. The others insert text, which needs the sites of
-// the fix engine (step 11): their findings have no fix until then, which is checked too.
+// TestExpressionDelimitersFix. v2 lints the fixed file again (`fixAndLint`); the findings of the rule are checked to be
+// gone the same way.
 #[test]
 fn expression_delimiters_fix() {
     const HEAD: &str =
         "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n        env:\n";
     let tests = [
+        ("single brace", "          A: ${ github.ref }\n", "          A: ${{ github.ref }}\n"),
+        ("single brace without spaces", "          A: x-${github.sha}-y\n", "          A: x-${{github.sha}}-y\n"),
+        (
+            "function",
+            "          A: ${ format('{0}}', github.sha) }\n",
+            "          A: ${{ format('{0}}', github.sha) }}\n",
+        ),
+        ("double quoted", "          A: \"v-${ github.sha }\"\n", "          A: \"v-${{ github.sha }}\"\n"),
+        ("single quoted", "          A: 'v-${ github.sha }'\n", "          A: 'v-${{ github.sha }}'\n"),
         ("space after the dollar", "          A: $ {{ github.sha }}\n", "          A: ${{ github.sha }}\n"),
         ("spaces after the dollar", "          A: $  {{ github.sha }}\n", "          A: ${{ github.sha }}\n"),
         ("space between the braces", "          A: ${ { github.sha }}\n", "          A: ${{ github.sha }}\n"),
+        ("no dollar", "          A: x-{{ github.sha }}\n", "          A: x-${{ github.sha }}\n"),
+        ("no dollar quoted", "          A: \"{{ github.sha }}\"\n", "          A: \"${{ github.sha }}\"\n"),
+        (
+            "escape in the text",
+            "          A: \"\\u0041 ${ github.sha }\"\n",
+            "          A: \"\\u0041 ${{ github.sha }}\"\n",
+        ),
         ("folded lines in the expression", "          A: x ${ github.sha ==\n            'a' }\n", ""),
         ("invalid expression", "          A: ${ github.sha ==}\n", ""),
-        // TODO(step 11): these have a fix in v2
-        ("single brace", "          A: ${ github.ref }\n", ""),
-        ("no dollar", "          A: x-{{ github.sha }}\n", ""),
     ];
     for (what, env, want) in tests {
         let src = format!("{HEAD}{env}");
@@ -164,7 +177,9 @@ fn expression_delimiters_fix() {
             continue;
         }
         assert!(errs.iter().all(|e| e.fix.as_ref().is_some_and(|f| !f.unsafe_)), "{what}");
-        assert_eq!(apply(&src, &errs), format!("{HEAD}{want}"), "{what}");
+        let out = apply(&src, &errs);
+        assert_eq!(out, format!("{HEAD}{want}"), "{what}");
+        assert_eq!(lines(&lint(&[&FACTORY], Some(cfg()), &out), ID), Vec::<usize>::new(), "{what}: left");
     }
 }
 

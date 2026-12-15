@@ -353,4 +353,59 @@ mod tests {
         assert_eq!(alts(&nested(MAX_TAG_PATTERN_NESTING + 1)).unwrap_err(), "the braces nest more than 100 deep");
         assert_eq!(alts(&nested(200_000)).unwrap_err(), "the braces nest more than 100 deep");
     }
+
+    /// `TestTagPatterns`.
+    #[test]
+    fn tag_patterns_of_v2() {
+        for (pat, tag, want) in [
+            ("v*", "v1.2.3", true),
+            ("v*", "1.2.3", false),
+            ("*-{alpha,beta,rc}*", "v1.0.0-rc.1", true),
+            ("*-{alpha,beta,rc}*", "v1.0.0-beta", true),
+            ("*-{alpha,beta,rc}*", "v1.0.0", false),
+            ("v{1,2}.*", "v2.4.0", true),
+            ("v{1,2}.*", "v3.4.0", false),
+            ("v{1,{2,3}}", "v3", true),
+            ("v1.?.0", "v1.4.0", true),
+            ("v1.[0-4].0", "v1.5.0", false),
+            ("v1.[!0-4].0", "v1.5.0", true),
+            (r"v1\*", "v1*", true),
+            ("v1.0", "v1x0", false),
+            (r"v\{1,2\}", "v2", false),
+            (r"v\{1,2\}", "v{1,2}", true),
+        ] {
+            let p = TagPattern::compile(pat).unwrap_or_else(|e| panic!("{pat:?}: {e}"));
+            assert_eq!(p.matches(tag), want, "{pat:?} matches {tag:?}");
+        }
+        for bad in ["", "v{1,2", "v1}", "v[1", r"v2\", &"{1,2}".repeat(20)] {
+            assert!(TagPattern::compile(bad).is_err(), "{bad:?} must be an error");
+        }
+    }
+
+    /// `TestUpdateConfig`.
+    #[test]
+    fn update_config() {
+        let cfg = crate::parse_config(
+            b"update:\n  cooldown-days: 7\n  freeze: true\n  include-tags: \"v*\"\n  exclude-tags: [\"*-{alpha,beta,rc}*\"]\n  exclude-prereleases: true\n  require-immutable-releases: true\n",
+        )
+        .unwrap();
+        let u = &cfg.update;
+        assert_eq!(
+            (u.cooldown_days, u.freeze, u.exclude_prereleases, u.require_immutable_releases),
+            (Some(7), Some(true), Some(true), Some(true))
+        );
+        assert_eq!(u.include_tags, Some(vec!["v*".to_string()]));
+        assert_eq!(u.exclude_tags.as_ref().map(Vec::len), Some(1));
+        for bad in [
+            "update:\n  include-tags: true\n",
+            "update:\n  exclude-tags: [false]\n",
+            "update:\n  include-tags: 1.2\n",
+            "update:\n  cooldown-days: 100000\n",
+            "update:\n  cooldown: 7\n",
+            "update:\n  cooldown-days: -1\n",
+            "update:\n  include-tags: \"v{1\"\n",
+        ] {
+            assert!(crate::parse_config(bad.as_bytes()).is_err(), "{bad:?} must be an error");
+        }
+    }
 }

@@ -7,21 +7,21 @@
 //! (zizmor#1806, dependabot-core#6345). A directory of "directories" can be a glob, which is how one entry reaches
 //! all of them: "/.github/actions/**/*".
 //!
-//! TODO(step 11): the fix which replaces "directory: /" by the directories (`localActionsFix` with the
-//! `dependabotSource` of dependabot_fix.go). The NoFix of an update the fix cannot edit is attached when it does not
-//! depend on the source (more than one update, or not a single "directory: /").
+//! The unsafe fix replaces "directory: /" of the only github-actions update by the directories (`localActionsFix`,
+//! with the [`DependabotSource`] of dependabot_fix.go).
 
 use std::collections::HashSet;
 
 use jactionlint_config::gopath;
 use jactionlint_core::gofmt::go_quote;
-use jactionlint_core::{NoFix, NoFixCode};
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_dependabot::{Dependabot, DependabotUpdate};
 use jactionlint_workflow::ast::{Exec, Str, Workflow};
 use jactionlint_workflow::graph::CallGraph;
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
 
+use crate::dependabot::source::{DependabotSource, scalar_token};
 use crate::dependabot::{DependabotPass, DependabotRule, DependabotRuleFactory};
 use crate::pass::VisitResult;
 use crate::rule::RuleBase;
@@ -52,6 +52,8 @@ pub struct RuleDependabotMissingActionsUpdate {
     root: String,
     /// The files of the local actions of the repository (`Project.ActionFiles`).
     action_files: Vec<String>,
+    /// The content of the file for the fix of the second check. `None` when it is not known.
+    src: Option<DependabotSource>,
 }
 
 impl RuleDependabotMissingActionsUpdate {
@@ -65,6 +67,7 @@ impl RuleDependabotMissingActionsUpdate {
             ),
             root: root.to_string(),
             action_files,
+            src: None,
         }
     }
 
@@ -132,19 +135,53 @@ impl RuleDependabotMissingActionsUpdate {
             "the \"github-actions\" update does not cover the local composite actions in {shown}, which use actions, so Dependabot never updates them: it reads the workflows and the \"action.yml\" of the directories it is given, and the directory \"/\" is the workflows and the root only. add them: \"directories: [{}]\"",
             suggest.join(", ")
         );
-        self.base.report_id(ID, pos, msg);
-        // `localActionsFix`: the fix replaces "directory: /" of the only github-actions update
-        let single_root = updates.len() == 1
-            && first.directory.as_ref().is_some_and(|d| normalize_directory(&d.value) == "/")
-            && first.directories().is_empty();
-        if !single_root {
-            self.base.no_fix_last(NoFix {
-                code: NoFixCode::UnsupportedShape,
-                reason: "the update is not a single \"directory: /\" written in a way the fix can edit, add the directories by hand".to_string(),
-                option: String::new(),
-            });
+        match self.local_actions_fix(updates, &suggest) {
+            Ok(fix) => self.base.report_with_fix(ID, pos, msg, Some(fix)),
+            Err(why) => {
+                self.base.report_id(ID, pos, msg);
+                self.base.no_fix_last(why);
+            }
         }
-        // TODO(step 11): the fix, or the same NoFix when the source is not written in a way the fix can edit
+    }
+
+    /// `localActionsFix`: replaces "directory: /" of the only github-actions update by the list of directories, when
+    /// the key is written as a plain block mapping entry the edit can read.
+    fn local_actions_fix(&self, updates: &[&DependabotUpdate], suggest: &[String]) -> Result<Fix, NoFix> {
+        let unsupported = || {
+            NoFix {
+            code: NoFixCode::UnsupportedShape,
+            reason: "the update is not a single \"directory: /\" written in a way the fix can edit, add the directories by hand".to_string(),
+            option: String::new(),
+        }
+        };
+        let Some(src) = &self.src else { return Err(unsupported()) };
+        if updates.len() != 1 {
+            return Err(unsupported());
+        }
+        let u = updates[0];
+        let Some(dir) = &u.directory else { return Err(unsupported()) };
+        if normalize_directory(&dir.value) != "/" || !u.directories().is_empty() {
+            return Err(unsupported());
+        }
+        let Some(k) = src.key_of_value_at(dir.pos, "directory") else { return Err(unsupported()) };
+        let quoted = matches!(k.rest.first(), Some(b'"' | b'\''));
+        let Some(n) = scalar_token(k.rest, &dir.value, quoted) else { return Err(unsupported()) };
+        let Some(l) = src.line(dir.pos.line) else { return Err(unsupported()) };
+        let value_start = l.start + dir.pos.col - 1;
+        let key_start = l.start + k.indent;
+        if key_start > value_start || value_start > l.start + l.content.len() {
+            return Err(unsupported());
+        }
+        Ok(Fix {
+            description: "Update the local composite actions too".to_string(),
+            // It makes Dependabot propose updates it did not, so it is not applied without being asked
+            unsafe_: true,
+            edits: vec![TextEdit {
+                start: key_start,
+                end: value_start + n,
+                new_text: format!("directories: [{}]", suggest.join(", ")),
+            }],
+        })
     }
 }
 
@@ -418,7 +455,9 @@ pub static FACTORY: DependabotRuleFactory = DependabotRuleFactory {
             return None;
         }
         let root = ctx.project_root?;
-        Some(Box::new(RuleDependabotMissingActionsUpdate::new(root, action_files(ctx.graph))))
+        let mut r = RuleDependabotMissingActionsUpdate::new(root, action_files(ctx.graph));
+        r.src = Some(DependabotSource::new(ctx.src));
+        Some(Box::new(r))
     },
 };
 

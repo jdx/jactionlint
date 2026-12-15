@@ -21,7 +21,8 @@ mod scripts;
 #[cfg(test)]
 mod tests;
 
-use jactionlint_shell::runscript::{Command, Install, Script};
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
+use jactionlint_shell::runscript::{Command, Install, Script, Word};
 use jactionlint_workflow::ast::{Exec, ExecRun, Job, Step, Str, Workflow, go_space};
 use jactionlint_workflow::uses::UsesRef;
 
@@ -31,6 +32,7 @@ use crate::rules::repo_files::{RepoFiles, command_dirs, go_is_abs, go_is_local, 
 use crate::support::helpers::quote;
 use crate::support::helpers::rule_enabled;
 use crate::support::run_context::{AnalyzedRun, RunContext};
+use crate::support::source::SourceIndex;
 
 const ID: &str = "unlocked-install";
 
@@ -58,6 +60,8 @@ struct JobInfo {
 pub struct RuleUnlockedInstall {
     base: RuleBase,
     ctx: RunContext,
+    /// The source of the file, which the fix needs. `None`, then no fix is attached.
+    src: Option<SourceIndex>,
     /// The root directory of the project, empty when the file is not in one.
     root: String,
     files: RepoFiles,
@@ -67,12 +71,14 @@ pub struct RuleUnlockedInstall {
 }
 
 impl RuleUnlockedInstall {
-    /// `NewRuleUnlockedInstall`: the root is the root directory of the project, where the lock files are looked up;
-    /// it can be empty. TODO(step 11): v2 also takes the source of the file, to build the fix.
-    pub fn new(root: &str) -> RuleUnlockedInstall {
+    /// `NewRuleUnlockedInstall`: the source is the content of the file; it is needed to build the fix and can be
+    /// `None`, in which case no fix is attached. The root is the root directory of the project, where the lock files
+    /// are looked up; it can be empty.
+    pub fn new(src: Option<&[u8]>, root: &str) -> RuleUnlockedInstall {
         RuleUnlockedInstall {
             base: RuleBase::new(ID, "Checks for installations that are not bound to a lock file at \"run:\""),
             ctx: RunContext::default(),
+            src: src.map(SourceIndex::new),
             root: root.to_string(),
             files: RepoFiles::default(),
             wf_working_directory: None,
@@ -84,11 +90,12 @@ impl RuleUnlockedInstall {
         self.base.pedantic(ID)
     }
 
-    fn report(&mut self, a: &AnalyzedRun<'_>, c: &Command, msg: String) {
+    fn report(&mut self, a: &AnalyzedRun<'_>, c: &Command, msg: String) -> &mut jactionlint_core::Error {
         let (start, end) = a.command_range(c);
         let e = self.base.error_id_at(ID, start, msg);
         e.end_line = end.line;
         e.end_column = end.col;
+        e
     }
 
     /// The working directory of the step for [`command_dirs`]: its own, else that of the job, else that of the
@@ -126,13 +133,41 @@ impl RuleUnlockedInstall {
         if inst.ecosystem != "crates" || inst.verb != "install" || inst.locked || inst.packages.is_empty() {
             return;
         }
-        self.report(
+        let edit = c.positional.first().and_then(|w| self.insert_after(a, w, "install", " --locked"));
+        let e = self.report(
             a,
             c,
             "\"cargo install\" without --locked builds with the newest dependencies that match the crate instead of the ones in its Cargo.lock, so a new release of any dependency reaches the workflow. add --locked".to_string(),
         );
-        // TODO(step 11): the unsafe fix "Add --locked", which inserts " --locked" after the word "install"
-        // (insertAfter), or the NoFix UnsupportedShape when the word is quoted or not where the file shows it.
+        match edit {
+            // The build can fail where it succeeded before, when the lock file of the crate is out of date, so the fix
+            // is not applied unless it is asked for.
+            Some(edit) => e.fix = Some(Fix { description: "Add --locked".to_string(), unsafe_: true, edits: vec![edit] }),
+            // Only this finding has a fix: the others (npm, yarn, pnpm, bun, pip, aube) are advice
+            None => {
+                e.no_fix = Some(NoFix {
+                    code: NoFixCode::UnsupportedShape,
+                    reason: "the command is not written in a way the fix can edit exactly (quoted, or in a position the file does not show), add --locked by hand".to_string(),
+                    option: String::new(),
+                })
+            }
+        }
+    }
+
+    /// `insertAfter`: the edit which inserts text right after the word in the file. The word must be a plain, unquoted
+    /// word with the given value, and the text of the file at the computed position must be that word: positions
+    /// inside scalars that are not literal blocks can be off, and a wrong edit is worse than none.
+    fn insert_after(&self, a: &AnalyzedRun<'_>, w: &Word, value: &str, text: &str) -> Option<TextEdit> {
+        let src = self.src.as_ref()?;
+        if w.raw != value || w.value != value {
+            return None;
+        }
+        let p = a.with_origin(|s, o| s.position(o, w.loc.end));
+        let off = src.offset(p.line, p.col)?;
+        if off < value.len() || &src.src[off - value.len()..off] != value.as_bytes() {
+            return None;
+        }
+        Some(TextEdit { start: off, end: off, new_text: text.to_string() })
     }
 
     /// `reportsInstall`: an install of a package manager that is not bound to the lock file is a finding: when the
@@ -335,6 +370,6 @@ pub static FACTORY: RuleFactory = RuleFactory {
         if !rule_enabled(env.config.as_deref(), ID) {
             return Vec::new();
         }
-        vec![Box::new(RuleUnlockedInstall::new(env.project_root.unwrap_or_default()))]
+        vec![Box::new(RuleUnlockedInstall::new(Some(env.src), env.project_root.unwrap_or_default()))]
     },
 };

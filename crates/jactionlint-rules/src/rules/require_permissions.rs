@@ -1,10 +1,13 @@
 //! The port of rule_require_permissions.go: a job which runs with the default permissions of the repository because
 //! neither it nor its workflow sets `permissions:`.
 //!
-//! A workflow which runs only on workflow_call is not checked: its callers decide what the token can do. The fix of
-//! v2 (`fixMissingPermissionsWhy`, which writes the `permissions:` of the workflow) waits for step 11, so a finding
-//! has neither the fix nor the reason v2 gives for not having one.
+//! A workflow which runs only on workflow_call is not checked: its callers decide what the token can do. A workflow
+//! which has workflow_call and another event is also run directly, so it is still checked, and its finding has a fix
+//! which is always unsafe (see [`fix`]) because the callers are not known; the message says so.
 
+pub mod fix;
+
+use jactionlint_core::{Fix, NoFix};
 use jactionlint_workflow::ast::{Job, Workflow};
 
 use crate::pass::{Pass, VisitResult};
@@ -16,22 +19,25 @@ const ID: &str = "missing-permissions";
 /// `RuleRequirePermissions`.
 pub struct RuleRequirePermissions {
     base: RuleBase,
+    /// The content of the file, which the fix edits.
+    src: Vec<u8>,
     workflow_has_permissions: bool,
     /// workflow_call is the only event of the workflow.
     reusable_only: bool,
     /// The workflow has workflow_call and another event.
     also_reusable: bool,
-}
-
-impl Default for RuleRequirePermissions {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// The fix adding "permissions:" to the workflow. `None` when it cannot be made.
+    fix: Option<Fix>,
+    /// The reason there is no fix, when the file is in a shape the fix understands but the jobs need what it cannot
+    /// write.
+    why: Option<NoFix>,
 }
 
 impl RuleRequirePermissions {
-    pub fn new() -> RuleRequirePermissions {
+    /// `NewRuleRequirePermissions`, with the content of the file for the fix.
+    pub fn new(src: &[u8]) -> RuleRequirePermissions {
         RuleRequirePermissions {
+            src: src.to_vec(),
             base: RuleBase::new(
                 "require-permissions",
                 "Checks that \"permissions:\" is explicitly set at workflow-level or job-level. This rule is opt-in and enabled by \"require-permissions\" in the config",
@@ -39,6 +45,8 @@ impl RuleRequirePermissions {
             workflow_has_permissions: false,
             reusable_only: false,
             also_reusable: false,
+            fix: None,
+            why: None,
         }
     }
 
@@ -56,6 +64,10 @@ impl Pass for RuleRequirePermissions {
             self.reusable_only = n.on.as_ref().is_some_and(|on| on.len() == 1);
             self.also_reusable = !self.reusable_only;
         }
+        (self.fix, self.why) = (None, None);
+        if self.enabled() && !self.workflow_has_permissions {
+            (self.fix, self.why) = fix::fix_missing_permissions_why(n, &self.src);
+        }
         Ok(())
     }
 
@@ -67,7 +79,13 @@ impl Pass for RuleRequirePermissions {
         if self.also_reusable {
             msg.push_str(". this workflow is also called as a reusable workflow (workflow_call), so the permissions you set must not be more than its callers grant. the fix is unsafe because the callers are not known here");
         }
-        self.base.report_id(ID, n.pos, msg);
+        // Every job reports the same fix: it is applied once and the findings stay fixable together
+        self.base.report_with_fix(ID, n.pos, msg, self.fix.clone());
+        if self.fix.is_none()
+            && let Some(why) = &self.why
+        {
+            self.base.no_fix_last(why.clone());
+        }
         Ok(())
     }
 }
@@ -87,7 +105,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &[ID],
     action: ActionScope::NotApplicable,
     action_except: &[],
-    new: |_env| vec![Box::new(RuleRequirePermissions::new())],
+    new: |env| vec![Box::new(RuleRequirePermissions::new(env.src))],
 };
 
 #[cfg(test)]
@@ -143,7 +161,8 @@ mod tests {
         }
     }
 
-    /// `TestRequirePermissionsReusableMessage`, without the fix (step 11).
+    /// `TestRequirePermissionsReusableMessage`, the messages; the fixes are checked with the linter in
+    /// tests/fix_rules.rs.
     #[test]
     fn reusable_message() {
         const JOB: &str = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";

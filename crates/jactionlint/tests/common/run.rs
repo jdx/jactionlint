@@ -63,7 +63,13 @@ pub fn run_main(dir: &Path, args: &[&str]) -> (i32, String, String) {
     all.push(dir.to_string_lossy().into_owned());
     all.extend(args.iter().map(|s| s.to_string()));
     let mut stdin = std::io::empty();
-    let mut cmd = jactionlint::cli::Command { stdin: &mut stdin, stdout, stderr, working_dir: String::new() };
+    let mut cmd = jactionlint::cli::Command {
+        stdin: &mut stdin,
+        stdout,
+        stderr,
+        working_dir: String::new(),
+        on_rules_created: None,
+    };
     let code = cmd.main(&all);
     (code, out.text(), err.text())
 }

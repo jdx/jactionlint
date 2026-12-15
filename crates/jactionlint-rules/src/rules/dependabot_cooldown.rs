@@ -1,18 +1,17 @@
 //! The port of rule_dependabot_cooldown.go: the updates of a Dependabot configuration wait for a new version to age
 //! before proposing it.
 //!
-//! TODO(step 11): the fixes (`addCooldown`, `addDefaultDays`, `raiseDays` with the `dependabotSource` of
-//! dependabot_fix.go). A finding has v2's reason for having no fix when the options give one (no "default-days"
-//! option, or one out of range); when the option is valid v2 attaches a fix, or says that the update is not written in
-//! a way the fix can edit, and the port attaches neither until then.
+//! The fixes (`addCooldown`, `addDefaultDays`, `raiseDays`) write the number of days of the option "default-days"
+//! with the [`DependabotSource`] of dependabot_fix.go.
 
 use std::collections::HashSet;
 
-use jactionlint_core::{NoFix, NoFixCode};
+use jactionlint_core::{Fix, NoFix, NoFixCode};
 use jactionlint_dependabot::parse::MAX_COOLDOWN_DAYS;
 use jactionlint_dependabot::{DependabotUpdate, ast::DependabotCooldown};
 use jactionlint_workflow::ast::{Int, Pos};
 
+use crate::dependabot::source::{DependabotSource, is_line_rest, scalar_token};
 use crate::dependabot::{DependabotPass, DependabotRule, DependabotRuleFactory, or_default};
 use crate::pass::VisitResult;
 use crate::rule::RuleBase;
@@ -59,35 +58,82 @@ const SEMVER_COOLDOWN_ECOSYSTEMS: &[&str] = &[
 /// `RuleDependabotCooldown`.
 pub struct RuleDependabotCooldown {
     base: RuleBase,
+    /// The content of the file, which the fixes edit. `None` when it is not known.
+    src: Option<DependabotSource>,
     /// The reason the current update gets no fix from its options. `None` when the options allow one.
     why: Option<NoFix>,
 }
 
 impl RuleDependabotCooldown {
-    /// `NewRuleDependabotCooldown`.
-    pub fn new() -> RuleDependabotCooldown {
+    /// `NewRuleDependabotCooldown`. `src` is the content of the file, which is used to build the automatic fixes.
+    pub fn new(src: Option<&[u8]>) -> RuleDependabotCooldown {
         RuleDependabotCooldown {
             base: RuleBase::new(
                 ID,
                 "Checks that updates of dependabot.yml set a cooldown of at least the minimum number of days",
             ),
+            src: src.map(DependabotSource::new),
             why: None,
         }
     }
 
-    /// `report`: the finding, with the reason why it has no fix.
-    fn report(&mut self, pos: Pos, msg: String) {
-        self.base.report_id(ID, pos, msg);
-        // TODO(step 11): the fix, and the NoFix of an update which the fix cannot edit
-        if let Some(why) = &self.why {
-            self.base.no_fix_last(why.clone());
+    /// `report`: the finding, with its fix or the reason why it has none.
+    fn report(&mut self, pos: Pos, fix: Option<Fix>, msg: String) {
+        if fix.is_some() {
+            self.base.report_with_fix(ID, pos, msg, fix);
+            return;
         }
+        self.base.report_id(ID, pos, msg);
+        match &self.why {
+            Some(why) => self.base.no_fix_last(why.clone()),
+            None => self.base.no_fix_last(NoFix {
+                code: NoFixCode::UnsupportedShape,
+                reason: "the update is not written in a way the fix can edit".to_string(),
+                option: String::new(),
+            }),
+        }
+    }
+
+    /// `addCooldown`: the fix adding the "cooldown" section to an update without one. The section is inserted after
+    /// the "package-ecosystem" line, which is always a single line.
+    fn add_cooldown(&self, u: &DependabotUpdate, days: Option<i64>) -> Option<Fix> {
+        let (days, src, e) = (days?, self.src.as_ref()?, u.package_ecosystem.as_ref()?);
+        let k = src.key_of_value_at(e.pos, "package-ecosystem")?;
+        scalar_token(k.rest, &e.value, e.quoted)?;
+        let dd = format!("  default-days: {days}");
+        Some(Fix {
+            description: format!("Add cooldown with default-days: {days}"),
+            unsafe_: false,
+            edits: vec![src.insert_after(k.line_end, k.eol, k.indent, &["cooldown:", &dd])],
+        })
+    }
+
+    /// `addDefaultDays`: the fix adding "default-days" to a "cooldown" section which has none.
+    fn add_default_days(&self, c: &DependabotCooldown, days: Option<i64>) -> Option<Fix> {
+        let (days, src) = (days?, self.src.as_ref()?);
+        let k = src.key_at(c.pos, "cooldown")?;
+        if !is_line_rest(k.rest) {
+            return None; // e.g. the flow mapping "cooldown: {}"
+        }
+        let child = src.child_indent(c.pos.line, k.indent).unwrap_or(k.indent + 2);
+        Some(Fix {
+            description: format!("Add default-days: {days} to cooldown"),
+            unsafe_: false,
+            edits: vec![src.insert_after(k.line_end, k.eol, child, &[&format!("default-days: {days}")])],
+        })
+    }
+
+    /// `raiseDays`: the fix replacing a too small number of days `d` of the key of a cooldown.
+    fn raise_days(&self, key: &str, d: &Int, days: Option<i64>) -> Option<Fix> {
+        let (days, src) = (days?, self.src.as_ref()?);
+        let edit = src.replace_int(d.pos, d.value, days)?;
+        Some(Fix { description: format!("Set {key} to {days}"), unsafe_: false, edits: vec![edit] })
     }
 }
 
 impl Default for RuleDependabotCooldown {
     fn default() -> RuleDependabotCooldown {
-        RuleDependabotCooldown::new()
+        RuleDependabotCooldown::new(None)
     }
 }
 
@@ -206,6 +252,7 @@ impl DependabotPass for RuleDependabotCooldown {
             }),
             Some(_) => None,
         };
+        let fix_days = if self.why.is_none() { fix_option.map(|v| v as i64) } else { None };
         let hint = if self.why.as_ref().is_some_and(|w| w.code == NoFixCode::OptionRequired) {
             ". set \"default-days\" in the \"dependabot-cooldown\" rule options of the configuration to turn on the --fix fix"
         } else {
@@ -222,7 +269,8 @@ impl DependabotPass for RuleDependabotCooldown {
                     "\"cooldown.{}\" is {}, which is less than the minimum {min_days} days. set it to at least {min_days}{remove}{hint}",
                     s.key, d.value
                 );
-                self.report(d.pos, m);
+                let fix = self.raise_days(s.key, d, fix_days);
+                self.report(d.pos, fix, m);
             }
         }
         if default_ok {
@@ -234,21 +282,24 @@ impl DependabotPass for RuleDependabotCooldown {
                 let m = format!(
                     "\"cooldown\" is not set in this update, so Dependabot applies its implicit cooldown of {IMPLICIT_COOLDOWN_DAYS} days. set \"cooldown.default-days\" to at least {min_days} to avoid updating to a version right after its release{hint}"
                 );
-                self.report(u.pos, m);
+                let fix = self.add_cooldown(u, fix_days);
+                self.report(u.pos, fix, m);
             }
             Some(c) => match &c.default_days {
                 None => {
                     let m = format!(
                         "\"cooldown\" does not set \"default-days\", so Dependabot applies its implicit cooldown of {IMPLICIT_COOLDOWN_DAYS} days{rest}. set \"default-days\" to at least {min_days}{hint}"
                     );
-                    self.report(c.pos, m);
+                    let fix = self.add_default_days(c, fix_days);
+                    self.report(c.pos, fix, m);
                 }
                 Some(d) => {
                     let m = format!(
                         "\"cooldown.default-days\" is {}, which is less than the minimum {min_days} days{rest}. set it to at least {min_days}{hint}",
                         d.value
                     );
-                    self.report(d.pos, m);
+                    let fix = self.raise_days("default-days", d, fix_days);
+                    self.report(d.pos, fix, m);
                 }
             },
         }
@@ -272,6 +323,6 @@ pub static FACTORY: DependabotRuleFactory = DependabotRuleFactory {
         if !rule_enabled(ctx.config.as_deref(), ID) {
             return None;
         }
-        Some(Box::new(RuleDependabotCooldown::new()))
+        Some(Box::new(RuleDependabotCooldown::new(Some(ctx.src))))
     },
 };

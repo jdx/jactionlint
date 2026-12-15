@@ -4,9 +4,6 @@
 //! rule_missing_version_comment_test.go and rule_missing_version_comment_lookup_test.go, and
 //! TestPinFixCommentNamesTheMostSpecificTag of online_pin_version_test.go. The clients answer from
 //! testdata/online/github.json or from the data of a test, never from the network.
-//!
-//! `apply_fixes` stands for `applyFixes` of fix.go (step 11): it applies the valid fixes of the mode whose edits do not
-//! conflict with those of a fix applied before.
 
 mod common;
 
@@ -17,7 +14,8 @@ use common::{online_fixture_client, temp_dir, with_fixture_rules, without_missin
 use jactionlint::project::Project;
 use jactionlint::{Error, Linter, LinterOptions, Output};
 use jactionlint_config::{Config, RuleConfig, parse_config};
-use jactionlint_core::{Fix, NoFixCode, Severity, TextEdit};
+use jactionlint_core::{NoFixCode, Severity};
+use jactionlint_fix::engine::FixMode;
 use jactionlint_github::client::{
     CompareStatus, GitHubAdvisory, GitHubBranchList, GitHubRepo, GitHubTagList, RefNamespace,
 };
@@ -113,51 +111,9 @@ fn images_config(extra: &str) -> Config {
     parse(&format!("rules:\n  unpinned-images: error\n  unpinned-uses: error\n{extra}"))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FixMode {
-    Safe,
-    Unsafe,
-}
-
 /// `applyFixes`: the source with the fixes of the mode applied, and how many were.
 fn apply_fixes(src: &str, errs: &[Error], mode: FixMode) -> (String, usize) {
-    let src = src.as_bytes();
-    let mut cands: Vec<(&Error, &Fix)> = errs
-        .iter()
-        .filter_map(|e| e.fix.as_ref().map(|f| (e, f)))
-        .filter(|(_, f)| (!f.unsafe_ || mode == FixMode::Unsafe) && f.valid_for(src))
-        .collect();
-    cands.sort_by(|a, b| {
-        let first = |f: &Fix| f.edits.iter().map(|e| e.start).min().unwrap_or(0);
-        (a.1.unsafe_, &a.0.id, first(a.1), a.0.line, &a.0.message).cmp(&(
-            b.1.unsafe_,
-            &b.0.id,
-            first(b.1),
-            b.0.line,
-            &b.0.message,
-        ))
-    });
-    let mut edits: Vec<TextEdit> = Vec::new();
-    let mut n = 0;
-    for (_, f) in cands {
-        let conflicts = |x: &TextEdit| {
-            edits.iter().any(|y| (x.start < y.end && y.start < x.end) || (x.start == y.start && x.end == y.end))
-        };
-        if f.edits.iter().any(conflicts) {
-            continue;
-        }
-        edits.extend(f.edits.iter().cloned());
-        n += 1;
-    }
-    edits.sort_by_key(|e| (e.start, e.end));
-    let mut out = Vec::with_capacity(src.len());
-    let mut at = 0;
-    for e in &edits {
-        out.extend_from_slice(&src[at..e.start]);
-        out.extend_from_slice(e.new_text.as_bytes());
-        at = e.end;
-    }
-    out.extend_from_slice(&src[at..]);
+    let (out, n) = jactionlint_fix::engine::apply_fixes(src.as_bytes(), errs, mode);
     (String::from_utf8(out).unwrap(), n)
 }
 
@@ -499,7 +455,7 @@ fn pin_fix_comment_with_truncated_tags() {
 // online_pin_command_test.go
 
 /// The linting part of `TestCommandOnlineFixPinsTags`: offline the findings have no fix, online the fixes pin the
-/// tags and the result lints clean. Running `--fix` is step 11.
+/// tags and the result lints clean. `--fix` itself is in tests/fix.rs (`online_fix_pins_tags`).
 #[test]
 fn online_fix_pins_tags() {
     let src = workflow_with(&[

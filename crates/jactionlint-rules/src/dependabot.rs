@@ -2,6 +2,8 @@
 //! and [`Rule`](crate::Rule) for `.github/dependabot.yml`, the visitor and the factories of the built-in rules. The
 //! syntax errors ("dependabot-syntax") are reported by the parser of jactionlint-dependabot, not by a rule.
 
+pub mod source;
+
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 

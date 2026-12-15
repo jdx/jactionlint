@@ -12,7 +12,9 @@
 //! With --online the outputs of the actions and the inputs and outputs of the reusable workflows of other
 //! repositories are read from GitHub (`remoteActionOutputsType`, `remoteWorkflowMetadata`).
 //!
-//! What waits: the fix of a template injection in a script (`attachTemplateInjectionFix`, step 11).
+//! A template injection finding of a `run:` script gets the fix of its expansion (`attachTemplateInjectionFix`). v2
+//! plans it when it reports the finding, with the workflow, the job and the step which it keeps in the rule; the port
+//! plans it in `visit_workflow_post`, which has the workflow, for the findings it noted.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -133,6 +135,22 @@ pub struct RuleExpression {
     online: Option<Arc<OnlineSession>>,
     /// The comments of the workflow being checked (`rule.workflow.Comments`), for the version comments of the steps.
     comments: Option<CommentIndex>,
+    /// The string being checked is the `run:` script of a step (v2's `scriptRun` and `scriptStr` are set).
+    in_run_script: bool,
+    /// The template injection findings of the `run:` scripts which get the fix of their expansion
+    /// (`attachTemplateInjectionFix`). v2 plans the fix when it reports the finding, with the workflow, the job and
+    /// the step it keeps in the rule; the port plans it in `visit_workflow_post`, which has the workflow.
+    ti_fixes: Vec<TiFixSite>,
+}
+
+/// A template injection finding of a `run:` script, which waits for the fix of the expansion.
+struct TiFixSite {
+    /// The address of the script ([`Str`]) in the syntax tree, which identifies it while the workflow is visited.
+    script: usize,
+    /// The index of the finding in the findings of the rule.
+    err: usize,
+    /// The byte offset of the `${{` of the expansion in the value of the script.
+    start: usize,
 }
 
 impl RuleExpression {
@@ -166,6 +184,8 @@ impl RuleExpression {
             src: src.map(SourceIndex::new),
             online: None,
             comments: None,
+            in_run_script: false,
+            ti_fixes: Vec::new(),
         }
     }
 
@@ -641,7 +661,6 @@ impl RuleExpression {
     /// `checkScriptString`: a string which is run as code, whose untrusted inputs are reported.
     fn check_script_string(&mut self, s: Option<&Str>, workflow_key: &str) {
         let Some(s) = s else { return };
-        // TODO(step 11): the fix of the template injection findings (rule.scriptStr, rule.fixPlan)
         let (ts, ok) = self.check_exprs_in(s, true, workflow_key);
         if !ok {
             return;
@@ -677,9 +696,10 @@ impl RuleExpression {
             let offset = p.after;
             let origin = Origin { s, base: offset, text: &full[offset..] };
             let (l, c) = self.origin_pos(&origin, 0);
+            let nerrs = self.base.errs().len();
             let (ty, ok) =
                 self.check_semantics_of_expr_node(&p.node, l, c, check_untrusted, workflow_key, Some(&origin));
-            // TODO(step 11): attachTemplateInjectionFix
+            self.attach_template_injection_fix(check_untrusted, s, nerrs, offset - 3);
             if !ok {
                 return (Vec::new(), false);
             }
@@ -693,12 +713,83 @@ impl RuleExpression {
             let offset = parsed.err_after;
             let origin = Origin { s, base: offset, text: &full[offset..] };
             let (l, c) = self.origin_pos(&origin, 0);
+            let nerrs = self.base.errs().len();
             if let Some(e) = &parsed.err {
                 self.expr_error(e, l, c, Some(&origin));
             }
+            self.attach_template_injection_fix(check_untrusted, s, nerrs, offset - 3);
             return (Vec::new(), false);
         }
         (ts, true)
+    }
+
+    /// `attachTemplateInjectionFix`: the template injection findings reported since the `nerrs`th finding get the fix
+    /// of the expansion which starts at the offset of the `run:` script, once the workflow is visited
+    /// ([`RuleExpression::plan_template_injection_fixes`]).
+    fn attach_template_injection_fix(&mut self, check_untrusted: bool, s: &Str, nerrs: usize, start: usize) {
+        if !check_untrusted || !self.in_run_script || self.src.is_none() {
+            return;
+        }
+        let script = s as *const Str as usize;
+        for (i, e) in self.base.errs().iter().enumerate().skip(nerrs) {
+            if e.id == "template-injection" {
+                self.ti_fixes.push(TiFixSite { script, err: i, start });
+            }
+        }
+    }
+
+    /// The fixes of the template injection findings of the `run:` scripts (`rule.fixPlan`), planned once for each
+    /// script with the workflow, the job and the step of the script, as v2 plans them when it reports the finding.
+    fn plan_template_injection_fixes(&mut self, wf: &Workflow) {
+        if self.ti_fixes.is_empty() {
+            return;
+        }
+        let sites = std::mem::take(&mut self.ti_fixes);
+        let Some(src) = self.src.take() else { return };
+        fn steps<'w>(steps: &'w [Step], out: &mut Vec<&'w Step>) {
+            for s in steps {
+                out.push(s);
+                if let Some(Exec::Parallel(p)) = &s.exec {
+                    steps_of(p.steps.as_deref(), out);
+                }
+            }
+        }
+        fn steps_of<'w>(s: Option<&'w [Step]>, out: &mut Vec<&'w Step>) {
+            steps(s.unwrap_or_default(), out);
+        }
+        for job in wf.jobs.iter().flat_map(|m| m.values()) {
+            let mut all = Vec::new();
+            steps_of(job.steps.as_deref(), &mut all);
+            // the matrix of the job is looked at once (`rule.tiMatrix`)
+            let matrix = std::cell::RefCell::new(std::collections::HashMap::new());
+            for step in all {
+                let Some(Exec::Run(run)) = &step.exec else { continue };
+                let Some(script) = &run.run else { continue };
+                let addr = script as *const Str as usize;
+                if !sites.iter().any(|t| t.script == addr) {
+                    continue;
+                }
+                let ctx = template_injection::TiContext {
+                    wf: Some(wf),
+                    job: Some(job),
+                    step: Some(step),
+                    matrix: Some(&matrix),
+                    outsider_text: false,
+                };
+                let plan = template_injection::plan_template_injection_fixes(&template_injection::TiFixInput {
+                    idx: &src,
+                    ctx: &ctx,
+                    cfg: self.base.config(),
+                    s: script,
+                    run: Some(run),
+                });
+                for t in sites.iter().filter(|t| t.script == addr) {
+                    let e = &mut self.base.errs_mut()[t.err];
+                    plan.apply(e, t.start);
+                }
+            }
+        }
+        self.src = Some(src);
     }
 
     /// `originPos`: the source position of the byte at the offset `delta` from the start of the expression text.
@@ -1374,6 +1465,7 @@ impl Pass for RuleExpression {
     }
 
     fn visit_workflow_post(&mut self, n: &Workflow) -> VisitResult {
+        self.plan_template_injection_fixes(n);
         if n.action.is_some() {
             self.in_workflow = false;
             return Ok(());
@@ -1516,7 +1608,9 @@ impl Pass for RuleExpression {
         let mut spec: Option<&Str> = None;
         match &n.exec {
             Some(Exec::Run(e)) => {
+                self.in_run_script = true;
                 self.check_script_string(e.run.as_ref(), "jobs.<job_id>.steps.run");
+                self.in_run_script = false;
                 self.check_string(e.shell.as_ref(), "");
                 self.check_string(e.working_directory.as_ref(), "jobs.<job_id>.steps.working-directory");
             }

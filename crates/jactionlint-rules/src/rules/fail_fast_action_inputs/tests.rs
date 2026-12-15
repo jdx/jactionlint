@@ -8,14 +8,21 @@ use crate::pass::Visitor;
 const FAIL_FAST_CONFIG: &str = "rules:\n  fail-fast-action-inputs: warn\n";
 
 fn lint(cfg: &str, src: &str) -> Vec<(usize, String)> {
-    let (w, errs) = jactionlint_workflow::parse(src);
+    let (_, errs) = jactionlint_workflow::parse(src);
     assert!(errs.is_empty(), "{errs:?}");
-    let mut r = RuleFailFastActionInputs::new();
+    lint_errs(cfg, src).into_iter().map(|e| (e.line, e.message)).collect()
+}
+
+/// The findings of the rule, also for a workflow with syntax errors (`with:` without inputs).
+fn lint_errs(cfg: &str, src: &str) -> Vec<jactionlint_core::Error> {
+    let (w, _) = jactionlint_workflow::parse(src);
+    let mut r = RuleFailFastActionInputs::new(Some(src.as_bytes()));
     r.base.set_config(Arc::new(jactionlint_config::parse_config(cfg.as_bytes()).unwrap()));
     let mut v = Visitor::new();
     v.add_pass(&mut r);
     v.visit(&w.unwrap()).unwrap();
-    r.base.take_errs().into_iter().map(|e| (e.line, e.message)).collect()
+    drop(v);
+    r.base.take_errs()
 }
 
 /// `markedWantLines`: the lines which end with "# want".
@@ -231,4 +238,106 @@ fn fail_fast_table() {
             "{name}: incomplete entry"
         );
     }
+}
+
+/// `TestFixFailFastActionInputs`.
+#[test]
+fn fix_fail_fast_action_inputs() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
+    let tests = [
+        (
+            "a with mapping",
+            "      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n",
+            "      - uses: actions/upload-artifact@v4\n        with:\n          if-no-files-found: error\n          path: dist\n",
+        ),
+        (
+            "a comment above the first input stays with it",
+            "      - uses: actions/upload-artifact@v4\n        with:\n          # what to upload\n          path: dist\n",
+            "      - uses: actions/upload-artifact@v4\n        with:\n          if-no-files-found: error\n          # what to upload\n          path: dist\n",
+        ),
+        (
+            "an empty with",
+            "      - uses: mikepenz/action-junit-report@v5\n        with:\n",
+            "      - uses: mikepenz/action-junit-report@v5\n        with:\n          require_tests: true\n",
+        ),
+        (
+            "no with for an input which always matters",
+            "      - name: Report\n        uses: EnricoMi/publish-unit-test-result-action@v2\n        id: report\n",
+            "      - name: Report\n        uses: EnricoMi/publish-unit-test-result-action@v2\n        with:\n          action_fail_on_inconclusive: true\n        id: report\n",
+        ),
+        (
+            "a flow with",
+            "      - uses: actions/upload-artifact@v4\n        with: {path: dist}\n",
+            "      - uses: actions/upload-artifact@v4\n        with: {if-no-files-found: error, path: dist}\n",
+        ),
+        (
+            "a flow step",
+            "      - {uses: actions/upload-artifact@v4, with: {path: dist}}\n",
+            "      - {uses: actions/upload-artifact@v4, with: {if-no-files-found: error, path: dist}}\n",
+        ),
+        (
+            "a flow step without a with",
+            "      - {uses: mikepenz/action-junit-report@v5}\n",
+            "      - {with: {require_tests: true}, uses: mikepenz/action-junit-report@v5}\n",
+        ),
+    ];
+    let head = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n";
+    for (what, step, want) in tests {
+        let src = format!("{head}{step}");
+        let errs = lint_errs(FAIL_FAST_CONFIG, &src);
+        assert_eq!(errs.len(), 1, "{what}: {errs:?}");
+        let f = errs[0].fix.as_ref().unwrap_or_else(|| panic!("{what}: want a fix: {:?}", errs[0].no_fix));
+        assert!(f.unsafe_, "{what}");
+        let (out, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+        assert!(n == 0 && out == src.as_bytes(), "{what}: the safe mode must not apply the fix");
+        let (out, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+        assert_eq!(n, 1, "{what}");
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, format!("{head}{want}"), "{what}");
+        assert!(lint_errs(FAIL_FAST_CONFIG, &out).is_empty(), "{what}: the finding is still there after the fix");
+    }
+    let errs = lint_errs(FAIL_FAST_CONFIG, &format!("{head}{}", tests[0].1));
+    assert_eq!(errs[0].fix.as_ref().unwrap().description, "Set if-no-files-found: error");
+}
+
+/// `TestFixFailFastActionInputsTogether`: several fixes of one file apply together.
+#[test]
+fn fix_fail_fast_action_inputs_together() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
+    let src = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          path: a\n      - uses: actions/upload-artifact@v4\n        with:\n          name: b\n          path: b\n      - uses: softprops/action-gh-release@v2\n        with:\n          files: dist/*\n";
+    let want = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          if-no-files-found: error\n          path: a\n      - uses: actions/upload-artifact@v4\n        with:\n          if-no-files-found: error\n          name: b\n          path: b\n      - uses: softprops/action-gh-release@v2\n        with:\n          fail_on_unmatched_files: true\n          files: dist/*\n";
+    let (out, n) = apply_fixes(src.as_bytes(), &lint_errs(FAIL_FAST_CONFIG, src), FixMode::Unsafe);
+    assert_eq!(n, 3);
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(out, want);
+    assert!(lint(FAIL_FAST_CONFIG, &out).is_empty());
+}
+
+/// A step which the fix does not edit gets the reason, and a file without the source no fix at all.
+#[test]
+fn fix_fail_fast_action_inputs_no_fix() {
+    let head = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n";
+    // an anchored flow mapping, and a `uses:` whose value is not on the line of the key
+    for step in [
+        "      - uses: actions/upload-artifact@v4\n        with: &w {path: dist}\n",
+        "      - uses:\n          mikepenz/action-junit-report@v5\n",
+    ] {
+        let errs = lint_errs(FAIL_FAST_CONFIG, &format!("{head}{step}"));
+        assert_eq!(errs.len(), 1, "{step}: {errs:?}");
+        assert!(errs[0].fix.is_none(), "{step}: {errs:?}");
+        let why = errs[0].no_fix.as_ref().unwrap();
+        assert_eq!(why.code, jactionlint_core::NoFixCode::UnsupportedShape);
+        assert_eq!(why.reason, NO_FIX_REASON);
+    }
+
+    let src = format!("{head}      - uses: actions/upload-artifact@v4\n        with:\n          path: dist\n");
+    let (w, _) = jactionlint_workflow::parse(&src);
+    let mut r = RuleFailFastActionInputs::new(None);
+    r.base.set_config(Arc::new(jactionlint_config::parse_config(FAIL_FAST_CONFIG.as_bytes()).unwrap()));
+    let mut v = Visitor::new();
+    v.add_pass(&mut r);
+    v.visit(&w.unwrap()).unwrap();
+    drop(v);
+    let errs = r.base.take_errs();
+    assert!(errs.len() == 1 && errs[0].fix.is_none() && errs[0].no_fix.is_none(), "{errs:?}");
 }

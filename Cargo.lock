@@ -556,6 +556,7 @@ dependencies = [
  "jactionlint-core",
  "jactionlint-data",
  "jactionlint-dependabot",
+ "jactionlint-fix",
  "jactionlint-github",
  "jactionlint-rules",
  "jactionlint-runner",
@@ -620,6 +621,14 @@ dependencies = [
 [[package]]
 name = "jactionlint-fix"
 version = "0.0.1"
+dependencies = [
+ "jactionlint-config",
+ "jactionlint-core",
+ "jactionlint-workflow",
+ "jactionlint-yaml",
+ "regex",
+ "sha2",
+]
 
 [[package]]
 name = "jactionlint-github"
@@ -645,6 +654,7 @@ dependencies = [
  "jactionlint-data",
  "jactionlint-dependabot",
  "jactionlint-expr",
+ "jactionlint-fix",
  "jactionlint-github",
  "jactionlint-shell",
  "jactionlint-workflow",

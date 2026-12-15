@@ -11,6 +11,7 @@
 
 pub mod agent_actions;
 pub mod context;
+pub mod fix;
 pub mod shell_scan;
 pub mod sinks;
 
@@ -21,6 +22,7 @@ use jactionlint_core::gofmt::go_quote;
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 
 pub use self::context::{CtxRef, TiContext, TiTier, expr_context_refs, ti_enabled};
+pub use self::fix::{TiFixInput, TiFixPlan, plan_template_injection_fixes};
 pub use self::sinks::{InjectionSink, code_strings_of, is_code_exec_input};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{Rule, RuleBase, RuleEnv};
@@ -112,6 +114,7 @@ impl RuleTemplateInjection {
         };
         self.report_sinks(wf, &ctx, &sinks::step_sinks(step));
         for code in code_strings_of(step) {
+            let mut plan: Option<TiFixPlan> = None;
             for sp in scan_exprs(code.s) {
                 let cl = ctx.classify(&sp);
                 // The expression rule reports a direct property (the class has no reference then). One which it did
@@ -121,6 +124,15 @@ impl RuleTemplateInjection {
                 if cl.tier == TiTier::None || !ti_enabled(self.base.config(), cl.tier) {
                     continue;
                 }
+                let plan = plan.get_or_insert_with(|| {
+                    plan_template_injection_fixes(&TiFixInput {
+                        idx: &self.src,
+                        ctx: &ctx,
+                        cfg: self.base.config(),
+                        s: code.s,
+                        run: code.run,
+                    })
+                });
                 let pos = sp.tok_pos(Some(&self.src), code.s, r.node.token());
                 let name = go_quote(&r.display(&sp.src));
                 let source = go_quote(&cl.source);
@@ -152,8 +164,7 @@ impl RuleTemplateInjection {
                 let e = self.base.error_id_at(ID, pos, msg);
                 e.kind = "expression".to_string();
                 e.retired_id = cl.tier.retired_id().to_string();
-                // TODO(step 11): the fix of planTemplateInjectionFixes (plan.apply), which moves the expansion into
-                // an environment variable of the step
+                plan.apply(e, sp.start);
             }
         }
     }

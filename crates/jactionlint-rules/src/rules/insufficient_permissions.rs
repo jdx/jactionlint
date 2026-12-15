@@ -6,7 +6,7 @@
 //! [`action_permissions`]. A step with another token than the GITHUB_TOKEN, `continue-on-error` or an `if: false` is
 //! skipped. The commands `gh` and `git push` are judged under the same conditions.
 //!
-//! `jobCommandNeeds`, which only the fix of missing-permissions reads, waits for the fixes (step 11).
+//! [`job_command_needs`] is for the fix of missing-permissions only.
 
 pub mod action_permissions;
 
@@ -386,6 +386,44 @@ impl RuleInsufficientPermissions {
             err.end_column = end.col;
         }
     }
+}
+
+/// `jobCommandNeeds`: the commands and actions of the job which need a scope of the GITHUB_TOKEN that the table of the
+/// actions does not know: the gh commands, git push and the actions which push with the credentials of the checkout.
+/// The fix of missing-permissions uses it to tell that it cannot say what such a job needs.
+pub fn job_command_needs(w: &Workflow, j: &Job) -> Vec<String> {
+    let mut rule = RuleInsufficientPermissions::new();
+    rule.ctx.enter_workflow(w);
+    rule.ctx.enter_job(j);
+    let mut found = Vec::new();
+    let mut out = Vec::new();
+    let mut trusted = CheckoutTrail::default();
+    for s in flatten_steps(j.steps.as_deref().unwrap_or_default()) {
+        if step_runs(s) {
+            match &s.exec {
+                Some(Exec::Action(_)) => {
+                    if let Some((a, r)) = step_action(s)
+                        && r.kind == UsesKind::Action
+                        && !a.inputs_unknown()
+                    {
+                        let name = r.canonical_name();
+                        if GIT_PUSHING_FROM_CHECKOUT.contains(&name.as_str()) && trusted.persists(&rule.ctx, j) {
+                            found.push(name);
+                        }
+                    }
+                }
+                Some(Exec::Run(e)) => {
+                    rule.check_script(j, s, e, &trusted, &mut out);
+                    found.extend(out.drain(..).map(|e| e.what));
+                }
+                _ => {}
+            }
+        }
+        if !is_statically_false(s.if_.as_ref()) {
+            trusted.observe(s);
+        }
+    }
+    found
 }
 
 impl Pass for RuleInsufficientPermissions {

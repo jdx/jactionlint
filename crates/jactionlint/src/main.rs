@@ -25,7 +25,13 @@ fn command() -> ExitCode {
     let stdout = Output::new(std::io::stdout(), std::io::stdout().is_terminal());
     let stderr = Output::new(std::io::stderr(), std::io::stderr().is_terminal());
     let mut stdin = std::io::stdin();
-    let mut cmd = Command { stdin: &mut stdin, stdout: stdout.clone(), stderr, working_dir: String::new() };
+    let mut cmd = Command {
+        stdin: &mut stdin,
+        stdout: stdout.clone(),
+        stderr,
+        working_dir: String::new(),
+        on_rules_created: None,
+    };
     let code = cmd.main(&args);
     let _ = std::io::Write::flush(&mut stdout.clone());
     ExitCode::from(code as u8)

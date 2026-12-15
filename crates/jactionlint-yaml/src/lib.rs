@@ -417,11 +417,44 @@ fn load_reading(src: &str) -> Result<Document, YamlError> {
     compose(&mut libyaml::Parser::new(&chars))
 }
 
+/// Reads every document of the source as `yaml.Node`s, the way a `yaml.Decoder` of yaml.v4 decodes them one after
+/// the other: an alias stays an [`Kind::Alias`] node at the position of its `*`, whose `value` and `alias` are the
+/// name of its anchor (yaml.v4 keeps alias nodes in a `yaml.Node` tree). The fixes compare such trees. A source
+/// without a document gives none, as `Decode` returns `io.EOF` at once.
+pub fn load_all_raw(src: &str) -> Result<Vec<Document>, YamlError> {
+    let chars: Vec<char> = src.chars().collect();
+    compose_docs(&mut libyaml::Parser::new(&chars), true, true)
+}
+
+/// Reads the first document of the source like [`load`], but keeps the aliases as [`load_all_raw`] does: the tree of
+/// `yaml.Unmarshal` into a `yaml.Node`.
+pub fn load_raw(src: &str) -> Result<Document, YamlError> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut docs = compose_docs(&mut libyaml::Parser::new(&chars), false, true)?;
+    Ok(if docs.is_empty() {
+        Document { root: Rc::new(Node::new(Kind::Document, 1, 1)), anchors: Vec::new(), recursive_aliases: Vec::new() }
+    } else {
+        docs.swap_remove(0)
+    })
+}
+
 /// Builds the tree of the first document from the events of the parser, like the composer and the resolver of
 /// yaml.v4 (internal/libyaml/composer.go, resolver.go). The composer stops at the end of the first document; the
 /// parser has read on as far as it needed to end it.
 fn compose(parser: &mut libyaml::Parser) -> Result<Document, YamlError> {
+    let mut docs = compose_docs(parser, false, false)?;
+    Ok(if docs.is_empty() {
+        Document { root: Rc::new(Node::new(Kind::Document, 1, 1)), anchors: Vec::new(), recursive_aliases: Vec::new() }
+    } else {
+        docs.swap_remove(0)
+    })
+}
+
+/// The composer: the first document, or every document with `all`. With `raw`, aliases are not resolved (see
+/// [`load_all_raw`]).
+fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Vec<Document>, YamlError> {
     use libyaml::EventType as E;
+    let mut docs = Vec::new();
     let error = |e: libyaml::Error| YamlError { message: e.message, line: e.mark.line, column: e.mark.column };
     let mut stack: Vec<Frame> = Vec::new();
     let mut anchors: Vec<Anchor> = Vec::new();
@@ -443,8 +476,34 @@ fn compose(parser: &mut libyaml::Parser) -> Result<Document, YamlError> {
             }
             E::DocumentEnd => {
                 root = stack.pop().map(|f| f.node);
-                // Only the first document is read, like yaml.Unmarshal
-                break;
+                if !all {
+                    // Only the first document is read, like yaml.Unmarshal
+                    break;
+                }
+                if let Some(r) = root.take() {
+                    docs.push(Document {
+                        root: Rc::new(r),
+                        // The anchors stay defined for the documents after (yaml.v4 keeps them in its parser)
+                        anchors: anchors.clone(),
+                        recursive_aliases: std::mem::take(&mut recursive_aliases),
+                    });
+                }
+            }
+            E::Alias if raw => {
+                if !by_name.contains_key(&event.anchor) {
+                    let message = format!("unknown anchor '{}' referenced", event.anchor);
+                    return Err(YamlError { message, line, column });
+                }
+                if let Some(AnchorState::Done(_, i, _) | AnchorState::InProgress(i)) = by_name.get(&event.anchor)
+                    && let Some(a) = anchors.get_mut(*i)
+                {
+                    a.used = true;
+                }
+                nodes += 1;
+                let mut n = Node::new(Kind::Alias, line, column);
+                n.value = event.anchor.clone();
+                n.alias = event.anchor;
+                push_child(&mut stack, Rc::new(n));
             }
             E::Alias => {
                 let node = match by_name.get(&event.anchor) {
@@ -539,8 +598,10 @@ fn compose(parser: &mut libyaml::Parser) -> Result<Document, YamlError> {
             }
         }
     }
-    let root = root.unwrap_or_else(|| Node::new(Kind::Document, 1, 1));
-    Ok(Document { root: Rc::new(root), anchors, recursive_aliases })
+    if let Some(r) = root {
+        docs.push(Document { root: Rc::new(r), anchors, recursive_aliases });
+    }
+    Ok(docs)
 }
 
 fn push_child(stack: &mut [Frame], node: NodeRef) {

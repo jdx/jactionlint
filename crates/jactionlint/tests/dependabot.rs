@@ -14,6 +14,7 @@ use jactionlint_config::registry::Profile;
 use jactionlint_config::{Config, RuleConfig};
 use jactionlint_core::{NoFixCode, Severity};
 use jactionlint_dependabot::{Dependabot, DependabotUpdate};
+use jactionlint_fix::engine::{FixMode, apply_fixes};
 use jactionlint_rules::RuleBase;
 use jactionlint_rules::dependabot::{DependabotPass, DependabotRule};
 use jactionlint_rules::pass::VisitResult;
@@ -617,17 +618,177 @@ fn cooldown_minimum() {
     assert!(lint_dependabot(src, parse("rules:\n  dependabot-cooldown: off\n"), None).is_empty());
 }
 
-/// The reason for having no fix, which the options give (`TestDependabotCooldownFix`, without the fixes).
-/// TODO(step 11): the fixes, and the reason of an update which the fix cannot edit.
+/// `TestPitfallDependabotCooldownEcosystems` (pitfalls_test.go): the ecosystems which Dependabot has more recently
+/// support the cooldown too, so the finding has its fix.
 #[test]
-fn cooldown_no_fix_reasons() {
-    let src =
-        "version: 2\nupdates:\n  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n";
-    let errs = lint_dependabot(src, cooldown_config(""), None);
+fn pitfall_cooldown_ecosystems() {
+    for eco in
+        ["opentofu", "terraform", "docker", "docker-compose", "devcontainers", "github-actions", "pre-commit", "npm"]
+    {
+        let src = format!(
+            "version: 2\nupdates:\n  - package-ecosystem: {eco}\n    directory: /\n    schedule:\n      interval: weekly\n"
+        );
+        let errs = lint_dependabot(&src, cooldown_config("default-days: 7"), None);
+        assert!(errs.len() == 1 && errs[0].id == "dependabot-cooldown" && errs[0].fix.is_some(), "{eco}: {errs:?}");
+    }
+}
+
+/// `TestDependabotCooldownFix`: the fixes, or the reason for having none.
+#[test]
+fn cooldown_fix() {
+    let head = "version: 2\nupdates:\n";
+    let h = |s: &str| format!("{head}{s}");
+    // the source, the options, the source after the safe fixes ("" for a finding without a fix)
+    let tests: Vec<(&str, String, &str, String)> = vec![
+        (
+            "missing cooldown",
+            h("  - package-ecosystem: npm\n    directory: \"/\"\n    schedule:\n      interval: weekly\n"),
+            "default-days: 14",
+            h("  - package-ecosystem: npm\n    cooldown:\n      default-days: 14\n    directory: \"/\"\n    schedule:\n      interval: weekly\n"),
+        ),
+        (
+            "missing cooldown, quoted ecosystem with a comment and 4 spaces indent",
+            "version: 2\nupdates:\n    -   package-ecosystem: 'npm' # js\n        directory: /\n        schedule: {interval: weekly}\n".into(),
+            "default-days: 7",
+            "version: 2\nupdates:\n    -   package-ecosystem: 'npm' # js\n        cooldown:\n          default-days: 7\n        directory: /\n        schedule: {interval: weekly}\n".into(),
+        ),
+        (
+            "missing cooldown when the ecosystem is not the first key",
+            h("  - directory: /\n    package-ecosystem: pip\n    schedule:\n      interval: weekly\n"),
+            "default-days: 7",
+            h("  - directory: /\n    package-ecosystem: pip\n    cooldown:\n      default-days: 7\n    schedule:\n      interval: weekly\n"),
+        ),
+        (
+            "CRLF",
+            "version: 2\r\nupdates:\r\n  - package-ecosystem: npm\r\n    directory: /\r\n    schedule:\r\n      interval: weekly\r\n".into(),
+            "default-days: 7",
+            "version: 2\r\nupdates:\r\n  - package-ecosystem: npm\r\n    cooldown:\r\n      default-days: 7\r\n    directory: /\r\n    schedule:\r\n      interval: weekly\r\n".into(),
+        ),
+        (
+            "ecosystem on the last line without a newline",
+            h("  - directory: /\n    schedule:\n      interval: weekly\n    package-ecosystem: npm"),
+            "default-days: 7",
+            h("  - directory: /\n    schedule:\n      interval: weekly\n    package-ecosystem: npm\n    cooldown:\n      default-days: 7"),
+        ),
+        (
+            "cooldown without default-days",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: # note\n      # comment\n      semver-major-days: 30\n"),
+            "default-days: 7",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: # note\n      default-days: 7\n      # comment\n      semver-major-days: 30\n"),
+        ),
+        (
+            "cooldown as the first key of the item",
+            h("  - cooldown:\n      semver-major-days: 30\n    package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n"),
+            "default-days: 7",
+            h("  - cooldown:\n      default-days: 7\n      semver-major-days: 30\n    package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n"),
+        ),
+        (
+            "too small default-days",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 2 # short\n"),
+            "default-days: 10",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 10 # short\n"),
+        ),
+        (
+            "too small default-days in flow style",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {default-days: 2}\n"),
+            "default-days: 10",
+            String::new(),
+        ),
+        (
+            "cooldown in flow style without default-days",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {semver-major-days: 30}\n"),
+            "default-days: 10",
+            String::new(),
+        ),
+        (
+            "ecosystem in flow style",
+            h("  - {package-ecosystem: npm, directory: /, schedule: {interval: weekly}}\n"),
+            "default-days: 10",
+            String::new(),
+        ),
+        (
+            "no default-days option, no fix",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n"),
+            "",
+            String::new(),
+        ),
+        (
+            "the fix value would not satisfy the rule",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n"),
+            "default-days: 5",
+            String::new(),
+        ),
+        (
+            "the fix value above the limit of Dependabot",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n"),
+            "days: 14,default-days: 100",
+            String::new(),
+        ),
+        (
+            "the fix value must satisfy a raised minimum",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 10\n"),
+            "days: 14,default-days: 10",
+            String::new(),
+        ),
+        (
+            "too small semver-patch-days",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-patch-days: 1 # fast\n"),
+            "default-days: 10",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-patch-days: 10 # fast\n"),
+        ),
+        (
+            "too small semver-major-days when every kind of update has its own period",
+            h("  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-major-days: 3\n      semver-minor-days: 7\n      semver-patch-days: 7\n"),
+            "default-days: 7",
+            h("  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-major-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n"),
+        ),
+        (
+            // the kind of update without a period waits for default-days
+            "too small default-days beside two periods",
+            h("  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 2\n      semver-minor-days: 7\n      semver-patch-days: 7\n"),
+            "default-days: 7",
+            h("  - package-ecosystem: cargo\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-minor-days: 7\n      semver-patch-days: 7\n"),
+        ),
+        (
+            "too small semver-minor-days in flow style",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown: {default-days: 7, semver-minor-days: 2}\n"),
+            "default-days: 10",
+            String::new(),
+        ),
+        (
+            "too small semver-minor-days without the option of the fix",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n      semver-minor-days: 2\n"),
+            "",
+            String::new(),
+        ),
+        (
+            "raised minimum",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 10\n"),
+            "days: 14,default-days: 21",
+            h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 21\n"),
+        ),
+    ];
+    for (name, src, opts, want) in tests {
+        let errs = lint_dependabot(&src, cooldown_config(opts), None);
+        assert!(errs.len() == 1 && errs[0].id == "dependabot-cooldown", "{name}: {errs:?}");
+        if want.is_empty() {
+            assert!(errs[0].fix.is_none() && errs[0].no_fix.is_some(), "{name}: no fix is expected: {:?}", errs[0]);
+            continue;
+        }
+        assert!(errs[0].fix.as_ref().is_some_and(|f| !f.unsafe_), "{name}: a safe fix is expected: {:?}", errs[0]);
+        let (got, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+        assert_eq!((n, String::from_utf8(got.clone()).unwrap()), (1, want.clone()), "{name}");
+        let again = lint_dependabot(&want, cooldown_config(opts), None);
+        assert!(again.is_empty(), "{name}: the fixed source still has errors: {again:?}");
+    }
+
+    // The reasons which the options give
+    let src = h("  - package-ecosystem: npm\n    directory: /\n    schedule:\n      interval: weekly\n");
+    let errs = lint_dependabot(&src, cooldown_config(""), None);
     let why = errs[0].no_fix.as_ref().unwrap();
     assert_eq!((why.code, why.option.as_str()), (NoFixCode::OptionRequired, "dependabot-cooldown.default-days"));
     assert!(errs[0].message.ends_with("to turn on the --fix fix"), "{}", errs[0].message);
-    let errs = lint_dependabot(src, cooldown_config("default-days: 3"), None);
+    let errs = lint_dependabot(&src, cooldown_config("default-days: 3"), None);
     let why = errs[0].no_fix.as_ref().unwrap();
     assert_eq!(why.code, NoFixCode::OptionInvalid);
     assert_eq!(
@@ -635,6 +796,13 @@ fn cooldown_no_fix_reasons() {
         "the dependabot-cooldown option default-days must be between 7 and 90 for the fix to use it"
     );
     assert!(!errs[0].message.contains("--fix"), "{}", errs[0].message);
+    // And the shape of the update
+    let errs = lint_dependabot(
+        &h("  - {package-ecosystem: npm, directory: /, schedule: {interval: weekly}}\n"),
+        cooldown_config("default-days: 10"),
+        None,
+    );
+    assert_eq!(errs[0].no_fix.as_ref().unwrap().code, NoFixCode::UnsupportedShape);
 }
 
 /// `TestDependabotCooldownWithInvalidDefaultDays`: the syntax error only.
@@ -694,10 +862,9 @@ fn cooldown_skips_disabled_updates() {
     }
 }
 
-/// `TestDependabotExecutionFix`, without the fix: the finding at the error level of the default profile.
-/// TODO(step 11): the unsafe fix which sets the value to "deny".
+/// `TestDependabotExecutionFix`: the unsafe fix which sets the value to "deny".
 #[test]
-fn execution() {
+fn execution_fix() {
     for value in ["allow", r#""allow""#, "'allow'"] {
         let src = format!(
             "version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n    insecure-external-code-execution: {value} # needed\n"
@@ -707,7 +874,49 @@ fn execution() {
             errs.len() == 1 && errs[0].id == "dependabot-execution" && errs[0].severity == Severity::Error,
             "{value}: {errs:?}"
         );
+        assert!(errs[0].fix.as_ref().is_some_and(|f| f.unsafe_), "{value}: an unsafe fix is expected: {:?}", errs[0]);
+        let (got, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+        assert!(n == 0 && got == src.as_bytes(), "{value}: an unsafe fix must not be applied by default");
+        let (got, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+        let want = src.replacen(value, &value.replacen("allow", "deny", 1), 1);
+        assert_eq!((n, String::from_utf8(got).unwrap()), (1, want.clone()), "{value}");
+        assert!(lint_dependabot(&want, parse("profile: default\n"), None).is_empty(), "{value}");
     }
+    // A value which the fix cannot edit exactly
+    let src = "version: 2\nupdates:\n  - {package-ecosystem: pip, directory: /, schedule: {interval: weekly}, cooldown: {default-days: 7}, insecure-external-code-execution: allow}\n";
+    let errs = lint_dependabot(src, parse("profile: default\n"), None);
+    assert!(errs.len() == 1 && errs[0].fix.is_none(), "{errs:?}");
+    assert_eq!(errs[0].no_fix.as_ref().unwrap().code, NoFixCode::UnsupportedShape);
+}
+
+/// `TestDependabotFixesOfSeveralUpdates`.
+#[test]
+fn fixes_of_several_updates() {
+    let src = concat!(
+        "version: 2\nupdates:\n",
+        "  - package-ecosystem: npm\n    directory: /\n    schedule: {interval: weekly}\n",
+        "  - package-ecosystem: pip\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 1\n    insecure-external-code-execution: allow\n",
+        "  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      semver-major-days: 30\n",
+    );
+    let want = concat!(
+        "version: 2\nupdates:\n",
+        "  - package-ecosystem: npm\n    cooldown:\n      default-days: 9\n    directory: /\n    schedule: {interval: weekly}\n",
+        "  - package-ecosystem: pip\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 9\n    insecure-external-code-execution: deny\n",
+        "  - package-ecosystem: cargo\n    directory: /\n    schedule: {interval: weekly}\n    cooldown:\n      default-days: 9\n      semver-major-days: 30\n",
+    );
+    let cfg = || {
+        parse(
+            "rules:\n  dependabot-cooldown:\n    level: warning\n    default-days: 9\n  dependabot-execution: error\n",
+        )
+    };
+    let errs = lint_dependabot(src, cfg(), None);
+    assert_eq!(errs.len(), 4, "{errs:?}");
+    let (got, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+    assert_eq!((n, String::from_utf8(got).unwrap()), (4, want.to_string()));
+    assert!(lint_dependabot(want, cfg(), None).is_empty());
+    // Without the unsafe fixes only the cooldown is fixed and the allow stays
+    let (got, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+    assert!(n == 3 && String::from_utf8(got).unwrap().contains("allow"));
 }
 
 const REGISTRY_TAIL: &str = "updates:\n  - package-ecosystem: npm\n    directory: /\n    schedule: {interval: weekly}\n    cooldown: {default-days: 7}\n";
@@ -978,8 +1187,7 @@ const COMPOSITE: &str =
     "runs:\n  using: composite\n  steps:\n    - uses: actions/setup-node@v4\n    - run: echo\n      shell: bash\n";
 const WORKFLOW_WITH_SETUP: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/setup\n      - uses: actions/checkout@v4\n";
 
-/// `TestDependabotMissingActionsUpdateLocalActions`, without the fixes. TODO(step 11): the unsafe fix of a single
-/// "directory: /".
+/// `TestDependabotMissingActionsUpdateLocalActions`: with the unsafe fix of a single "directory: /".
 #[test]
 fn missing_actions_update_local_actions() {
     let npm =
@@ -1002,29 +1210,40 @@ fn missing_actions_update_local_actions() {
     ];
     let second = "  - package-ecosystem: github-actions\n    directory: /.github/actions/setup\n    schedule:\n      interval: weekly\n";
     let names = "  - package-ecosystem: github-actions\n    directories: [\"/.github/actions/setup\", \"/.github/actions/other\"]\n    schedule:\n      interval: weekly\n";
-    // the source, whether it is reported, whether the fix of step 11 may apply (no reason for having no fix then)
-    let tests: Vec<(&str, String, bool, bool)> = vec![
-        ("directory /", gh("    directory: /\n"), true, true),
-        ("quoted directory", gh("    directory: \"/\"\n"), true, true),
-        ("directories with the glob", gh("    directories:\n      - /\n      - /.github/actions/**/*\n"), false, false),
+    let fixed = gh("    directories: [\"/\", \"/.github/actions/**/*\"]\n");
+    // the source, whether it is reported, the source after the unsafe fixes ("" for a finding without a fix)
+    let tests: Vec<(&str, String, bool, String)> = vec![
+        ("directory /", gh("    directory: /\n"), true, fixed.clone()),
+        ("quoted directory", gh("    directory: \"/\"\n"), true, fixed.clone()),
+        (
+            "directories with the glob",
+            gh("    directories:\n      - /\n      - /.github/actions/**/*\n"),
+            false,
+            String::new(),
+        ),
         (
             "directories with the names",
             gh("    directories: [\"/\", \"/.github/actions/setup\", \"/.github/actions/other\"]\n"),
             false,
-            false,
+            String::new(),
         ),
-        ("directories with one name", gh("    directories: [\"/\", \"/.github/actions/setup\"]\n"), true, false),
-        ("a second update for the actions", format!("{}{second}", gh("    directory: /\n")), true, false),
-        ("a glob in directory is not expanded", gh("    directory: /.github/actions/*\n"), true, false),
-        ("only the actions with directories", gh("    directories: [\"/.github/actions/*\"]\n"), false, false),
+        (
+            "directories with one name",
+            gh("    directories: [\"/\", \"/.github/actions/setup\"]\n"),
+            true,
+            String::new(),
+        ),
+        ("a second update for the actions", format!("{}{second}", gh("    directory: /\n")), true, String::new()),
+        ("a glob in directory is not expanded", gh("    directory: /.github/actions/*\n"), true, String::new()),
+        ("only the actions with directories", gh("    directories: [\"/.github/actions/*\"]\n"), false, String::new()),
         (
             "a glob in directory next to the names",
             format!("{}{names}", gh("    directory: /.github/actions/*\n")),
             false,
-            false,
+            String::new(),
         ),
     ];
-    for (i, (name, src, want, fixable)) in tests.into_iter().enumerate() {
+    for (i, (name, src, want, fixed)) in tests.into_iter().enumerate() {
         let root = write_project(&format!("dep-local-{i}"), &files);
         let got = missing_update_messages(&src, &root);
         if !want {
@@ -1037,8 +1256,17 @@ fn missing_actions_update_local_actions() {
             m.contains("local composite actions") && !m.contains("nouses") && !m.contains("/.github/actions/local"),
             "{name}: {m}"
         );
-        assert!(got[0].fix.is_none(), "{name}");
-        assert_eq!(got[0].no_fix.is_none(), fixable, "{name}: {:?}", got[0].no_fix);
+        if fixed.is_empty() {
+            assert!(got[0].fix.is_none() && got[0].no_fix.is_some(), "{name}: want no fix with a reason: {:?}", got[0]);
+            continue;
+        }
+        assert!(got[0].fix.as_ref().is_some_and(|f| f.unsafe_), "{name}: want an unsafe fix: {:?}", got[0].fix);
+        let (safe, n) = apply_fixes(src.as_bytes(), &got, FixMode::Safe);
+        assert!(n == 0 && safe == src.as_bytes(), "{name}: the unsafe fix was applied by default");
+        let (out, n) = apply_fixes(src.as_bytes(), &got, FixMode::Unsafe);
+        assert_eq!((n, String::from_utf8(out.clone()).unwrap()), (1, fixed.clone()), "{name}");
+        let again = lint_dependabot(&fixed, pedantic(), Some(&root));
+        assert!(again.is_empty(), "{name}: the fixed source still has findings: {again:?}");
     }
     let root = write_project(
         "dep-local-none",

@@ -107,6 +107,11 @@ impl RuleBase {
         &self.errs
     }
 
+    /// The findings reported so far, to change one of them (to attach a fix, for example).
+    pub fn errs_mut(&mut self) -> &mut [Error] {
+        &mut self.errs
+    }
+
     /// The findings, which the rule hands over to the linter after the traversal.
     pub fn take_errs(&mut self) -> Vec<Error> {
         std::mem::take(&mut self.errs)

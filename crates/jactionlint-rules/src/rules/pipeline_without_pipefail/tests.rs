@@ -1,5 +1,5 @@
-//! The tests of rule_pipeline_without_pipefail_test.go which check the findings. The tests of the fix wait for step
-//! 11, and the one which turns the rule off in the configuration needs the linter.
+//! The tests of rule_pipeline_without_pipefail_test.go. The one which turns the rule off in the configuration needs the
+//! linter; the tests of the fix apply the fixes of the findings with the engine of jactionlint-fix, without the linter.
 
 use super::*;
 use crate::pass::Visitor;
@@ -9,7 +9,7 @@ fn lint(src: &str) -> Vec<Error> {
     let (w, _) = jactionlint_workflow::parse(src);
     // a file which is not YAML has no findings of the rules ("grep ok file | cut -d: -f1" in a plain scalar)
     let Some(w) = w else { return Vec::new() };
-    let mut r = RulePipelineWithoutPipefail::new();
+    let mut r = RulePipelineWithoutPipefail::new(Some(src.as_bytes()));
     let mut v = Visitor::new();
     v.add_pass(&mut r);
     v.visit(&w).unwrap();
@@ -489,4 +489,134 @@ fn runner_labels() {
     assert_eq!(classify_runner_label("jdx-win-ci"), RunnerLabelKind::Windows);
     assert_eq!(classify_runner_label("macOS-14"), RunnerLabelKind::Unix);
     assert_eq!(classify_runner_label("self-hosted"), RunnerLabelKind::Unknown);
+}
+
+/// `TestRulePipelineWithoutPipefailFix`, with the fixes of the findings applied by the engine of jactionlint-fix.
+#[test]
+fn fix() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
+    let pre = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n";
+    let tests: &[(&str, String, &str, usize)] = &[
+        (
+            "literal block",
+            format!("{pre}      - run: |\n          make | tee out\n"),
+            "      - run: |\n          set -o pipefail\n          make | tee out\n",
+            1,
+        ),
+        (
+            "two pipelines in one script get one line, the identical edits are applied once",
+            format!("{pre}      - run: |\n          echo hi\n          make | tee a\n          make | tee b\n"),
+            "      - run: |\n          set -o pipefail\n          echo hi\n          make | tee a\n          make | tee b\n",
+            2,
+        ),
+        (
+            "strip chomping and blank first line",
+            format!("{pre}      - run: |-\n\n          make | tee out\n"),
+            "      - run: |-\n\n          set -o pipefail\n          make | tee out\n",
+            1,
+        ),
+        (
+            "first line is more indented than the block",
+            format!("{pre}      - run: |\n          make | tee out\n            continue\n"),
+            "      - run: |\n          set -o pipefail\n          make | tee out\n            continue\n",
+            1,
+        ),
+        (
+            "custom bash template",
+            format!("{pre}      - shell: bash -e {{0}}\n        run: |\n          make | tee out\n"),
+            "      - shell: bash -e {0}\n        run: |\n          set -o pipefail\n          make | tee out\n",
+            1,
+        ),
+        (
+            "keyed before the shell",
+            format!("{pre}      - run: |\n          make | tee out\n        shell: sh\n"),
+            "",
+            0,
+        ),
+        ("single line", format!("{pre}      - run: make | tee out\n"), "", 0),
+        ("folded block", format!("{pre}      - run: >\n          make | tee out\n"), "", 0),
+        ("quoted", format!("{pre}      - run: \"make | tee out\"\n"), "", 0),
+        (
+            "sh has no pipefail in dash",
+            format!("{pre}      - shell: sh\n        run: |\n          make | tee out\n"),
+            "",
+            0,
+        ),
+    ];
+    for (what, src, want, applied) in tests {
+        let errs = lint(src);
+        assert!(!errs.is_empty(), "{what}: the finding must be reported");
+        let (b, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+        assert!(n == 0 && b == src.as_bytes(), "{what}: safe mode applied a fix");
+        let (b, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+        let b = String::from_utf8(b).unwrap();
+        if want.is_empty() {
+            assert!(n == 0 && b == *src, "{what}: must not be fixed:\n{b}");
+            assert!(errs.iter().all(|e| e.fix.is_none() && e.no_fix.is_some()), "{what}: {errs:?}");
+            continue;
+        }
+        assert_eq!(b, format!("{pre}{want}"), "{what}");
+        // the engine applies identical edits once, and counts the fixes
+        assert_eq!(n, *applied, "{what}");
+        assert!(lint(&b).is_empty(), "{what}: the fixed file is not clean: {:?}", lint(&b));
+    }
+
+    let crlf = "on: push\r\njobs:\r\n  j:\r\n    runs-on: ubuntu-latest\r\n    steps:\r\n      - run: |\r\n          make | tee out\r\n";
+    let (b, n) = apply_fixes(crlf.as_bytes(), &lint(crlf), FixMode::Unsafe);
+    assert_eq!(n, 1);
+    assert_eq!(
+        String::from_utf8(b).unwrap(),
+        "on: push\r\njobs:\r\n  j:\r\n    runs-on: ubuntu-latest\r\n    steps:\r\n      - run: |\r\n          set -o pipefail\r\n          make | tee out\r\n"
+    );
+}
+
+/// `TestRulePipelineWithoutPipefailFixIsUnsafe`, and the description and the reasons of the findings without one.
+#[test]
+fn fix_is_unsafe() {
+    let errs = lint(&wf("", "run: |\n          make | tee out\n"));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    let f = errs[0].fix.as_ref().expect("a fix");
+    assert!(f.unsafe_);
+    assert_eq!(f.description, r#"Add "set -o pipefail" as the first line of the script"#);
+    assert!(errs[0].no_fix.is_none());
+
+    let sh = lint(&wf("", "shell: sh\n        run: |\n          make | tee out\n"));
+    let why = sh[0].no_fix.as_ref().expect("a reason");
+    assert_eq!(why.code, NoFixCode::NeedsJudgment);
+    assert!(why.reason.starts_with("the shell of the step has no pipefail"), "{why:?}");
+
+    let line = lint(&wf("", "run: make | tee out\n"));
+    let why = line[0].no_fix.as_ref().expect("a reason");
+    assert_eq!(why.code, NoFixCode::UnsupportedShape);
+    assert!(why.reason.starts_with("the script is not a literal block (|)"), "{why:?}");
+
+    // without the source, the finding has no fix
+    let src = wf("", "run: |\n          make | tee out\n");
+    let (w, _) = jactionlint_workflow::parse(&src);
+    let mut r = RulePipelineWithoutPipefail::new(None);
+    let mut v = Visitor::new();
+    v.add_pass(&mut r);
+    v.visit(&w.unwrap()).unwrap();
+    let errs = r.base.take_errs();
+    assert!(errs.len() == 1 && errs[0].fix.is_none(), "{errs:?}");
+}
+
+/// The advice for a template of sh has no fix.
+#[test]
+fn no_fix_for_sh_template() {
+    let errs = lint(&wf("", "shell: sh -e {0}\n        run: make | tee out\n"));
+    assert!(errs.len() == 1 && errs[0].fix.is_none(), "{errs:?}");
+}
+
+/// `TestRulePipelineWithoutPipefailNoFixNextToEarlyExit`: the fix turns pipefail on for the whole script, so a script
+/// with a pipeline that quits early is not fixed.
+#[test]
+fn no_fix_next_to_early_exit() {
+    let both = lint(&wf("", "run: |\n          make | tee out\n          yes | head -1\n"));
+    assert!(both.len() == 1 && both[0].fix.is_none(), "{both:?}");
+    let why = both[0].no_fix.as_ref().expect("a reason");
+    assert_eq!(why.code, NoFixCode::NeedsJudgment);
+    assert!(why.reason.contains("quits early"), "{why:?}");
+    let alone = lint(&wf("", "run: |\n          make | tee out\n"));
+    assert!(alone.len() == 1 && alone[0].fix.is_some(), "{alone:?}");
 }

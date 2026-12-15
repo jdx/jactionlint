@@ -11,6 +11,7 @@ use common::{compare, fixture_config, temp_dir, testdata, with_fixture_rules};
 use jactionlint::project::Project;
 use jactionlint::{Error, Linter, LinterOptions, Output};
 use jactionlint_config::{Config, parse_config};
+use jactionlint_core::{NoFixCode, Severity};
 use jactionlint_workflow::graph::{CallGraph, project_workflow_files};
 
 fn parse(src: &str) -> Config {
@@ -541,6 +542,47 @@ fn no_pin_fix_for_a_locked_workflow() {
     assert!(!free.is_empty() && free.iter().all(|r| !r.contains("which pins the version")), "{free:?}");
 }
 
+/// `TestActionsLockNoPinFixInLockedWorkflow` (actions_lock_fix_test.go): a commit SHA written in uses: is a ref the
+/// lock file has no entry for, so for a workflow which the lock file lists the online fix which pins a tag to a SHA is
+/// not offered, and the finding says why. It is offered for a workflow which is not listed.
+#[test]
+fn no_pin_fix_in_locked_workflow() {
+    let root = temp_dir("lock-no-pin-fix");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/ci.yml':\n        - 'actions/checkout@v4.2.2'\ndependencies:\n    'actions/checkout@v4.2.2':\n        ref: 'v4.2.2'\n        commit: 'sha1-11bd71901bbe5b1630ceea73d27597364c9af683'\n        owner_id: 1\n        repo_id: 2\n",
+    );
+    let src = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4.2.2\n      - uses: actions/setup-node@v4\n";
+    let r = root.to_string_lossy().into_owned();
+    let lint = |name: &str| {
+        // `unpinnedConfig`
+        let mut cfg = common::without_missing_timeout(Config::default());
+        cfg.rules.insert("unpinned-uses".into(), jactionlint_config::RuleConfig::with_level(Severity::Error));
+        let l = online_linter(&r, cfg);
+        let proj = Arc::new(Project::with_config(&r, None));
+        l.lint(&format!("{r}/.github/workflows/{name}"), src.as_bytes(), Some(proj)).unwrap()
+    };
+
+    // The listed workflow: the pinned action is accepted, the other has no fix, and it says why
+    let errs = lint("ci.yml");
+    assert!(
+        errs.len() == 1 && errs[0].id == "unpinned-uses" && errs[0].line == 7,
+        "want one finding for setup-node: {errs:?}"
+    );
+    assert!(errs[0].fix.is_none(), "no fix for a workflow of the lock file: {:?}", errs[0].fix);
+    let nf = errs[0].no_fix.as_ref();
+    assert!(
+        nf.is_some_and(|n| n.code == NoFixCode::NeedsJudgment && n.reason.contains("gh actions-lock")),
+        "the reason must name the tool which adds the entry: {nf:?}"
+    );
+
+    // A workflow which the lock file does not list gets the fix of every tag
+    let errs = lint("other.yml");
+    let fixes = errs.iter().filter(|e| e.id == "unpinned-uses" && e.fix.is_some()).count();
+    assert_eq!(fixes, 2, "want 2 fixes in the workflow which is not listed: {errs:?}");
+}
+
 /// `TestActionsLockIsScopedToTheLinter`: another Linter over the same project reads the lock file again.
 #[test]
 fn lock_file_is_scoped_to_the_linter() {
@@ -685,4 +727,304 @@ fn long_dependency_chain() {
     );
     // every entry is reached from the workflow through the chain
     assert!(!errs.iter().any(|e| e.message.contains("no workflow")), "{errs:#?}");
+}
+
+/// Copies the directory `from` into `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let p = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &p);
+        } else {
+            std::fs::copy(e.path(), p).unwrap();
+        }
+    }
+}
+
+/// `fixLockRoot`: `--fix` on the workflows and the lock file of the repository. It returns the lock file after the
+/// fixes, the number of fixes applied and the findings which remain.
+fn fix_lock_root(root: &Path, cfg: &Config) -> (String, usize, Vec<Error>) {
+    let r = root.to_string_lossy().into_owned();
+    let l = linter(&r, cfg.clone());
+    let proj = Arc::new(Project::with_config(&r, None));
+    let mut files = project_workflow_files(&proj.workflows_dir()).unwrap();
+    files.extend(proj.actions_lock_files());
+    let opts = jactionlint::linter::fix::FixOptions::new(jactionlint_fix::FixMode::Safe);
+    let res = l.fix_files(&files, Some(proj), &opts).unwrap();
+    assert!(res.failures.is_empty(), "fix refused: {:?}", res.failures);
+    let lock = std::fs::read_to_string(root.join(".github/workflows/actions.lock")).unwrap();
+    (lock, res.applied, res.errors)
+}
+
+fn is_stale(e: &Error) -> bool {
+    e.message.contains("does not use it")
+        || e.message.contains("is not used by any workflow")
+        || e.message.contains("does not exist")
+}
+
+/// `TestActionsLockFixPrunes`: the entries which nothing uses are removed and the rest of the file is left as it was.
+/// Fixing again changes nothing.
+#[test]
+fn fix_prunes() {
+    for name in ["check_err", "check_gone", "docs_example"] {
+        let root = temp_dir(&format!("lock-prune-{name}"));
+        copy_dir(&lock_dir().join(name), &root);
+        let (got, applied, errs) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+        let want = std::fs::read_to_string(lock_dir().join(format!("{name}.fixed"))).unwrap();
+        assert_eq!(got, want, "{name}: the lock file after the fixes");
+        assert!(applied > 0, "{name}: no fix of actions-lock was applied");
+        assert!(!errs.iter().any(is_stale), "{name}: a stale entry remains: {errs:?}");
+    }
+}
+
+/// `TestActionsLockFixOrNoFix`: every finding of the lock file which reports an entry nothing uses carries a fix or
+/// says why it has none, and the findings which need GitHub say to run gh actions-lock.
+#[test]
+fn fix_or_no_fix() {
+    let errs = lint_lock_repository(&lock_dir().join("check_err"), fixture_config(&["actions-lock"]));
+    let mut fixes = 0;
+    for e in &errs {
+        assert!(e.fix.is_some() || e.no_fix.is_some(), "neither a fix nor a reason: {e:?}");
+        if let Some(f) = &e.fix {
+            fixes += 1;
+            assert!(!f.unsafe_, "removing an entry nothing uses is safe: {e:?}");
+        }
+        if e.filepath.ends_with(".yml") {
+            assert!(e.no_fix.as_ref().is_some_and(|n| n.reason.contains("gh actions-lock")), "{e:?}");
+        }
+    }
+    assert!(fixes > 0, "no finding carries a fix");
+}
+
+const CHECKOUT_LOCK: &str = "    'actions/checkout@v4':\n        ref: 'v4'\n        commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'\n        owner_id: 44036562\n        repo_id: 197814629\n";
+const CI_CHECKOUT: &str =
+    "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
+
+/// `TestActionsLockFixUnknownVersion`: a lock file whose version jactionlint does not know is never trusted, so it is
+/// never edited either.
+#[test]
+fn fix_unknown_version() {
+    let root = temp_dir("lock-fix-version");
+    let lock = "version: 'v9.9.9'\nworkflows:\n    '.github/workflows/gone.yml':\n        - 'actions/checkout@v4'\ndependencies: {}\n";
+    write(&root, ".github/workflows/actions.lock", lock);
+    write(
+        &root,
+        ".github/workflows/ci.yml",
+        "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+    );
+    let (got, applied, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    assert!(got == lock && applied == 0, "the lock file of an unknown version was changed ({applied} fixes):\n{got}");
+}
+
+/// `TestActionsLockFixCRLF`: CRLF line ends are kept, and the whole lines of the entries are removed.
+#[test]
+fn fix_crlf() {
+    let root = temp_dir("lock-fix-crlf");
+    let lf = format!(
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/ci.yml':\n        - 'actions/checkout@v4'\n    '.github/workflows/gone.yml':\n        - 'actions/checkout@v4'\ndependencies:\n{CHECKOUT_LOCK}"
+    );
+    write(&root, ".github/workflows/actions.lock", &lf.replace('\n', "\r\n"));
+    write(&root, ".github/workflows/ci.yml", CI_CHECKOUT);
+    let (got, _, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    let want = lf
+        .replacen("    '.github/workflows/gone.yml':\n        - 'actions/checkout@v4'\n", "", 1)
+        .replace('\n', "\r\n");
+    assert_eq!(got, want);
+}
+
+/// `TestActionsLockFixFlowStyle`: an entry written in the flow style is not rewritten: the finding says why it has no
+/// fix.
+#[test]
+fn fix_flow_style() {
+    let root = temp_dir("lock-fix-flow");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows: {'.github/workflows/gone.yml': ['actions/checkout@v4']}\ndependencies: {}\n",
+    );
+    let errs = lint_lock_repository(&root, fixture_config(&["actions-lock"]));
+    let gone: Vec<&Error> = errs.iter().filter(|e| e.message.contains("gone.yml\" does not exist")).collect();
+    assert!(!gone.is_empty(), "the gone workflow is not reported: {errs:?}");
+    for e in gone {
+        assert!(
+            e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::UnsupportedShape),
+            "a flow collection must not be edited: {e:?}"
+        );
+    }
+}
+
+/// `TestActionsLockFixShapes`: shapes of YAML which gh actions-lock does not write but a person can: the fixes keep
+/// the file what it was without the entries, or are not offered.
+#[test]
+fn fix_shapes() {
+    let cache = "    'actions/cache@v4':\n        ref: 'v4'\n        commit: 'sha1-0057852bfaa89a56745cba8c7296529d2fc39830'\n        owner_id: 44036562\n        repo_id: 54212171\n";
+    for (i, (name, lock, want)) in [
+        (
+            // The items of a list at the indentation of the key of the workflow belong to it
+            "same indent list",
+            format!(
+                "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/gone.yml':\n    - 'actions/cache@v4'\n    '.github/workflows/ci.yml':\n    - 'actions/checkout@v4'\ndependencies:\n{CHECKOUT_LOCK}{cache}"
+            ),
+            format!(
+                "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/ci.yml':\n    - 'actions/checkout@v4'\ndependencies:\n{CHECKOUT_LOCK}"
+            ),
+        ),
+        (
+            // The comments between the entries of a collection which is emptied stay, after the empty value
+            "comments of an emptied collection",
+            format!(
+                "version: 'v0.0.3'\nworkflows:\n    # onboarded one by one\n    '.github/workflows/gone.yml':\n        - 'actions/cache@v4'\ndependencies:\n    # resolved by gh actions-lock\n{cache}"
+            ),
+            "version: 'v0.0.3'\nworkflows: {}\n    # onboarded one by one\ndependencies: {}\n    # resolved by gh actions-lock\n"
+                .to_string(),
+        ),
+        (
+            // The comment of the key line stays after the empty value
+            "comment of the key",
+            format!(
+                "version: 'v0.0.3'\nworkflows: # one by one\n    '.github/workflows/gone.yml':\n        - 'actions/cache@v4'\ndependencies:   # resolved\n{cache}"
+            ),
+            "version: 'v0.0.3'\nworkflows: {} # one by one\ndependencies: {}   # resolved\n".to_string(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = temp_dir(&format!("lock-fix-shape-{i}"));
+        write(&root, ".github/workflows/actions.lock", &lock);
+        write(&root, ".github/workflows/ci.yml", CI_CHECKOUT);
+        let (got, _, errs) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+        assert_eq!(got, want, "{name}");
+        assert!(errs.is_empty(), "{name}: findings remain: {errs:?}");
+    }
+}
+
+/// `TestActionsLockUnreadableWorkflowIsKept`: a workflow which exists but cannot be read is not reported as deleted,
+/// so its entry is not removed.
+#[test]
+fn unreadable_workflow_is_kept() {
+    let root = temp_dir("lock-fix-unreadable");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        &format!(
+            "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/odd.yml':\n        - 'actions/checkout@v4'\ndependencies:\n{CHECKOUT_LOCK}"
+        ),
+    );
+    // A directory where the workflow is: it exists, and reading it fails
+    std::fs::create_dir_all(root.join(".github/workflows/odd.yml")).unwrap();
+    let errs = lint_lock_repository(&root, fixture_config(&["actions-lock"]));
+    for e in &errs {
+        assert!(
+            !e.message.contains("does not exist")
+                && !e.message.contains("is not used by any workflow")
+                && e.fix.is_none(),
+            "the entry of a workflow which was not read must stay: {e:?}"
+        );
+    }
+}
+
+/// `TestActionsLockFixKeepsAnchors`: an anchor which an alias outside the deleted entry refers to: deleting its line
+/// would break the file, so the result is read again and the fix is not offered.
+#[test]
+fn fix_keeps_anchors() {
+    let root = temp_dir("lock-fix-anchor");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/gone.yml': &saved []\ndependencies: {}\nmetadata: *saved\n",
+    );
+    let errs = lint_lock_repository(&root, fixture_config(&["actions-lock"]));
+    let gone: Vec<&Error> = errs.iter().filter(|e| e.message.contains("does not exist")).collect();
+    assert!(!gone.is_empty(), "the gone workflow is not reported: {errs:?}");
+    for e in gone {
+        assert!(
+            e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::UnsupportedShape),
+            "the anchor must not be deleted: {e:?}"
+        );
+    }
+}
+
+/// `TestActionsLockFixRespectsIgnores`: a finding which an ignore comment drops keeps its entry, and the dependencies
+/// the entry uses: the fixes of the others delete only their own entries.
+#[test]
+fn fix_respects_ignores() {
+    let root = temp_dir("lock-fix-ignores");
+    copy_dir(&lock_dir().join("docs_example"), &root);
+    let path = root.join(".github/workflows/actions.lock");
+    let src = std::fs::read_to_string(&path).unwrap().replacen(
+        "        - 'actions/cache@v4'\n",
+        "        - 'actions/cache@v4' # jactionlint ignore=actions-lock\n",
+        1,
+    );
+    std::fs::write(&path, src).unwrap();
+    let (got, _, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    assert!(
+        got.contains("'actions/cache@v4' # jactionlint ignore=actions-lock")
+            && got.contains("    'actions/cache@v4':\n"),
+        "the ignored pin and its dependency must stay:\n{got}"
+    );
+    assert!(!got.contains("checkout"), "the pin which is not ignored and its dependency must be removed:\n{got}");
+}
+
+/// `TestActionsLockFixKeepsDependenciesOfUnreadWorkflows`: when a workflow which stays was not read, it may use what
+/// a deleted entry pinned: the fix deletes the entry but keeps the dependencies.
+#[test]
+fn fix_keeps_dependencies_of_unread_workflows() {
+    let root = temp_dir("lock-fix-unread");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/gone.yml':\n        - 'actions/cache@v4'\n    '.github/workflows/odd.yml': []\ndependencies:\n    'actions/cache@v4':\n        ref: 'v4'\n        commit: 'sha1-0c45773b623bea8c8e75f6c82b208c3cf94ea4f9'\n        owner_id: 44036562\n        repo_id: 162133364\n",
+    );
+    std::fs::create_dir_all(root.join(".github/workflows/odd.yml")).unwrap();
+    let (got, _, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    assert!(!got.contains("gone.yml"), "the entry of the deleted workflow must be removed:\n{got}");
+    assert!(
+        got.contains("    'actions/cache@v4':\n"),
+        "the dependency which the unread workflow may use must stay:\n{got}"
+    );
+}
+
+/// Findings whose fixes together empty a collection share one fix, on the first of them; the others say so.
+#[test]
+fn fixes_which_empty_a_collection_are_one() {
+    let root = temp_dir("lock-fix-group");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        &format!(
+            "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/a.yml':\n        - 'actions/checkout@v4'\n    '.github/workflows/b.yml':\n        - 'actions/checkout@v4'\ndependencies:\n{CHECKOUT_LOCK}"
+        ),
+    );
+    let errs = lint_lock_repository(&root, fixture_config(&["actions-lock"]));
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    let f = errs[0].fix.as_ref().expect("the first finding carries the fix");
+    assert_eq!(f.description, "Remove the entries of the lock file which nothing uses");
+    let why = errs[1].no_fix.as_ref().unwrap();
+    assert_eq!(why.code, NoFixCode::EditConflict);
+    assert!(why.reason.starts_with("the fix of the finding at line 3 removes this entry too"), "{}", why.reason);
+    let (got, _, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    assert_eq!(got, "version: 'v0.0.3'\nworkflows: {}\ndependencies: {}\n");
+}
+
+/// `TestActionsLockOptionOffKeepsThePinFix`: with "actions-lock: false" the lock file is ignored, also by the pin
+/// fix: the workflow is fixed as if it was not listed.
+#[test]
+fn option_off_keeps_the_pin_fix() {
+    let root = temp_dir("lock-pin-off");
+    write(
+        &root,
+        ".github/workflows/actions.lock",
+        "version: 'v0.0.3'\nworkflows:\n    '.github/workflows/ci.yml':\n        - 'actions/checkout@v4.2.2'\ndependencies:\n    'actions/checkout@v4.2.2':\n        ref: 'v4.2.2'\n        commit: 'sha1-11bd71901bbe5b1630ceea73d27597364c9af683'\n        owner_id: 1\n        repo_id: 2\n",
+    );
+    let wf = "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/setup-node@v4\n";
+    write(&root, ".github/workflows/ci.yml", wf);
+    let r = root.to_string_lossy().into_owned();
+    let l = online_linter(&r, parse("rules:\n  unpinned-uses:\n    level: error\n    actions-lock: false\n"));
+    let proj = Arc::new(Project::with_config(&r, None));
+    let errs = l.lint_file(&format!("{r}/.github/workflows/ci.yml"), Some(proj)).unwrap();
+    assert!(errs.len() == 1 && errs[0].fix.is_some(), "the finding must carry the pin fix: {errs:?}");
 }

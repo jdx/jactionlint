@@ -695,6 +695,9 @@ pub struct CommandFlags {
     pub shellcheck_rcfile: String,
     /// The operands.
     pub args: Vec<String>,
+    /// The values of the options of a subcommand (see [`CommandFlags::parse_with`]) in the order they were given; a
+    /// boolean one as "true" or "false".
+    extra: Vec<(&'static str, String)>,
     /// The options which were set (`FlagSet.Changed`).
     changed: Vec<&'static str>,
 }
@@ -769,6 +772,7 @@ impl Default for CommandFlags {
             ruff: String::new(),
             shellcheck_rcfile: String::new(),
             args: Vec::new(),
+            extra: Vec::new(),
             changed: Vec::new(),
         }
     }
@@ -785,21 +789,20 @@ enum Kind {
     Optional(&'static str),
 }
 
-fn kind_of(long: &str) -> Kind {
-    match long {
+fn kind_of(o: &CliOption) -> Kind {
+    match o.long {
         "color" => Kind::Optional("always"),
         "fix" => Kind::Optional("safe"),
         "baseline" | "baseline-write" => Kind::Optional(OPTIONAL_VALUE_SENTINEL),
         "online" => Kind::Optional("true"),
-        _ => match CLI_OPTIONS.iter().find(|o| o.long == long) {
-            Some(o) if o.arg_name.is_empty() => Kind::Bool,
-            _ => Kind::Value,
-        },
+        _ if o.arg_name.is_empty() => Kind::Bool,
+        _ => Kind::Value,
     }
 }
 
-fn lookup_long(name: &str) -> Option<&'static CliOption> {
-    CLI_OPTIONS.iter().find(|o| o.long == name)
+/// The option of the name: one of [`CLI_OPTIONS`], else one of the options of a subcommand.
+fn lookup_long(name: &str, extra: &'static [CliOption]) -> Option<&'static CliOption> {
+    CLI_OPTIONS.iter().chain(extra).find(|o| o.long == name)
 }
 
 fn lookup_short(c: char) -> Option<&'static CliOption> {
@@ -1068,9 +1071,32 @@ impl CommandFlags {
         Ok(())
     }
 
+    /// The value of a boolean option of a subcommand: the last one given, false when it was not.
+    pub fn extra_bool(&self, long: &str) -> bool {
+        self.extra.iter().rev().find(|(k, _)| *k == long).is_some_and(|(_, v)| v == "true")
+    }
+
+    /// The last value of an option of a subcommand, empty when it was not given.
+    pub fn extra_string(&self, long: &str) -> String {
+        self.extra.iter().rev().find(|(k, _)| *k == long).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    /// Every value of a repeatable option of a subcommand (pflag's `StringArray`), in order.
+    pub fn extra_values(&self, long: &str) -> Vec<String> {
+        self.extra.iter().filter(|(k, _)| *k == long).map(|(_, v)| v.clone()).collect()
+    }
+
     /// `FlagSet.Set`: sets the option and words an invalid value like pflag.
     fn set(&mut self, o: &'static CliOption, v: &str) -> Result<(), String> {
-        if let Err(e) = self.set_value(o.long, v) {
+        let r = if CLI_OPTIONS.iter().any(|c| c.long == o.long) {
+            self.set_value(o.long, v)
+        } else if o.arg_name.is_empty() {
+            parse_bool(v).map(|b| self.extra.push((o.long, b.to_string())))
+        } else {
+            self.extra.push((o.long, v.to_string()));
+            Ok(())
+        };
+        if let Err(e) = r {
             let name = if o.short.is_empty() { format!("--{}", o.long) } else { format!("-{}, --{}", o.short, o.long) };
             return Err(format!("invalid argument {} for {} flag: {e}", go_quote(v), go_quote(&name)));
         }
@@ -1082,7 +1108,14 @@ impl CommandFlags {
 
     /// `parse`: the arguments after the program name. The error is one line, worded like v2's.
     pub fn parse(args: &[String]) -> Result<CommandFlags, String> {
-        let takes_separate_value = |o: &CliOption| kind_of(o.long) == Kind::Value;
+        CommandFlags::parse_with(args, &[])
+    }
+
+    /// [`CommandFlags::parse`] with the options of a subcommand too, which v2 registers on the same `FlagSet`: those
+    /// with an `arg_name` take a string value each time they are given, the others are booleans. They have no short
+    /// form.
+    pub fn parse_with(args: &[String], extra: &'static [CliOption]) -> Result<CommandFlags, String> {
+        let takes_separate_value = |o: &CliOption| kind_of(o) == Kind::Value;
         // v1 options are checked first: -fix would otherwise be read as the bundle -f -i -x
         let mut i = 0;
         while i < args.len() {
@@ -1099,7 +1132,7 @@ impl CommandFlags {
                     Some((n, _)) => (n, true),
                     None => (rest, false),
                 };
-                if !has_val && lookup_long(name).is_some_and(takes_separate_value) {
+                if !has_val && lookup_long(name, extra).is_some_and(takes_separate_value) {
                     i += 1; // the next argument is its value, whatever it looks like
                 }
                 continue;
@@ -1141,8 +1174,8 @@ impl CommandFlags {
                     Some((n, v)) => (n, Some(v)),
                     None => (name, None),
                 };
-                let Some(o) = lookup_long(name) else { return Err(format!("unknown option --{name}")) };
-                let v = match (val, kind_of(o.long)) {
+                let Some(o) = lookup_long(name, extra) else { return Err(format!("unknown option --{name}")) };
+                let v = match (val, kind_of(o)) {
                     (Some(v), _) => v.to_string(),
                     (None, Kind::Bool) => "true".to_string(),
                     (None, Kind::Optional(d)) => d.to_string(),
@@ -1164,7 +1197,7 @@ impl CommandFlags {
                 let (v, next) = if rest.len() > 1 && rest.starts_with('=') {
                     (rest[1..].to_string(), "") // '-f=arg'
                 } else {
-                    match kind_of(o.long) {
+                    match kind_of(o) {
                         Kind::Bool => ("true".to_string(), rest),
                         Kind::Optional(d) => (d.to_string(), rest),
                         Kind::Value if !rest.is_empty() => (rest.to_string(), ""),
@@ -1327,6 +1360,19 @@ mod tests {
         assert_eq!(f.online.mode, OnlineMode::Cache);
         assert_eq!(parse(&["-"]).unwrap().args, ["-"]);
         assert!(!parse(&["--verbose=false"]).unwrap().verbose);
+    }
+
+    /// `TestFixFlag`: the values of --fix, in any case; a bare --fix is "safe".
+    #[test]
+    fn fix_flag() {
+        assert_eq!(parse(&[]).unwrap().fix, FixMode::None);
+        assert_eq!(parse(&["--fix"]).unwrap().fix, FixMode::Safe);
+        assert_eq!(parse(&["--fix=safe"]).unwrap().fix, FixMode::Safe);
+        assert_eq!(parse(&["--fix=UNSAFE"]).unwrap().fix, FixMode::Unsafe);
+        for v in ["true", "false", ""] {
+            let e = parse(&[&format!("--fix={v}")]).unwrap_err();
+            assert!(e.contains("use --fix or --fix=unsafe"), "--fix={v}: {e}");
+        }
     }
 
     #[test]

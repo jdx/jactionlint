@@ -21,8 +21,8 @@
 //! a finding disappear. v0.0.1 (which has tag and branch instead of ref and keys with a ":sha1-..." suffix) is not
 //! read.
 //!
-//! TODO(step 11): the nodes which the fixes of the rule actions-lock edit (`lockWorkflow.value`, `workflowsNode`,
-//! `depsNode` and their keys), with actions_lock_fix.go.
+//! The fixes of the rule actions-lock (actions_lock_fix.go, in jactionlint-rules) delete entries of the collections
+//! which [`LockNode`] describes: `workflowsNode`, `depsNode`, their keys and the list of each workflow.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -99,6 +99,47 @@ pub struct LockWorkflow {
     pub pins: Vec<LockPin>,
     pub line: usize,
     pub col: usize,
+    /// The node of the list of the pins, which a fix deletes items of (`value`).
+    pub value: Option<LockNode>,
+}
+
+/// A node of the lock file whose entries a fix deletes: what the fixes read of its `yaml.Node` in v2. The tree of
+/// jactionlint-yaml is not shared between threads, so the lock file keeps this summary of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockNode {
+    pub kind: Kind,
+    /// A sequence or a mapping in the flow style (`[a]`, `{a: b}`).
+    pub flow: bool,
+    pub line: usize,
+    pub column: usize,
+    /// The keys of a mapping or the items of a sequence, in order. Empty for a scalar.
+    pub entries: Vec<LockEntry>,
+}
+
+/// A key of a mapping or an item of a sequence of a [`LockNode`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockEntry {
+    /// The value of a scalar, empty for another node.
+    pub value: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl LockNode {
+    fn of(n: &Node) -> LockNode {
+        let entry = |c: &Node| LockEntry { value: c.value.clone(), line: c.line, column: c.column };
+        let entries = match n.kind {
+            Kind::Mapping => n.content.as_chunks::<2>().0.iter().map(|p| entry(&p[0])).collect(),
+            Kind::Sequence => n.content.iter().map(|c| entry(c)).collect(),
+            _ => Vec::new(),
+        };
+        LockNode { kind: n.kind, flow: n.style == yaml::Style::Flow, line: n.line, column: n.column, entries }
+    }
+
+    /// The number of entries (`lockCollection.size`).
+    pub fn size(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// An item of "dependencies" (`lockDependency`).
@@ -157,6 +198,12 @@ pub struct ActionsLock {
     /// The locked actions in the order of the file.
     pub dependencies: Vec<LockDependency>,
     pub problems: Vec<LockProblem>,
+    /// The mappings "workflows" and "dependencies" and the positions of their keys, which a fix deletes entries of.
+    /// `None` when the file has no such key.
+    pub workflows_node: Option<LockNode>,
+    pub workflows_key: Option<(usize, usize)>,
+    pub deps_node: Option<LockNode>,
+    pub deps_key: Option<(usize, usize)>,
     /// The index in `workflows` by key.
     workflow_index: HashMap<String, usize>,
     /// The index in `dependencies` by canonical key.
@@ -406,8 +453,16 @@ impl ActionsLock {
             // Other keys are ignored: the format may add some
             match k.value.as_str() {
                 "version" => version = Some(v),
-                "workflows" => workflows = Some(v),
-                "dependencies" => deps = Some(v),
+                "workflows" => {
+                    workflows = Some(v);
+                    self.workflows_node = Some(LockNode::of(v));
+                    self.workflows_key = Some((k.line, k.column));
+                }
+                "dependencies" => {
+                    deps = Some(v);
+                    self.deps_node = Some(LockNode::of(v));
+                    self.deps_key = Some((k.line, k.column));
+                }
                 _ => {}
             }
         }
@@ -454,7 +509,13 @@ impl ActionsLock {
         }
         for pair in n.content.as_chunks::<2>().0 {
             let (k, v) = (&pair[0], &pair[1]);
-            let mut w = LockWorkflow { key: k.value.clone(), line: k.line, col: k.column, pins: Vec::new() };
+            let mut w = LockWorkflow {
+                key: k.value.clone(),
+                line: k.line,
+                col: k.column,
+                pins: Vec::new(),
+                value: Some(LockNode::of(v)),
+            };
             if k.kind != Kind::Scalar || k.value.is_empty() {
                 self.problem(k, "the path of a workflow must be a non-empty string".to_string());
                 continue;

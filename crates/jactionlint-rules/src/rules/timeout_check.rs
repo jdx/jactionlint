@@ -1,9 +1,12 @@
 //! The port of rule_timeout_check.go: `timeout-minutes` of jobs, which the configuration can require and bound.
 //! https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#jobsjob_idtimeout-minutes
 
+use std::collections::HashMap;
+
 use jactionlint_core::gofmt::go_format_float;
-use jactionlint_core::{Fix, NoFix, NoFixCode};
-use jactionlint_workflow::ast::Job;
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
+use jactionlint_fix::source::SrcDoc;
+use jactionlint_workflow::ast::{Job, Workflow};
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
@@ -14,21 +17,33 @@ use crate::rules::ubuntu_slim_limits::{UBUNTU_SLIM_MAX_TIMEOUT_MINUTES, runs_onl
 /// configured in "rules".
 pub struct RuleTimeoutCheck {
     base: RuleBase,
+    /// The content of the file, which the fix edits.
+    src: Vec<u8>,
+    /// Where the fix adds "timeout-minutes" to each job which may need it, by the position of the job (`locateJob` of
+    /// the `srcDoc` of v2, found when the workflow is entered): `None` for a job which is not written in the block
+    /// style. The map is `None` when the source has a line break the helpers do not understand.
+    sites: Option<HashMap<(usize, usize), Option<JobSite>>>,
 }
 
-impl Default for RuleTimeoutCheck {
-    fn default() -> RuleTimeoutCheck {
-        RuleTimeoutCheck::new()
-    }
+/// What [`SrcDoc::insert_after_line`] needs to add a line to a job: the end of the line after which it goes, the line
+/// break and the indentation of the keys of the job.
+#[derive(Clone, Copy)]
+struct JobSite {
+    at: usize,
+    eol: &'static str,
+    body_indent: usize,
 }
 
 impl RuleTimeoutCheck {
-    pub fn new() -> RuleTimeoutCheck {
+    /// `NewRuleTimeoutCheck`, with the content of the file for the fix.
+    pub fn new(src: &[u8]) -> RuleTimeoutCheck {
         RuleTimeoutCheck {
+            src: src.to_vec(),
             base: RuleBase::new(
                 "timeout-check",
                 "Checks that timeout-minutes is set at jobs and does not exceed the configured maximum (opt-in by config)",
             ),
+            sites: None,
         }
     }
 
@@ -59,7 +74,7 @@ impl RuleTimeoutCheck {
 
     /// `fixMissing`: the fix adding "timeout-minutes" to the job, or the reason why there is none.
     fn fix_missing(&self, n: &Job) -> (Option<Fix>, Option<NoFix>) {
-        let Some(_minutes) = self.fix_minutes(n) else {
+        let Some(minutes) = self.fix_minutes(n) else {
             let set = config_or_default(self.base.config())
                 .rule_option_number("missing-timeout", "default-minutes")
                 .is_some();
@@ -82,10 +97,27 @@ impl RuleTimeoutCheck {
                 }),
             );
         };
-        // TODO(step 11): the edit which inserts `timeout-minutes: <minutes>` after the last line of the job, or the
-        // NoFix of a job which is not written in the block style (`srcDoc.locateJob` and `insertAfterLine` of
-        // fix_yaml.go), comes with the fixes
-        (None, None)
+        let Some(sites) = &self.sites else { return (None, None) };
+        let Some(site) = sites.get(&(n.pos.line, n.pos.col)).copied().flatten() else {
+            return (
+                None,
+                Some(NoFix {
+                    code: NoFixCode::UnsupportedShape,
+                    reason: "the job is not written in the block style, so timeout-minutes cannot be added to it"
+                        .to_string(),
+                    option: String::new(),
+                }),
+            );
+        };
+        let new_text = format!("{}{}timeout-minutes: {minutes}", site.eol, " ".repeat(site.body_indent));
+        (
+            Some(Fix {
+                description: format!("Add timeout-minutes: {minutes}"),
+                unsafe_: false,
+                edits: vec![TextEdit { start: site.at, end: site.at, new_text }],
+            }),
+            None,
+        )
     }
 }
 
@@ -98,6 +130,27 @@ fn all_steps_have_timeout(n: &Job) -> bool {
 }
 
 impl Pass for RuleTimeoutCheck {
+    fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
+        self.sites = None;
+        let Some(d) = SrcDoc::new(&self.src) else { return Ok(()) };
+        let mut sites = HashMap::new();
+        if config_or_default(self.base.config()).rule_enabled("missing-timeout") {
+            for j in n.jobs.iter().flat_map(|m| m.values()) {
+                if j.timeout_minutes.is_some() || j.workflow_call.is_some() {
+                    continue;
+                }
+                let site = d.locate_job(j).map(|site| JobSite {
+                    at: d.lines[site.after].end,
+                    eol: d.eol(site.after),
+                    body_indent: site.body_indent,
+                });
+                sites.insert((j.pos.line, j.pos.col), site);
+            }
+        }
+        self.sites = Some(sites);
+        Ok(())
+    }
+
     fn visit_job_pre(&mut self, n: &Job) -> VisitResult {
         let cfg = config_or_default(self.base.config());
         let required = cfg.rule_enabled("missing-timeout");
@@ -167,7 +220,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &["missing-timeout", "timeout-too-long"],
     action: ActionScope::NotApplicable,
     action_except: &[],
-    new: |_env| vec![Box::new(RuleTimeoutCheck::new())],
+    new: |env| vec![Box::new(RuleTimeoutCheck::new(env.src))],
 };
 
 #[cfg(test)]
@@ -266,5 +319,24 @@ mod tests {
         if let Some(e) = errs.first() {
             assert_eq!(e.no_fix.as_ref().map(|n| n.code), Some(NoFixCode::OptionInvalid));
         }
+    }
+
+    /// The fix adds the key after runs-on, at the indentation of the job, with the line breaks of the file, and a job
+    /// in the flow style has the reason instead.
+    #[test]
+    fn fix_edits() {
+        const CFG: &str = "rules:\n  missing-timeout:\n    default-minutes: 30\n";
+        let src = "on: push\r\njobs:\r\n  a:\r\n    runs-on: ubuntu-latest\r\n    steps:\r\n      - run: echo\r\n  b: {runs-on: ubuntu-latest, steps: [{run: echo}]}\r\n";
+        let errs = lint(src, CFG);
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        let f = errs[0].fix.as_ref().unwrap();
+        assert_eq!((f.description.as_str(), f.unsafe_), ("Add timeout-minutes: 30", false));
+        let at = src.find("ubuntu-latest\r\n").unwrap() + "ubuntu-latest".len();
+        assert_eq!(f.edits, vec![TextEdit { start: at, end: at, new_text: "\r\n    timeout-minutes: 30".into() }]);
+        assert!(errs[1].fix.is_none());
+        assert_eq!(errs[1].no_fix.as_ref().map(|n| n.code), Some(NoFixCode::UnsupportedShape));
+        // A job on ubuntu-slim gets at most 15 minutes
+        let errs = lint("on: push\njobs:\n  a:\n    runs-on: ubuntu-slim\n    steps:\n      - run: echo\n", CFG);
+        assert_eq!(errs[0].fix.as_ref().unwrap().description, "Add timeout-minutes: 15");
     }
 }

@@ -8,6 +8,7 @@ mod baseline;
 pub mod changed_since;
 pub(crate) mod context;
 mod dependabot;
+pub mod fix;
 mod generated;
 pub mod hint;
 mod ignores;
@@ -17,6 +18,7 @@ pub mod online;
 pub mod pin;
 mod required_checks;
 pub mod timeouts;
+pub mod update;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1164,6 +1166,13 @@ impl Linter {
                 )],
             ),
         };
+        // v2's `Workflow.Source` is the bytes of the file, with the byte order mark which the decoded text has not:
+        // the offsets of the fixes which read it count the mark
+        if let (Some(w), Ok(raw)) = (w.as_mut(), std::str::from_utf8(content))
+            && raw.len() != w.source.len()
+        {
+            w.source = raw.to_string();
+        }
 
         let graph = project.map(|p| self.call_graph_of(p));
         let graph_ref = graph.as_ref().and_then(|g| g.get());
@@ -1579,36 +1588,11 @@ fn drop_unreachable(errs: &mut Vec<Error>, idx: &ScopeIndex) {
     });
 }
 
-/// `applyFixes` in the unsafe mode, for [`drop_fixes_changing_yaml`]: the fixes whose edits do not overlap the edits
-/// of the fixes before them, applied to the source. It returns the result and how many fixes were applied.
-// TODO(step 11): planFixes, which also orders and merges the fixes of a file
+/// `applyFixes` in the unsafe mode, for [`drop_fixes_changing_yaml`]: the fixes which `planFixes` chooses, applied to
+/// the source. It returns the result and how many fixes were applied.
 pub(crate) fn apply_fixes(src: &str, errs: &[&Error]) -> (String, usize) {
-    let mut edits: Vec<&jactionlint_core::TextEdit> = Vec::new();
-    let mut n = 0;
-    for e in errs {
-        let Some(f) = &e.fix else { continue };
-        if !f.valid_for(src.as_bytes()) {
-            continue;
-        }
-        let overlaps = f.edits.iter().any(|a| {
-            edits.iter().any(|b| a.start < b.end && b.start < a.end || (a.start == a.end && a.start == b.start))
-        });
-        if overlaps {
-            continue;
-        }
-        edits.extend(f.edits.iter());
-        n += 1;
-    }
-    edits.sort_by_key(|e| (e.start, e.end));
-    let b = src.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut pos = 0;
-    for e in edits {
-        out.extend_from_slice(&b[pos..e.start]);
-        out.extend_from_slice(e.new_text.as_bytes());
-        pos = e.end;
-    }
-    out.extend_from_slice(&b[pos..]);
+    let errs: Vec<Error> = errs.iter().map(|e| (*e).clone()).collect();
+    let (out, n) = jactionlint_fix::apply_fixes(src.as_bytes(), &errs, jactionlint_fix::FixMode::Unsafe);
     (String::from_utf8_lossy(&out).into_owned(), n)
 }
 

@@ -1,7 +1,7 @@
-//! The tests of rule_multiline_plain_run_test.go. The tests of the fix and of its reasons wait for step 11.
+//! The tests of rule_multiline_plain_run_test.go.
 
 use super::*;
-use crate::support::testing::{lines, lint};
+use crate::support::testing::{lines, lint, lint_with_syntax_errors};
 
 const CFG: &str = "rules:\n  multiline-plain-run: error\n";
 const HEAD: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n";
@@ -143,7 +143,157 @@ fn quote_only_line() {
         "{}",
         errs[0].message
     );
+    assert!(errs[0].fix.is_some(), "the fix is expected: {:?}", errs[0].no_fix);
     // a real blank line is one
     let errs = findings(&step("run: \"echo a\n\n          npm ci\n          npm test\"\n"));
-    assert!(errs.len() == 1 && errs[0].message.contains("blank line"), "{errs:?}");
+    assert!(errs.len() == 1 && errs[0].message.contains("blank line") && errs[0].fix.is_none(), "{errs:?}");
+}
+
+/// `fixAndLint` of rule_batch_a_helpers_test.go: the source with the fixes of the findings applied, and the findings of
+/// the result.
+fn fix_and_lint(src: &str) -> (String, Vec<jactionlint_core::Error>) {
+    let errs = findings(src);
+    let (out, n) = jactionlint_fix::engine::apply_fixes(src.as_bytes(), &errs, jactionlint_fix::engine::FixMode::Safe);
+    if n == 0 {
+        return (src.to_string(), errs);
+    }
+    let out = String::from_utf8(out).unwrap();
+    let left = findings(&out);
+    (out, left)
+}
+
+/// `TestMultilinePlainRunFix`.
+#[test]
+fn fix() {
+    let tests: &[(&str, &str, &str)] = &[
+        (
+            "plain",
+            "      - run: echo a\n          npm ci\n          npm test\n",
+            "      - run: |\n          echo a\n          npm ci\n          npm test\n",
+        ),
+        (
+            "a quote on a line of its own",
+            "      - run: \"\n          echo a\n          npm ci\n          \"\n",
+            "      - run: |\n          echo a\n          npm ci\n",
+        ),
+        (
+            "deeper lines are aligned",
+            "      - run: npm ci\n            npm test\n",
+            "      - run: |\n          npm ci\n          npm test\n",
+        ),
+        (
+            "key without a dash",
+            "      - name: x\n        run: echo a\n          echo b\n",
+            "      - name: x\n        run: |\n          echo a\n          echo b\n",
+        ),
+        (
+            "double quoted",
+            "      - run: \"echo a\n          echo b\"\n",
+            "      - run: |\n          echo a\n          echo b\n",
+        ),
+        (
+            "single quoted with a quote",
+            "      - run: 'echo ''a\n          echo b'\n",
+            "      - run: |\n          echo 'a\n          echo b\n",
+        ),
+        (
+            "followed by a key",
+            "      - run: echo a\n          echo b\n        env:\n          X: y\n",
+            "      - run: |\n          echo a\n          echo b\n        env:\n          X: y\n",
+        ),
+        (
+            "more steps",
+            "      - run: echo a\n          echo b\n      - run: echo c\n",
+            "      - run: |\n          echo a\n          echo b\n      - run: echo c\n",
+        ),
+        ("a declaration with more assignments", "      - run: export A=1\n          B=2\n          echo x\n", ""),
+        ("a wrapped line next to commands", "      - run: make test\n          CC=gcc\n          echo x\n", ""),
+        ("a wrapped argument next to commands", "      - run: git commit -m\n          'x'\n          git push\n", ""),
+        ("the value is on the next line", "      - run:\n          echo a\n          echo b\n", ""),
+        ("a comment follows", "      - run: echo a\n          echo b # c\n", ""),
+        ("escape in double quotes", "      - run: \"echo a\\tx\n          echo b\"\n", ""),
+        ("blank line", "      - run: echo a\n          echo b\n\n          echo c\n", ""),
+        ("flow mapping", "      - {run: \"echo a\n          echo b\"}\n", ""),
+    ];
+    for (what, input, want) in tests {
+        let src = format!("{HEAD}{input}");
+        let errs = findings(&src);
+        assert_eq!(errs.len(), 1, "{what}: {errs:?}");
+        if want.is_empty() {
+            assert!(errs[0].fix.is_none() && errs[0].no_fix.is_some(), "{what}: want no fix and a reason: {errs:?}");
+            continue;
+        }
+        let f = errs[0].fix.as_ref().unwrap();
+        assert!(!f.unsafe_ && f.description == "Write the script as a block scalar", "{what}: {f:?}");
+        let (out, left) = fix_and_lint(&src);
+        assert_eq!(out, format!("{HEAD}{want}"), "{what}");
+        assert!(left.is_empty(), "{what}: {left:?}");
+        // the value of the script has the lines of the scalar
+        assert!(jactionlint_workflow::parse(&out).0.is_some(), "{what}: the result does not parse");
+    }
+    // the line breaks of the file
+    let src = format!("{HEAD}      - run: echo a\n          npm ci\n").replace('\n', "\r\n");
+    let (out, _) = fix_and_lint(&src);
+    assert_eq!(out, format!("{HEAD}      - run: |\n          echo a\n          npm ci\n").replace('\n', "\r\n"));
+}
+
+const FIX_SHAPE_REASON: &str = "the fix is offered only when every line is a complete command that starts with a well-known command (no assignment, operator, open quote or bracket, heredoc or backslash), and this script is not like that. add `|` after `run:` and put each command on its own line by hand";
+
+/// `TestMultilinePlainRunNoFixReasons`.
+#[test]
+fn no_fix_reasons() {
+    let tests = [
+        (
+            "blank line",
+            "echo a\n\n          echo b\n          echo c",
+            "the script has a blank line, which YAML keeps as a line break, so the fix is not exact. add `|` by hand",
+        ),
+        ("lines that continue", "make test\n          CC=gcc\n          echo x", FIX_SHAPE_REASON),
+    ];
+    for (what, run, want) in tests {
+        let errs = findings(&step(&format!("run: {run}\n")));
+        assert!(errs.len() == 1 && errs[0].fix.is_none(), "{what}: {errs:?}");
+        let why = errs[0].no_fix.as_ref().unwrap();
+        assert_eq!(why.code, NoFixCode::UnsupportedShape, "{what}");
+        assert_eq!(why.reason, want, "{what}");
+    }
+}
+
+/// `TestMultilinePlainRunMustNotBeFixed`: the finding for each of them is right or not reported; the fix refuses them,
+/// which is better than a wrong rewrite.
+#[test]
+fn must_not_be_fixed() {
+    let tests = [
+        ("an assignment line", "echo a\n          x=1\n          echo $x"),
+        ("an assignment before the command", "FOO=1 npm ci\n          npm test"),
+        ("a declaration", "export A=1\n          B=2\n          echo x"),
+        ("an open quote in a line", "echo \"a\n          npm ci\n          npm test"),
+        ("an open bracket", "echo $(cat\n          npm ci\n          npm test)"),
+        ("an open substitution", "echo `cat\n          npm ci`\n          npm test"),
+        ("a heredoc", "cat <<EOF\n          npm ci\n          npm test"),
+        ("a backslash at the end", "echo a \\\n          npm ci\n          npm test"),
+        ("an operator at the end", "echo a &&\n          npm ci\n          npm test"),
+        ("a keyword at the end", "echo a; then\n          npm ci\n          npm test"),
+        ("a command that is not in the list", "echo a\n          ./build.sh\n          npm test"),
+        ("a shell", "echo a\n          bash x.sh\n          npm test"),
+        ("a wrapper", "echo a\n          time npm ci\n          npm test"),
+        ("an escape", "\"echo a\\tb\n          npm ci\n          npm test\""),
+        ("a comment", "echo a\n          npm ci # x\n          npm test"),
+        ("a blank line", "echo a\n\n          npm ci\n          npm test"),
+    ];
+    for (what, run) in tests {
+        // a comment ends the plain scalar, and the lines after it are not YAML
+        let src = step(&format!("run: {run}\n"));
+        if jactionlint_workflow::parse(&src).0.is_none() {
+            continue;
+        }
+        let errs = lint_with_syntax_errors(&FACTORY, &src, Some(CFG));
+        for e in errs.into_iter().filter(|e| e.id == ID) {
+            assert!(e.fix.is_none(), "{what}: the fix must be refused: {:?}", e.fix);
+            assert!(
+                e.no_fix.as_ref().is_some_and(|w| !w.reason.is_empty()),
+                "{what}: a finding without a fix says why"
+            );
+        }
+    }
 }

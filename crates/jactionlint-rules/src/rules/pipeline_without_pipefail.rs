@@ -18,13 +18,15 @@
 //!   operand of `&&` or `||` other than the last one of a list, and the status is not read from PIPESTATUS.
 //! - no later stage stops reading early (`head`, `grep -q`, ...), which would make the producer die with SIGPIPE.
 //!
-//! v2 attaches an unsafe fix which inserts `set -o pipefail` as the first line of a literal block script; it is
-//! ported with the fixes (step 11).
+//! The fix inserts `set -o pipefail` as the first line of a literal block script. It is unsafe because failures which
+//! were hidden now fail the step. There is no fix for `shell: sh` (dash has no pipefail), for custom shells other than
+//! bash, for a shell given by an expression, or for a script with a pipeline which quits early.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_shell::runscript::{Command, Pipeline, Script};
 use jactionlint_workflow::ast::{
     Defaults, Exec, Job, Matrix, RawYamlValue, Runner, Step, Str, Workflow, contains_expression, go_space,
@@ -35,6 +37,7 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::set_option;
 use crate::support::run_context::{AnalyzedRun, analyze_script, template_errexit};
+use crate::support::scan::line_starts;
 
 mod status;
 
@@ -47,6 +50,10 @@ pub struct RulePipelineWithoutPipefail {
     job_shell: Option<Str>,
     non_windows: bool,
     matrix: Option<Matrix>,
+    /// The content of the file, which is needed to attach fixes. `None`, then findings have no fix.
+    src: Option<Vec<u8>>,
+    /// The starts of the lines of `src`, built once for all the scripts of the file.
+    starts: Option<Vec<usize>>,
 }
 
 /// `pipefailShellKind`: what a shell does with pipelines.
@@ -69,7 +76,9 @@ fn defaults_shell(d: Option<&Defaults>) -> Option<Str> {
 }
 
 impl RulePipelineWithoutPipefail {
-    pub fn new() -> RulePipelineWithoutPipefail {
+    /// `NewRulePipelineWithoutPipefail`. src is the content of the file, which is needed to attach fixes. It can be
+    /// `None`, then findings have no fix.
+    pub fn new(src: Option<&[u8]>) -> RulePipelineWithoutPipefail {
         RulePipelineWithoutPipefail {
             base: RuleBase::new(
                 "pipeline-without-pipefail",
@@ -79,7 +88,41 @@ impl RulePipelineWithoutPipefail {
             job_shell: None,
             non_windows: false,
             matrix: None,
+            src: src.map(<[u8]>::to_vec),
+            starts: None,
         }
+    }
+
+    /// `buildFix`: the fix inserting `set -o pipefail` as the first line of the script. `None` when the script is not
+    /// a literal block of which the lines can be found in the source.
+    fn build_fix(&mut self, run: &Str) -> Option<Fix> {
+        let src = self.src.as_deref()?;
+        if !run.literal || run.indent == 0 || run.pos.line == 0 {
+            return None;
+        }
+        let lines: Vec<&str> = run.value.split('\n').collect();
+        let first = lines.iter().position(|l| !l.trim_matches(go_space).is_empty())?;
+        // The line of the position is the one of the "|" header, the content starts at the next line.
+        let line_no = run.pos.line + 1 + first;
+        let starts = self.starts.get_or_insert_with(|| line_starts(src));
+        let start = *starts.get(line_no - 1).filter(|&&s| s < src.len())?;
+        let (line, nl) = match src[start..].iter().position(|&b| b == b'\n') {
+            None => (&src[start..], "\n"),
+            Some(end) => match &src[start..start + end] {
+                [line @ .., b'\r'] => (line, "\r\n"),
+                line => (line, "\n"),
+            },
+        };
+        let indent = " ".repeat(run.indent);
+        let want = format!("{indent}{}", lines[first].strip_suffix('\r').unwrap_or(lines[first]));
+        if line != want.as_bytes() {
+            return None; // the source is not what the parser saw (tabs, comments after the header, ...)
+        }
+        Some(Fix {
+            description: r#"Add "set -o pipefail" as the first line of the script"#.to_string(),
+            unsafe_: true,
+            edits: vec![TextEdit { start, end: start, new_text: format!("{indent}set -o pipefail{nl}") }],
+        })
     }
 
     /// `runnerIsNotWindows`: the job is known to run on Linux or macOS: no label can be Windows and at least one label
@@ -176,12 +219,6 @@ impl RulePipelineWithoutPipefail {
     }
 }
 
-impl Default for RulePipelineWithoutPipefail {
-    fn default() -> RulePipelineWithoutPipefail {
-        RulePipelineWithoutPipefail::new()
-    }
-}
-
 impl Pass for RulePipelineWithoutPipefail {
     fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
         self.workflow_shell = defaults_shell(n.defaults.as_ref());
@@ -206,7 +243,7 @@ impl Pass for RulePipelineWithoutPipefail {
         let Some(Exec::Run(run)) = &n.exec else { return Ok(()) };
         let Some(r) = run.run.as_ref().filter(|r| !r.value.is_empty()) else { return Ok(()) };
         let shell = run.shell.as_ref().or(self.job_shell.as_ref()).or(self.workflow_shell.as_ref());
-        let (kind, value, _tmpl_bash) = classify_shell(shell);
+        let (kind, value, tmpl_bash) = classify_shell(shell);
         if kind == ShellKind::Ok {
             return Ok(());
         }
@@ -225,11 +262,32 @@ impl Pass for RulePipelineWithoutPipefail {
             return Ok(()); // a failing command does not stop the step, so there is nothing to hide
         }
 
-        // TODO(step 11): the fix. v2 turns pipefail on for the whole script with an unsafe fix that inserts
-        // "set -o pipefail" as the first line of a literal block (buildFix), when the shell is the default one or a
-        // template of bash, is no expression and no pipeline of the script quits early (anyPipelineQuitsEarly).
-        // Otherwise the finding gets a NoFix: NeedsJudgment for sh and templates other than bash or next to an early
-        // quit, UnsupportedShape for a shell given by an expression or a script which is not a literal block.
+        // The fix turns pipefail on for the whole script. A pipeline that ends in a consumer which quits early (head,
+        // grep -q) is not reported because pipefail would make it die with SIGPIPE, so a script that has one is left
+        // alone.
+        let has_expr = shell.is_some_and(Str::contains_expression);
+        let fixable = (kind == ShellKind::Default || (kind == ShellKind::Template && tmpl_bash))
+            && !has_expr
+            && !any_pipeline_quits_early(&script);
+        let why = if fixable {
+            None
+        } else if matches!(kind, ShellKind::Sh | ShellKind::ShTemplate) || (!tmpl_bash && kind == ShellKind::Template) {
+            Some(no_fix(
+                NoFixCode::NeedsJudgment,
+                r#"the shell of the step has no pipefail, so the step has to run with another shell ("shell: bash"), which is a change of the step that the fix does not make"#,
+            ))
+        } else if has_expr {
+            Some(no_fix(
+                NoFixCode::UnsupportedShape,
+                "the shell is an expression, so jactionlint cannot tell what turns pipefail on. add it by hand",
+            ))
+        } else {
+            Some(no_fix(
+                NoFixCode::NeedsJudgment,
+                "a pipeline of the script ends in a consumer that quits early (head, grep -q), which pipefail would make die with SIGPIPE. decide where to turn pipefail on by hand",
+            ))
+        };
+        let mut fix: Option<Option<Fix>> = None;
         let ar = AnalyzedRun { script, run: r };
         let script = &ar.script;
         let events = pipefail_events(script);
@@ -250,7 +308,23 @@ impl Pass for RulePipelineWithoutPipefail {
                 shell_without_pipefail(kind, &value),
                 pipefail_advice(kind),
             );
-            self.base.report_id("pipeline-without-pipefail", pos, msg);
+            let (f, why) = match &why {
+                Some(why) => (None, Some(why.clone())),
+                None => match fix.get_or_insert_with(|| self.build_fix(r)) {
+                    Some(f) => (Some(f.clone()), None),
+                    None => (
+                        None,
+                        Some(no_fix(
+                            NoFixCode::UnsupportedShape,
+                            r#"the script is not a literal block (|) whose lines the fix can find in the file, add "set -o pipefail" by hand"#,
+                        )),
+                    ),
+                },
+            };
+            self.base.report_with_fix("pipeline-without-pipefail", pos, msg, f);
+            if let Some(why) = why {
+                self.base.no_fix_last(why);
+            }
         }
         Ok(())
     }
@@ -271,7 +345,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &["pipeline-without-pipefail"],
     action: ActionScope::Applies,
     action_except: &[],
-    new: |_env| vec![Box::new(RulePipelineWithoutPipefail::new())],
+    new: |env| vec![Box::new(RulePipelineWithoutPipefail::new(Some(env.src)))],
 };
 
 /// `discardedSubstitutions`: the commands inside the substitutions in the arguments of commands and the process
@@ -543,6 +617,17 @@ fn stops_reading_early(c: &Command) -> bool {
         "awk" | "gawk" => c.positional.iter().any(|a| AWK_EXIT_RE.is_match(&a.value)),
         _ => false,
     }
+}
+
+fn no_fix(code: NoFixCode, reason: &str) -> NoFix {
+    NoFix { code, reason: reason.to_string(), option: String::new() }
+}
+
+/// `anyPipelineQuitsEarly`: a stage after the first of a pipeline of the script stops reading early.
+fn any_pipeline_quits_early(s: &Script) -> bool {
+    s.pipelines
+        .iter()
+        .any(|p| p.stages.iter().skip(1).any(|st| st.commands.iter().any(|&c| stops_reading_early(s.command(c)))))
 }
 
 /// `runnerLabelKind`: the OS which a runner label names.

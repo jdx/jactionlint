@@ -1,6 +1,6 @@
 //! The tests of rule_unlocked_install_cooldown_test.go, rule_unlocked_install_scripts_test.go, and the tests of
-//! unlocked-install in profile_test.go and rule_batch_d_test.go which do not need a fix. Each case is a repository in
-//! a temporary directory with the files of the case, as `baselineProject` makes it.
+//! unlocked-install in profile_test.go and rule_batch_d_test.go. Each case is a repository in a temporary directory
+//! with the files of the case, as `baselineProject` makes it.
 
 use std::ops::Add;
 use std::path::PathBuf;
@@ -77,6 +77,11 @@ fn write(path: &std::path::Path, content: &str) {
 /// The messages of unlocked-install for the workflow, with the configuration, in a repository with the files (or
 /// in no repository when `files` is `None`).
 fn lint(workflow: &str, config: &str, files: Option<&[(&str, &str)]>) -> Vec<String> {
+    lint_errs(workflow, config, files).iter().map(|e| format!("{}:{}: {}", e.line, e.column, e.message)).collect()
+}
+
+/// The findings of unlocked-install for the workflow, as [`lint`].
+fn lint_errs(workflow: &str, config: &str, files: Option<&[(&str, &str)]>) -> Vec<jactionlint_core::Error> {
     let root = files.map(|files| {
         let d = temp_repo();
         for (name, content) in files {
@@ -87,7 +92,7 @@ fn lint(workflow: &str, config: &str, files: Option<&[(&str, &str)]>) -> Vec<Str
     let (w, errs) = jactionlint_workflow::parse(workflow);
     assert!(errs.is_empty(), "{errs:?}");
     let cfg = jactionlint_config::parse_config(config.as_bytes()).unwrap();
-    let mut r = RuleUnlockedInstall::new(root.as_ref().map_or("", |d| d.to_str().unwrap()));
+    let mut r = RuleUnlockedInstall::new(Some(workflow.as_bytes()), root.as_ref().map_or("", |d| d.to_str().unwrap()));
     r.base.set_config(Arc::new(cfg));
     let mut v = Visitor::new();
     v.add_pass(&mut r);
@@ -95,7 +100,7 @@ fn lint(workflow: &str, config: &str, files: Option<&[(&str, &str)]>) -> Vec<Str
     if let Some(d) = root {
         let _ = std::fs::remove_dir_all(d);
     }
-    r.base.take_errs().iter().map(|e| format!("{}:{}: {}", e.line, e.column, e.message)).collect()
+    r.base.take_errs()
 }
 
 fn count(msgs: &[String], what: &str) -> usize {
@@ -1978,4 +1983,117 @@ fn cargo_install() {
             "12:14: \"cargo install\" without --locked builds with the newest dependencies that match the crate instead of the ones in its Cargo.lock, so a new release of any dependency reaches the workflow. add --locked"
         ]
     );
+}
+
+/// `TestUnlockedInstallFix`: the fix inserts --locked after "install". It is unsafe, it works in every form of scalar
+/// where the position of the word is known, and it leaves the other forms alone. Afterwards the file lints clean.
+#[test]
+fn unlocked_install_fix() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
+    let head =
+        "# こんにちは: multi-byte characters in front\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n";
+    let tests = [
+        ("plain", "      - run: cargo install ripgrep\n", "      - run: cargo install --locked ripgrep\n"),
+        (
+            "double quoted",
+            "      - run: \"cargo install ripgrep\"\n",
+            "      - run: \"cargo install --locked ripgrep\"\n",
+        ),
+        ("single quoted", "      - run: 'cargo install ripgrep'\n", "      - run: 'cargo install --locked ripgrep'\n"),
+        (
+            "literal block",
+            "      - run: |\n          set -e\n          cargo install ripgrep\n",
+            "      - run: |\n          set -e\n          cargo install --locked ripgrep\n",
+        ),
+        (
+            "literal block, strip",
+            "      - run: |-\n          cargo install ripgrep\n",
+            "      - run: |-\n          cargo install --locked ripgrep\n",
+        ),
+        (
+            "two commands on a line",
+            "      - run: cargo install a && cargo install b\n",
+            "      - run: cargo install --locked a && cargo install --locked b\n",
+        ),
+        ("flow mapping", "      - {run: cargo install ripgrep}\n", "      - {run: cargo install --locked ripgrep}\n"),
+        (
+            "wrapped in sudo",
+            "      - run: sudo cargo install ripgrep\n",
+            "      - run: sudo cargo install --locked ripgrep\n",
+        ),
+        (
+            "multi-byte characters in the script",
+            "      - run: |\n          echo こんにちは && cargo install ripgrep\n",
+            "      - run: |\n          echo こんにちは && cargo install --locked ripgrep\n",
+        ),
+    ];
+    for (name, step, want) in tests {
+        for crlf in [false, true] {
+            let (mut src, mut fixed) = (format!("{head}{step}"), format!("{head}{want}"));
+            if crlf {
+                src = src.replace('\n', "\r\n");
+                fixed = fixed.replace('\n', "\r\n");
+            }
+            let errs = lint_errs(&src, DEFAULT, None);
+            assert!(!errs.is_empty(), "{name}");
+            for e in &errs {
+                let f = e.fix.as_ref().unwrap_or_else(|| panic!("{name} crlf={crlf}: no fix: {e:?}"));
+                assert!(f.unsafe_ && f.description == "Add --locked", "{name}: {f:?}");
+            }
+            // not applied unless it is asked for
+            let (out, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Safe);
+            assert!(n == 0 && out == src.as_bytes(), "{name} crlf={crlf}: the safe mode must not change the file");
+            let (out, _) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out, fixed, "{name} crlf={crlf}");
+            assert!(lint_errs(&out, DEFAULT, None).is_empty(), "{name} crlf={crlf}: the fixed file still has errors");
+        }
+    }
+}
+
+/// `TestUnlockedInstallNoFix`: where the position of the word is not known for sure, no fix is attached and the
+/// finding stays.
+#[test]
+fn unlocked_install_no_fix() {
+    let src = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo 'install' ripgrep\n";
+    let errs = lint_errs(src, DEFAULT, None);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].fix.is_none(), "{:?}", errs[0].fix);
+    let why = errs[0].no_fix.as_ref().unwrap();
+    assert_eq!(why.code, jactionlint_core::NoFixCode::UnsupportedShape);
+    assert!(why.reason.starts_with("the command is not written in a way the fix can edit exactly"), "{why:?}");
+    // `TestNoFixSites`: npm install is advice only, it has no fix and no reason
+    let npm =
+        "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm install\n";
+    let errs = lint_errs(npm, PEDANTIC, None);
+    assert!(!errs.is_empty() && errs.iter().all(|e| e.fix.is_none() && e.no_fix.is_none()), "{errs:?}");
+    // without the source of the file
+    let (w, _) = jactionlint_workflow::parse(src);
+    let mut r = RuleUnlockedInstall::new(None, "");
+    let mut v = Visitor::new();
+    v.add_pass(&mut r);
+    v.visit(&w.unwrap()).unwrap();
+    let errs = r.base.take_errs();
+    assert!(errs.len() == 1 && errs[0].fix.is_none(), "{errs:?}");
+}
+
+/// `TestUnlockedInstallFixInScalars`: the position of the word in a folded block, a multi-line plain scalar or a
+/// quoted scalar with escapes is exact, so the fix is attached and inserts the flag right after "install".
+#[test]
+fn unlocked_install_fix_in_scalars() {
+    let head = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n";
+    for (name, step) in [
+        ("folded block", "      - run: >\n          cargo\n          install ripgrep\n"),
+        ("multi-line plain scalar", "      - run: cargo\n          install ripgrep\n"),
+        ("escape in a quoted scalar", "      - run: \"echo \\\"x\\\" && cargo install ripgrep\"\n"),
+        ("single quote escape", "      - run: 'echo ''x'' && cargo install ripgrep'\n"),
+    ] {
+        let src = format!("{head}{step}");
+        let errs = lint_errs(&src, DEFAULT, None);
+        assert_eq!(errs.len(), 1, "{name}: {errs:?}");
+        let f = errs[0].fix.as_ref().unwrap_or_else(|| panic!("{name}: no fix"));
+        assert_eq!(f.edits.len(), 1, "{name}");
+        let at = f.edits[0].start;
+        assert!(src[..at].ends_with("install") && src[at..].starts_with(" ripgrep"), "{name}: {at}");
+    }
 }

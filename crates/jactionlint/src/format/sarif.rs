@@ -4,7 +4,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use jactionlint_config::registry::{RuleInfo, lookup_rule};
-use jactionlint_core::{Error, Fix, NoFix, NoFixCode, Severity, TextEdit};
+use jactionlint_core::error::EditSet;
+use jactionlint_core::{Error, Fix, NoFix, NoFixCode, Severity};
 
 use super::fingerprint::sarif_fingerprints;
 use super::json::{Encoding, Json, Object, encode, sorted_map};
@@ -52,62 +53,6 @@ fn escape_path(p: &str) -> String {
         }
     }
     s
-}
-
-/// `editsConflict`: whether two edits cannot be applied together. Identical edits do not conflict, since tools
-/// apply them once.
-pub fn edits_conflict(a: &TextEdit, b: &TextEdit) -> bool {
-    if a == b {
-        return false;
-    }
-    let (a, b) = if a.start > b.start { (b, a) } else { (a, b) };
-    b.start < a.end || (b.start == a.start && (a.end == a.start || b.end == b.start))
-}
-
-/// `editSet`: edits which do not conflict with each other, ordered by start and then by end, so that whether another
-/// edit conflicts with one of them is found without looking at all of them. Edits which start at one offset are
-/// identical or come from one fix: insertions there and at most one replacement, which is last as it ends furthest.
-#[derive(Default)]
-struct EditSet {
-    sorted: Vec<TextEdit>,
-}
-
-impl EditSet {
-    fn find(&self, start: usize) -> usize {
-        self.sorted.partition_point(|e| e.start < start)
-    }
-
-    fn has(&self, e: &TextEdit) -> bool {
-        self.sorted[self.find(e.start)..].iter().take_while(|s| s.start == e.start).any(|s| s == e)
-    }
-
-    fn conflicts(&self, e: &TextEdit) -> bool {
-        if self.has(e) {
-            return false;
-        }
-        let mut i = self.find(e.start);
-        // The edits are disjoint, so only the one just before can reach into e: of the edits which start where it
-        // does, the one which ends furthest (v2 inserts each edit first among them, so an insertion of a fix could
-        // hide its replacement here)
-        if i > 0 && edits_conflict(&self.sorted[i - 1], e) {
-            return true;
-        }
-        // Every edit which starts inside e, or where e starts, conflicts (the identical edit is excluded above)
-        while i < self.sorted.len() && self.sorted[i].start < e.end.max(e.start + 1) {
-            if edits_conflict(&self.sorted[i], e) {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
-    fn add(&mut self, e: &TextEdit) {
-        if !self.has(e) {
-            let i = self.sorted.partition_point(|s| (s.start, s.end) <= (e.start, e.end));
-            self.sorted.insert(i, e.clone());
-        }
-    }
 }
 
 fn region(start_line: usize, start_column: usize, end_line: usize, end_column: usize) -> Json {
@@ -390,6 +335,8 @@ pub(super) fn print(results: &[FileResult], info: &RunInfo, hide_baselined: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jactionlint_core::TextEdit;
+    use jactionlint_core::error::edits_conflict;
 
     #[test]
     fn uri() {

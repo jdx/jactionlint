@@ -2,10 +2,12 @@
 //! workspace, where anything which later copies the workspace (an artifact upload) publishes it (the "ArtiPACKED"
 //! attack). An explicit `persist-credentials: true` is a decision that the credential is needed and is not reported.
 //!
-//! TODO(step 11): the fix which adds `persist-credentials: false` (`attachFix`, `persistCredentialsEdit`,
-//! `persistFixesHold`, the YAML editing helpers `mappingEntry`, `indexStepMappings` and `followPath`, which
-//! fail-fast-action-inputs shares) comes with the fixes. The fix is unsafe when a later step may rely on the
-//! credential ([`needs_persisted_credentials`]).
+//! The fix adds `persist-credentials: false` ([`fix`], which fail-fast-action-inputs shares). It is safe only when no
+//! later step of the job runs git commands that talk to a remote or uses a known pushing action; otherwise the job may
+//! be relying on the credential and the fix is unsafe ([`needs_persisted_credentials`]). Scripts which push without
+//! showing a git command in the workflow cannot be seen, so run the workflow after applying the fix.
+
+pub(crate) mod fix;
 
 use std::sync::OnceLock;
 
@@ -144,8 +146,6 @@ fn uploads_workspace(steps: &[&Step]) -> bool {
 /// (`pushes`) or may rely on it (`needs`). The vectors have one more element than there are steps.
 struct StepSuffixFlags {
     pushes: Vec<bool>,
-    // TODO(step 11): `needs` decides whether the fix is unsafe
-    #[allow(dead_code)]
     needs: Vec<bool>,
 }
 
@@ -171,16 +171,24 @@ pub struct RuleArtipacked {
     base: RuleBase,
     /// The comments of the workflow, for the version comment of `uses:`.
     comments: CommentIndex,
+    fixer: fix::InputFixer,
 }
 
+/// `artipackedNoFix`: the reason for a checkout whose YAML the fix does not edit.
+const NO_FIX_REASON: &str =
+    "the step is not written in a way the fix can edit exactly, add persist-credentials: false under with: by hand";
+
 impl RuleArtipacked {
-    pub fn new() -> RuleArtipacked {
+    /// `NewRuleArtipacked`. The source of the file is needed to attach fixes. It can be `None`, in which case findings
+    /// carry no fix.
+    pub fn new(src: Option<&[u8]>) -> RuleArtipacked {
         RuleArtipacked {
             base: RuleBase::new(
                 "artipacked",
                 "Checks that actions/checkout does not persist the GITHUB_TOKEN credential in the git config",
             ),
             comments: CommentIndex::default(),
+            fixer: fix::InputFixer::new(src, NO_FIX_REASON),
         }
     }
 
@@ -192,12 +200,6 @@ impl RuleArtipacked {
         }
         let Some(c) = a.uses.as_ref().and_then(|u| self.comments.inline(u.pos.line)) else { return false };
         comment_version(&c.text).is_some_and(|v| re.is_match(&v))
-    }
-}
-
-impl Default for RuleArtipacked {
-    fn default() -> RuleArtipacked {
-        RuleArtipacked::new()
     }
 }
 
@@ -245,13 +247,24 @@ impl Pass for RuleArtipacked {
                 continue;
             }
             let Some(uses) = &a.uses else { continue };
-            self.base.report_id(
+            let unsafe_ = f.needs[i + 1];
+            self.fixer.report(
+                &mut self.base,
                 "artipacked",
                 uses.pos,
-                "actions/checkout leaves the GITHUB_TOKEN in the git config of the workspace, where a later step such as an artifact upload can publish it. set \"persist-credentials: false\" under \"with:\" unless a later step needs to push",
+                "actions/checkout leaves the GITHUB_TOKEN in the git config of the workspace, where a later step such as an artifact upload can publish it. set \"persist-credentials: false\" under \"with:\" unless a later step needs to push".to_string(),
+                a,
+                ("persist-credentials", "false"),
+                "Set persist-credentials: false".to_string(),
+                unsafe_,
             );
-            // TODO(step 11): attachFix(a, f.needs[i + 1])
         }
+        Ok(())
+    }
+
+    /// Verifies the fixes: the file must still be YAML with persist-credentials: false in the same step.
+    fn visit_workflow_post(&mut self, _n: &Workflow) -> VisitResult {
+        self.fixer.verify(&mut self.base);
         Ok(())
     }
 }
@@ -271,7 +284,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &["artipacked"],
     action: ActionScope::Applies,
     action_except: &[],
-    new: |_env| vec![Box::new(RuleArtipacked::new())],
+    new: |env| vec![Box::new(RuleArtipacked::new(Some(env.src)))],
 };
 
 #[cfg(test)]

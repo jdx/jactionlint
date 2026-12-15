@@ -4,7 +4,8 @@
 //! The rule runs alone here. The findings of the ID template-injection of a property which the table of untrusted
 //! inputs knows directly (`github.event.issue.title`, `github.head_ref`, ...) come from the check of the expression
 //! rule in v2, so the wanted findings of the Go tests are listed without them (`sema` in the tables says how many
-//! there are). The tests of the fixes (TestTemplateInjectionFixes and the other `Fix` tests) wait for step 11.
+//! there are). The tests of the fixes (TestTemplateInjectionFixes and the other `Fix` tests) lint whole files and are in
+//! `crates/jactionlint/tests/expression.rs`.
 
 use jactionlint_config::Config;
 use jactionlint_core::Error;
