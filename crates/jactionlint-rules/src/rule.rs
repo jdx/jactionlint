@@ -340,6 +340,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::timeout_check::FACTORY,
     &crate::rules::typosquat_uses::FACTORY,
     &crate::rules::ubuntu_slim_limits::FACTORY,
+    &crate::rules::unlocked_install::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unpinned_tools::FACTORY,
     &crate::rules::unreachable_required_check::FACTORY,
