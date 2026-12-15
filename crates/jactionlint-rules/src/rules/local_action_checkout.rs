@@ -111,9 +111,11 @@ impl RuleLocalActionCheckout {
 }
 
 /// `stepPopulatesWorkspace`: the step may put files in the workspace without a checkout: it downloads an artifact
-/// or unpacks an archive.
+/// or unpacks an archive. A `parallel` group does when one of its steps does; the files are there after the group.
+/// Unlike v2, which looks at the group step only and so reports a local action after a download in a group.
 fn step_populates_workspace(n: &Step) -> bool {
     match &n.exec {
+        Some(Exec::Parallel(e)) => e.steps.iter().flatten().any(step_populates_workspace),
         Some(Exec::Run(e)) => e.run.as_ref().is_some_and(|r| EXTRACT_COMMAND_RE.is_match(&r.value)),
         Some(Exec::Action(e)) => e
             .uses
@@ -308,6 +310,21 @@ mod tests {
             (
                 "a checkout in the same parallel group",
                 "      - parallel:\n          - uses: actions/checkout@v4\n          - uses: ./x\n      - uses: ./y\n",
+                vec![8],
+            ),
+            (
+                "after an artifact in an earlier parallel group",
+                "      - parallel:\n          - uses: actions/download-artifact@v4\n          - run: echo\n      - uses: ./x\n",
+                vec![],
+            ),
+            (
+                "after an archive in an earlier parallel group",
+                "      - parallel:\n          - run: echo\n          - run: tar xf a.tgz\n      - uses: ./x\n",
+                vec![],
+            ),
+            (
+                "an artifact in the same parallel group",
+                "      - parallel:\n          - uses: actions/download-artifact@v4\n          - uses: ./x\n",
                 vec![8],
             ),
             (
