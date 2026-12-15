@@ -41,7 +41,7 @@ v3 is released under the same names as v2, so each method of [Installation](./in
 | Download script | Pass a v3 version, or none for the newest release. |
 | The action `jdx/jactionlint` | Move the ref of `uses:` to a v3 release: its `version` input defaults to the release of the action. A `version` input that you set yourself takes a v3 version as `X.Y.Z`. |
 | Docker | `ghcr.io/jdx/jactionlint:3.x.y` and `latest`. The image has the same contents: shellcheck, pyflakes, the user `guest` and the entrypoint `jactionlint`. |
-| pre-commit | The hooks `jactionlint` and `jactionlint-shellcheck` built v2 from its Go source and fail with a `rev` of v3. Switch to `jactionlint-docker` or `jactionlint-system`, or move to hk, as [pre-commit](./hooks.md#pre-commit) describes. A `rev` of v2 keeps working. |
+| pre-commit | The repository publishes no pre-commit hooks in v3: an entry with `repo: https://github.com/jdx/jactionlint` fails once its `rev` names v3. Replace it with a repository-local hook that runs a jactionlint you install, or move to hk, as [pre-commit](./hooks.md#pre-commit) describes. A `rev` of v2 keeps working. |
 | `go install` | Use `cargo install --locked jactionlint` instead, or another method. `go install` keeps installing the last v2 release. |
 
 Building from source needs Rust instead of Go: [Build from source](./install.md#build-from-source) has the commands.

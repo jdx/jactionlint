@@ -787,8 +787,8 @@ The pull request `rust/s13-switch` made v3 the release and deleted the Go code. 
    its manifest are deleted, and auto-merge-release.yaml merges the release-plz branch. What release.yaml did after
    the release is in release-plz.yaml: the sponsor section of the notes, `comment-release-fixes`, the download check
    (`scripts/download-jactionlint.bash VERSION`), and the commit that bumps the version of the download script,
-   the lines marked `x-release-version` (`action.yml`, `.pre-commit-hooks.yaml`, docs/.vitepress/version.ts,
-   docs/ci.md, docs/hooks.md) and the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the
+   the lines marked `x-release-version` (`action.yml`, docs/.vitepress/version.ts,
+   docs/ci.md) and the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the
    `bump-version` job). The release-please `generate` job became the weekly workflow generate.yaml, which opens a pull
    request.
 3. **action.yml.** Its `version` default is bumped by the commit of item 2. The download script needed no change.

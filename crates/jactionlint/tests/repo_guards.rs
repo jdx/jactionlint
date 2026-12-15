@@ -464,12 +464,11 @@ fn no_stale_v1_options() {
         r"(^|[^-A-Za-z0-9_./])-(help|profile|format|fix|no-color|color|oneline|diff|rules|rule-ids|min-severity|strict-exit|no-hints|debug|verbose|version|ignore|shellcheck|pyflakes|config-file|init-config|migrate-config|migrate-ignores|stdin-filename|online|baseline|baseline-write|baseline-check|sarif-hide-baselined|online-[a-z-]+)([^A-Za-z0-9_-]|$)",
     )
     .unwrap();
-    let mut files: Vec<String> =
-        ["README.md", "CONTRIBUTING.md", "hk.pkl", "mise.toml", "Dockerfile", ".pre-commit-hooks.yaml"]
-            .iter()
-            .filter(|f| root().join(f).exists())
-            .map(|f| f.to_string())
-            .collect();
+    let mut files: Vec<String> = ["README.md", "CONTRIBUTING.md", "hk.pkl", "mise.toml", "Dockerfile"]
+        .iter()
+        .filter(|f| root().join(f).exists())
+        .map(|f| f.to_string())
+        .collect();
     fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(root.join(rel)) else { return };
         for e in entries {
@@ -542,21 +541,18 @@ fn no_stale_v1_options() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// .pre-commit-hooks.yaml (pre_commit_hooks_test.go)
+// The pre-commit hook of docs/hooks.md (pre_commit_hooks_test.go)
 
-/// `TestPreCommitHooksFiles`: every hook of .pre-commit-hooks.yaml runs for everything jactionlint lints (the
-/// workflows, the metadata files of actions in any directory and .github/dependabot.yml) and not for look-alikes.
-/// pre-commit matches `files` with Python's re.search; the pattern uses only syntax that the regex crate reads the
-/// same way. The file goes in v3 (v3.md); so does this test.
+/// `TestPreCommitHooksFiles`: the repository-local pre-commit hook that docs/hooks.md shows runs for everything
+/// jactionlint lints (the workflows, the metadata files of actions in any directory and .github/dependabot.yml) and
+/// not for look-alikes. v2 checked the hooks of .pre-commit-hooks.yaml, which v3 does not publish. pre-commit matches
+/// `files` with Python's re.search; the pattern uses only syntax that the regex crate reads the same way.
 #[test]
 fn pre_commit_hooks_files() {
-    let path = root().join(".pre-commit-hooks.yaml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        eprintln!("skipped: .pre-commit-hooks.yaml does not exist");
-        return;
-    };
-    let patterns: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("files: ")).map(str::trim).collect();
-    assert!(!patterns.is_empty(), "no hooks found");
+    let text = read("docs/hooks.md");
+    let patterns: Vec<&str> =
+        text.lines().filter_map(|l| l.trim().strip_prefix("files: ")).map(|p| p.trim().trim_matches('\'')).collect();
+    assert!(!patterns.is_empty(), "no pre-commit hook found in docs/hooks.md");
     let linted = [
         ".github/workflows/ci.yml",
         ".github/workflows/ci.yaml",

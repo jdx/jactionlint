@@ -31,7 +31,6 @@ jactionlint runs these programs and does not contain their code. The executable 
 - [PyCQA/pyflakes](https://github.com/PyCQA/pyflakes) checks the Python scripts of `run:`. The Docker image includes it.
 - [astral-sh/ruff](https://github.com/astral-sh/ruff), optional, checks the Python scripts with its pyflakes rules when you pass `--ruff`.
 - [Node.js](https://nodejs.org/), optional, checks the JavaScript syntax of the `script` input of actions/github-script with `node --check`.
-- [wasilibs/go-shellcheck](https://github.com/wasilibs/go-shellcheck) is the build of shellcheck that the `jactionlint-shellcheck` pre-commit hook of v2 installs, so that the hook needs no system shellcheck.
 
 [Programs and network](docs/cli.md#programs-and-network) in the command line reference lists every program that jactionlint starts.
 

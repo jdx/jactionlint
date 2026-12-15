@@ -270,7 +270,7 @@ The names of the action, the image, the hook and the problem matcher differ from
 
 - GitHub Actions: the action `jdx/jactionlint` ([the action](./ci.md#the-action)), mise ([mise](./ci.md#mise)), the Docker image `ghcr.io/jdx/jactionlint` ([Docker](./ci.md#docker)) and the problem matcher file `.github/jactionlint-matcher.json` ([problem matchers](./ci.md#problem-matchers)).
 - hk: add `--profile correctness` to the `check`, `check_diff` and `fix` commands of the step to keep the findings of actionlint ([hk](./hooks.md#hk)).
-- pre-commit: the hook ID is `jactionlint` ([pre-commit](./hooks.md#pre-commit)).
+- pre-commit: a repository-local hook that runs `jactionlint` ([pre-commit](./hooks.md#pre-commit)).
 - Editors and other tools: [editors and other tools](./hooks.md#editors-and-other-tools). Tools written for actionlint do not run jactionlint, and some pass the single-dash options of actionlint, which jactionlint rejects ([tools written for actionlint](./hooks.md#tools-written-for-actionlint)).
 
 ## Go programs that import actionlint

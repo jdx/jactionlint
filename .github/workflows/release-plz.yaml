@@ -234,8 +234,8 @@ jobs:
           [ "${version%%$'\n'*}" = "${TAG#v}" ]
 
   # The version that users copy names the release only once it is published, so the release pull request cannot bump
-  # it: the default of the download script and of action.yml, the lines marked `x-release-version` (the image tag, the
-  # pre-commit revision, the version of the site), and the action examples of the docs, which pin the release by commit
+  # it: the default of the download script and of action.yml, the lines marked `x-release-version` (the image tag and
+  # the version of the site), and the action examples of the docs, which pin the release by commit
   # hash as the default profile asks. The same commit updates the Homebrew cask, whose URLs name the assets of the
   # release. Not for a pre-release, which users do not get by default.
   bump-version:
@@ -268,7 +268,7 @@ jobs:
           sed -i -E "s/^version=\"[0-9]+\.[0-9]+\.[0-9]+\"/version=\"${version}\"/" scripts/download-jactionlint.bash
           grep -qxF "version=\"${version}\"" scripts/download-jactionlint.bash
           # The lines that carry the marker x-release-version, whatever the syntax of their file
-          for f in action.yml .pre-commit-hooks.yaml docs/.vitepress/version.ts docs/ci.md docs/hooks.md; do
+          for f in action.yml docs/.vitepress/version.ts docs/ci.md; do
             sed -i -E "/x-release-version/ s/[0-9]+\.[0-9]+\.[0-9]+/${version}/" "$f"
             grep -q "${version}.*x-release-version" "$f"
           done
