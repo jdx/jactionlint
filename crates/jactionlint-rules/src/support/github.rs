@@ -64,6 +64,30 @@ pub fn github_repository_of(root: &str) -> String {
     String::new()
 }
 
+/// `(*RuleEnv).repository`: "owner/repo" of the repository of a file: GITHUB_REPOSITORY, which GitHub Actions sets
+/// for every job, or else the url of the remote "origin" of the clone at the root of its project. It is empty when
+/// neither names a repository.
+pub fn repository_of(project_root: Option<&str>) -> String {
+    if let Ok(v) = std::env::var("GITHUB_REPOSITORY") {
+        let v = v.trim();
+        if valid_repository_slug(v) {
+            return v.to_string();
+        }
+    }
+    if let Some(root) = project_root {
+        let v = github_repository_of(root);
+        if valid_repository_slug(&v) {
+            return v;
+        }
+    }
+    String::new()
+}
+
+/// `validRepositorySlug`: "owner/repo" with valid names.
+pub fn valid_repository_slug(s: &str) -> bool {
+    s.split_once('/').is_some_and(|(owner, repo)| valid_github_owner(owner) && valid_github_repo(repo))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

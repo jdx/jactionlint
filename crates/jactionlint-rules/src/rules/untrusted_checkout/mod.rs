@@ -1109,7 +1109,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action_except: &[],
     new: |env| {
         let mut r = RuleUntrustedCheckout::new(env.project_root, env.path, env.cwd);
-        r.gates = EnvironmentGates::new(env, None);
+        r.gates = EnvironmentGates::new(env, env.rule_debug());
         vec![Box::new(r)]
     },
 };

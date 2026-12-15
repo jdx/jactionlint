@@ -210,6 +210,10 @@ pub struct RuleEnv<'a> {
     pub lock_workflows: Vec<String>,
     /// `online`: the session of the online checks, `None` unless they are on for the file.
     pub online: Option<Arc<jactionlint_github::OnlineSession>>,
+    /// The debug log of the linter (`--debug`), which the rules get with `enable_debug` after they are created. A
+    /// factory gives it to what the rule creates and logs through ([`RuleEnv::rule_debug`]), as v2 hands over the
+    /// method value `r.Debug`.
+    pub debug: Option<DebugLog>,
     /// The factory being run.
     name: &'static str,
 }
@@ -237,8 +241,24 @@ impl<'a> RuleEnv<'a> {
             actions_lock: None,
             lock_workflows: Vec::new(),
             online: None,
+            debug: None,
             name: "",
         }
+    }
+
+    /// `r.Debug` of the rule being created, for what its factory creates: the lines are prefixed with the name of
+    /// the rule, as [`RuleBase::debug`] does. `None` without `--debug`.
+    pub fn rule_debug(&self) -> Option<DebugLog> {
+        let d = self.debug.clone()?;
+        let name = self.name;
+        Some(Arc::new(move |msg: &str| d(&format!("[{name}] {msg}\n"))))
+    }
+
+    /// `repository`: "owner/repo" of the repository of the file being linted: GITHUB_REPOSITORY, which GitHub
+    /// Actions sets for every job, or else the url of the remote "origin" of the clone. It is empty when neither
+    /// names a repository.
+    pub fn repository(&self) -> String {
+        crate::support::github::repository_of(self.project_root)
     }
 
     /// `Now`: the current time, which a rule that depends on a date reads.

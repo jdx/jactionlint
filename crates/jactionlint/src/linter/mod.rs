@@ -1187,6 +1187,7 @@ impl Linter {
             let sess = self.online_session(&cfg)?;
             let mut env = RuleEnv::new(path, content, &cwd);
             env.online = sess;
+            env.debug = dbg.clone();
             env.action = is_action;
             env.project_root = project.map(|p| p.root_dir());
             env.graph = graph_ref;

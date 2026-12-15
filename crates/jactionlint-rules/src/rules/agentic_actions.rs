@@ -587,7 +587,7 @@ fn new(env: &mut RuleEnv<'_>) -> Vec<Box<dyn Rule>> {
     }
     let any_trigger = cfg.rule_option_bool(ID, "any-trigger").unwrap_or(false);
     let mut r = RuleAgenticActions::new(any_trigger);
-    r.gates = EnvironmentGates::new(env, None);
+    r.gates = EnvironmentGates::new(env, env.rule_debug());
     vec![Box::new(r)]
 }
 
