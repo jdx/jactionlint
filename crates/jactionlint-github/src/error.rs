@@ -29,6 +29,8 @@ pub enum Sentinel {
     NoFiles,
     /// `errNoOwnerLookup`.
     NoOwnerLookup,
+    /// `errInvalidGitHubName`: a name which the HTTP client refuses to put in a request.
+    InvalidGitHubName,
     /// `errInvalidOwnerName`.
     InvalidOwnerName,
     /// `errNoEnvironmentLookup`.
@@ -72,6 +74,7 @@ impl Sentinel {
             Sentinel::Excluded => "excluded by the online allow or deny list",
             Sentinel::NoFiles => "the GitHub client cannot read files",
             Sentinel::NoOwnerLookup => "the GitHub client cannot look up owners",
+            Sentinel::InvalidGitHubName => "not a valid GitHub name",
             Sentinel::InvalidOwnerName => "not a valid GitHub user or organization name",
             Sentinel::NoEnvironmentLookup => "the GitHub client cannot look up environments",
             Sentinel::InvalidEnvironmentName => "not a valid environment name",
@@ -94,7 +97,7 @@ impl Sentinel {
 
 /// `GitHubRateLimitError`: the API refused a request because of its rate limit. Its text is made by
 /// [`RateLimitError::text`], which needs the clock; the error keeps the text it had when it was made.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RateLimitError {
     /// When the limit resets, `None` when unknown.
     pub reset: Option<SystemTime>,

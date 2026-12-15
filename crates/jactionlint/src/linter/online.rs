@@ -148,6 +148,7 @@ impl Linter {
                         debug: self.debug_notify(),
                         verbose: self.verbose_notify(),
                         ctx: o.ctx.clone(),
+                        version: crate::VERSION.to_string(),
                     };
                     jactionlint_github::http::new_default_client(dopts)?
                 }

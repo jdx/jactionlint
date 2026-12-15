@@ -626,10 +626,12 @@ version = "0.0.1"
 dependencies = [
  "jactionlint-config",
  "jactionlint-core",
+ "jactionlint-data",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "tiny_http",
 ]
 
 [[package]]
