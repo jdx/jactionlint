@@ -139,7 +139,7 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   - invisible-characters: on a file that is not valid UTF-8, a key quoted in a message shows the bytes which do not
     decode as U+FFFD where v2 writes `\x` escapes.
   - events (cron schedules): v2 computes the runs of a cron in the local time zone of the machine (`time.Local`), and
-    so does the port, reading the zone files of the system. A zone which only Go's bundled database has is accepted
+    so does the port, reading the zone files of the system (on Windows, its time zone settings). A zone which only Go's bundled database has is accepted
     as a valid name but computed in UTC; past the last transition of a zone file, a daylight-saving rule (the
     `TZ`-style string at the end of the file) is not evaluated and the last offset is used; `TZ=` with no space
     after the name, on which v2 panics, takes the rest of the spec as the name.

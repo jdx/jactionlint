@@ -236,9 +236,186 @@ fn local_zone() -> Option<Location> {
     }
 }
 
-#[cfg(not(unix))]
+/// `initLocal` on Windows: the time zone of the system settings.
+#[cfg(windows)]
+fn local_zone() -> Option<Location> {
+    let year = civil_from_days(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+            / SECONDS_PER_DAY,
+    )
+    .0;
+    windows::time_zone_information().map(|tzi| Location::from_tzi(&tzi, year))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn local_zone() -> Option<Location> {
     None
+}
+
+/// `GetTimeZoneInformation`, the source of the local time zone of Go on Windows.
+#[cfg(windows)]
+mod windows {
+    use super::{Tzi, TziDate};
+
+    #[repr(C)]
+    struct Systemtime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+
+    #[repr(C)]
+    struct TimeZoneInformation {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: Systemtime,
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: Systemtime,
+        daylight_bias: i32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTimeZoneInformation(tzi: *mut TimeZoneInformation) -> u32;
+    }
+
+    const TIME_ZONE_ID_INVALID: u32 = u32::MAX;
+
+    fn date(t: &Systemtime) -> TziDate {
+        TziDate {
+            month: t.month,
+            day_of_week: t.day_of_week,
+            day: t.day,
+            hour: t.hour,
+            minute: t.minute,
+            second: t.second,
+        }
+    }
+
+    pub(super) fn time_zone_information() -> Option<Tzi> {
+        // SAFETY: TimeZoneInformation is the TIME_ZONE_INFORMATION of the Windows API, which the call fills.
+        let i = unsafe {
+            let mut i = std::mem::zeroed::<TimeZoneInformation>();
+            if GetTimeZoneInformation(&mut i) == TIME_ZONE_ID_INVALID {
+                return None;
+            }
+            i
+        };
+        Some(Tzi {
+            bias: i.bias,
+            standard_date: date(&i.standard_date),
+            standard_bias: i.standard_bias,
+            daylight_date: date(&i.daylight_date),
+            daylight_bias: i.daylight_bias,
+        })
+    }
+}
+
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// The fields of a `SYSTEMTIME` which say when daylight saving time starts or ends in a year: in the month, the
+/// weekday (Sunday is 0) of the week `day` (1 to 5, where 5 is the last), at the time of day.
+#[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct TziDate {
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+}
+
+/// The fields of `TIME_ZONE_INFORMATION` which Go reads: the biases are minutes to add to local time to get UTC.
+#[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Tzi {
+    bias: i32,
+    standard_date: TziDate,
+    standard_bias: i32,
+    daylight_date: TziDate,
+    daylight_bias: i32,
+}
+
+/// The days since 1970-01-01 of a date of the proleptic Gregorian calendar, the month normalized as `time.Date`
+/// does.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn days_from_civil(year: i64, month: i64) -> i64 {
+    let (y, m) = (year + (month - 1).div_euclid(12), (month - 1).rem_euclid(12) + 1);
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The year and the month of the days since 1970-01-01.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn civil_from_days(days: i64) -> (i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m)
+}
+
+/// `pseudoUnix`: the Unix time of the date of `d` in the year, as if the time of day were UTC.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pseudo_unix(year: i64, d: &TziDate) -> i64 {
+    let first = days_from_civil(year, i64::from(d.month));
+    let t = first * SECONDS_PER_DAY + i64::from(d.hour) * 3600 + i64::from(d.minute) * 60 + i64::from(d.second);
+    // The weekday of t, which the time of day can move past the first of the month
+    let weekday = (t.div_euclid(SECONDS_PER_DAY) + 4).rem_euclid(7);
+    let mut day = 1 + (i64::from(d.day_of_week) - weekday).rem_euclid(7);
+    let week = i64::from(d.day) - 1;
+    if week < 4 {
+        day += week * 7;
+    } else {
+        // "Last" instance of the day.
+        day += 4 * 7;
+        let days_in = days_from_civil(year, i64::from(d.month) + 1) - first;
+        if day > days_in {
+            day -= 7;
+        }
+    }
+    t + (day - 1) * SECONDS_PER_DAY
+}
+
+impl Location {
+    /// `initLocalFromTZI`: the zone of the settings of Windows, with the transitions of daylight saving time of the
+    /// rule of the settings for the 100 years before and after `year`, the current one.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn from_tzi(i: &Tzi, year: i64) -> Location {
+        if i.standard_date.month == 0 {
+            // No daylight savings.
+            return Location { zones: vec![(-i64::from(i.bias) * 60, false)], tx: vec![(ALPHA, 0)], extend: None };
+        }
+        // StandardBias must be ignored if StandardDate is not set.
+        let zones =
+            vec![(-i64::from(i.bias + i.standard_bias) * 60, false), (-i64::from(i.bias + i.daylight_bias) * 60, true)];
+        // Arrange so that d0 is first transition date, d1 second, i0 is index of zone after first transition, i1
+        // second.
+        let (mut d0, mut d1, mut i0, mut i1) = (&i.standard_date, &i.daylight_date, 0, 1);
+        if d0.month > d1.month {
+            (d0, d1, i0, i1) = (d1, d0, i1, i0);
+        }
+        let mut tx = Vec::with_capacity(400);
+        for y in year - 100..year + 100 {
+            tx.push((pseudo_unix(y, d0) - zones[i1].0, i0));
+            tx.push((pseudo_unix(y, d1) - zones[i0].0, i1));
+        }
+        Location { zones, tx, extend: None }
+    }
 }
 
 /// Whether the name is one of the time zones which time/tzdata embeds.
@@ -303,12 +480,60 @@ mod tests {
         assert_eq!(fixed_tzset("AB-1"), None);
     }
 
+    #[test]
+    fn civil_days() {
+        assert_eq!(days_from_civil(1970, 1), 0);
+        assert_eq!(days_from_civil(2024, 3) - days_from_civil(2024, 2), 29);
+        assert_eq!(days_from_civil(2023, 13), days_from_civil(2024, 1));
+        assert_eq!(civil_from_days(1_709_164_800 / SECONDS_PER_DAY), (2024, 2));
+        assert_eq!(civil_from_days(-1), (1969, 12));
+    }
+
+    #[test]
+    fn windows_settings() {
+        let date = |month, day, hour| TziDate { month, day_of_week: 0, day, hour, ..TziDate::default() };
+        // Eastern Time: from the second Sunday of March to the first Sunday of November
+        let eastern = Tzi {
+            bias: 300,
+            standard_date: date(11, 1, 2),
+            daylight_date: date(3, 2, 2),
+            daylight_bias: -60,
+            ..Tzi::default()
+        };
+        let l = Location::from_tzi(&eastern, 2026);
+        assert_eq!(l.tx.len(), 400);
+        assert_eq!(l.lookup(0).0, -5 * 3600);
+        assert_eq!(l.lookup(1_782_864_000).0, -4 * 3600); // 2026-07-01
+        assert_eq!(l.lookup(1_772_953_200), (-4 * 3600, 1_772_953_200, 1_793_512_800)); // 2026-03-08 07:00 UTC
+        // Central European Time: from the last Sunday of March to the last Sunday of October
+        let central = Tzi {
+            bias: -60,
+            standard_date: date(10, 5, 3),
+            daylight_date: date(3, 5, 2),
+            daylight_bias: -60,
+            ..Tzi::default()
+        };
+        let l = Location::from_tzi(&central, 2026);
+        assert_eq!(l.lookup(0).0, 3600);
+        assert_eq!(l.lookup(1_774_746_000), (7200, 1_774_746_000, 1_792_890_000)); // 2026-03-29 01:00 UTC
+        // No daylight saving time: the standard bias is ignored
+        let tokyo = Tzi { bias: -540, standard_bias: 60, ..Tzi::default() };
+        assert_eq!(Location::from_tzi(&tokyo, 2026).lookup(0), (9 * 3600, ALPHA, OMEGA));
+    }
+
     /// Run by `local_named_local` in a process of its own, where `TZ` is set.
     #[test]
     fn local_in_child() {
         if std::env::var_os("JACTIONLINT_LOCAL_CHILD").is_some() {
             assert_eq!(local(), None);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_of_windows() {
+        // GetTimeZoneInformation fails only on a broken system; a machine in UTC has a zone with an offset of 0
+        assert!(local().is_some());
     }
 
     /// `TZ=Local` is a name of the zoneinfo directories for Go, which have no such file, so the local zone is UTC.
