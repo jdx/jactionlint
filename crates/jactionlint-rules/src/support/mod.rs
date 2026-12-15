@@ -9,6 +9,7 @@ pub mod generated;
 pub mod github;
 pub mod helpers;
 pub mod matrix;
+pub mod online;
 pub mod popular;
 pub mod posture;
 pub mod refs;
