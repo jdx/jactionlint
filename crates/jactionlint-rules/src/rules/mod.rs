@@ -3,6 +3,7 @@
 pub mod action;
 pub mod action_input_dependencies;
 pub mod anonymous_definition;
+pub mod argument_injection;
 pub mod artipacked;
 pub mod bot_conditions;
 pub mod cache_poisoning;
@@ -39,6 +40,7 @@ pub mod matrix;
 pub mod misfeature;
 pub mod missing_version_comment;
 pub mod mutable_runner_label;
+pub mod output_clobbering;
 pub mod parallel_steps;
 pub mod paths_filter;
 pub(crate) mod release_commands;
