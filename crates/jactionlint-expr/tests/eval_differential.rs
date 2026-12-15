@@ -1,9 +1,6 @@
 //! The evaluator against v2: tests/data/eval_corpus.txt holds expressions and templates with what the evaluator of
-//! v2 (internal/runner/eval) makes of them in a fixed context. `TestRustEvalCorpus` (rust_eval_test.go) writes it:
-//!
-//! ```text
-//! JACTIONLINT_UPDATE_RUST_EVAL=1 go test -run TestRustEvalCorpus ./internal/runner/eval
-//! ```
+//! v2 (internal/runner/eval) made of them in a fixed context. v2 recorded it (`TestRustEvalCorpus`); the Go code is
+//! gone, so it is a fixed fixture now: a deliberate change of the evaluator edits the expected lines by hand.
 
 use std::sync::Arc;
 

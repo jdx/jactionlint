@@ -18,7 +18,7 @@ use serde_json::Value;
 use common::run::{TempDir, repo_with, run_bin, run_main};
 
 fn list_testdata(name: &str) -> String {
-    let p = common::root().join("internal/runner/testdata/list").join(name);
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/list").join(name);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 

@@ -1,6 +1,6 @@
-//! TestGolden of internal/runscript: every script of internal/runscript/testdata/scripts is analyzed and compared with
-//! the .golden file next to it, which the Go test writes. testdata/scripts/real-* are `run:` scripts of real
-//! workflows, adv-* are hand written adversarial ones.
+//! TestGolden of internal/runscript of v2: every script of tests/data/scripts is analyzed and compared with the
+//! .golden file next to it, which v2 wrote; `JACTIONLINT_UPDATE_GOLDEN=1` writes them again. scripts/real-* are `run:`
+//! scripts of real workflows, adv-* are hand written adversarial ones.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -180,7 +180,7 @@ fn dump(s: &Script) -> String {
 
 #[test]
 fn golden() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/runscript/testdata/scripts");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/scripts");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|e| e.unwrap().path())
@@ -196,6 +196,10 @@ fn golden() {
             Err(e @ AnalyzeError::UnsupportedShell) => panic!("{}: {e}", f.display()),
             Err(_) => "parse error\n".to_string(),
         };
+        if std::env::var_os("JACTIONLINT_UPDATE_GOLDEN").is_some() {
+            std::fs::write(f.with_extension("golden"), &got).unwrap();
+            continue;
+        }
         let want = std::fs::read_to_string(f.with_extension("golden")).unwrap();
         if got != want {
             failures.push(format!("{} differs from the golden file:\n{got}\n--- want\n{want}", f.display()));

@@ -928,7 +928,7 @@ fn real_actions_cache() {
         eprintln!("skipped: JACTIONLINT_ACTIONS_CACHE_DIRS is not set");
         return;
     };
-    let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/runner/cache/testdata/client.mjs");
+    let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cache/testdata/client.mjs");
     for dir in std::env::split_paths(&dirs) {
         for big in [false, true] {
             if big && std::env::var_os("JACTIONLINT_BIG").is_none() {

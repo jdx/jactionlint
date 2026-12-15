@@ -1839,7 +1839,7 @@ fn tool_spelling_on_windows() {
 /// TestInvariantsOnTestdata, and the seeds of FuzzAnalyze.
 #[test]
 fn invariants_on_testdata() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/runscript/testdata/scripts");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/scripts");
     let mut scripts: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())

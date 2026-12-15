@@ -5,8 +5,8 @@
 //! `SOURCE_RULES` of `rule.rs`) which the linter runs on every file it checks, workflows, actions and Dependabot
 //! configurations alike.
 //!
-//! The classes of characters come from the Unicode tables of Go, which `TestRustInvisibleTable` writes to
-//! `table.rs`, so that both implementations see the same version of Unicode.
+//! The classes of characters come from the Unicode tables of Go, which v2 wrote to `table.rs`, so that both
+//! implementations saw the same version of Unicode.
 
 // Written by the Go test in the layout it chooses, which rustfmt would change
 #[rustfmt::skip]

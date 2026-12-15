@@ -154,7 +154,7 @@ pub fn ported_finding(e: &Error) -> bool {
 
 /// A regular expression of Go for the regex crate: a brace which does not make a repetition (`{.+}`) is a literal in
 /// Go and an error in the regex crate.
-fn go_regex(re: &str) -> String {
+pub fn go_regex(re: &str) -> String {
     let b = re.as_bytes();
     let mut out = String::with_capacity(re.len());
     let mut i = 0;
@@ -194,7 +194,7 @@ fn go_regex(re: &str) -> String {
     out
 }
 
-fn matches(want: &str, have: &str) -> bool {
+pub fn matches(want: &str, have: &str) -> bool {
     if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
         regex::Regex::new(&go_regex(&want[1..want.len() - 1])).unwrap().is_match(have)
     } else {

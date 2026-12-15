@@ -1,7 +1,7 @@
 //! The port of the metadata in rule_registry.go: what each rule ID is, independent of the code which reports it.
 //!
-//! The table itself is in `rule_table.rs`, which `TestRustRuleTable` in rust_rule_table_test.go writes from the
-//! rules of v2 and checks while v2 exists. The rules of `jactionlint-rules` attach to these IDs.
+//! The table itself is in `rule_table.rs`, edited by hand (it was written from the rules of v2 while both
+//! existed). The rules of `jactionlint-rules` attach to these IDs.
 
 use jactionlint_core::Severity;
 use jactionlint_core::gofmt::go_quote;
