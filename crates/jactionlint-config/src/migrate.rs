@@ -74,6 +74,57 @@ fn head_comment_start(lines: &[&str], i: usize) -> usize {
     s
 }
 
+/// Where the text of the last entry of the flow mapping which starts at the 0-based line and column (in characters)
+/// ends: the 0-based line and the byte offset in it after its last character, a comma after the entry included. The
+/// scan follows the nesting of the brackets and skips quoted scalars and comments, which can hold brackets too.
+fn flow_mapping_last_entry_end(lines: &[&str], line: usize, column: usize) -> Option<(usize, usize)> {
+    let mut i = lines.get(line)?.char_indices().nth(column)?.0;
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut last = None;
+    for (l, text) in lines.iter().enumerate().skip(line) {
+        let b = text.as_bytes();
+        while i < b.len() {
+            let c = b[i];
+            if let Some(q) = quote {
+                if q == b'"' && c == b'\\' {
+                    i += 1; // the escaped character
+                } else if c == q {
+                    if q == b'\'' && b.get(i + 1) == Some(&b'\'') {
+                        i += 1; // '' in single quotes
+                    } else {
+                        quote = None;
+                    }
+                }
+                i += 1;
+                last = Some((l, i.min(b.len())));
+                continue;
+            }
+            let after_space = i == 0 || matches!(b[i - 1], b' ' | b'\t');
+            match c {
+                b' ' | b'\t' | b'\r' => {
+                    i += 1;
+                    continue;
+                }
+                b'#' if after_space => break,
+                b'"' | b'\'' if after_space || matches!(b[i - 1], b'{' | b'[' | b',' | b':') => quote = Some(c),
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return last;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+            last = Some((l, i));
+        }
+        i = 0;
+    }
+    None
+}
+
 /// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
 pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
@@ -171,14 +222,13 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             let kl = k.line - 1;
             let empty = v.kind != Kind::Mapping || v.content.is_empty();
             if v.kind == Kind::Mapping && v.style == Style::Flow && !v.content.is_empty() {
-                // A flow mapping: the entries go before its closing brace
-                let end = ignore_target_end(&lines, kl) - 1;
-                let line = out[end].clone().unwrap_or_default();
-                let Some(close) = line.rfind('}') else {
+                // A flow mapping: the entries go after its last one, before its closing brace
+                let Some((l, at)) = flow_mapping_last_entry_end(&lines, v.line - 1, v.column - 1) else {
                     return Err("could not migrate the config: \"rules\" is not a mapping it can edit".to_string());
                 };
-                let added: String = new_entries.iter().map(|e| format!(", {e}")).collect();
-                out[end] = Some(format!("{}{added}{}", line[..close].trim_end(), &line[close..]));
+                let line = out[l].clone().unwrap_or_default();
+                let sep = if line[..at].ends_with(',') { " " } else { ", " };
+                out[l] = Some(format!("{}{sep}{}{}", &line[..at], new_entries.join(", "), &line[at..]));
                 if !comment.is_empty() {
                     inserts.push((head_comment_start(&lines, kl), comment.clone()));
                 }
@@ -399,6 +449,37 @@ paths:
             let (out, _) = migrate_config(src.trim_end_matches('\n')).unwrap();
             assert_eq!(out, want.trim_end_matches('\n'), "{src:?}");
         }
+    }
+
+    #[test]
+    fn flow_rules_with_a_comment() {
+        let (out, _) = migrate_config("rules: {unpinned-uses: warn} # explanation }\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "rules: {unpinned-uses: warn, require-shell: error} # explanation }\n");
+        let (out, _) = migrate_config(
+            "rules: {\"unpinned-uses\": {level: warn}, # {\n  'missing-timeout': off,\n} # }\nrequire-shell: true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "rules: {\"unpinned-uses\": {level: warn}, # {\n  'missing-timeout': off, require-shell: error\n} # }\n"
+        );
+    }
+
+    #[test]
+    fn flow_mapping_end() {
+        let end = |src: &str| {
+            let lines: Vec<&str> = src.split('\n').collect();
+            flow_mapping_last_entry_end(&lines, 0, 7)
+        };
+        assert_eq!(end("rules: {a: b} # }"), Some((0, 12)));
+        assert_eq!(end("rules: {a: b }"), Some((0, 12)));
+        assert_eq!(end("rules: {a: b, }"), Some((0, 13)));
+        assert_eq!(end("rules: {\"a}\\\"\": b, 'c}''d': [e, f]} # }"), Some((0, 34)));
+        assert_eq!(end("rules: {a#b: c}"), Some((0, 14)));
+        assert_eq!(end("rules: {a: \"b\n  }\"\n  } # }"), Some((1, 4)));
+        assert_eq!(end("rules: {a: b # }\n}"), Some((0, 12)));
+        assert_eq!(end("rules: {a: b # }"), None);
+        assert_eq!(end("rules: {a: 'b}"), None);
     }
 
     #[test]
