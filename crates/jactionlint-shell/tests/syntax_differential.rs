@@ -651,3 +651,26 @@ fn full_corpus() {
         check_file(Path::new(&path));
     }
 }
+
+/// The lexer reads a line of comments after another in a loop: mvdan.cc/sh calls itself for each, which overflowed
+/// the stack of a Rust thread (2 MiB by default) with many lines. The tree is that of the script without them.
+#[test]
+fn many_comment_lines() {
+    std::thread::Builder::new()
+        .spawn(|| {
+            let comments = "# a comment\n  #\t\n".repeat(100_000);
+            for (src, want) in [
+                (format!("{comments}a\n{comments}b {comments}"), "a\nb\n"),
+                (format!("a\n{comments}"), "a\n"),
+                (format!("a $(\n{comments}b\n)\n"), "a $(\nb\n)\n"),
+            ] {
+                // the positions differ
+                let shape = |s: &str| dump(s).replace(|c: char| c.is_ascii_digit(), "");
+                assert!(!shape(want).starts_with("error"));
+                assert_eq!(shape(&src), shape(want));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

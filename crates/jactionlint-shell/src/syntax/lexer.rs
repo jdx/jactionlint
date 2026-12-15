@@ -351,7 +351,12 @@ impl Parser<'_> {
                         // Comments are not kept.
                         self.lit_on = false;
                         self.lit_bs.clear();
-                        self.next();
+                        // mvdan.cc/sh calls p.next() here. After a newline token, the newline ending the comment is
+                        // merged into it and the next line is read in the same call, so each line of comments is
+                        // a frame deeper; Go's stacks grow, Rust's do not. Reading on in this loop is the same.
+                        self.spaced = false;
+                        r = self.r;
+                        continue 'skip_space;
                     }
                     '[' => {
                         // `[` only starts an `[idx]=val` element when it begins a new word; otherwise it continues
