@@ -533,8 +533,19 @@ mod tests {
 
     const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
+    /// The root of the repository, built with the separators of the platform and without `..`.
+    fn root() -> String {
+        let dir = std::path::Path::new(MANIFEST_DIR);
+        dir.parent().and_then(std::path::Path::parent).unwrap().to_string_lossy().into_owned()
+    }
+
+    /// `base` and the `/`-separated `rel`, with the separators of the platform.
+    fn join(base: &str, rel: &str) -> String {
+        rel.split('/').fold(std::path::PathBuf::from(base), |p, c| p.join(c)).to_string_lossy().into_owned()
+    }
+
     fn facts_repo() -> String {
-        gopath::clean(&format!("{MANIFEST_DIR}/../../testdata/facts/repo"))
+        join(&root(), "testdata/facts/repo")
     }
 
     fn linter(dir: &str) -> Linter {
@@ -555,13 +566,13 @@ mod tests {
     /// `exportTestFacts`.
     fn export_test_facts() -> Facts {
         let repo = facts_repo();
-        let mut files = glob_files(&format!("{repo}/.github/workflows"), ".yaml");
-        let actions = format!("{repo}/.github/actions");
+        let mut files = glob_files(&join(&repo, ".github/workflows"), ".yaml");
+        let actions = join(&repo, ".github/actions");
         let mut dirs: Vec<String> =
             std::fs::read_dir(&actions).unwrap().map(|e| e.unwrap().path().to_string_lossy().into_owned()).collect();
         dirs.sort();
         for d in dirs {
-            let f = format!("{d}/action.yml");
+            let f = join(&d, "action.yml");
             if std::path::Path::new(&f).is_file() {
                 files.push(f);
             }
@@ -599,7 +610,7 @@ mod tests {
     /// `TestExportFactsGolden`: the document is the one of v2, testdata/facts/expected.json.
     #[test]
     fn export_facts_golden() {
-        let want = std::fs::read_to_string(format!("{MANIFEST_DIR}/../../testdata/facts/expected.json")).unwrap();
+        let want = std::fs::read_to_string(join(&root(), "testdata/facts/expected.json")).unwrap();
         assert_eq!(export_test_facts().marshal(), want.replace("\r\n", "\n"));
     }
 
@@ -607,7 +618,7 @@ mod tests {
     #[test]
     fn empty_filter_is_null() {
         let repo = copy_facts_repo("empty-filter");
-        let path = format!("{repo}/.github/workflows/filters.yaml");
+        let path = join(&repo, ".github/workflows/filters.yaml");
         std::fs::write(&path, "on:\n  push:\n    branches: []\n    tags-ignore: [v0]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n").unwrap();
         let f = linter(&repo).export_facts(&[path], Some(Arc::new(Project::with_config(&repo, None)))).unwrap();
         let _ = std::fs::remove_dir_all(&repo);
@@ -678,7 +689,7 @@ mod tests {
     #[test]
     fn export_repository() {
         let repo = copy_facts_repo("repository");
-        std::fs::write(format!("{repo}/.github/dependabot.yml"), "version: 2\nupdates: []\n").unwrap();
+        std::fs::write(join(&repo, ".github/dependabot.yml"), "version: 2\nupdates: []\n").unwrap();
         let f = linter(&repo).export_facts(&[], None).unwrap();
         let paths: Vec<&str> = f.workflows.iter().map(|w| w.path.as_str()).collect();
         assert_eq!(
@@ -692,10 +703,10 @@ mod tests {
         );
         assert_eq!(f.actions.len(), 1);
         assert_eq!(f.actions[0].path, ".github/actions/setup/action.yml");
-        assert!(!std::path::Path::new(&format!("{repo}/.github/jactionlint-baseline.json")).exists());
+        assert!(!std::path::Path::new(&join(&repo, ".github/jactionlint-baseline.json")).exists());
 
         // One file asked for: the callers come from the whole repository (`TestExportFactsCommand`)
-        let f = linter(&repo).export_facts(&[format!("{repo}/.github/workflows/release.yaml")], None).unwrap();
+        let f = linter(&repo).export_facts(&[join(&repo, ".github/workflows/release.yaml")], None).unwrap();
         assert_eq!(f.workflows.len(), 1);
         assert_eq!(f.workflows[0].path, ".github/workflows/release.yaml");
         let cb = f.workflows[0].called_by.as_ref().unwrap();
@@ -707,7 +718,7 @@ mod tests {
     #[test]
     fn invalid_permission_is_unknown() {
         let repo = copy_facts_repo("permissions");
-        let file = format!("{repo}/.github/workflows/bad.yaml");
+        let file = join(&repo, ".github/workflows/bad.yaml");
         let src = "on: push\npermissions:\n  contents: Write\n  issues: ${{ vars.LEVEL }}\n  checks: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
         std::fs::write(&file, src).unwrap();
         let f = linter(&repo).export_facts(&[file], None).unwrap();
@@ -727,7 +738,7 @@ mod tests {
         let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
         let f = l
             .export_facts(
-                &[format!("{repo}/.github/workflows/ci.yaml")],
+                &[join(&repo, ".github/workflows/ci.yaml")],
                 Some(Arc::new(Project::with_config(&repo, None))),
             )
             .unwrap();
