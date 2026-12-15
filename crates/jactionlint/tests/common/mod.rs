@@ -336,9 +336,21 @@ pub fn copy_dir(from: &Path, to: &Path) {
 /// Not under the target directory: in a checkout whose `target` is a plain directory, as in CI, that is inside the
 /// jactionlint repository, which its `.gitignore` hides. A test project would then be part of that repository, and
 /// git (which skips a project's fake, empty `.git`) would answer for the jactionlint checkout instead of the project.
+///
+/// Directly in the temporary directory, with a name no other call has used, and created anew (private on Unix), so
+/// that neither another user on the host nor an earlier run owns it or put files in it.
 pub fn temp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join("jactionlint-tests").join(format!("{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    loop {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("jactionlint-test-{name}-{}-{n}", std::process::id()));
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        match b.create(&d) {
+            Ok(()) => return d.canonicalize().unwrap(),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("{}: {e}", d.display()),
+        }
+    }
 }
