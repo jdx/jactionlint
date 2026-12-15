@@ -526,26 +526,21 @@ fn claude_args_issues(s: &Str) -> Vec<AgentIssue> {
     ret
 }
 
-/// The settings of Claude Code: `struct { Permissions struct { Allow []string; DefaultMode string } }`.
-fn claude_settings(doc: &json::J) -> Result<(Vec<String>, String), ()> {
-    match json::field(doc, "permissions")? {
-        None => Ok((Vec::new(), String::new())),
-        Some(p) => Ok((json::strings(json::field(p, "allow")?)?, json::string(json::field(p, "defaultMode")?)?)),
-    }
-}
+go_struct!(ClaudePermissions { allow: json::Strings = "allow", default_mode: String = "defaultMode" });
+go_struct!(ClaudeSettings { permissions: ClaudePermissions = "permissions" });
 
 fn claude_settings_issues(value: &str, pos: Pos) -> Vec<AgentIssue> {
-    let Ok((allow, mode)) = loose_json(value).and_then(|d| claude_settings(&d)) else { return Vec::new() };
+    let Ok(doc) = unmarshal_loose_json::<ClaudeSettings>(value) else { return Vec::new() };
     let mut ret = Vec::new();
-    if go_equal_fold(&mode, "bypassPermissions") {
+    if go_equal_fold(&doc.permissions.default_mode, "bypassPermissions") {
         ret.push(AgentIssue {
             pos,
             msg: "\"permissions.defaultMode: bypassPermissions\" turns off every permission check of Claude Code"
                 .into(),
         });
     }
-    for r in allow {
-        if let Some(why) = risky_tool_rule(&r, "Bash", "WebFetch") {
+    for r in doc.permissions.allow.get() {
+        if let Some(why) = risky_tool_rule(r, "Bash", "WebFetch") {
             ret.push(AgentIssue { pos, msg: format!("the allowed tools of Claude Code: {why}") });
         }
     }
@@ -569,13 +564,10 @@ fn claude_allow_rules(e: &ExecAction) -> Vec<String> {
         }
     }
     if let Some(s) = expr_input(e, "settings") {
-        // struct { Permissions struct { Allow []string } }
-        let allow = loose_json(&s).and_then(|d| match json::field(&d, "permissions")? {
-            None => Ok(Vec::new()),
-            Some(p) => json::strings(json::field(p, "allow")?),
-        });
-        if let Ok(allow) = allow {
-            rules.extend(allow);
+        go_struct!(Permissions { allow: json::Strings = "allow" });
+        go_struct!(Settings { permissions: Permissions = "permissions" });
+        if let Ok(doc) = unmarshal_loose_json::<Settings>(&s) {
+            rules.extend_from_slice(doc.permissions.allow.get());
         }
     }
     if let Some(s) = expr_input(e, "allowed_tools") {
@@ -614,15 +606,12 @@ fn unsafe_claude(e: &ExecAction, _windows: bool) -> Vec<AgentIssue> {
 
 fn unsafe_gemini(settings: &str, e: &ExecAction, _windows: bool) -> Vec<AgentIssue> {
     let Some(s) = literal_input(e, settings) else { return Vec::new() };
-    // struct { Tools struct { Allowed []string } }
-    let allowed = loose_json(&s.value).and_then(|d| match json::field(&d, "tools")? {
-        None => Ok(Vec::new()),
-        Some(t) => json::strings(json::field(t, "allowed")?),
-    });
-    let Ok(allowed) = allowed else { return Vec::new() };
+    go_struct!(Tools { allowed: json::Strings = "allowed" });
+    go_struct!(Settings { tools: Tools = "tools" });
+    let Ok(doc) = unmarshal_loose_json::<Settings>(&s.value) else { return Vec::new() };
     let mut ret = Vec::new();
-    for r in allowed {
-        if let Some(why) = risky_tool_rule(&r, "run_shell_command", "web_fetch") {
+    for r in doc.tools.allowed.get() {
+        if let Some(why) = risky_tool_rule(r, "run_shell_command", "web_fetch") {
             ret.push(AgentIssue {
                 pos: s.pos,
                 msg: format!("tools.allowed of the Gemini CLI settings skips the confirmation of a tool: {why}"),
@@ -635,15 +624,10 @@ fn unsafe_gemini(settings: &str, e: &ExecAction, _windows: bool) -> Vec<AgentIss
 /// `restrictedGemini`: tools.core (coreTools in older settings) limits the built-in tools of the Gemini CLI to a list.
 fn restricted_gemini(settings: &str, e: &ExecAction) -> bool {
     let Some(s) = literal_input(e, settings) else { return false };
-    // struct { CoreTools []string; Tools struct { Core []string } }
-    let rules = loose_json(&s.value).and_then(|d| {
-        let mut rules = json::strings(json::field(&d, "coreTools")?)?;
-        if let Some(t) = json::field(&d, "tools")? {
-            rules.extend(json::strings(json::field(t, "core")?)?);
-        }
-        Ok(rules)
-    });
-    let Ok(rules) = rules else { return false };
+    go_struct!(Tools { core: json::Strings = "core" });
+    go_struct!(Settings { core_tools: json::Strings = "coreTools", tools: Tools = "tools" });
+    let Ok(doc) = unmarshal_loose_json::<Settings>(&s.value) else { return false };
+    let rules: Vec<&String> = doc.core_tools.get().iter().chain(doc.tools.core.get()).collect();
     !rules.is_empty() && rules.iter().all(|r| risky_tool_rule(r, "run_shell_command", "web_fetch").is_none())
 }
 
@@ -726,12 +710,29 @@ pub fn agent_action_names() -> Vec<&'static str> {
     names
 }
 
-/// `unmarshalLooseJSON`: decodes the settings of an agent. The settings files of the agents tolerate comments and
-/// trailing commas (the example of the Gemini CLI action has a trailing comma), which encoding/json rejects. The
-/// caller reads the fields it needs from the tree with the type checks of `json.Unmarshal` into its struct.
-fn loose_json(s: &str) -> Result<json::J, ()> {
-    json::parse(&strip_loose_json(s.as_bytes()))
+/// `unmarshalLooseJSON`: decodes the settings of an agent into the struct `T` (see `go_struct!`). The settings files
+/// of the agents tolerate comments and trailing commas (the example of the Gemini CLI action has a trailing comma),
+/// which encoding/json rejects.
+fn unmarshal_loose_json<T: json::Decode + Default>(s: &str) -> Result<T, ()> {
+    json::unmarshal(&json::parse(&strip_loose_json(s.as_bytes()))?)
 }
+
+/// A Go struct that settings decode into: its fields, their types and their JSON names.
+macro_rules! go_struct {
+    ($name:ident { $($field:ident: $ty:ty = $key:literal),* $(,)? }) => {
+        #[derive(Default)]
+        struct $name {
+            $($field: $ty),*
+        }
+
+        impl json::Decode for $name {
+            fn decode(&mut self, v: &json::J, err: &mut bool) {
+                json::decode_struct(v, err, &mut [$(($key, &mut self.$field as &mut dyn json::Decode)),*]);
+            }
+        }
+    };
+}
+use go_struct;
 
 /// `stripLooseJSON`: removes comments and trailing commas outside of strings.
 pub fn strip_loose_json(input: &[u8]) -> Vec<u8> {
@@ -781,8 +782,8 @@ pub fn strip_loose_json(input: &[u8]) -> Vec<u8> {
 }
 
 /// A JSON value with the order of the members of its objects, and what `json.Unmarshal` does with it when it decodes
-/// into a struct: the members are matched to the fields without regard to case, the last one wins, and a value of
-/// the wrong type is an error.
+/// into a struct (`Decode`): every member is decoded in order into the field it matches, so a later duplicate decodes
+/// again into what the earlier one left, and a value of the wrong type anywhere makes the whole decoding an error.
 pub(crate) mod json {
     use jactionlint_core::gofmt::go_equal_fold;
 
@@ -796,38 +797,89 @@ pub(crate) mod json {
         Obj(Vec<(String, J)>),
     }
 
-    /// The member of an object for a field of a struct; `None` when the value is null or the object has no such
-    /// member. A value which is neither an object nor null is an error.
-    pub fn field<'a>(v: &'a J, name: &str) -> Result<Option<&'a J>, ()> {
+    /// A Go value that `json.Unmarshal` decodes a JSON value into, in place.
+    pub trait Decode {
+        /// Decodes `v` into `self`. A value of the wrong type sets `err` and leaves `self` as it is: Go remembers
+        /// the error, decodes the rest, and then returns the error.
+        fn decode(&mut self, v: &J, err: &mut bool);
+    }
+
+    /// `json.Unmarshal(doc, &v)` into a new zero value; any value of the wrong type is an error.
+    pub fn unmarshal<T: Decode + Default>(doc: &J) -> Result<T, ()> {
+        let mut v = T::default();
+        let mut err = false;
+        v.decode(doc, &mut err);
+        if err { Err(()) } else { Ok(v) }
+    }
+
+    /// A struct with the fields `fields`, by their JSON names. A null leaves it as it is; each member of an object
+    /// decodes into the field of the same name, or else into one whose name equals it ignoring case, and members
+    /// without a field are skipped.
+    pub fn decode_struct(v: &J, err: &mut bool, fields: &mut [(&str, &mut dyn Decode)]) {
         match v {
-            J::Null => Ok(None),
-            J::Obj(m) => Ok(m.iter().rev().find(|(k, _)| go_equal_fold(k, name)).map(|(_, v)| v)),
-            _ => Err(()),
+            J::Null => {}
+            J::Obj(m) => {
+                for (k, val) in m {
+                    let i = fields
+                        .iter()
+                        .position(|(n, _)| n == k)
+                        .or_else(|| fields.iter().position(|(n, _)| go_equal_fold(n, k)));
+                    if let Some(i) = i {
+                        fields[i].1.decode(val, err);
+                    }
+                }
+            }
+            _ => *err = true,
         }
     }
 
-    /// A `[]string` field.
-    pub fn strings(v: Option<&J>) -> Result<Vec<String>, ()> {
-        match v {
-            None | Some(J::Null) => Ok(Vec::new()),
-            Some(J::Arr(a)) => a
-                .iter()
-                .map(|e| match e {
-                    J::Null => Ok(String::new()),
-                    J::Str(s) => Ok(s.clone()),
-                    _ => Err(()),
-                })
-                .collect(),
-            _ => Err(()),
+    /// A `string`: a null leaves it as it is.
+    impl Decode for String {
+        fn decode(&mut self, v: &J, err: &mut bool) {
+            match v {
+                J::Null => {}
+                J::Str(s) => s.clone_into(self),
+                _ => *err = true,
+            }
         }
     }
 
-    /// A `string` field.
-    pub fn string(v: Option<&J>) -> Result<String, ()> {
-        match v {
-            None | Some(J::Null) => Ok(String::new()),
-            Some(J::Str(s)) => Ok(s.clone()),
-            _ => Err(()),
+    /// A `[]string`. A null makes it nil and an empty array makes it empty. Any other array decodes element by
+    /// element into the slice, and then the slice is cut to the length of the array, as Go does: an element of the
+    /// backing array that is still there, also beyond the length after an earlier cut, is decoded into rather than
+    /// replaced, so a null element keeps the string an earlier duplicate put there.
+    #[derive(Debug, Default)]
+    pub struct Strings {
+        /// The elements of the backing array that were ever in the slice; elements beyond them are zero.
+        backing: Vec<String>,
+        len: usize,
+    }
+
+    impl Strings {
+        pub fn get(&self) -> &[String] {
+            &self.backing[..self.len]
+        }
+    }
+
+    impl Decode for Strings {
+        fn decode(&mut self, v: &J, err: &mut bool) {
+            match v {
+                J::Null => *self = Strings::default(),
+                // a new slice: what the old backing array holds is gone
+                J::Arr(a) if a.is_empty() => *self = Strings::default(),
+                J::Arr(a) => {
+                    // When Go grows the slice, its length is its capacity, so every element moves to the new array
+                    // and the rest of it is zero.
+                    for (i, e) in a.iter().enumerate() {
+                        if i == self.backing.len() {
+                            self.backing.push(String::new());
+                        }
+                        self.backing[i].decode(e, err);
+                    }
+                    self.len = a.len();
+                }
+                _ => *err = true,
+            }
         }
     }
 

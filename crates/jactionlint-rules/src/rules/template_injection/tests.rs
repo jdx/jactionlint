@@ -712,11 +712,8 @@ fn json_deep_nesting() {
     assert!(matches!(doc, json::J::Arr(_)));
     assert!(json::parse(nest(10001, "[", "", "]").as_bytes()).is_err());
     let doc = format!(r#"{{"tools": {{"allowed": ["a"]}}, "x": {}}}"#, nest(9998, r#"{"a": "#, "{}", "}"));
-    let d = json::parse(doc.as_bytes()).unwrap();
-    assert_eq!(
-        json::strings(json::field(json::field(&d, "tools").unwrap().unwrap(), "allowed").unwrap()).unwrap(),
-        ["a"]
-    );
+    let d: Gemini = json::unmarshal(&json::parse(doc.as_bytes()).unwrap()).unwrap();
+    assert_eq!(d.tools.allowed.get(), ["a"]);
     assert!(json::parse(format!(r#"{{"x": {}}}"#, nest(10000, r#"{"a": "#, "{}", "}")).as_bytes()).is_err());
     for inner in [
         "",
@@ -751,7 +748,79 @@ fn json_deep_nesting() {
 #[test]
 fn strip_loose_json_cases() {
     let src = "{\n  // comment\n  \"a\": [\"x,]\", \"y // not a comment\",\n  ], /* block */\n  \"b\": \"q\\\"\",\n}";
-    let doc = json::parse(&strip_loose_json(src.as_bytes())).unwrap();
-    assert_eq!(json::strings(json::field(&doc, "a").unwrap()).unwrap(), ["x,]", "y // not a comment"]);
-    assert_eq!(json::string(json::field(&doc, "b").unwrap()).unwrap(), "q\"");
+    #[derive(Default)]
+    struct Doc {
+        a: json::Strings,
+        b: String,
+    }
+    impl json::Decode for Doc {
+        fn decode(&mut self, v: &json::J, err: &mut bool) {
+            json::decode_struct(v, err, &mut [("a", &mut self.a), ("b", &mut self.b)]);
+        }
+    }
+    let doc: Doc = json::unmarshal(&json::parse(&strip_loose_json(src.as_bytes())).unwrap()).unwrap();
+    assert_eq!(doc.a.get(), ["x,]", "y // not a comment"]);
+    assert_eq!(doc.b, "q\"");
+}
+
+/// `struct { Tools struct { Allowed []string } }`, the settings of the Gemini CLI.
+#[derive(Default)]
+struct Gemini {
+    tools: GeminiTools,
+}
+
+#[derive(Default)]
+struct GeminiTools {
+    allowed: json::Strings,
+    core: json::Strings,
+}
+
+impl json::Decode for Gemini {
+    fn decode(&mut self, v: &json::J, err: &mut bool) {
+        json::decode_struct(v, err, &mut [("tools", &mut self.tools)]);
+    }
+}
+
+impl json::Decode for GeminiTools {
+    fn decode(&mut self, v: &json::J, err: &mut bool) {
+        json::decode_struct(v, err, &mut [("allowed", &mut self.allowed), ("core", &mut self.core)]);
+    }
+}
+
+/// What `json.Unmarshal` of Go 1.27 leaves in the struct (checked with a Go program), or `None` for an error.
+#[test]
+fn json_unmarshal_like_go() {
+    for (src, want) in [
+        (r#"{"tools": {"allowed": ["a"]}, "tools": {"core": ["c"]}}"#, Some((vec!["a"], vec!["c"]))),
+        (r#"{"tools": {"allowed": ["a"]}, "TOOLS": {"Allowed": null}}"#, Some((vec![], vec![]))),
+        (r#"{"tools": {"allowed": ["a"]}, "tools": null}"#, Some((vec!["a"], vec![]))),
+        (r#"{"tools": {"allowed": ["a"]}, "tools": {"allowed": [null]}}"#, Some((vec!["a"], vec![]))),
+        (r#"{"tools": {"allowed": ["a", "b"]}, "tools": {"allowed": ["c"]}}"#, Some((vec!["c"], vec![]))),
+        (
+            r#"{"tools": {"allowed": ["a", "b"], "allowed": ["c"], "allowed": [null, null, "d"]}}"#,
+            Some((vec!["c", "b", "d"], vec![])),
+        ),
+        (r#"{"tools": {"allowed": ["a", "b"], "allowed": [], "allowed": [null, null]}}"#, Some((vec!["", ""], vec![]))),
+        (
+            r#"{"tools": {"allowed": ["a", "b"], "allowed": null, "allowed": [null, "x"]}}"#,
+            Some((vec!["", "x"], vec![])),
+        ),
+        // ſ (U+017F) is s ignoring case, and members without a field are skipped without a type check
+        (r#"{"toolſ": {"allowed": ["a"], "other": 1}, "other": [true]}"#, Some((vec!["a"], vec![]))),
+        (r#"{"tools": {"allowed": [1]}, "tools": {"allowed": ["a"]}}"#, None),
+        (r#"{"tools": {"allowed": 1}, "tools": {"allowed": ["a"]}}"#, None),
+        (r#"{"tools": "x", "tools": {"allowed": ["a"]}}"#, None),
+        (r#"{"tools": {"allowed": ["a"]}, "tools": []}"#, None),
+        (r#"{"tools": {"allowed": ["a"]}, "tools": {"allowed": {}}}"#, None),
+        ("[]", None),
+        ("null", Some((vec![], vec![]))),
+    ] {
+        let got = json::unmarshal::<Gemini>(&json::parse(src.as_bytes()).unwrap())
+            .ok()
+            .map(|d| (d.tools.allowed.get().to_vec(), d.tools.core.get().to_vec()));
+        let want = want.map(|(a, c)| {
+            (a.into_iter().map(String::from).collect::<Vec<_>>(), c.into_iter().map(String::from).collect::<Vec<_>>())
+        });
+        assert_eq!(got, want, "{src}");
+    }
 }

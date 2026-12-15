@@ -788,6 +788,107 @@ mod tests {
         }
     }
 
+    /// Settings with a key more than once are decoded as `json.Unmarshal` decodes them into the struct of v2: every
+    /// member decodes in order into its field, matched ignoring case, so a later object adds to an earlier one, a
+    /// null keeps what is there, and a value of the wrong type in any of them makes the settings unreadable.
+    #[test]
+    fn settings_with_duplicate_keys() {
+        let on = "on: issues\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n";
+        let claude = format!("{on}      - uses: anthropics/claude-code-action@v1\n        with:\n");
+        let gemini = format!("{on}      - uses: google-github-actions/run-gemini-cli@v0\n        with:\n");
+        let bypass = "\"permissions.defaultMode: bypassPermissions\" turns off every permission check of Claude Code";
+        let bash = "the allowed tools of Claude Code: \"Bash\" lets the agent run any shell command";
+        let shell = "skips the confirmation of a tool: \"run_shell_command\"";
+        let gate = "run-gemini-cli does not check who started it";
+        let open = "\"allowed_non_write_users\" is \"*\"";
+        for (name, head, settings, want) in [
+            (
+                "an earlier value of the wrong type",
+                &claude,
+                r#"{"permissions": {"defaultMode": 1}, "permissions": {"defaultMode": "bypassPermissions"}}"#,
+                None,
+            ),
+            (
+                "an earlier object of the wrong type",
+                &claude,
+                r#"{"permissions": 1, "permissions": {"defaultMode": "bypassPermissions"}}"#,
+                None,
+            ),
+            (
+                "an earlier nested object",
+                &claude,
+                r#"{"permissions": {"allow": ["Bash"]}, "permissions": {"defaultMode": "default"}}"#,
+                Some(bash),
+            ),
+            (
+                "a later null",
+                &claude,
+                r#"{"Permissions": {"defaultMode": "bypassPermissions"}, "permissions": null}"#,
+                Some(bypass),
+            ),
+            (
+                "a later null mode",
+                &claude,
+                r#"{"permissions": {"defaultMode": "bypassPermissions", "DEFAULTMODE": null}}"#,
+                Some(bypass),
+            ),
+            (
+                "a null element keeps the earlier one",
+                &claude,
+                r#"{"permissions": {"allow": ["Bash"]}, "PERMISSIONS": {"allow": [null]}}"#,
+                Some(bash),
+            ),
+            (
+                "a null element beyond a shorter list",
+                &claude,
+                r#"{"permissions": {"allow": ["Read", "Bash"]}, "permissions": {"allow": ["Edit"]}, "permissions": {"allow": [null, null]}}"#,
+                Some(bash),
+            ),
+            (
+                "an empty list in between",
+                &claude,
+                r#"{"permissions": {"allow": ["Read", "Bash"]}, "permissions": {"allow": []}, "permissions": {"allow": [null, null]}}"#,
+                None,
+            ),
+            (
+                "Gemini: a later empty object",
+                &gemini,
+                r#"{"tools": {"allowed": ["run_shell_command"]}, "Tools": {}}"#,
+                Some(shell),
+            ),
+            (
+                "Gemini: a shell in an earlier tools.core",
+                &gemini,
+                r#"{"coreTools": ["read_file"], "tools": {"core": ["run_shell_command"]}, "tools": {}}"#,
+                Some(gate),
+            ),
+            (
+                "Gemini: an earlier coreTools of the wrong type",
+                &gemini,
+                r#"{"coreTools": 1, "coreTools": ["read_file"]}"#,
+                Some(gate),
+            ),
+            (
+                "Gemini: limited",
+                &gemini,
+                r#"{"coreTools": ["read_file"], "tools": {"core": ["glob"]}, "tools": {}}"#,
+                None,
+            ),
+            (
+                "Claude: an earlier allow of the wrong type",
+                &format!("{claude}          allowed_non_write_users: '*'\n"),
+                r#"{"permissions": {"allow": [1]}, "permissions": {"allow": ["Read"]}}"#,
+                Some(open),
+            ),
+        ] {
+            let got = agent_msgs(&format!("{head}          settings: '{settings}'\n"));
+            match want {
+                None => assert_eq!(got, Vec::<String>::new(), "{name}"),
+                Some(want) => assert!(got.iter().any(|m| m.contains(want)), "{name}: want {want:?}, got {got:?}"),
+            }
+        }
+    }
+
     #[test]
     fn settings_with_expressions() {
         // an expression in a detail of the settings does not hide the list of tools
