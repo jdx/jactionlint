@@ -1,6 +1,8 @@
 //! The tests of rule_batch_a_util_test.go.
 
 use super::*;
+use std::collections::HashSet;
+
 use jactionlint_expr::visit_expr_node;
 
 /// `richExprWorkflow`: an expression in every field which can hold one.
@@ -211,6 +213,60 @@ fn a_string_of_two_fields_is_visited_once() {
     let mut n = 0;
     workflow_exprs(&w, &mut |_, _| n += 1);
     assert_eq!(n, 1);
+}
+
+#[test]
+fn a_string_of_two_fields_is_visited_once_in_every_section() {
+    for (section, n) in [
+        ("container: ${{ secrets.C }}", 1),
+        ("concurrency: ${{ secrets.C }}", 1),
+        ("environment: ${{ secrets.C }}", 1),
+        ("strategy: ${{ secrets.C }}", 1),
+        // Two fields with the same text are two strings
+        ("container:\n      image: ${{ secrets.C }}\n    environment: ${{ secrets.C }}", 2),
+    ] {
+        let w = parse(&format!(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    {section}\n    steps:\n      - run: echo\n"
+        ));
+        let mut got = 0;
+        workflow_exprs(&w, &mut |_, _| got += 1);
+        assert_eq!(got, n, "{section}");
+    }
+}
+
+/// An alias is parsed into a string of each field which uses it, with the position of the anchor, as in Go.
+#[test]
+fn an_alias_in_another_field_is_visited_again() {
+    let w = parse(concat!(
+        "on: push\n",
+        "jobs:\n",
+        "  a:\n",
+        "    name: &c secrets.X == 'a'\n",
+        "    runs-on: ubuntu-latest\n",
+        "    steps:\n",
+        "      - run: echo\n",
+        "  b:\n",
+        "    if: *c\n",
+        "    runs-on: ubuntu-latest\n",
+        "    steps:\n",
+        "      - run: echo\n",
+    ));
+    let mut conds = Vec::new();
+    workflow_expr_sites(&w, &mut |site| {
+        if site.cond {
+            conds.push((site.job.map(|j| j.id.value.clone()), site.str.value.clone()));
+        }
+    });
+    assert_eq!(conds, [(Some("b".to_string()), "secrets.X == 'a'".to_string())]);
+    let mut secrets = 0;
+    workflow_exprs(&w, &mut |_, o| {
+        visit_expr_node(&o.root, |n, _, entering| {
+            if entering && secret_name_of(n).is_some() {
+                secrets += 1;
+            }
+        });
+    });
+    assert_eq!(secrets, 1, "the bare condition of b is scanned");
 }
 
 #[test]

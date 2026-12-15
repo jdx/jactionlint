@@ -4,7 +4,6 @@
 //! `jactionlint_workflow::ast::walk_steps`.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 use jactionlint_core::gofmt::go_equal_fold;
 use jactionlint_expr::ExprNode;
@@ -137,10 +136,20 @@ pub struct ExprSite<'w> {
 }
 
 struct Sites<'w, 'f> {
-    /// A string can be held by two fields: `container: ${{ ... }}` is the image and the expression of the container.
-    /// Go knows such a string by its pointer; the port by its position and its value, which only the same node has.
-    seen: HashSet<(Pos, String)>,
     f: &'f mut dyn FnMut(ExprSite<'w>),
+}
+
+/// The parser puts one string in two fields where a scalar is the expression of a whole section:
+/// `container: ${{ ... }}` is the image and the expression of the container, and so for the group of `concurrency`,
+/// the name of `environment` and the expression of the matrix of `strategy`. Go visits such a string once since it
+/// is one pointer; the port skips the second field when it holds the string of the first. Other fields are never
+/// collapsed, even when a YAML alias gives them the position and the value of another, since Go parses each into a
+/// string of its own.
+fn shared<'w>(s: Option<&'w Str>, with: Option<&Str>) -> Option<&'w Str> {
+    match (s, with) {
+        (Some(s), Some(w)) if s.pos == w.pos && s.value == w.value => None,
+        _ => s,
+    }
 }
 
 impl<'w> Sites<'w, '_> {
@@ -151,9 +160,7 @@ impl<'w> Sites<'w, '_> {
     }
 
     fn emit_cow(&mut self, j: Option<&'w Job>, s: Cow<'w, Str>, cond: bool) {
-        if self.seen.insert((s.pos, s.value.clone())) {
-            (self.f)(ExprSite { job: j, str: s, cond });
-        }
+        (self.f)(ExprSite { job: j, str: s, cond });
     }
 
     fn all(&mut self, j: Option<&'w Job>, ss: Option<&'w Vec<Str>>) {
@@ -217,7 +224,7 @@ impl<'w> Sites<'w, '_> {
     fn conc(&mut self, j: Option<&'w Job>, c: Option<&'w Concurrency>) {
         if let Some(c) = c {
             self.emit(j, c.expression.as_ref(), false);
-            self.emit(j, c.group.as_ref(), false);
+            self.emit(j, shared(c.group.as_ref(), c.expression.as_ref()), false);
             self.emit(j, c.queue.as_ref(), false);
             self.bool(j, c.cancel_in_progress.as_ref());
         }
@@ -226,7 +233,7 @@ impl<'w> Sites<'w, '_> {
     fn container(&mut self, j: Option<&'w Job>, c: Option<&'w Container>) {
         let Some(c) = c else { return };
         self.emit(j, c.expression.as_ref(), false);
-        self.emit(j, c.image.as_ref(), false);
+        self.emit(j, shared(c.image.as_ref(), c.expression.as_ref()), false);
         if let Some(cr) = &c.credentials {
             self.emit(j, cr.expression.as_ref(), false);
             self.emit(j, cr.username.as_ref(), false);
@@ -278,7 +285,7 @@ impl<'w> Sites<'w, '_> {
         self.conc(jo, j.concurrency.as_ref());
         if let Some(e) = &j.environment {
             self.emit(jo, e.expression.as_ref(), false);
-            self.emit(jo, e.name.as_ref(), false);
+            self.emit(jo, shared(e.name.as_ref(), e.expression.as_ref()), false);
             self.emit(jo, e.url.as_ref(), false);
             self.bool(jo, e.deployment.as_ref());
         }
@@ -300,7 +307,7 @@ impl<'w> Sites<'w, '_> {
             self.bool(jo, st.fail_fast.as_ref());
             self.int(jo, st.max_parallel.as_ref());
             if let Some(m) = &st.matrix {
-                self.emit(jo, m.expression.as_ref(), false);
+                self.emit(jo, shared(m.expression.as_ref(), st.expression.as_ref()), false);
                 for r in m.rows.iter().flat_map(|m| m.values()) {
                     self.emit(jo, r.expression.as_ref(), false);
                     for v in &r.values {
@@ -363,7 +370,7 @@ impl<'w> Sites<'w, '_> {
 /// which looks at expressions does not miss one in `strategy:`, the timeouts or `continue-on-error:`. The test
 /// `visits_every_expression` keeps it in sync with the syntax tree.
 pub fn workflow_expr_sites<'w>(w: &'w Workflow, f: &mut dyn FnMut(ExprSite<'w>)) {
-    let mut x = Sites { seen: HashSet::new(), f };
+    let mut x = Sites { f };
     x.emit(None, w.name.as_ref(), false);
     x.emit(None, w.run_name.as_ref(), false);
     x.permissions(None, w.permissions.as_ref());
