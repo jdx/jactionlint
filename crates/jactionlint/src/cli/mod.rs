@@ -49,8 +49,12 @@ pub fn args_from_os<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Resu
     Ok(out)
 }
 
-/// `installedFrom`.
-const INSTALLED_FROM: &str = "installed by building from source";
+/// `installedFrom`, which v2 sets with `-ldflags -X`: the release workflow (release-v3.yaml) builds with
+/// `JACTIONLINT_INSTALLED_FROM` set to "installed by downloading from release page" or "installed from PyPI".
+const INSTALLED_FROM: &str = match option_env!("JACTIONLINT_INSTALLED_FROM") {
+    Some(s) => s,
+    None => "installed by building from source",
+};
 
 /// `onlineEnvName`.
 const ONLINE_ENV: &str = "JACTIONLINT_ONLINE";

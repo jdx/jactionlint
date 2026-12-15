@@ -1,0 +1,472 @@
+name: Release v3
+
+# Builds the release of v3, the Rust port (docs/rust-port.md), and attaches it to the draft that release-plz made.
+#
+# release-plz.yaml calls this workflow for a `jactionlint-v*` tag, after release-plz has published the crates, tagged
+# them and drafted the GitHub pre-release of `jactionlint`, and before it publishes that draft. A release is never
+# visible without its assets. It is the counterpart of release.yaml, which builds v2 from the Go code with GoReleaser
+# for the `v*.*.*` tags; the two never run for the same tag.
+#
+# What it makes, like GoReleaser does for v2 (.goreleaser.yaml):
+# - the archives jactionlint_VERSION_OS_ARCH.tar.gz (.zip for Windows) for the eleven platforms of v2, with the same
+#   files, and jactionlint_VERSION_checksums.txt, on the draft, with a packslip;
+# - the image ghcr.io/jdx/jactionlint:VERSION, from those binaries (Dockerfile.v3). v2 pushes `X.Y.Z` and `latest`; a
+#   version of the port, such as 3.0.0-alpha.1, is neither, and this workflow never pushes `latest`;
+# - the Homebrew cask and the wheels for PyPI, as artifacts of the run. Neither is published until the switch to
+#   Rust: the cask of main and the PyPI project stay the ones of v2 (docs/rust-port.md says what the switch changes).
+#
+# To build a release again after a failure, re-run the failed jobs of the release-plz run: the draft takes the assets
+# again (`--clobber`), and a published release refuses them.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the release, jactionlint-vVERSION
+        required: true
+        type: string
+    secrets:
+      CERTIFICATES_P12:
+        required: true
+      CERTIFICATES_P12_PASS:
+        required: true
+      APPLE_API_KEY_P8:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER_ID:
+        required: true
+
+permissions: {}
+
+# One upload of assets per tag. The caller runs one release at a time already; this group is its own, since a called
+# workflow that took the group of its caller would wait for itself.
+concurrency:
+  group: release-v3-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Without the symbol table, as GoReleaser builds v2 (-ldflags "-s -w"): a quarter of the size of the binary
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  source:
+    name: Resolve the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+      # Every job builds the commit of the tag, and names the archives with the version of the tag, which must be the
+      # one of the crate: the binary prints it with --version
+      - name: Pin the commit and the version
+        id: source
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version="${TAG#jactionlint-v}"
+          if [[ "$TAG" != jactionlint-v* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::$TAG is not a tag of the jactionlint crate, jactionlint-vX.Y.Z or jactionlint-vX.Y.Z-alpha.N"
+            exit 1
+          fi
+          crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/jactionlint/Cargo.toml | head -n 1)"
+          if [[ "$crate" != "$version" ]]; then
+            echo "::error::the tag $TAG names $version, and crates/jactionlint/Cargo.toml has $crate"
+            exit 1
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # The platforms of the archives of v2, by GoReleaser's names (OS_ARCH). The Linux binaries are static (musl), as the
+  # Go ones are (CGO_ENABLED=0), and like the FreeBSD ones they are built by cross in its images. macOS and Windows
+  # build natively. `wheel` marks the six platforms of the wheels of v2.
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: source
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      # One platform failing does not cancel the others; the package job needs all of them anyway
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin_amd64
+            target: x86_64-apple-darwin
+            runner: macos-latest
+            wheel: true
+          - platform: darwin_arm64
+            target: aarch64-apple-darwin
+            runner: macos-latest
+            wheel: true
+            smoke: true
+          - platform: linux_386
+            target: i686-unknown-linux-musl
+            runner: ubuntu-latest
+            cross: true
+            smoke: true
+          - platform: linux_armv6
+            target: arm-unknown-linux-musleabihf
+            runner: ubuntu-latest
+            cross: true
+          - platform: linux_amd64
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            cross: true
+            wheel: true
+            smoke: true
+          - platform: linux_arm64
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-latest
+            cross: true
+            wheel: true
+          - platform: windows_386
+            target: i686-pc-windows-msvc
+            runner: windows-latest
+            smoke: true
+          - platform: windows_amd64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            wheel: true
+            smoke: true
+          - platform: windows_arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            wheel: true
+            smoke: true
+          - platform: freebsd_386
+            target: i686-unknown-freebsd
+            runner: ubuntu-latest
+            cross: true
+          - platform: freebsd_amd64
+            target: x86_64-unknown-freebsd
+            runner: ubuntu-latest
+            cross: true
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      EXE: ${{ startsWith(matrix.platform, 'windows_') && '.exe' || '' }}
+      # aws-lc-sys (rustls) needs NASM for Windows on x86, or its prebuilt objects
+      AWS_LC_SYS_PREBUILT_NASM: ${{ startsWith(matrix.platform, 'windows_') && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - name: Install the Rust target
+        if: ${{ !matrix.cross }}
+        shell: bash
+        run: rustup target add "$TARGET"
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        if: ${{ matrix.cross }}
+        with:
+          # The images of cross are those of its version: Cross.toml uses them
+          tool: cross@0.2.5
+      # The release binary says that it was downloaded from the release page, and the one of the wheel that it was
+      # installed from PyPI (INSTALLED_FROM in crates/jactionlint/src/cli/mod.rs, `installedFrom` of v2). The second
+      # build only compiles the jactionlint crate again. No cache: nothing restored from one may end up in a release.
+      - name: Build
+        shell: bash
+        env:
+          CROSS: ${{ matrix.cross && 'true' || '' }}
+          WHEEL: ${{ matrix.wheel && 'true' || '' }}
+        run: |
+          set -euo pipefail
+          build() {
+            if [[ -n "$CROSS" ]]; then
+              cross build --release --locked --package jactionlint --target "$TARGET"
+            else
+              cargo build --release --locked --package jactionlint --target "$TARGET"
+            fi
+            mkdir -p "out/$1"
+            cp "target/$TARGET/release/jactionlint$EXE" "out/$1/"
+          }
+          JACTIONLINT_INSTALLED_FROM="installed by downloading from release page" build release
+          if [[ -n "$WHEEL" ]]; then
+            JACTIONLINT_INSTALLED_FROM="installed from PyPI" build pypi
+          fi
+          ls -lR out
+      - uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466 # v7
+        if: ${{ runner.os == 'macOS' }}
+        with:
+          p12-file-base64: ${{ secrets.CERTIFICATES_P12 }}
+          p12-password: ${{ secrets.CERTIFICATES_P12_PASS }}
+      # As in release.yaml: the certificate file holds two valid Developer ID certificates with the same name (a
+      # renewal), so signing by name fails with "ambiguous". The SHA-1 hash of one of them is unambiguous. Apple
+      # notarizes only a binary with the hardened runtime and a secure timestamp.
+      - name: Sign the macOS binaries
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          set -euo pipefail
+          identity="$(security find-identity -v -p codesigning signing_temp.keychain-db | awk '/Developer ID Application/ {print $2; exit}')"
+          test -n "$identity"
+          for binary in out/*/jactionlint; do
+            codesign --force --sign "$identity" --options runtime --timestamp --prefix dev.jdx. "$binary"
+            codesign --verify --verbose=2 "$binary"
+          done
+      # As in release.yaml: Gatekeeper wants a notarization ticket for an archive downloaded in a browser. The ticket
+      # stays on Apple's side, keyed to the cdhash of the signed binary, so nothing here changes the binary. The binary
+      # of the wheel is signed but not notarized, as pip sets no quarantine bit.
+      - name: Notarize the macOS binary
+        if: ${{ runner.os == 'macOS' }}
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER_ID" ]; then
+            echo "::error title=Notarization credentials missing::App Store Connect credentials are required for macOS releases."
+            exit 1
+          fi
+
+          # Outside the workspace, so no later step can sweep the key into an artifact, and removed even when
+          # notarization fails
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$work/key.p8"
+
+          # notarytool takes a container, never a bare executable
+          ditto -c -k --norsrc --noextattr out/release/jactionlint "$work/submission.zip"
+
+          # `--wait` is not a gate on its own: it can return zero on an Invalid submission, so the reported status
+          # decides
+          result="$(xcrun notarytool submit "$work/submission.zip" \
+            --key "$work/key.p8" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER_ID" \
+            --output-format json \
+            --timeout 30m \
+            --wait)"
+          echo "$result"
+
+          status="$(printf '%s' "$result" | plutil -extract status raw -o - -)"
+          id="$(printf '%s' "$result" | plutil -extract id raw -o - -)"
+          if [ "$status" != "Accepted" ]; then
+            echo "::error::notarization returned $status for submission $id"
+            xcrun notarytool log "$id" \
+              --key "$work/key.p8" \
+              --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER_ID" || true
+            exit 1
+          fi
+          echo "notarized: submission $id"
+      # The binaries that the runner can execute
+      - name: Check the binaries run
+        if: ${{ matrix.smoke }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for binary in out/*/"jactionlint$EXE"; do
+            "$binary" --version
+          done
+          out/release/"jactionlint$EXE" --version | grep -qx 'installed by downloading from release page'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.platform }}
+          path: out/
+          # Only for the jobs below
+          retention-days: 1
+          if-no-files-found: error
+
+  # The archives, their checksums and the packslip, on the draft
+  package:
+    name: Attach to the release
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # Uploads to the draft
+      contents: write
+      # The packslip is signed with the OIDC identity of this job
+      id-token: write
+      # and attests the archives
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        with:
+          ruby-version: '3.3'
+      # As in release.yaml: ronn-ng, the maintained fork, and only the roff page
+      - run: gem install --no-document ronn-ng # jactionlint ignore=adhoc-packages
+      - run: ronn --roff ./man/jactionlint.1.ronn
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: binary-*
+      # The files of the archives of .goreleaser.yaml, in the same places: the binary at the top, then the documents.
+      # Only the Markdown guides of docs/: its package.json in an archive makes installers such as pnpm take it as the
+      # manifest of this package.
+      - name: Make the archives
+        run: |
+          set -euo pipefail
+          platforms=(darwin_amd64 darwin_arm64 freebsd_386 freebsd_amd64 linux_386 linux_amd64 linux_arm64 linux_armv6
+            windows_386 windows_amd64 windows_arm64)
+          files=(README.md LICENSE.txt NOTICE.md CONTRIBUTING.md docs/*.md man/jactionlint.1)
+          mkdir dist
+          for p in "${platforms[@]}"; do
+            stage="stage/$p"
+            mkdir -p "$stage"
+            cp --parents "${files[@]}" "$stage/"
+            exe=jactionlint
+            if [[ "$p" == windows_* ]]; then exe=jactionlint.exe; fi
+            # An artifact does not keep the mode of a file
+            install -m 0755 "artifacts/binary-$p/release/$exe" "$stage/$exe"
+            name="jactionlint_${VERSION}_${p}"
+            if [[ "$p" == windows_* ]]; then
+              (cd "$stage" && zip -q -X -r "../../dist/$name.zip" "$exe" "${files[@]}")
+            else
+              tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" "$exe" "${files[@]}"
+            fi
+          done
+          (cd dist && sha256sum -- jactionlint_* > "jactionlint_${VERSION}_checksums.txt")
+          cat "dist/jactionlint_${VERSION}_checksums.txt"
+          test "$(wc -l < "dist/jactionlint_${VERSION}_checksums.txt")" -eq "${#platforms[@]}"
+      # release-plz drafted the release; a published one is immutable and refuses assets
+      - name: Upload to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]]; then
+            echo "::error::refusing to replace the assets of the published release $TAG"
+            exit 1
+          fi
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+      # A packslip (https://packslip.dev) of the archives, as for v2, so that mise installs a release with the packslip
+      # backend. It attests the archives, and is uploaded to the draft too.
+      - uses: jdx/packslip@2af36e792faa28130987c8af509e475c7458405d # v1.6.0
+        with:
+          tag: ${{ inputs.tag }}
+          version: ${{ needs.source.outputs.version }}
+          commit: ${{ needs.source.outputs.commit }}
+          artifacts: dist/jactionlint_*.tar.gz dist/jactionlint_*.zip
+          bin: jactionlint
+      # The cask of this release, for the switch to Rust to commit to Casks/ instead of GoReleaser. Until then Homebrew
+      # users get v2, and the cask is only an artifact of the run.
+      - name: Write the Homebrew cask
+        run: |
+          mkdir cask
+          bash ./scripts/homebrew-cask.bash "$VERSION" jactionlint-v "dist/jactionlint_${VERSION}_checksums.txt" > cask/jactionlint.rb
+          cat cask/jactionlint.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-cask
+          path: cask/jactionlint.rb
+          if-no-files-found: error
+
+  # The wheels of the binaries, in the layout of the go-to-wheel wheels of v2 (scripts/binary-to-wheel.py). They are
+  # built and installed here, and left as an artifact of the run: PyPI gets them at the switch to Rust (the pypi job
+  # of release-plz.yaml).
+  wheels:
+    name: Build the wheels
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: binary-*
+      - name: Build the wheels
+        run: |
+          set -euo pipefail
+          for p in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64 windows_arm64; do
+            exe=jactionlint
+            if [[ "$p" == windows_* ]]; then exe=jactionlint.exe; fi
+            python3 -I ./scripts/binary-to-wheel.py --version "$VERSION" --platform "$p" \
+              --binary "artifacts/binary-$p/pypi/$exe" --readme README.md --out-dir wheels
+          done
+          ls -l wheels
+      - name: Install the wheel of this runner
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-index wheels/*manylinux_2_17_x86_64.whl
+          "$RUNNER_TEMP/venv/bin/jactionlint" --version
+          "$RUNNER_TEMP/venv/bin/jactionlint" --version | grep -qx 'installed from PyPI'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels
+          path: wheels/*.whl
+          if-no-files-found: error
+
+  # The image of the port, from the static Linux binaries of the release. Its tag is the version of the release, such as
+  # 3.0.0-alpha.1, which no tag of v2 (2.X.Y and latest) can be.
+  docker:
+    name: Push the image
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Pushes to ghcr.io
+      packages: write
+    env:
+      IMAGE: ghcr.io/jdx/jactionlint:${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: binary-linux_*64
+      # The build context of BINARY=prebuilt in Dockerfile.v3
+      - name: Prepare the build context
+        run: |
+          for p in linux_amd64 linux_arm64; do
+            install -D -m 0755 "artifacts/binary-$p/release/jactionlint" "context/$p/jactionlint"
+          done
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: context
+          file: Dockerfile.v3
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BINARY=prebuilt
+          push: true
+          tags: ${{ env.IMAGE }}
+      - name: Check the image
+        run: docker container run --rm
+          --mount type=bind,source="$(pwd)",target=/mnt/app
+          --workdir /mnt/app
+          -- "$IMAGE" --version
