@@ -1,7 +1,7 @@
 package jactionlint
 
 import (
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -59,9 +59,11 @@ func quotes(ss []string) string {
 	return b.build()
 }
 
+// sortedQuotes quotes the strings in sorted order. It sorts a copy: callers pass slices which others read at the
+// same time, such as the webhook types of AllWebhookTypes and the configuration variables, which every file linted
+// in parallel looks up.
 func sortedQuotes(ss []string) string {
-	sort.Strings(ss)
-	return quotes(ss)
+	return quotes(slices.Sorted(slices.Values(ss)))
 }
 
 func quotesAll(sss ...[]string) string {
