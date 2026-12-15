@@ -86,12 +86,60 @@ pub fn ported_line(line: &str) -> bool {
 
 /// Whether a finding of the port is one which the golden files compare.
 pub fn ported_finding(e: &Error) -> bool {
+    // The rules expression and workflow-call both report a reusable workflow which cannot be read, at the same place
+    // with the same message, and v2 keeps the one of workflow-call: until that rule is ported, the golden files have
+    // no line of it to compare
+    if e.id == "invalid-local-workflow" && !ported_kinds().contains("workflow-call") {
+        return false;
+    }
     ported_kinds().contains(&e.kind)
+}
+
+/// A regular expression of Go for the regex crate: a brace which does not make a repetition (`{.+}`) is a literal in
+/// Go and an error in the regex crate.
+fn go_regex(re: &str) -> String {
+    let b = re.as_bytes();
+    let mut out = String::with_capacity(re.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if i + 1 < b.len() => {
+                out.push_str(&re[i..i + 2]);
+                i += 2;
+                continue;
+            }
+            b'{' => {
+                let rest = &re[i + 1..];
+                let n = rest.find('}').filter(|&j| {
+                    let q = &rest[..j];
+                    let (lo, hi) = q.split_once(',').unwrap_or((q, ""));
+                    !lo.is_empty() && lo.bytes().all(|c| c.is_ascii_digit()) && hi.bytes().all(|c| c.is_ascii_digit())
+                });
+                match n {
+                    Some(j) => {
+                        out.push_str(&re[i..i + j + 2]);
+                        i += j + 2;
+                        continue;
+                    }
+                    None => out.push_str("\\{"),
+                }
+            }
+            b'}' => out.push_str("\\}"),
+            _ => {
+                let c = re[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 fn matches(want: &str, have: &str) -> bool {
     if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
-        regex::Regex::new(&want[1..want.len() - 1]).unwrap().is_match(have)
+        regex::Regex::new(&go_regex(&want[1..want.len() - 1])).unwrap().is_match(have)
     } else {
         want == have
     }
@@ -110,14 +158,12 @@ pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
         e.filepath = e.filepath.replace('\\', "/");
     }
     let actual: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
-    // A regular expression which does not end with the kind (`/test\.yaml:5:14: label "macos-12" is unknown/`) is
-    // compared when it matches a finding of a ported rule; otherwise it is about a rule which is not ported
+    // A regular expression which does not name the kind (`/{string => string}/`) is compared when it matches a
+    // finding of a ported rule: its kind cannot be told otherwise
+    let kindless = |l: &str| kind_of(l).is_none() && l.len() > 1 && l.starts_with('/') && l.ends_with('/');
     let expected: Vec<String> = text
         .lines()
-        .filter(|l| {
-            ported_line(l)
-                || (kind_of(l).is_none() && l.len() > 1 && l.starts_with('/') && actual.iter().any(|h| matches(l, h)))
-        })
+        .filter(|l| ported_line(l) || (kindless(l) && actual.iter().any(|a| matches(l, a))))
         .map(str::to_string)
         .collect();
     if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
