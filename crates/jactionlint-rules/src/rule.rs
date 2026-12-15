@@ -289,6 +289,7 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 static PORTED: &[&RuleFactory] = &[
     &crate::rules::action::FACTORY,
     &crate::rules::action_input_dependencies::FACTORY,
+    &crate::rules::adhoc_packages::FACTORY,
     &crate::rules::anonymous_definition::FACTORY,
     &crate::rules::argument_injection::FACTORY,
     &crate::rules::artipacked::FACTORY,
@@ -340,6 +341,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::typosquat_uses::FACTORY,
     &crate::rules::ubuntu_slim_limits::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
+    &crate::rules::unpinned_tools::FACTORY,
     &crate::rules::unreachable_required_check::FACTORY,
     &crate::rules::unredacted_secrets::FACTORY,
     &crate::rules::unsound_contains::FACTORY,

@@ -2,6 +2,7 @@
 
 pub mod action;
 pub mod action_input_dependencies;
+pub mod adhoc_packages;
 pub mod anonymous_definition;
 pub mod argument_injection;
 pub mod artipacked;
@@ -67,6 +68,7 @@ pub(crate) mod triggers_util;
 pub mod typosquat_uses;
 pub mod ubuntu_slim_limits;
 pub mod unpinned_images;
+pub mod unpinned_tools;
 pub mod unreachable_required_check;
 pub mod unredacted_secrets;
 pub mod unsound_contains;
