@@ -279,6 +279,8 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 /// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
 /// when it is ported (docs/rust-port.md, "How to port a rule").
 static PORTED: &[&RuleFactory] = &[
+    &crate::rules::action::FACTORY,
+    &crate::rules::action_input_dependencies::FACTORY,
     &crate::rules::artipacked::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
@@ -341,10 +343,12 @@ pub fn new_builtin_rules(env: &mut RuleEnv<'_>) -> Vec<(&'static RuleFactory, Bo
     rules
 }
 
-/// The kinds of the findings which the port reports like v2: the kind of the parsers and the names of the ported
-/// rules. The golden tests compare the findings of these kinds.
+/// The kinds of the findings which the port reports like v2: the kind of the parsers, the names of the ported
+/// rules and their IDs (a finding of `errorIDAt` has the kind of its ID, and action-input-dependencies reports
+/// `missing-action-input` of the rule action). The golden tests compare the findings of these kinds.
 pub fn ported_kinds() -> BTreeSet<&'static str> {
     let mut s: BTreeSet<&'static str> = factories().iter().map(|f| f.name).collect();
+    s.extend(ported_rule_ids());
     s.insert(SYNTAX_CHECK_KIND);
     s
 }

@@ -1,6 +1,7 @@
 //! The rules, one module per rule implementation (one `rule_*.go` file of v2), named after the file.
 
 pub mod action;
+pub mod action_input_dependencies;
 pub mod artipacked;
 pub mod bot_conditions;
 pub mod cache_poisoning;
