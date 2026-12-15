@@ -104,6 +104,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **The missing-permissions fix and `parallel:`.** v2 decides whether "contents: read" is enough from the actions of
   a job's direct steps only, so an unknown action inside a `parallel:` group still gets a safe fix; the port looks at
   the steps of the groups too, and such an action makes the fix unsafe.
+- **`update` and `parallel:`.** v2 reads the `uses:` of a job's direct steps only, so `update --check` and
+  `--apply` miss an action used inside a `parallel:` group; the port walks the steps of the groups too.
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
 - **Unused and expired entries of "ignores".** Each run of a `Linter` starts with no state about the entries: v2

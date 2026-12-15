@@ -603,7 +603,7 @@ fn find_update_sites(src: &[u8]) -> Result<Vec<UpdateSite<'_>>, String> {
     Ok(sites)
 }
 
-/// The `uses:` of each step of a sequence.
+/// The `uses:` of each step of a sequence, and of the steps of its `parallel:` groups, which v2 does not read.
 fn for_steps(seq: Option<&NodeRef>, add: &mut dyn FnMut(Option<&NodeRef>)) {
     let Some(seq) = seq else { return };
     if seq.kind != Kind::Sequence {
@@ -611,6 +611,7 @@ fn for_steps(seq: Option<&NodeRef>, add: &mut dyn FnMut(Option<&NodeRef>)) {
     }
     for step in &seq.content {
         add(map_value(Some(step), "uses"));
+        for_steps(map_value(Some(step), "parallel"), add);
     }
 }
 
@@ -1404,5 +1405,17 @@ mod tests {
         assert_eq!(&src[sites[1].comment_at..sites[1].comment_at + 7], b" v1.2.3");
         let action = b"runs:\n  using: composite\n  steps:\n    - uses: o/r@v1\n";
         assert_eq!(find_update_sites(action).unwrap().len(), 1);
+    }
+
+    /// The actions of the steps of `parallel:` groups, nested too, are update sites, where v2 skips them.
+    #[test]
+    fn sites_in_parallel_groups() {
+        let src = b"on: push\njobs:\n  b:\n    runs-on: x\n    steps:\n      - uses: o/a@v1\n      - parallel:\n          - uses: o/b@v1\n          - parallel:\n              - uses: o/c@v1\n          - run: echo\n";
+        let got: Vec<(usize, usize, String)> =
+            find_update_sites(src).unwrap().iter().map(|s| (s.line, s.col, s.spec.clone())).collect();
+        assert_eq!(
+            got,
+            vec![(6, 15, "o/a@v1".to_string()), (8, 19, "o/b@v1".to_string()), (10, 23, "o/c@v1".to_string())]
+        );
     }
 }
