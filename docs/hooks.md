@@ -126,7 +126,7 @@ The `pre-commit` and `fix` hooks still run `linters` only. hk runs the batches i
 
 ## pre-commit
 
-The [pre-commit](https://pre-commit.com) hooks published by the jactionlint repository are deprecated. All four hook IDs below still work; this does not deprecate jactionlint itself or require you to stop using pre-commit. Existing configs pinned to an older tag or commit keep using the hooks at that revision.
+The [pre-commit](https://pre-commit.com) hooks published by the jactionlint repository are deprecated. With a `rev` of v2 all four hook IDs below still work, and with a `rev` of v3 only `jactionlint-docker` and `jactionlint-system` do ([Choose a hook](#choose-a-hook) says why). This does not deprecate jactionlint itself or require you to stop using pre-commit. Existing configs pinned to an older tag or commit keep using the hooks at that revision.
 
 For new setups, use the [hk integration](#hk), or keep pre-commit and replace the jactionlint repository entry in your `.pre-commit-config.yaml` with a [repository-local hook](https://pre-commit.com/#repository-local-hooks):
 
