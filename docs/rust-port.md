@@ -786,12 +786,14 @@ The pull request `rust/s13-switch` made v3 the release and deleted the Go code. 
 2. **Retire the Go release.** release.yaml, .goreleaser.yaml, release-please.yaml, release-please-config.json and
    its manifest are deleted, and auto-merge-release.yaml merges the release-plz branch. What release.yaml did after
    the release is in release-plz.yaml: the sponsor section of the notes, `comment-release-fixes`, the download check
-   (`scripts/download-jactionlint.bash VERSION`), and the commit that bumps the version of the download script,
-   the lines marked `x-release-version` (`action.yml`, docs/.vitepress/version.ts,
-   docs/ci.md) and the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the
-   `bump-version` job). The release-please `generate` job became the weekly workflow generate.yaml, which opens a pull
+   (`scripts/download-jactionlint.bash VERSION`), and the commit that bumps the version of the download script and
+   the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the `bump-version` job). The release-please `generate` job became the weekly workflow generate.yaml, which opens a pull
    request.
-3. **action.yml.** Its `version` default is bumped by the commit of item 2. The download script needed no change.
+3. **action.yml.** Its `version` default and the other lines marked `x-release-version` (docs/.vitepress/version.ts,
+   docs/ci.md) are set in the release pull request by the `release-pr` job, as release-please did, so that the
+   tagged commit carries its own version: `uses: jdx/jactionlint@v3.0.0`, or the commit of that tag, downloads 3.0.0.
+   `bump-version` sets them again on main in case the release pull request was merged before that step. The download
+   script needed no change.
 4. **Homebrew.** The cask that the `package` job writes is committed to Casks/jactionlint.rb on main by the
    `bump-version` job, with `RELEASE_PLZ_TOKEN` (main is protected), once the release is published.
 5. **PyPI.** The `pypi` job of release-plz.yaml publishes the wheels of every release that is not a pre-release,

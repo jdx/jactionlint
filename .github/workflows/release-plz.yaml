@@ -233,11 +233,12 @@ jobs:
           version="$("$dir/jactionlint" --version)"
           [ "${version%%$'\n'*}" = "${TAG#v}" ]
 
-  # The version that users copy names the release only once it is published, so the release pull request cannot bump
-  # it: the default of the download script and of action.yml, the lines marked `x-release-version` (the image tag and
-  # the version of the site), and the action examples of the docs, which pin the release by commit
-  # hash as the default profile asks. The same commit updates the Homebrew cask, whose URLs name the assets of the
-  # release. Not for a pre-release, which users do not get by default.
+  # What names the published release, which the release pull request cannot bump: the default of the download
+  # script, which users fetch from main, and the action examples of the docs, which pin the release by commit hash as
+  # the default profile asks. The same commit updates the Homebrew cask, whose URLs name the assets of the release.
+  # The lines marked `x-release-version` (action.yml, the image tag, the version of the site) are set in the release
+  # pull request (the release-pr job), so the tagged commit carries them; they are set here again in case that step
+  # did not run before the merge. Not for a pre-release, which users do not get by default.
   bump-version:
     name: Bump the version on main
     needs: [release, upload-assets, publish-release]
@@ -314,8 +315,50 @@ jobs:
           persist-credentials: false
       # Opens or updates the pull request with the token of jdx, so that CI runs on it
       - name: Run release-plz
+        id: release-plz
         uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      # The tagged commit carries its own version: `uses: jdx/jactionlint@vX.Y.Z`, or the commit of that tag, which the
+      # docs pin, downloads the default `version` of action.yml. release-please bumped it in the release pull request
+      # of v2; release-plz bumps only the crates and their changelogs, so this step sets the lines marked
+      # x-release-version on the branch of the pull request to the version of the crate jactionlint. What needs the
+      # published release (the download script, the cask, the commit hash in the docs) waits for bump-version. The
+      # commit is the bot's, so that release-plz keeps updating the pull request instead of recreating it. A
+      # pre-release leaves the defaults at the last release.
+      - name: Find the branch of the release pull request
+        id: pr
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        env:
+          PR: ${{ steps.release-plz.outputs.pr }}
+        run: echo "branch=$(jq -r '.head_branch // ""' <<<"$PR")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.pr.outputs.branch != '' }}
+        with:
+          ref: ${{ steps.pr.outputs.branch }}
+          # The push to the branch of the pull request, with the token of jdx so that CI runs on the commit
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Set the version of action.yml and the docs in the release pull request
+        if: ${{ steps.pr.outputs.branch != '' }}
+        env:
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/jactionlint/Cargo.toml | head -n 1)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "jactionlint $version is a pre-release: the defaults stay at the last release"
+            exit 0
+          fi
+          for f in action.yml docs/.vitepress/version.ts docs/ci.md; do
+            sed -i -E "/x-release-version/ s/[0-9]+\.[0-9]+\.[0-9]+/${version}/" "$f"
+            grep -q "${version}.*x-release-version" "$f"
+          done
+          if git diff --quiet; then
+            echo "action.yml and the docs already name ${version}"
+            exit 0
+          fi
+          git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
+            commit -am "chore(release): set the version of action.yml and the docs to ${version}"
+          git push origin "HEAD:${BRANCH}"
