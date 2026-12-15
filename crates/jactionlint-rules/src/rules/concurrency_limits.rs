@@ -1,0 +1,330 @@
+//! The port of rule_concurrency_limits.go: workflows without a concurrency limit. By default GitHub runs every
+//! instance of a workflow at once even when a newer run supersedes the older ones, which wastes runner minutes and
+//! can race on artifacts.
+//!
+//! The fix that adds the block (`fixConcurrencyLimits`) edits the source with the `srcDoc` of fix_source.go, which
+//! comes with the fixes (step 11). Until then a finding which v2 can fix has neither a fix nor a reason why not.
+
+use std::sync::LazyLock;
+
+use jactionlint_core::{NoFix, NoFixCode};
+use jactionlint_workflow::ast::{Event, Pos, Workflow, go_space};
+use regex::bytes::Regex;
+
+use super::concurrency_cancels_release::{CALLER_EVENT, release_signal};
+use super::triggers_util::{config_rule_enabled, tag_filter_matches};
+use crate::pass::{Pass, VisitResult};
+use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::helpers::{PULL_REQUEST_EVENTS, first_key_line, is_copilot_setup_steps, only_workflow_call};
+use crate::support::refs::{Scenario, job_ids_in_order};
+
+const ID: &str = "concurrency-limits";
+
+/// `RuleConcurrencyLimits`.
+pub struct RuleConcurrencyLimits {
+    base: RuleBase,
+    src: Vec<u8>,
+    path: String,
+}
+
+impl RuleConcurrencyLimits {
+    /// `NewRuleConcurrencyLimits`: the source is used to find where to report a workflow without any concurrency
+    /// setting. It can be empty.
+    pub fn new(path: &str, src: &[u8]) -> RuleConcurrencyLimits {
+        RuleConcurrencyLimits {
+            base: RuleBase::new(ID, "Checks that workflows limit concurrent runs with \"concurrency:\""),
+            src: src.to_vec(),
+            path: path.to_string(),
+        }
+    }
+}
+
+/// `strings.Fields` joined with single spaces.
+fn fields_joined(s: &str) -> String {
+    s.split(go_space).filter(|f| !f.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// `scheduledMessage`: the advice for a workflow that only a schedule or a manual run starts and that has no
+/// concurrency. A run of it is not superseded by a newer commit, so the advice names a group that keeps runs from
+/// overlapping and does not suggest "cancel-in-progress: true": a cancelled scheduled run is not started again and
+/// can leave its work half done. The fix is never offered, because the right group is the choice of the author.
+fn scheduled_message(w: &Workflow, path: &str) -> String {
+    let mut group = "${{ github.workflow }}".to_string();
+    if calls_reusable_workflow(w) {
+        group += &caller_group_suffix(w, path);
+    }
+    // The group of a workflow and the groups of its jobs are one namespace and at most one run holds a group, so a
+    // job in the group of its own workflow run waits for the run that contains it. Take a group no job uses.
+    let used: Vec<String> = w
+        .jobs
+        .iter()
+        .flat_map(|m| m.values())
+        .filter_map(|j| j.concurrency.as_ref()?.group.as_ref())
+        .map(|g| fields_joined(&g.value.replace("{{", "{{ ").replace("}}", " }}")))
+        .collect();
+    while used.contains(&group) {
+        group += "-workflow";
+    }
+    let mut msg = format!(
+        "workflow has no \"concurrency:\", so a run that a schedule or a person starts executes at the same time as a run that is still going. add a top-level \"concurrency:\" with a \"group:\" such as \"{group}\", so that a new run waits for the running one. do not add \"cancel-in-progress: true\" unless a run can be thrown away without losing work: nothing supersedes such a run, so a cancelled one is not started again. only one run can wait, and a newer run that is waiting replaces the older one that is waiting, so an occurrence can be skipped: add \"queue: max\" (up to 100 runs wait) when every occurrence must run"
+    );
+    if w.on
+        .iter()
+        .flatten()
+        .any(|e| matches!(e, Event::WorkflowDispatch(d) if d.inputs.as_ref().is_some_and(|i| !i.is_empty())))
+    {
+        msg += ". for a manual run that takes inputs add them to the group, so that runs with other inputs do not replace each other";
+    }
+    msg
+}
+
+/// `releaseReason`: why the workflow releases or deploys something, `None` when it does not: it runs on the release
+/// event or on pushed tags, or a job has an environment or publishes or deploys when the workflow is run by one of
+/// its events. cancel-in-progress must not be recommended for such a workflow, see concurrency-cancels-release.
+fn release_reason(w: &Workflow) -> Option<String> {
+    let on = w.on.as_deref().unwrap_or_default();
+    for e in on {
+        if let Event::Webhook(ev) = e {
+            if ev.hook.value == "release" {
+                return Some("it runs for release events".to_string());
+            }
+            if ev.hook.value == "push" && tag_filter_matches(ev.tags.as_ref()) {
+                return Some("it runs for pushed tags".to_string());
+            }
+        }
+    }
+    let jobs = w.jobs.as_ref()?;
+    for e in on {
+        let mut event = e.event_name();
+        if event == "workflow_call" {
+            event = CALLER_EVENT; // the caller decides what github.event_name is, so no condition on it is known
+        }
+        let sc = Scenario { event: event.to_string(), ..Default::default() };
+        for id in job_ids_in_order(w) {
+            if let Some(why) = jobs.get(&id).and_then(|j| release_signal(j, &sc)) {
+                return Some(why);
+            }
+        }
+    }
+    None
+}
+
+/// `pullRequestGroup`: the group that the fix writes: the runs of one pull request cancel each other and nothing else.
+const PULL_REQUEST_GROUP: &str = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}";
+
+/// `callerGroupMarker`: what the group of a workflow that calls reusable workflows has in addition: inside a called
+/// workflow github.workflow is the name of the caller, so the same expression in both would be one group, and the
+/// run of the called workflow would cancel itself (or be cancelled by the caller) at once.
+const CALLER_GROUP_MARKER: &str = "-caller";
+
+/// `callsReusableWorkflow`: a job of the workflow calls a reusable workflow with uses:.
+fn calls_reusable_workflow(w: &Workflow) -> bool {
+    w.jobs.iter().flat_map(|m| m.values()).any(|j| j.workflow_call.is_some())
+}
+
+/// `callerAwareGroup`: the group that the advice and the fix write. A workflow that calls reusable workflows gets a
+/// group that cannot equal the one of a callee.
+///
+/// A workflow that is itself called and calls others in turn sees the name of the outermost caller in
+/// github.workflow, like its callees do, so the marker has the name of its own file to differ from both.
+fn caller_aware_group(w: &Workflow, path: &str) -> String {
+    if calls_reusable_workflow(w) {
+        return format!(
+            "${{{{ github.workflow }}}}{}-${{{{ github.event.pull_request.number || github.ref }}}}",
+            caller_group_suffix(w, path)
+        );
+    }
+    PULL_REQUEST_GROUP.to_string()
+}
+
+/// `filepath.Base` of a slash-separated path.
+fn base_name(p: &str) -> &str {
+    if p.is_empty() {
+        return ".";
+    }
+    let t = p.trim_end_matches('/');
+    if t.is_empty() {
+        return "/";
+    }
+    t.rsplit('/').next().unwrap_or(t)
+}
+
+/// `filepath.Ext`.
+fn ext(p: &str) -> &str {
+    let last = p.rsplit('/').next().unwrap_or(p);
+    last.rfind('.').map_or("", |i| &last[i..])
+}
+
+/// `callerGroupSuffix`: the part that a workflow which calls reusable workflows adds to "${{ github.workflow }}" in
+/// its group, see [`caller_aware_group`].
+fn caller_group_suffix(w: &Workflow, path: &str) -> String {
+    if is_reusable_workflow(w) {
+        let b = base_name(path);
+        let stem = b.strip_suffix(ext(path)).unwrap_or(b);
+        if !path.is_empty() && !stem.is_empty() {
+            return format!("-{stem}{CALLER_GROUP_MARKER}");
+        }
+    }
+    CALLER_GROUP_MARKER.to_string()
+}
+
+/// `isReusableWorkflow`: the workflow can be called with workflow_call.
+fn is_reusable_workflow(w: &Workflow) -> bool {
+    w.on.iter().flatten().any(|e| matches!(e, Event::WorkflowCall(_)))
+}
+
+/// `startedByPullRequest`: the workflow runs for an event of a pull request.
+fn started_by_pull_request(w: &Workflow) -> bool {
+    w.on.iter().flatten().any(|e| PULL_REQUEST_EVENTS.contains(&e.event_name()))
+}
+
+/// `anchorRe`: an anchor or an alias used as a value or a sequence item, and the merge key.
+static ANCHOR_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^[^#\n]*(?:[:-][ \t]+[&*][A-Za-z0-9_-]+|<<[ \t]*:)").unwrap());
+
+/// The reason of `fixConcurrencyLimits` when it has no fix, as far as it is known without the `srcDoc` of the fixes
+/// (step 11). It is `None` for a workflow with another trigger than the events of a pull request, which is advice
+/// only, and for one which v2 may fix.
+fn no_fix_concurrency_limits(w: &Workflow) -> Option<NoFix> {
+    let shape = || {
+        NoFix {
+        code: NoFixCode::UnsupportedShape,
+        reason: "the workflow is not written in a way the fix can edit exactly (anchors, aliases or an \"on:\" it does not understand), add the top-level \"concurrency:\" by hand".to_string(),
+        option: String::new(),
+    }
+    };
+    let on = w.on.as_deref().unwrap_or_default();
+    if on.is_empty() {
+        return Some(shape());
+    }
+    if on.iter().any(|e| !PULL_REQUEST_EVENTS.contains(&e.event_name())) {
+        // Advice only: the fix is made for pull requests, and whether a push, a tag or a manual run may cancel the
+        // older ones is a decision the rule leaves to the person
+        return None;
+    }
+    let sc = Scenario { event: "pull_request".to_string(), ..Default::default() };
+    for j in w.jobs.iter().flat_map(|m| m.values()) {
+        if j.concurrency.is_some() || release_signal(j, &sc).is_some() {
+            return Some(NoFix {
+                code: NoFixCode::NeedsJudgment,
+                reason: "a job has a \"concurrency:\" of its own or releases or deploys something, so cancelling superseded runs is a decision. choose the group and cancel-in-progress by hand".to_string(),
+                option: String::new(),
+            });
+        }
+    }
+    if ANCHOR_RE.is_match(w.source.as_bytes()) {
+        return Some(shape());
+    }
+    // TODO(step 11): the rest of fixConcurrencyLimits, which edits the source with srcDoc
+    None
+}
+
+static ON_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(?:on|"on"|'on')[ \t]*:"#).unwrap());
+
+/// `onKeyLine`: the 1-based line of the top-level "on:" key.
+fn on_key_line(src: &[u8]) -> Option<usize> {
+    src.split(|&b| b == b'\n').position(|l| ON_KEY_RE.is_match(l)).map(|i| i + 1)
+}
+
+/// `onlyScheduledOrManual`: the workflow is started only by a schedule or by hand. A new commit does not supersede
+/// such a run, so there is nothing for a concurrency group to cancel.
+fn only_scheduled_or_manual(n: &Workflow) -> bool {
+    let on = n.on.as_deref().unwrap_or_default();
+    !on.is_empty() && on.iter().all(|e| matches!(e.event_name(), "schedule" | "workflow_dispatch"))
+}
+
+impl Pass for RuleConcurrencyLimits {
+    fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
+        if is_copilot_setup_steps(&self.path) {
+            return Ok(());
+        }
+        if let Some(c) = &n.concurrency {
+            if only_scheduled_or_manual(n) {
+                // Nothing supersedes a timer or a manual run, so there is nothing to cancel. Only the option pedantic
+                // asks for the choice to be explicit: the bare group form queues runs like cancel-in-progress: false
+                // does
+                if c.bare && self.base.pedantic(ID) && release_reason(n).is_none() {
+                    self.base.report_id(ID, c.pos, "\"concurrency:\" is only a group name. nothing supersedes a run that a schedule or a person starts, so a new run should wait for the running one and not cancel it, which is what the group name does. write the mapping form with \"group:\" and an explicit \"cancel-in-progress: false\", so that the choice is visible");
+                }
+                return Ok(());
+            }
+            // Whether runs are cancelled is a choice: serializing a release pipeline is as valid as cancelling the
+            // superseded runs of a test pipeline. Only the form which cannot cancel at all is reported.
+            if c.bare && !only_workflow_call(n) && release_reason(n).is_none() {
+                self.base.report_id(ID, c.pos, "\"concurrency:\" is only a group name, so it cannot cancel superseded runs. use the mapping form with \"group:\" and \"cancel-in-progress: true\"");
+            }
+            return Ok(());
+        }
+        if only_workflow_call(n) {
+            // The caller decides how many runs of a reusable workflow exist
+            return Ok(());
+        }
+        let scheduled = only_scheduled_or_manual(n);
+        if scheduled && !self.base.pedantic(ID) {
+            // Nothing supersedes a run of a timer or of a person who started it by hand. With the option pedantic the
+            // workflow is reported anyway, for runs that overlap, with advice that does not cancel anything
+            return Ok(());
+        }
+        // Every job needs a limit, at the workflow or on the job itself. That includes the jobs which call a reusable
+        // workflow: a concurrency group in the called workflow can deadlock with the one of the caller, so the caller
+        // is where the limit belongs (zizmor#1619).
+        let jobs: Vec<_> = n.jobs.iter().flat_map(|m| m.values()).collect();
+        if jobs.is_empty() || jobs.iter().all(|j| j.concurrency.is_some()) {
+            return Ok(());
+        }
+
+        let line = on_key_line(&self.src).or_else(|| first_key_line(&self.src)).unwrap_or(1);
+        let pos = Pos::new(line, 1);
+        let mut msg = "workflow has no \"concurrency:\", so every run of it executes at the same time even when a newer run supersedes the older ones. add a top-level \"concurrency:\" with a \"group:\" and \"cancel-in-progress: true\"".to_string();
+        if let Some(why) = release_reason(n) {
+            // Cancelling a release or a deployment that is running leaves it half done (concurrency-cancels-release),
+            // so the group is there to make a new run wait for the running one
+            msg = format!(
+                "workflow has no \"concurrency:\", so every run of it executes at the same time even when a newer run is started while one is running ({why}). add a top-level \"concurrency:\" with a \"group:\" and \"cancel-in-progress: false\", so that a new run waits for the running release or deployment to finish instead of cancelling it. a newer run that is waiting replaces an older one that is waiting, so add \"queue: max\" when no release may be skipped"
+            );
+        } else if scheduled {
+            msg = scheduled_message(n, &self.path);
+        } else if started_by_pull_request(n) {
+            msg += &format!(
+                ". use a group per pull request such as \"{}\", so that a new push cancels only the older runs of the same pull request and not the runs of the others",
+                caller_aware_group(n, &self.path)
+            );
+        } else if calls_reusable_workflow(n) {
+            msg += &format!(". use a group such as \"{}\"", caller_aware_group(n, &self.path));
+        }
+        if calls_reusable_workflow(n) {
+            msg += ". the workflow has jobs that call reusable workflows, and inside a called workflow \"github.workflow\" is the name of the caller, so a group that the caller and the called workflow both build from \"${{ github.workflow }}\" is the same one and the called workflow is cancelled at once. give the group of the caller its own part, such as \"-caller\", so that it never equals the group of a called workflow";
+        }
+        self.base.report_id(ID, pos, msg);
+        if let Some(why) = no_fix_concurrency_limits(n) {
+            self.base.no_fix_last(why);
+        }
+        Ok(())
+    }
+}
+
+impl Rule for RuleConcurrencyLimits {
+    fn base(&self) -> &RuleBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut RuleBase {
+        &mut self.base
+    }
+}
+
+/// The factory of the rule, which `rule::PORTED` lists.
+pub static FACTORY: RuleFactory = RuleFactory {
+    name: ID,
+    ids: &[ID],
+    action: ActionScope::NotApplicable,
+    action_except: &[],
+    new: |env| {
+        if !config_rule_enabled(env.config.as_deref(), ID) {
+            return Vec::new();
+        }
+        vec![Box::new(RuleConcurrencyLimits::new(env.path, env.src))]
+    },
+};
+
+#[cfg(test)]
+mod tests;

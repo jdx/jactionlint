@@ -3,18 +3,27 @@
 pub mod bot_conditions;
 pub mod cache_poisoning;
 pub mod checkout_static_credentials;
+pub mod concurrency_cancels_prs;
+pub mod concurrency_cancels_release;
+pub mod concurrency_deadlock;
+pub mod concurrency_limits;
 pub mod dangerous_triggers;
 pub mod duplicate_triggers;
 pub mod env_var;
 pub mod event_name_never_received;
+pub mod gate_job_skipped_on_failure;
 pub mod github_app;
+pub(crate) mod release_commands;
 #[cfg(test)]
 pub(crate) mod triggers_test;
-#[allow(dead_code)] // until the rules of the family use all of it
 pub(crate) mod triggers_util;
 pub mod unsound_contains;
 pub mod unsound_prefix_match;
 pub mod untrusted;
 pub mod untrusted_artifact;
 pub mod untrusted_checkout;
+pub mod unused_job_output;
+pub mod unused_needs;
+pub mod unused_workflow_input;
+pub mod unused_workflow_secret;
 pub mod workflow_run;
