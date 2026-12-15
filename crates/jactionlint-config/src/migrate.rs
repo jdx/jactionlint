@@ -242,12 +242,12 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             result.push(l);
         }
     }
+    // After the last line; before the empty one after the last newline
+    let last = if src.ends_with('\n') { result.pop() } else { None };
     for (_, block) in ins {
-        // after the last line, which is empty when the file ends with a newline
-        let last = result.pop();
         result.extend(block);
-        result.extend(last);
     }
+    result.extend(last);
     let mut text = result.join("\n");
     if !text.ends_with('\n') && src.ends_with('\n') {
         text.push('\n');
@@ -381,6 +381,24 @@ paths:
         assert_eq!(out, "rules:\n  require-shell: error\n");
         let (out, _) = migrate_config("rules: {}\n# shell\nrequire-shell: true\n").unwrap();
         assert_eq!(out, "rules:\n  # shell\n  require-shell: error\n");
+    }
+
+    #[test]
+    fn rules_at_the_end_of_a_file_without_a_newline() {
+        let (out, _) = migrate_config("require-shell: true\nrules:\n  unpinned-uses: warn").unwrap();
+        assert_eq!(out, "rules:\n  unpinned-uses: warn\n  require-shell: error");
+        // the same as with the newline
+        for src in [
+            "rules:\n  unpinned-uses: warn\nrequire-shell: true\n",
+            "# c\nrequire-shell: true\nrules:\n  unpinned-uses: warn\n  max-run-lines: {max: 3}\n",
+            "require-shell: true\nrules:\n",
+            "require-shell: true\nrules: {unpinned-uses: off}\n",
+            "require-shell: true\n",
+        ] {
+            let (want, _) = migrate_config(src).unwrap();
+            let (out, _) = migrate_config(src.trim_end_matches('\n')).unwrap();
+            assert_eq!(out, want.trim_end_matches('\n'), "{src:?}");
+        }
     }
 
     #[test]
