@@ -23,6 +23,7 @@ jactionlint-dependabot = { path = "crates/jactionlint-dependabot", version = "0.
 jactionlint-expr = { path = "crates/jactionlint-expr", version = "0.0.1" }
 jactionlint-github = { path = "crates/jactionlint-github", version = "0.0.1", default-features = false }
 jactionlint-rules = { path = "crates/jactionlint-rules", version = "0.0.1" }
+jactionlint-runner = { path = "crates/jactionlint-runner", version = "0.0.1" }
 jactionlint-shell = { path = "crates/jactionlint-shell", version = "0.0.1" }
 jactionlint-workflow = { path = "crates/jactionlint-workflow", version = "0.0.1" }
 jactionlint-yaml = { path = "crates/jactionlint-yaml", version = "0.0.1" }

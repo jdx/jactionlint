@@ -7,6 +7,8 @@ use jactionlint::Output;
 use jactionlint::cli::Command;
 
 fn main() -> ExitCode {
+    // The sandbox of `jactionlint run` starts this program again as its helper: that must happen before anything else.
+    jactionlint_runner::sandbox::maybe_helper();
     // Off the main thread, whose stack is too small for the walkers of a deeply nested YAML file (only 1 MiB on
     // Windows): see jactionlint_core::stack
     jactionlint_core::stack::run(command)
