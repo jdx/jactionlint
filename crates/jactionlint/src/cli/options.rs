@@ -103,7 +103,7 @@ pub const CLI_OPTIONS: &[CliOption] = &[
         "FORMAT",
         false,
         "-format",
-        "Output format: text (default), oneline, json, jsonl, sarif, gcc, github, summary, or a Go template containing {{ }}",
+        "Output format: text (default), oneline, json, jsonl, sarif, gcc, github, summary, or a Tera template containing {{ }} or {% %}",
     ),
     o("Output", "oneline", "", "", false, "-oneline", "One line per finding; same as --format oneline"),
     o(
@@ -1301,6 +1301,12 @@ mod tests {
     #[test]
     fn baseline_help_names_the_default_file() {
         assert!(BASELINE_HELP.contains(DEFAULT_BASELINE_FILE));
+    }
+
+    #[test]
+    fn format_help_names_tera_templates() {
+        let f = CLI_OPTIONS.iter().find(|o| o.long == "format").unwrap();
+        assert!(f.help.contains("Tera template") && !f.help.contains("Go template"), "{}", f.help);
     }
 
     #[test]
