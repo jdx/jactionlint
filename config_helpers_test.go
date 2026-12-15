@@ -17,9 +17,12 @@ func ruleSwitch(id string, enabled bool) *Config {
 // ruleConfig returns a config which enables the rules as errors.
 func ruleConfig(ids ...string) *Config {
 	c := withoutMissingTimeout(&Config{Rules: map[string]RuleConfig{}})
+	src := "rules:\n  missing-timeout: off\n"
 	for _, id := range ids {
 		c.Rules[id] = RuleConfig{Level: SeverityError}
+		src += "  " + id + ": error\n"
 	}
+	recordUntrustedConfig(c, src) // the same configuration as YAML, for the Rust port
 	return c
 }
 
@@ -29,6 +32,7 @@ func mustParseConfig(t testing.TB, src string) *Config {
 	if err != nil {
 		t.Fatalf("could not parse config %q: %v", src, err)
 	}
+	recordUntrustedConfig(c, src)
 	return c
 }
 

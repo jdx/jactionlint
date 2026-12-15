@@ -105,6 +105,7 @@ func lintInProject(t *testing.T, others map[string]string, src, cfg string) []*E
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordUntrustedInProject(t, root, cfg, filepath.Join(dir, "main.yml"), src, others, true, errs)
 	return errs
 }
 

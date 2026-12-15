@@ -3,7 +3,9 @@
 //!
 //! Those tests lint a workflow in a temporary repository with other workflows and local actions next to it, which
 //! needs the whole linter (the call graph, the callers of reusable workflows and actions). untrusted_cases.jsonl has
-//! one line for each lint call of the Go tests, recorded from v2 with what the case wrote and the findings of v2:
+//! one line for each lint call of the Go tests, recorded from v2 with what the case wrote and the findings of v2, by
+//! `TestRustUntrustedCases` (rust_untrusted_cases_test.go; `JACTIONLINT_UPDATE_RUST_UNTRUSTED=1 go test -run
+//! TestRustUntrustedCases .` writes it again):
 //!
 //! - `others` (with `src` at `path`): `lintInProject` and `lintFileInProjectWith`, a project whose configuration is
 //!   `config` (the default one when it is empty);

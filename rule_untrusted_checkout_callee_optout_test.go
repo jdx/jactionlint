@@ -43,6 +43,7 @@ func lintFileInProjectWith(t *testing.T, cfg, path, src string, others map[strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordUntrustedInProject(t, root, cfg, file, src, others, false, errs)
 	return onlyID(errs, "untrusted-checkout")
 }
 

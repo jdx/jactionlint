@@ -469,7 +469,9 @@ the same; when the actions family ports `LocalActionsCache`, the rules take the 
 Go unit tests of the family need the whole linter (a repository with callers), so they are in
 `crates/jactionlint/tests/untrusted.rs` as data: `untrusted_cases.jsonl` has each lint call of the Go tests with the
 findings that v2 gave, which the port must give in full, message and position, not only the lines that the Go tests
-check. untrusted-checkout judges every job in `visit_workflow_pre`, where it can hold the workflow (v2 keeps it in
+check. `TestRustUntrustedCases` (rust_untrusted_cases_test.go) runs those Go tests with hooks in their lint helpers
+and fails when the file is not what they give; `JACTIONLINT_UPDATE_RUST_UNTRUSTED=1 go test -run
+TestRustUntrustedCases .` writes it again after a change of the rules or of their tests. untrusted-checkout judges every job in `visit_workflow_pre`, where it can hold the workflow (v2 keeps it in
 the rule between `VisitWorkflowPre` and `VisitJobPre`).
 
 **For a family:**
