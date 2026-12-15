@@ -4,7 +4,7 @@ use std::process::Command;
 
 use super::plain::set_env;
 use super::seatbelt::seatbelt_profile;
-use super::unix::Launch;
+use super::unix::{Launch, private_temp_dir};
 use super::{Net, Policy};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -28,11 +28,7 @@ pub(super) fn describe() -> String {
 /// `prepare`: sandbox-exec with the profile of the policy in a temporary file.
 pub(super) fn prepare(p: &Policy) -> Result<Launch, String> {
     available(p.net)?;
-    let mut b = [0u8; 8];
-    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
-    let suffix: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    let dir = std::env::temp_dir().join(format!("jactionlint-seatbelt-{suffix}"));
-    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let dir = private_temp_dir("jactionlint-seatbelt-")?;
     let profile = dir.join("profile.sb");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);

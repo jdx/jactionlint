@@ -48,3 +48,29 @@ pub(super) fn run(ctx: &Context, p: &Policy, io: Io) -> Result<i32, RunError> {
     }
     result
 }
+
+/// A new directory in the temporary directory that only the user can enter (`os.MkdirTemp`, mode 0700 whatever the
+/// umask), so that no other user can replace what the runner writes into it before a command reads it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn private_temp_dir(prefix: &str) -> Result<std::path::PathBuf, String> {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|e| e.to_string())?;
+    let suffix: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let dir = std::env::temp_dir().join(format!("{prefix}{suffix}"));
+    let mut builder = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn private_temp_dir_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = super::private_temp_dir("jactionlint-test-").unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(mode, 0o700);
+    }
+}
