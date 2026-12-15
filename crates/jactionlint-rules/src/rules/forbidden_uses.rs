@@ -13,6 +13,7 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::action::repo_of_url_uses;
 use crate::rules::docker_cli::docker_images_of;
 use crate::rules::image_ref::image_pattern_matches;
+use crate::rules::required_actions::quote_join;
 use crate::support::run_context::RunContext;
 
 const ID: &str = "forbidden-uses";
@@ -129,19 +130,6 @@ impl RuleForbiddenUses {
 /// `usesNoun`: what a reference points to in a message.
 fn uses_noun(u: &UsesRef) -> &'static str {
     if u.kind == UsesKind::ReusableWorkflow { "reusable workflow" } else { "action" }
-}
-
-/// `quoteJoin` (rule_required_actions.go): the values quoted, without duplicates, sorted and joined with ", ".
-fn quote_join(vs: &[String]) -> String {
-    let mut qs: Vec<String> = Vec::new();
-    for v in vs {
-        let q = go_quote(v);
-        if !qs.contains(&q) {
-            qs.push(q);
-        }
-    }
-    qs.sort();
-    qs.join(", ")
 }
 
 impl Pass for RuleForbiddenUses {

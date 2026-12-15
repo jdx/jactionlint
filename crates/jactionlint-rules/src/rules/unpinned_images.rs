@@ -296,7 +296,7 @@ fn matrix_strings(job: &Job, r: &str) -> (Vec<(String, Pos)>, bool) {
 
 /// `matrixImages`: the images that an image written as text and matrix references can be, one for each combination
 /// of values. `None` when some expression is not a plain matrix reference or has a value which is not known.
-fn matrix_images(job: &Job, img: &str) -> Option<Vec<String>> {
+pub(crate) fn matrix_images(job: &Job, img: &str) -> Option<Vec<String>> {
     let mut images = vec![String::new()];
     let mut last = 0;
     let mut any = false;
