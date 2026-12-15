@@ -37,6 +37,23 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// The filters of an event as v2 writes them: the values of a filter are the nil slice of Go when there are none
+/// (`branches: []`), which is `null` in JSON, not `[]`. v2's own schema wants an array there, so its test of the
+/// schema fails for such a document; the port writes what v2 writes.
+mod nil_slices {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<S: Serializer>(m: &BTreeMap<String, Vec<String>>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(m.iter().map(|(k, v)| (k, (!v.is_empty()).then_some(v))))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+        let m = BTreeMap::<String, Option<Vec<String>>>::deserialize(d)?;
+        Ok(m.into_iter().map(|(k, v)| (k, v.unwrap_or_default())).collect())
+    }
+}
+
 /// The document of `--export-facts`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Facts {
@@ -115,8 +132,9 @@ pub struct EventFacts {
     /// The activity types of the event. Empty means the default types of the event.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
-    /// The branch, tag and path filters by their key (`branches`, `paths-ignore`, ...).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// The branch, tag and path filters by their key (`branches`, `paths-ignore`, ...). A filter without values is
+    /// written as `null`, as v2 does.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "nil_slices")]
     pub filters: BTreeMap<String, Vec<String>>,
     /// The cron expressions of the event `schedule`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

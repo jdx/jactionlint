@@ -601,6 +601,20 @@ mod tests {
         assert_eq!(export_test_facts().marshal(), want.replace("\r\n", "\n"));
     }
 
+    /// A filter without values is `null`, as v2 writes the nil slice of its values (a known difference of step 7).
+    #[test]
+    fn empty_filter_is_null() {
+        let repo = copy_facts_repo("empty-filter");
+        let path = format!("{repo}/.github/workflows/filters.yaml");
+        std::fs::write(&path, "on:\n  push:\n    branches: []\n    tags-ignore: [v0]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n").unwrap();
+        let f = linter(&repo).export_facts(&[path], Some(Arc::new(Project::with_config(&repo, None)))).unwrap();
+        let _ = std::fs::remove_dir_all(&repo);
+        let out = f.marshal();
+        assert!(out.contains("\"filters\": {\n            \"branches\": null,\n            \"tags-ignore\": [\n              \"v0\"\n            ]\n          }"), "{out}");
+        let back: Facts = serde_json::from_str(&out).unwrap();
+        assert_eq!(back.workflows[0].events[0].filters["branches"], Vec::<String>::new());
+    }
+
     /// `TestExportFactsUnknownsAreExplicit`.
     #[test]
     fn unknowns_are_explicit() {
