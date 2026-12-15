@@ -877,8 +877,8 @@ impl Linter {
     /// path: no configuration, baseline or call graph of a repository applies.
     pub(crate) fn lint_content(&self, path: &str, content: &[u8]) -> Result<Vec<Error>, LintError> {
         self.begin_run();
-        let actions = self.local_actions_cache(None);
-        let errs = self.check(path, content, None, &actions)?;
+        let caches = self.local_caches(None);
+        let errs = self.check(path, content, None, &caches)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }
 
