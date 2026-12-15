@@ -194,10 +194,18 @@ pub fn go_template_hint(format: &str) -> Option<String> {
         if t.contains('$') {
             return Some("a Go template names a variable with $".to_string());
         }
-        // A dot which does not follow a name, a parenthesis or a bracket is the value of Go's `.` (`{{.Message}}`)
+        // A dot which does not follow a name, a parenthesis or a bracket is the value of Go's `.` (`{{.Message}}`).
+        // Tera's optional chaining `f.fix?.description` and its spread `[...a]` and `{...m}` are not, and Go has
+        // neither `?` nor `...`.
         let mut prev: Option<char> = None;
-        for c in t.chars() {
-            if c == '.' && !prev.is_some_and(|p| is_ident(p) || p == ')' || p == ']' || p == '"') {
+        let mut chars = t.char_indices();
+        while let Some((i, c)) = chars.next() {
+            if t[i..].starts_with("...") {
+                chars.nth(1);
+                prev = Some('.');
+                continue;
+            }
+            if c == '.' && !prev.is_some_and(|p| is_ident(p) || matches!(p, ')' | ']' | '"' | '?')) {
                 return Some("a Go template refers to the value with a dot, as in {{.Message}}".to_string());
             }
             if !c.is_whitespace() || prev.is_none() {

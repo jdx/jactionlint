@@ -155,6 +155,10 @@ fn tera_templates() {
             "unpinned-uses policy error default https://jactionlint.jdx.dev/rules#unpinned-uses UnpinnedUses",
         ),
         ("{% if findings[1].fix.unsafe %}unsafe{% endif %}{% if findings[0].snippet %}snippet{% endif %}", "unsafe"),
+        // Optional chaining and spreads, whose dots are not the dot of Go
+        ("{% for f in findings %}[{{ f.fix?.description | default(value=\"-\") }}]{% endfor %}", "[-][d]"),
+        ("{{ findings[1]?.fix?.edits[0]?.new_text }}", "<x>"),
+        ("{{ [...findings, ...findings] | length }} {{ {...findings[0], \"line\": 9} | get(key=\"line\") }}", "4 9"),
     ] {
         assert_eq!(template(t, &r).as_deref(), Ok(want), "{t}");
     }
@@ -221,6 +225,9 @@ fn go_templates_are_recognized() {
         "{{ json \"x\" }}",
         "{% raw %}{{ x }}{% endraw %}{{.Message}}",
         "{# a comment #}{{.Message}}",
+        "{{ f?.x }}{{.Message}}",
+        "{{ [...a] }}{{ . }}",
+        "{{ .... }}",
     ] {
         let p = Printer::new(t, &PrinterOptions::default());
         let e = p.expect_err(t);
@@ -242,6 +249,9 @@ fn go_templates_are_recognized() {
         "{% for f in findings %}{{ f.message | replace(from=\".\", to=\"!\") }}{% endfor %}",
         "{% for json in findings %}{{ json and true }}{% endfor %}",
         "{{ findings[0].message if findings else \"none\" }}",
+        "{% for f in findings %}{{ f.fix?.description }}{% endfor %}",
+        "{{ findings[0]?.fix?.edits }}",
+        "{{ [...findings] | length }}{{ {...findings[0], \"a\": 1} | json }}",
     ] {
         assert!(Printer::new(t, &PrinterOptions::default()).is_ok(), "{t}");
     }
