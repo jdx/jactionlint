@@ -102,6 +102,7 @@ func TestRuleWorkflowRunNames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			recordUntrustedInProject(t, root, "", filepath.Join(dir, "caller.yml"), src, tc.files, true, errs)
 
 			var got []string
 			for _, e := range errs {
