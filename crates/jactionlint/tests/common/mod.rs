@@ -331,9 +331,13 @@ pub fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A new empty directory for one test, under the target directory.
+/// A new empty directory for one test, under the system temporary directory.
+///
+/// Not under the target directory: in a checkout whose `target` is a plain directory, as in CI, that is inside the
+/// jactionlint repository, which its `.gitignore` hides. A test project would then be part of that repository, and
+/// git (which skips a project's fake, empty `.git`) would answer for the jactionlint checkout instead of the project.
 pub fn temp_dir(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join("jactionlint-tests").join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d.canonicalize().unwrap()
