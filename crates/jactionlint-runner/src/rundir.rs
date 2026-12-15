@@ -123,7 +123,12 @@ fn home_dirs(home: &str) -> [String; 4] {
 impl RunDir {
     /// `NewRunDir`: creates the scratch area for a run of the repository at `repo_root`.
     pub fn new(repo_root: &str) -> Result<RunDir, String> {
-        let state = state_dir()?;
+        RunDir::new_in(repo_root, &state_dir()?)
+    }
+
+    /// [`RunDir::new`] with the state directory given.
+    fn new_in(repo_root: &str, state: &str) -> Result<RunDir, String> {
+        let state = state.to_string();
         let b = join2(repo_root, ".jactionlint");
         mkdir_all(&join2(&b, "run"))?;
         // Keep the area out of git without touching the repository's own ignore files.
@@ -421,4 +426,133 @@ fn clone_file(_src: &str, _dst: &str) -> io::Result<()> {
 /// `shortHash`.
 fn short_hash(s: &str) -> String {
     crate::hashfiles::hex(&Sha256::digest(s.as_bytes())[..4])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn temp_dir(tag: &str) -> String {
+        let d = std::env::temp_dir().join(format!("jal-rundir-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.to_string_lossy().into_owned()
+    }
+
+    fn write(root: &str, rel: &str, body: &str, mode: u32) {
+        let p = join2(root, rel);
+        std::fs::create_dir_all(dir(&p)).unwrap();
+        crate::util::write_file(&p, body.as_bytes(), mode).unwrap();
+    }
+
+    /// `TestCopyWorkspaceGit`.
+    #[cfg(unix)]
+    #[test]
+    fn copy_workspace_git() {
+        if Command::new("git").arg("--version").output().is_err() {
+            eprintln!("skipped: git is needed");
+            return;
+        }
+        let src = temp_dir("git-src");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-C", &src, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        write(&src, "tracked.txt", "tracked", 0o644);
+        write(&src, "bin/run.sh", "#!/bin/sh\n", 0o755);
+        write(&src, ".gitignore", "target/\n*.log\n", 0o644);
+        write(&src, "gone.txt", "will be deleted", 0o644);
+        std::os::unix::fs::symlink("tracked.txt", join2(&src, "link")).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+        std::fs::remove_file(join2(&src, "gone.txt")).unwrap();
+        write(&src, "untracked.txt", "new", 0o644);
+        write(&src, "target/big.bin", "ignored", 0o644);
+        write(&src, "debug.log", "ignored", 0o644);
+        write(&src, ".jactionlint/run/old/work/x", "never copied", 0o644);
+
+        let dst = join2(&temp_dir("git-dst"), "work");
+        copy_workspace(&src, &dst).unwrap();
+        for (rel, want) in [
+            ("tracked.txt", true),
+            ("untracked.txt", true),
+            ("bin/run.sh", true),
+            (".gitignore", true),
+            ("link", true),
+            ("gone.txt", false),
+            ("target/big.bin", false),
+            ("debug.log", false),
+            (".jactionlint/run/old/work/x", false),
+            (".git/HEAD", true),
+        ] {
+            let exists = std::fs::symlink_metadata(join2(&dst, rel)).is_ok();
+            assert_eq!(exists, want, "{rel}: exists = {exists}, want {want}");
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let st = std::fs::metadata(join2(&dst, "bin/run.sh")).unwrap();
+        assert!(st.permissions().mode() & 0o100 != 0, "the executable bit was lost");
+        assert_eq!(std::fs::read_link(join2(&dst, "link")).unwrap().to_string_lossy(), "tracked.txt");
+        // a write in the copy must not reach the original
+        std::fs::write(join2(&dst, "tracked.txt"), "changed").unwrap();
+        assert_eq!(std::fs::read_to_string(join2(&src, "tracked.txt")).unwrap(), "tracked", "the original changed");
+        // and the copy is a working repository
+        let out = Command::new("git").args(["-C", &dst, "status", "--porcelain"]).output().unwrap();
+        assert!(out.status.success(), "git status in the copy");
+        assert!(!out.stdout.is_empty(), "expected the changes to show in the copy");
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(dir(&dst));
+    }
+
+    /// `TestCopyWorkspacePlain`.
+    #[test]
+    fn copy_workspace_plain() {
+        let src = temp_dir("plain-src");
+        write(&src, "a/b.txt", "b", 0o644);
+        write(&src, ".jactionlint/run/x", "skip", 0o644);
+        let dst = join2(&temp_dir("plain-dst"), "w");
+        copy_workspace(&src, &dst).unwrap();
+        assert!(std::fs::metadata(join2(&dst, "a/b.txt")).is_ok());
+        assert!(std::fs::metadata(join2(&dst, ".jactionlint")).is_err(), ".jactionlint was copied");
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(dir(&dst));
+    }
+
+    /// `TestNewRunDir`.
+    #[test]
+    fn new_run_dir() {
+        let state = temp_dir("state");
+        let repo = temp_dir("repo");
+        let rd = RunDir::new_in(&repo, &state).unwrap();
+        for d in [&rd.work, &rd.home, &rd.temp, &rd.files, &rd.tool_cache, &join2(&rd.home, ".config")] {
+            assert!(std::fs::metadata(d).is_ok_and(|m| m.is_dir()), "{d}");
+        }
+        assert_eq!(std::fs::read_to_string(join(&[&repo, ".jactionlint", ".gitignore"])).unwrap(), "*\n");
+        let env = rd.base_env();
+        assert_eq!(env["HOME"], rd.home);
+        assert_eq!(env["RUNNER_TEMP"], rd.temp);
+        assert_eq!(env["CI"], "true");
+        let ceiling = dir(&rd.work);
+        if !ceiling.contains(':') {
+            assert_eq!(env.get("MISE_CEILING_PATHS"), Some(&ceiling));
+        }
+        rd.remove();
+        assert!(std::fs::metadata(&rd.root).is_err(), "run dir not removed");
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// `TestBaseEnvMiseCeilingPathsSkipsListSeparator`.
+    #[test]
+    fn base_env_mise_ceiling_paths_skips_list_separator() {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let work = join(&["/tmp", &format!("a{sep}b"), ".jactionlint", "run", "x", "work"]);
+        let rd = RunDir { work, ..Default::default() };
+        assert_eq!(rd.base_env().get("MISE_CEILING_PATHS"), None);
+    }
 }

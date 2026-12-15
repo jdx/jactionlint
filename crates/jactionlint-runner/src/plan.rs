@@ -324,3 +324,171 @@ pub(crate) fn if_source(v: &str) -> String {
     }
     t.to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(src: &str) -> Arc<Workflow> {
+        Arc::new(jactionlint_workflow::parse(src).0.expect("a workflow"))
+    }
+
+    /// `planOf`.
+    fn plan_of(src: &str, only: &[&str]) -> Plan {
+        let (w, errs) = jactionlint_workflow::parse(src);
+        assert!(errs.is_empty(), "parse: {}", errs[0]);
+        let only: Vec<String> = only.iter().map(|s| s.to_string()).collect();
+        build_plan(Arc::new(w.unwrap()), "test.yml", &only, None).unwrap()
+    }
+
+    fn cell_names(pj: &PlannedJob) -> Vec<String> {
+        pj.cells.iter().map(|c| c.name.clone()).collect()
+    }
+
+    /// `TestMatrixExpansion`.
+    #[test]
+    fn matrix_expansion() {
+        let tests: &[(&str, &str, &[&str])] = &[
+            (
+                "product keeps declaration order",
+                "os: [ubuntu, macos]\n        node: [18, 20]",
+                &["j (ubuntu, 18)", "j (ubuntu, 20)", "j (macos, 18)", "j (macos, 20)"],
+            ),
+            (
+                "exclude removes matching combinations",
+                "os: [ubuntu, macos]\n        node: [18, 20]\n        exclude:\n          - os: macos\n            node: 18",
+                &["j (ubuntu, 18)", "j (ubuntu, 20)", "j (macos, 20)"],
+            ),
+            (
+                "exclude with a subset of keys",
+                "os: [ubuntu, macos]\n        node: [18, 20]\n        exclude:\n          - os: macos",
+                &["j (ubuntu, 18)", "j (ubuntu, 20)"],
+            ),
+            (
+                "exclude compares strings without case",
+                "os: [Ubuntu, macos]\n        exclude:\n          - os: ubuntu",
+                &["j (macos)"],
+            ),
+            (
+                "include adds to every combination it does not overwrite",
+                "os: [ubuntu, macos]\n        include:\n          - os: ubuntu\n            experimental: true",
+                &["j (ubuntu, true)", "j (macos)"],
+            ),
+            (
+                "include that overwrites an original value makes a new combination",
+                "os: [ubuntu]\n        node: [18]\n        include:\n          - os: ubuntu\n            node: 22",
+                &["j (ubuntu, 18)", "j (ubuntu, 22)"],
+            ),
+            (
+                "include without original keys joins every combination",
+                "os: [ubuntu, macos]\n        include:\n          - color: green",
+                &["j (ubuntu, green)", "j (macos, green)"],
+            ),
+            (
+                "include only: each entry is a job",
+                "include:\n          - flavor: scratch\n          - flavor: debian",
+                &["j (scratch)", "j (debian)"],
+            ),
+            (
+                "added values can be overwritten by a later include",
+                "os: [ubuntu]\n        include:\n          - os: ubuntu\n            color: green\n          - os: ubuntu\n            color: red",
+                &["j (ubuntu, red)"],
+            ),
+            (
+                "exclude runs before include",
+                "os: [ubuntu, macos]\n        exclude:\n          - os: macos\n        include:\n          - os: macos\n            extra: yes-please",
+                &["j (ubuntu)", "j (macos, yes-please)"],
+            ),
+            (
+                "numbers print like GitHub prints them",
+                "python: [3.10, \"3.10\", 3.9, 1e3]",
+                &["j (3.1)", "j (3.10)", "j (3.9)", "j (1000)"],
+            ),
+            ("booleans and nulls", "flag: [true, false, null]", &["j (true)", "j (false)", "j ()"]),
+            (
+                "objects are left out of the name",
+                "cfg:\n          - {os: a}\n          - {os: b}\n        os: [x]",
+                &["j (x)", "j (x)"],
+            ),
+        ];
+        for (name, matrix, want) in tests {
+            let src = format!(
+                "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        {matrix}\n    steps:\n      - run: echo\n"
+            );
+            let p = plan_of(&src, &[]);
+            assert_eq!(cell_names(p.job("j").unwrap()), *want, "{name}");
+        }
+    }
+
+    /// `TestMatrixDynamic`.
+    #[test]
+    fn matrix_dynamic() {
+        for (name, m) in [
+            ("whole matrix", "matrix: ${{ fromJSON(needs.a.outputs.m) }}"),
+            ("row", "matrix:\n        os: ${{ fromJSON(needs.a.outputs.os) }}"),
+            ("include", "matrix:\n        include: ${{ fromJSON(needs.a.outputs.inc) }}"),
+            ("strategy", "${{ fromJSON(needs.a.outputs.s) }}"),
+        ] {
+            let head = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  j:\n    needs: a\n    runs-on: ubuntu-latest\n    strategy:";
+            let src = if name == "strategy" {
+                format!("{head} {m}\n    steps:\n      - run: echo\n")
+            } else {
+                format!("{head}\n      {m}\n    steps:\n      - run: echo\n")
+            };
+            let p = plan_of(&src, &[]);
+            let pj = p.job("j").unwrap();
+            assert!(
+                !pj.dynamic.is_empty() && pj.cells.is_empty(),
+                "{name}: dynamic = {:?}, cells = {}",
+                pj.dynamic,
+                pj.cells.len()
+            );
+        }
+    }
+
+    /// `TestPlanOrderAndSelection`.
+    #[test]
+    fn plan_order_and_selection() {
+        let src = "on: push
+jobs:
+  deploy:
+    needs: [test, lint]
+    runs-on: ubuntu-latest
+    steps: [{run: echo}]
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps: [{run: echo}]
+  build:
+    runs-on: ubuntu-latest
+    steps: [{run: echo}]
+  lint:
+    runs-on: ubuntu-latest
+    steps: [{run: echo}]
+";
+        let p = plan_of(src, &[]);
+        let order: Vec<&str> = p.jobs.iter().map(|j| j.id.as_str()).collect();
+        assert_eq!(order.join(","), "build,lint,test,deploy");
+        assert_eq!(
+            (p.job("DEPLOY").unwrap().stage, p.job("build").unwrap().stage, p.job("test").unwrap().stage),
+            (3, 1, 2)
+        );
+        let p = plan_of(src, &["test"]);
+        for (id, want) in [("build", true), ("test", true), ("lint", false), ("deploy", false)] {
+            assert_eq!(p.job(id).unwrap().selected, want, "{id} selected");
+        }
+        let err = build_plan(parse(src), "x", &["nope".to_string()], None).unwrap_err();
+        assert!(err.contains("no job \"nope\""), "unknown job error = {err}");
+    }
+
+    /// `TestPlanCycleAndMissingNeed`.
+    #[test]
+    fn plan_cycle_and_missing_need() {
+        let cyc = "on: push\njobs:\n  a:\n    needs: b\n    runs-on: x\n    steps: [{run: e}]\n  b:\n    needs: a\n    runs-on: x\n    steps: [{run: e}]\n";
+        let err = build_plan(parse(cyc), "x", &[], None).unwrap_err();
+        assert!(err.contains("cycle"), "cycle error = {err}");
+        let miss = "on: push\njobs:\n  a:\n    needs: zzz\n    runs-on: x\n    steps: [{run: e}]\n";
+        let err = build_plan(parse(miss), "x", &[], None).unwrap_err();
+        assert!(err.contains("\"zzz\""), "missing need error = {err}");
+    }
+}

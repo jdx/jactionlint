@@ -238,3 +238,73 @@ pub fn parse_key_values(text: &str) -> (Vec<String>, BTreeMap<String, String>, O
     drop(set);
     (keys, vals, err)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// `TestParseCommand`.
+    #[test]
+    fn test_parse_command() {
+        let cmd = |name: &str, props: &[(&str, &str)], message: &str| WfCommand {
+            name: name.to_string(),
+            props: props.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            message: message.to_string(),
+        };
+        let cases: Vec<(&str, Option<WfCommand>)> = vec![
+            ("::error::boom", Some(cmd("error", &[], "boom"))),
+            (
+                "::warning file=a.go,line=3,col=4,title=T::msg",
+                Some(cmd("warning", &[("file", "a.go"), ("line", "3"), ("col", "4"), ("title", "T")], "msg")),
+            ),
+            ("::ERROR::case", Some(cmd("error", &[], "case"))),
+            ("::set-output name=x::a%0Ab%25", Some(cmd("set-output", &[("name", "x")], "a\nb%"))),
+            ("::notice file=a%2Cb%3Ac::m", Some(cmd("notice", &[("file", "a,b:c")], "m"))),
+            ("::endgroup::", Some(cmd("endgroup", &[], ""))),
+            ("::group::Title with spaces", Some(cmd("group", &[], "Title with spaces"))),
+            ("plain text", None),
+            ("::no-end", None),
+            (":: ::x", None),
+            ("  ::error::indented", None),
+        ];
+        for (line, want) in cases {
+            let got = parse_command(line);
+            assert_eq!(
+                got.as_ref().map(|c| (&c.name, &c.props, &c.message)),
+                want.as_ref().map(|c| (&c.name, &c.props, &c.message)),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// `TestParseKeyValues`.
+    #[test]
+    fn test_parse_key_values() {
+        let (keys, vals, err) = parse_key_values("A=1\nB=two=2\nC<<EOF\nline1\n\nline3\nEOF\nA=override\nD=\n");
+        assert_eq!(err, None);
+        assert_eq!(keys.join(","), "A,B,C,D");
+        assert_eq!(vals["A"], "override");
+        assert_eq!(vals["B"], "two=2");
+        assert_eq!(vals["C"], "line1\n\nline3");
+        assert_eq!(vals["D"], "");
+        for bad in ["novalue", "=x", "K<<EOF\nnever closed", "K<<\nx\n", "<<EOF\nx\nEOF"] {
+            assert!(parse_key_values(bad).2.is_some(), "{bad:?} must fail");
+        }
+        let (_, vals, _) = parse_key_values("K<<EOF\r\nwin\r\nEOF\r\n");
+        assert_eq!(vals["K"], "win", "CRLF");
+    }
+
+    /// `TestLineSink`.
+    #[test]
+    fn test_line_sink() {
+        let mut lines: Vec<String> = Vec::new();
+        {
+            let mut s = LineSink::new(|l: &str| lines.push(l.to_string()));
+            s.write_all(b"one\ntw").unwrap();
+            s.write_all(b"o\r\nthree").unwrap();
+            s.close();
+        }
+        assert_eq!(lines.join("|"), "one|two|three");
+    }
+}

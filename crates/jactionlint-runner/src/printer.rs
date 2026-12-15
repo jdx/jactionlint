@@ -188,3 +188,29 @@ impl Masker {
         s
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `TestMasker`.
+    #[test]
+    fn test_masker() {
+        let m = Masker::default();
+        m.add("hunter2");
+        m.add("multi\nline-secret\n");
+        m.add("  ");
+        m.add("");
+        m.add("hunter2-long");
+        for (input, want) in [
+            ("pw hunter2 ok", "pw *** ok"),
+            ("hunter2-long", "***"),
+            ("multi", "***"),
+            ("a line-secret b", "a *** b"),
+            ("nothing", "nothing"),
+            ("hunter2 hunter2-long", "*** ***"),
+        ] {
+            assert_eq!(m.mask(input), want, "mask({input:?})");
+        }
+    }
+}

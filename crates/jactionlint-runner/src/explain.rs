@@ -139,3 +139,69 @@ pub fn explain(w: &mut dyn Write, id: &str) -> i32 {
     let _ = write!(w, "{}: {}\n\n{}\n", r.id, r.title, r.text);
     crate::cli::EXIT_OK
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `TestEveryExplainRefHasAnExplanation`: every `explain_ref("id")` of the crate names a reason, and every reason
+    /// is complete.
+    #[test]
+    fn every_explain_ref_has_an_explanation() {
+        let re = regex::Regex::new(r#"explain_ref\("([a-z-]+)"\)"#).unwrap();
+        let mut found = 0;
+        let mut stack = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") || p.ends_with("explain.rs") {
+                    continue;
+                }
+                let src = std::fs::read_to_string(&p).unwrap();
+                for m in re.captures_iter(&src) {
+                    found += 1;
+                    assert!(
+                        reason_by_id(&m[1]).is_some(),
+                        "{} points at the explanation {:?}, which does not exist",
+                        p.display(),
+                        &m[1]
+                    );
+                }
+            }
+        }
+        assert!(found >= 8, "only {found} messages point at an explanation");
+        let id = regex::Regex::new("^[a-z-]+$").unwrap();
+        for r in REASONS {
+            assert!(!r.title.is_empty() && r.text.len() >= 40 && id.is_match(r.id), "reason {:?} is incomplete", r.id);
+        }
+    }
+
+    /// `TestExplainCommand`, the part without the command line.
+    #[test]
+    fn explain_command() {
+        let mut out = Vec::new();
+        assert_eq!(explain(&mut out, ""), crate::cli::EXIT_OK);
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("sandbox-denied") && s.contains("unpinned-action"), "list: {s}");
+        let mut out = Vec::new();
+        assert_eq!(explain(&mut out, "UNPINNED-ACTION"), crate::cli::EXIT_OK);
+        assert!(String::from_utf8_lossy(&out).contains("--trust-actions"));
+        assert_eq!(explain(&mut Vec::new(), "nope"), crate::cli::EXIT_USAGE);
+        let run = |args: &[&str]| {
+            let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let err = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+            let code = crate::cli::main(&args, out.clone(), err, &|_, _, _| true);
+            let o = String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            (code, o)
+        };
+        let (code, o) = run(&["--explain", "sandbox-denied"]);
+        assert!(code == crate::cli::EXIT_OK && o.contains("--allow-write"), "flag: {code} {o}");
+        let (code, o) = run(&["--version"]);
+        assert!(code == crate::cli::EXIT_OK && o.contains("runner behavior"), "version: {code} {o}");
+    }
+}

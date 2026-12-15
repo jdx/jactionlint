@@ -98,27 +98,31 @@ pub(crate) fn hex(b: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// TestHashFiles
+    /// `TestHashFiles`.
     #[test]
     fn test_hash_files() {
         let dir = std::env::temp_dir().join(format!("jal-hash-{}", std::process::id()));
         let d = dir.to_string_lossy().into_owned();
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        std::fs::write(dir.join("a.lock"), "a").unwrap();
-        std::fs::write(dir.join("sub/b.lock"), "b").unwrap();
-        std::fs::write(dir.join(".git/c.lock"), "c").unwrap();
+        let write = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        write("a/go.sum", "one");
+        write("b/go.sum", "two");
+        write("c/skip.txt", "x");
+        write(".git/go.sum", "ignored");
         let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let all = hash_files(&d, &p(&["**/*.lock"])).unwrap();
-        assert_eq!(all.len(), 64);
-        let one = hash_files(&d, &p(&["**/*.lock", "!sub/**"])).unwrap();
-        assert_ne!(all, one);
-        assert_eq!(one, hash_files(&d, &p(&["a.lock"])).unwrap());
-        assert_eq!(hash_files(&d, &p(&["*.nothing"])).unwrap(), "");
-        // the digest of the digest of "a"
-        let inner = Sha256::digest(b"a");
-        assert_eq!(one, hex(&Sha256::digest(inner)));
+        let sum = |s: &str| Sha256::digest(s.as_bytes());
+        let mut want = Sha256::new();
+        want.update(sum("one"));
+        want.update(sum("two"));
+        assert_eq!(hash_files(&d, &p(&["**/go.sum"])), Ok(hex(&want.finalize())));
+        let mut only = Sha256::new();
+        only.update(sum("two"));
+        assert_eq!(hash_files(&d, &p(&["**/go.sum", "!a/**"])), Ok(hex(&only.finalize())), "negation");
+        assert_eq!(hash_files(&d, &p(&["**/nothing"])), Ok(String::new()), "no match");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
