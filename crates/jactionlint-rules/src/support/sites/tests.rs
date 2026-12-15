@@ -222,6 +222,10 @@ fn a_string_of_two_fields_is_visited_once_in_every_section() {
         ("concurrency: ${{ secrets.C }}", 1),
         ("environment: ${{ secrets.C }}", 1),
         ("strategy: ${{ secrets.C }}", 1),
+        // The expression of `defaults.run` is also its shell and its working directory
+        ("defaults:\n      run: ${{ secrets.C }}", 1),
+        // Two fields with the same text are two strings
+        ("defaults:\n      run:\n        shell: ${{ secrets.C }}\n        working-directory: ${{ secrets.C }}", 2),
         // Two fields with the same text are two strings
         ("container:\n      image: ${{ secrets.C }}\n    environment: ${{ secrets.C }}", 2),
     ] {

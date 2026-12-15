@@ -141,10 +141,10 @@ struct Sites<'w, 'f> {
 
 /// The parser puts one string in two fields where a scalar is the expression of a whole section:
 /// `container: ${{ ... }}` is the image and the expression of the container, and so for the group of `concurrency`,
-/// the name of `environment` and the expression of the matrix of `strategy`. Go visits such a string once since it
-/// is one pointer; the port skips the second field when it holds the string of the first. Other fields are never
-/// collapsed, even when a YAML alias gives them the position and the value of another, since Go parses each into a
-/// string of its own.
+/// the name of `environment`, the expression of the matrix of `strategy`, and the shell and the working directory of
+/// `defaults.run: ${{ ... }}`. Go visits such a string once since it is one pointer; the port skips the second field
+/// when it holds the string of the first. Other fields are never collapsed, even when a YAML alias gives them the
+/// position and the value of another, since Go parses each into a string of its own.
 fn shared<'w>(s: Option<&'w Str>, with: Option<&Str>) -> Option<&'w Str> {
     match (s, with) {
         (Some(s), Some(w)) if s.pos == w.pos && s.value == w.value => None,
@@ -216,8 +216,8 @@ impl<'w> Sites<'w, '_> {
     fn defaults(&mut self, j: Option<&'w Job>, d: Option<&'w Defaults>) {
         if let Some(r) = d.and_then(|d| d.run.as_ref()) {
             self.emit(j, r.expression.as_ref(), false);
-            self.emit(j, r.shell.as_ref(), false);
-            self.emit(j, r.working_directory.as_ref(), false);
+            self.emit(j, shared(r.shell.as_ref(), r.expression.as_ref()), false);
+            self.emit(j, shared(r.working_directory.as_ref(), r.expression.as_ref()), false);
         }
     }
 
