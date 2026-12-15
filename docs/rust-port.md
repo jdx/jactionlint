@@ -532,6 +532,14 @@ decoded with the `construct` emulation of yaml.v4 (now public in jactionlint-con
 syntax error in it reads `go-yaml load error at L2.C4: <message>`, without the stage and the context of libyaml,
 as for config files.
 
+**`LocalReusableWorkflowCache`** (reusable_workflow.go) is `support::reusable_workflow`, ported by the permissions
+family: the linter creates one per repository for a run (`LocalReusableWorkflowCacheFactory`) and one per file linted
+alone, and hands it to the factories in `RuleEnv::local_reusable_workflows`. `find_metadata`,
+`write_workflow_call_event(_from_workflow)`, `secret_use` and `conv_workflow_path_to_spec` are v2's methods;
+`ReusableWorkflowMetadata` keeps its inputs, outputs, secrets and job permissions in the order of the file. The file
+is decoded with the `construct` emulation, with v2's messages (a YAML syntax error reads as in `LocalActionsCache`).
+`on: *alias` is read through the alias, where v2 reports that `on:` has no `workflow_call`.
+
 **Not ported in 8a:** the metadata caches of the linter, `LocalActionsCache` (action_metadata.go: rule_action,
 action-input-dependencies, the expression rule, ubuntu-slim-limits, and `siblings` for untrusted-checkout,
 untrusted-artifact and workflow-run) and `LocalReusableWorkflowCache` (reusable_workflow.go: the expression rule,

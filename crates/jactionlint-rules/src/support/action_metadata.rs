@@ -110,7 +110,7 @@ impl ActionMetadata {
 }
 
 /// `expectedMapping` (reusable_workflow.go).
-fn expected_mapping(what: &str, n: &Node) -> String {
+pub(crate) fn expected_mapping(what: &str, n: &Node) -> String {
     format!(
         "yaml: {what} must be mapping node but {} node was found at line {}, column {}",
         n.kind.name(),
@@ -121,7 +121,7 @@ fn expected_mapping(what: &str, n: &Node) -> String {
 
 /// The fields of a mapping decoded into a Go struct (`mappingStruct` of yaml.v4), in the order they are set: the keys
 /// of the mapping, then the keys of a merge (`<<`) which the mapping does not set. `None` for a null node or an error.
-fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(String, &'a Node)>> {
+pub(crate) fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(String, &'a Node)>> {
     let pairs = c.mapping(n, go_type)?;
     let mut fields: Vec<(String, &'a Node)> = Vec::new();
     let mut merge = None;

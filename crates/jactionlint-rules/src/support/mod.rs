@@ -12,6 +12,7 @@ pub mod matrix;
 pub mod popular;
 pub mod posture;
 pub mod refs;
+pub mod reusable_workflow;
 pub mod run_context;
 pub mod sites;
 pub mod source;

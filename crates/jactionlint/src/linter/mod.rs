@@ -27,6 +27,7 @@ use jactionlint_config::{
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_core::{Error, Severity, error};
 use jactionlint_rules::support::action_metadata::{LocalActionsCache, LocalActionsCacheFactory};
+use jactionlint_rules::support::reusable_workflow::{LocalReusableWorkflowCache, LocalReusableWorkflowCacheFactory};
 use jactionlint_rules::{DebugLog, Rule, RuleEnv, Visitor, new_builtin_rules, ported_rule_ids};
 use jactionlint_workflow::ast::Workflow;
 use jactionlint_workflow::graph::{CallGraph, project_workflow_files};
@@ -767,8 +768,14 @@ impl Linter {
         }
         // One cache of the metadata of local actions per repository (#173)
         let mut acf = LocalActionsCacheFactory::new(self.debug_log());
-        let caches: Vec<Arc<LocalActionsCache>> =
-            projs.iter().map(|p| acf.get_cache(p.as_ref().map(|p| p.root_dir()))).collect();
+        let mut rwcf = LocalReusableWorkflowCacheFactory::new(&self.cwd, self.debug_log());
+        let caches: Vec<Caches> = projs
+            .iter()
+            .map(|p| {
+                let root = p.as_ref().map(|p| p.root_dir());
+                Caches { actions: acf.get_cache(root), workflows: rwcf.get_cache(root) }
+            })
+            .collect();
         let results: Vec<Mutex<Option<Result<FileResult, String>>>> = paths.iter().map(|_| Mutex::new(None)).collect();
         let next = AtomicUsize::new(0);
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paths.len());
@@ -794,16 +801,11 @@ impl Linter {
         Ok(ws)
     }
 
-    fn lint_one_quietly(
-        &self,
-        file: &str,
-        proj: Option<&Arc<Project>>,
-        actions: &Arc<LocalActionsCache>,
-    ) -> Result<FileResult, String> {
+    fn lint_one_quietly(&self, file: &str, proj: Option<&Arc<Project>>, caches: &Caches) -> Result<FileResult, String> {
         let src = gopath::read_file(file).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(file)))?;
         let path = self.rel_to_cwd(file);
         let errs =
-            self.check(&path, &src, proj, actions).map_err(|e| format!("fatal error while checking {path}: {e}"))?;
+            self.check(&path, &src, proj, caches).map_err(|e| format!("fatal error while checking {path}: {e}"))?;
         Ok(new_file_result(file, &path, src, errs))
     }
 
@@ -815,8 +817,8 @@ impl Linter {
         };
         let src = gopath::read_file(path).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(path)))?;
         let shown = self.rel_to_cwd(path);
-        let actions = self.local_actions_cache(project.as_ref());
-        let errs = self.check(&shown, &src, project.as_ref(), &actions)?;
+        let caches = self.local_caches(project.as_ref());
+        let errs = self.check(&shown, &src, project.as_ref(), &caches)?;
         self.print_one(new_file_result(path, &shown, src, errs))
     }
 
@@ -839,8 +841,8 @@ impl Linter {
         {
             project = self.project_at(path)?;
         }
-        let actions = self.local_actions_cache(project.as_ref());
-        let errs = self.check(path, content, project.as_ref(), &actions)?;
+        let caches = self.local_caches(project.as_ref());
+        let errs = self.check(path, content, project.as_ref(), &caches)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }
 
@@ -899,12 +901,20 @@ impl Linter {
         Ok(out)
     }
 
-    /// `NewLocalActionsCache`: the cache of the metadata of local actions for a file linted alone.
-    fn local_actions_cache(&self, project: Option<&Arc<Project>>) -> Arc<LocalActionsCache> {
-        Arc::new(match project {
-            Some(p) => LocalActionsCache::new(p.root_dir(), self.debug_log()),
-            None => LocalActionsCache::null(self.debug_log()),
-        })
+    /// `NewLocalActionsCache` and `NewLocalReusableWorkflowCache`: the caches of the metadata of local actions and
+    /// reusable workflows for a file linted alone.
+    fn local_caches(&self, project: Option<&Arc<Project>>) -> Caches {
+        let dbg = self.debug_log();
+        match project {
+            Some(p) => Caches {
+                actions: Arc::new(LocalActionsCache::new(p.root_dir(), dbg.clone())),
+                workflows: Arc::new(LocalReusableWorkflowCache::new(p.root_dir(), &self.cwd, dbg)),
+            },
+            None => Caches {
+                actions: Arc::new(LocalActionsCache::null(dbg.clone())),
+                workflows: Arc::new(LocalReusableWorkflowCache::null(dbg)),
+            },
+        }
     }
 
     /// `check`: the findings of one file, after the ignores and the baseline. The path is the one shown.
@@ -913,7 +923,7 @@ impl Linter {
         path: &str,
         content: &[u8],
         project: Option<&Arc<Project>>,
-        actions: &Arc<LocalActionsCache>,
+        caches: &Caches,
     ) -> Result<Vec<Error>, String> {
         let start = Instant::now();
         self.log(&format!("Linting {path}"));
@@ -984,7 +994,8 @@ impl Linter {
             env.action = is_action;
             env.project_root = project.map(|p| p.root_dir());
             env.graph = graph_ref;
-            env.local_actions = actions.clone();
+            env.local_actions = caches.actions.clone();
+            env.local_reusable_workflows = caches.workflows.clone();
             env.config = cfg.clone();
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {
@@ -1287,6 +1298,12 @@ impl Linter {
             }
         }
     }
+}
+
+/// The caches of the metadata of local actions and reusable workflows which the files of one repository share.
+struct Caches {
+    actions: Arc<LocalActionsCache>,
+    workflows: Arc<LocalReusableWorkflowCache>,
 }
 
 /// What `finishCheck` needs to match the ignores of a file (`ignoreContext`).
