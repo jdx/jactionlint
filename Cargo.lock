@@ -661,6 +661,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jactionlint-core",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
