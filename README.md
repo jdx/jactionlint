@@ -14,6 +14,8 @@
 
 </div>
 
+> arbitre was called jactionlint before v3: [the migration guide](https://arbitre.jdx.dev/v3-migration#jactionlint-is-now-arbitre) lists the new names.
+
 arbitre is a linter and a local runner for GitHub Actions. It finds the bugs and the security holes in your workflows, composite actions and `dependabot.yml` and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and it updates the actions that your workflows use. One binary does the four things:
 
 | Command | What it does |

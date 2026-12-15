@@ -1,7 +1,7 @@
 context = """
 arbitre is a static checker for GitHub Actions workflow files, maintained as a fork of rhysd/actionlint. It validates workflow syntax, ${{ }} expressions, action inputs and outputs, reusable workflows, runner labels and security issues, and integrates shellcheck and pyflakes for run scripts.
 
-v3 is a rewrite of v2 (Go) in Rust, released as `v3.*` tags and published to crates.io as the `arbitre` crate. v3.0.0 is the first release from Rust: its notes describe the switch from Go (installation, `--format` templates in Tera, the differences that docs/v3-migration.md lists) rather than every commit of the port. The other crates of the workspace are internals with tags of their own (`arbitre-core-v*`), which are not releases of the project.
+arbitre was called jactionlint up to v2. v3 is a rewrite of v2 (Go) in Rust under the new name, released as `v3.*` tags and published to crates.io as the `arbitre` crate. v3.0.0 is the first release from Rust and under the name arbitre: its notes describe the new name (the renamed packages, files and variables, and the config files and ignore comments of jactionlint that v3 still reads with a warning) and the switch from Go (installation, `--format` templates in Tera, the differences that docs/v3-migration.md lists) rather than every commit of the port. The other crates of the workspace are internals with tags of their own (`arbitre-core-v*`), which are not releases of the project.
 """
 
 system_extra = """
