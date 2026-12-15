@@ -37,7 +37,9 @@ Nothing uses the network unless you give `--online` or `--suggest-timeouts`, set
 
   * An option whose value is optional (`--color`, `--fix`, `--online`, `--baseline`, `--baseline-write`) takes it only as `--name=VALUE`. `--fix unsafe` is `--fix` plus a file named `unsafe`.
 
-  * Abbreviations of long options are not accepted. An unknown option or an invalid value exits with status 2. The old single-dash spellings of long options, as actionlint writes them, are rejected, and the error names the replacement.
+  * A switch accepts `--name=true` and `--name=false`. A short option takes no `=`.
+
+  * Abbreviations of long options are not accepted. An unknown option or an invalid value exits with status 2 with an error that names a similar option when there is one. The old single-dash spellings of long options, as actionlint writes them, are rejected, and the error names the replacement.
 
 ### General
 
@@ -54,7 +56,7 @@ Nothing uses the network unless you give `--online` or `--suggest-timeouts`, set
     Print debug logs to stderr. They are meant for the development of `jactionlint`.
 
   * `--completion`=<SHELL>:
-    Print the completion script of a shell (`bash`, `zsh`, `fish` or `powershell`; `pwsh` is accepted as `powershell`) and exit. The script completes the options, their values and the rule IDs of this version.
+    Print the completion script of a shell (`bash`, `zsh`, `fish`, `powershell`, `elvish` or `nu`; `pwsh` is accepted as `powershell` and `nushell` as `nu`) and exit. The script completes the subcommands, the options, their values and the rule IDs: it asks the `jactionlint` on `PATH` on each completion, so it keeps working after an upgrade.
 
   * `--stdin-filename`=<NAME>:
     File name used in the output when reading stdin (default `<stdin>`). The name also decides what stdin is: a `dependabot.yml` or `dependabot.yaml` without a directory or in a `.github` directory is Dependabot configuration, an `action.yml` or `action.yaml` is the metadata of an action, `.github/workflows/actions.lock` is the Actions lock file, and anything else is a workflow. When the name is the path of an existing file in a repository, the config file of that repository applies to the input; otherwise the user-global config file or the defaults apply.

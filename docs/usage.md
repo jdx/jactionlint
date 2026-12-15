@@ -230,7 +230,9 @@ missing-timeout                    policy       default      error  A job does n
 
 ## Shell completion
 
-`jactionlint --completion=SHELL` prints a completion script for `bash`, `zsh`, `fish` or `powershell`; `pwsh` works as a synonym of `powershell`. The script completes the options, the values of `--format`, `--profile`, `--min-severity`, `--color`, `--fix`, `--online` and `--completion`, and the [rule IDs](./rules.md) for `--ignore`, `--explain`, `--fix-rules` and `--select`. `--fix-rules` and `--select` take a comma-separated list. The binary generates the script from its own options and rules, so generate it again after an upgrade.
+`jactionlint --completion=SHELL` prints a completion script for `bash`, `zsh`, `fish`, `powershell`, `elvish` or `nu`; `pwsh` works as a synonym of `powershell` and `nushell` of `nu`. The script completes the subcommands, the options, the values of `--format`, `--profile`, `--min-severity`, `--color`, `--fix`, `--online` and `--completion`, file names, and the [rule IDs](./rules.md) for `--ignore`, `--explain`, `--fix-rules` and `--select`. `--fix-rules` and `--select` take a comma-separated list, and the rule ID after the last comma is completed.
+
+The script holds no list of options: on each Tab it asks the `jactionlint` on your `PATH` (`jactionlint __complete_word__ ...`), so it keeps up with upgrades and you install it once. The completion comes from [usage](https://usage.jdx.dev), as in the other tools that use it.
 
 ```sh
 # bash: in ~/.bashrc
@@ -244,6 +246,12 @@ jactionlint --completion=fish > ~/.config/fish/completions/jactionlint.fish
 
 # PowerShell: in $PROFILE
 jactionlint --completion=powershell | Out-String | Invoke-Expression
+
+# elvish: in ~/.config/elvish/rc.elv
+eval (jactionlint --completion=elvish | slurp)
+
+# nushell: save it and `source` the file in config.nu
+jactionlint --completion=nu | save -f ~/.config/nushell/jactionlint.nu
 ```
 
 ## External tools
@@ -346,7 +354,7 @@ The exit status is `0` when no finding counts, `1` when a finding counts, `2` fo
 
 | What you see | Cause | Where to go |
 | --- | --- | --- |
-| `jactionlint: unknown option --form (try --help)` | The option does not exist in your release, or it is an abbreviation, which jactionlint does not accept. | [Option syntax](./cli.md#option-syntax). `jactionlint --help` lists the options of your release. |
+| `error: unexpected argument '--form' found` | The option does not exist in your release, or it is an abbreviation, which jactionlint does not accept. The `tip:` line under it names a similar option. | [Option syntax](./cli.md#option-syntax). `jactionlint --help` lists the options of your release. |
 | `no project was found in any parent directories of` | No `.git` or `.jj` next to a `.github/workflows` directory, a `.github/actions` directory or an `action.yml` above the working directory. | [Repository mode](#repository-mode). Change the directory, or name the files. |
 | `could not read ".github/workflows": read .github/workflows: is a directory` | A directory is not an operand. | Run `jactionlint` without operands, or name the files. |
 | `could not read "-"` | `-` is not the only operand. | [Files and stdin](#files-and-stdin). |

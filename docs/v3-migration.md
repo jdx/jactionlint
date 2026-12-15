@@ -13,6 +13,7 @@ Each row is a change that a user of v2 can notice. The last column links to the 
 | `--format` templates are Tera | A Go template such as `{{range $err := .}}...{{end}}` exits with status 2 and a message that shows the Tera version of a template. | Rewrite the template in Tera, or use a built-in format. | [Templates](#format-templates-use-tera) |
 | `go install` installs v2 | `go install github.com/jdx/jactionlint/v2/cmd/jactionlint@latest` keeps installing the last v2 release. | Install v3 with another method, such as mise, Homebrew or `cargo install`. | [Installation](#installation) |
 | No Go library | `github.com/jdx/jactionlint/v2` gets no v3. | Run the command and read its JSON output, or stay on the v2 library. | [The Go library](#the-go-library) |
+| The command line parser | The options are the same, but the errors, `--help` and the completion scripts come from [usage](https://usage.jdx.dev): `error: unexpected argument '--form' found` where v2 printed `jactionlint: unknown option --form (try --help)`. A few rare spellings are refused. | Update a script that matches the text of an error or of `--help`. Install the completion script once more. | [The command line](#the-command-line) |
 | `--version` | The third line reads `built with rustc compiler for linux/amd64`, where v2 named its Go version. | Update a script that parses that line. | [Check the installation](./install.md#check-the-installation) |
 | A few edge cases | Input that crashed v2 or that v2 handled in a random order now gets a fixed answer. Some error texts are shorter. | Nothing, in most repositories. | [Other differences](#other-differences) |
 
@@ -170,6 +171,31 @@ v3 has no Go library. The module `github.com/jdx/jactionlint/v2` stays at the la
 
 The Rust crates that v3 is built from are published to crates.io for `cargo install`, but they are internals with no stability promise. [Go API](./api.md) has the details.
 
+## The command line
+
+v3 parses its command line with [usage](https://usage.jdx.dev), the framework of mise and hk, where v2 used Go's pflag. The commands, the options, their short letters, their defaults and the exit statuses do not change, and neither do `--long=value`, `--long value`, bundled short options (`-vfjson`), `--`, a lone `-` for stdin, options after the files, the values that only follow `=` (`--fix=unsafe`, `--baseline=FILE`) and the refusal of the single-dash options of actionlint. What you can notice:
+
+- **Error messages.** An error of the command line spans several lines, quotes the argument and suggests a similar option. It still exits with status 2. The errors that are not about parsing, such as an invalid `--format` template or `--online` with `--no-online`, keep their text.
+
+  ```text
+  $ jactionlint --form json
+  error: unexpected argument '--form' found
+
+    tip: a similar argument exists: '--format'
+
+  Usage: jactionlint [FLAGS] [FILES]… [SUBCOMMAND]
+
+  For more information, try '--help'.
+  ```
+
+  v2 printed `jactionlint: unknown option --form (try --help)`. `jactionlint -format json` now says `tip: jactionlint spells long options with two dashes: '--format'`, and `jactionlint run`, `jactionlint cache` and `jactionlint update` print the same kind of error.
+- **Help.** `--help` starts with the description, lists the subcommands and wraps to 80 columns, and the groups of options keep their names and order. `-h` prints a shorter page than `--help`. `--help` is read in order, so `jactionlint --help --nope` prints the help where v2 reported `--nope`. A bare `jactionlint cache` prints its help to stderr. [The command reference](./cli-reference.md) has every page.
+- **Switches** accept `=true` and `=false` only: `--oneline=1`, `--oneline=t` and `-v=false`, which pflag read as booleans, are invalid. `--online-github-com-fallback` and `update --freeze` keep their optional value, `[=BOOL]`, which also accepts `1`, `0`, `t` and `f`.
+- **Subcommands come first.** `jactionlint -v update` is an invalid command line; write `jactionlint update -v`. v2 checked a file named `update`. `jactionlint ci.yaml update` still checks two files.
+- **Options that a command does not use are unknown to it.** `jactionlint update --fix` is an unknown option, where v2 said that `--fix` belongs to the linter, and `jactionlint cache ls extra` is an error where v2 ignored `extra`.
+- **Completion.** `--completion` also writes scripts for `elvish` and `nu`. A script asks `jactionlint` for the candidates on each Tab, so it no longer goes stale after an upgrade, but the script of v2 must be replaced once: see [Shell completion](./usage.md#shell-completion).
+- **Words the parser answers.** `jactionlint __usage_spec__` prints the [usage spec](https://usage.jdx.dev) of the command line, and `jactionlint __complete_word__` answers the completion scripts. To check a file with one of these names, write it as `./__usage_spec__`.
+
 ## Other differences
 
 v3 behaves like v2 on every workflow of the tests and on a corpus of 1,503 real workflows. It differs on purpose where v2 crashed, ran out of memory or picked an answer at random, and in a few texts that came from Go's libraries. None of them showed on that corpus.
@@ -207,7 +233,7 @@ v3 behaves like v2 on every workflow of the tests and on a corpus of 1,503 real 
 - The rule IDs, their groups, levels and profiles, and the default profile.
 - The config file `.github/jactionlint.yaml`, its keys and its JSON Schema.
 - Ignore comments, the ignores of the config file and the baseline file.
-- Every command line option, environment variable and exit status.
+- Every command line option and its short letter, environment variable and exit status. [The command line](#the-command-line) lists what changes in the parsing around them.
 - The output of `text`, `oneline`, `gcc`, `github`, `summary`, `json`, `jsonl` and `sarif`, byte for byte, and the fingerprints of SARIF, so code scanning keeps its alerts.
 - The fixes of `--fix` and `--diff`, `jactionlint update`, the online checks and their cache, and `jactionlint run`.
 

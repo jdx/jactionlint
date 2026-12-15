@@ -619,7 +619,7 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 | Go dependency | Rust crate | Status |
 | --- | --- | --- |
 | go.yaml.in/yaml/v4 (`yaml.Node`) | a port of its scanner and parser, with our own node tree, in `jactionlint-yaml` | done: trees, positions and syntax errors match yaml.v4 on testdata and on about 115,000 broken files |
-| spf13/pflag | a parser written for the port, `jactionlint::cli::options`, which accepts what pflag accepts and gives its errors (clap's differ) | done |
+| spf13/pflag | [usage-rs](https://usage.jdx.dev), derived from the declarations of `jactionlint::cli::options`; it accepts the syntaxes of pflag that users rely on, with its own error messages (a v3 change) | done |
 | strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
 | encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
 | mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` (`syntax::parse`, `syntax::walk`) | done: trees, positions and errors match mvdan.cc/sh on every `run:` script of `testdata` |
@@ -923,8 +923,8 @@ The runner itself, `internal/runner`, is ported module by module into `jactionli
 `job`, `step`, `contexts`, `plan` and `matrix`, `action` (JavaScript and composite actions), `workflowcall`,
 `containers` (`containers.go`, `jobcontainer.go`, `dockeraction.go`), `shims` (the actions that run in-process:
 cache, checkout and the others of `shim*.go`), `fetch`, `node`, `netproxy`, `wfcmd` (`filecmd*.go` and the workflow
-commands), `hashfiles`, `rundir`, `bg`, `dryrun`, `explain`, `list`, `cli` (`cli.go`, with a clone of pflag in
-`flags`) and `cachecmd`. `jactionlint run` and `jactionlint cache` dispatch from `crates/jactionlint/src/cli/run.rs`,
+commands), `hashfiles`, `rundir`, `bg`, `dryrun`, `explain`, `list`, `cli` (`cli.go`; its options are
+declared for usage-rs) and `cachecmd`. `jactionlint run` and `jactionlint cache` dispatch from `crates/jactionlint/src/cli/run.rs`,
 which also lints the workflow before a run, as v2 does. The tests:
 
 - the unit tests of `internal/runner/*_test.go`, next to their modules;
