@@ -11,8 +11,10 @@ mod dependabot;
 mod generated;
 pub mod hint;
 mod ignores;
+pub mod image_pin;
 mod immutable;
 pub mod online;
+pub mod pin;
 mod required_checks;
 pub mod timeouts;
 
@@ -1315,7 +1317,7 @@ impl Linter {
         cfg: &Cfg,
         bl: Option<&Arc<SharedBaseline>>,
         start: Instant,
-        _is_workflow: bool,
+        is_workflow: bool,
         ic: Option<&IgnoreContext>,
     ) -> Vec<Error> {
         self.note_run_profile(cfg);
@@ -1385,7 +1387,17 @@ impl Linter {
                 .unwrap_or_else(|| jactionlint_config::GENERATED_FILES_SKIP_POLICY.to_string());
             all = generated::drop_for_generated_file(all, &mode);
         }
-        // TODO(step 12): attachImageFixes and attachPinFixes, with the online checks
+        // The fixes which need the online checks; without them the findings get the reason why they have no fix. A
+        // session which cannot be created is the same as none, as in v2
+        let sess = self.online_session(cfg).ok().flatten();
+        self.attach_image_fixes(sess.as_deref(), content, &mut all);
+        if is_workflow {
+            let locked = ic.is_some_and(|ic| {
+                jactionlint_rules::support::unpinned_uses::reads_actions_lock(cfg.as_deref())
+                    && self.lock_lists_workflow(ic.project.as_deref(), path)
+            });
+            self.attach_pin_fixes(sess.as_deref(), cfg, content, &mut all, locked);
+        }
 
         for e in all.iter_mut() {
             e.filepath = path.to_string();

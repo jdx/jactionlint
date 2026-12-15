@@ -910,9 +910,12 @@ action), and the golden harness makes only the path of a finding portable, not t
 - step 10 (done): `lockPins` of the rule action (`RuleEnv.actions_lock`, the Actions lock file): a `uses:` which the
   lock file pins is not reported as unpinned.
 - step 11: the fixes of artipacked and fail-fast-action-inputs; JSON and SARIF lack their `fix`.
-- step 11 and 12: the fix of missing-version-comment (offline it has v2's `no_fix`), and the `no_fix`
-  ("online-required", ...) which v2's linter gives every `unpinned-uses` and `unpinned-images` finding offline
-  (`attachPinFixes`, `attachImageFixes`), missing from JSON, SARIF and `--show-fix-status`.
+- step 12 (done): the fix of missing-version-comment with the online checks (`fixFor`), and the fixes and `no_fix`
+  of `unpinned-uses` and `unpinned-images` which the linter attaches (`attachPinFixes` in `linter::pin`,
+  `attachImageFixes` in `linter::image_pin`, after the ignores in `finish_check`), with their lookups, warnings and
+  debug lines; offline they carry v2's "online-required" reasons. The scanning of the value and the reasons are
+  `support::scan` and `support::pin_fix`, which the update command will use too. Waits for step 10:
+  `lockListsWorkflow` (a workflow which the Actions lock file lists gets no pin fix), which is false until then.
 - step 12 (done): `checkRemoteAction` (the inputs of an action read from GitHub with --online), and
   `acceptImmutableReleases` of the linter (`linter::immutable`).
 - the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports (ported since).

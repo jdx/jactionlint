@@ -1,6 +1,6 @@
 //! online_pin_version.go: the version tag which names a commit in the comment of a pin. The option
 //! `short-pin-comment` of unpinned-uses, which chooses between the two, is in the registry of jactionlint-config;
-//! the pinning fix which reads it comes with the fixes (step 11).
+//! the pinning fix which reads it is `pin_fix` of the linter (`linter::pin`).
 
 use jactionlint_github::version::{AdvisoryVersion, parse_advisory_version};
 use jactionlint_workflow::uses::is_semver_tag;

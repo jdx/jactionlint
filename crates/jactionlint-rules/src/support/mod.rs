@@ -12,12 +12,14 @@ pub mod matrix;
 pub mod online;
 pub mod online_pins;
 pub mod online_uses;
+pub mod pin_fix;
 pub mod pin_version;
 pub mod popular;
 pub mod posture;
 pub mod refs;
 pub mod reusable_workflow;
 pub mod run_context;
+pub mod scan;
 pub mod sites;
 pub mod source;
 #[cfg(test)]

@@ -4,6 +4,7 @@
 use jactionlint_core::Error;
 use jactionlint_github::OnlineSession;
 use jactionlint_rules::support::github::{valid_git_ref_name, valid_github_owner, valid_github_repo};
+use jactionlint_rules::support::scan::{line_starts, rune_width};
 use jactionlint_rules::support::unpinned_uses::{UsesPolicy, uses_policy_for};
 use jactionlint_workflow::uses::{RefKind, UsesKind, UsesRef};
 
@@ -85,29 +86,6 @@ impl Linter {
             }
             Ok(_) => true,
         }
-    }
-}
-
-/// `lineStarts`: the byte offset of the start of each line.
-fn line_starts(src: &[u8]) -> Vec<usize> {
-    let mut starts = vec![0];
-    starts.extend(src.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| i + 1));
-    starts
-}
-
-/// The width in bytes of the character at the start of `b`, 1 for a byte which does not start a valid UTF-8 sequence
-/// (`utf8.DecodeRune`).
-fn rune_width(b: &[u8]) -> usize {
-    let n = match b.first() {
-        None => return 0,
-        Some(c) if *c < 0x80 => return 1,
-        Some(c) if *c >= 0xf0 => 4,
-        Some(c) if *c >= 0xe0 => 3,
-        Some(_) => 2,
-    };
-    match b.get(..n).map(std::str::from_utf8) {
-        Some(Ok(_)) => n,
-        _ => 1,
     }
 }
 
