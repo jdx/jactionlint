@@ -13,8 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::ast::{Pos, Str};
 
-/// The decoded maps of a source, by the position and the value of the string.
-type ScalarMaps = HashMap<(Pos, String), Option<Arc<ScalarMap>>>;
+/// The decoded maps of a source, by the position of the string, then by its value. A lookup hashes the position only
+/// and compares the values at that position, so finding a map does not copy or hash the string.
+type ScalarMaps = HashMap<Pos, Vec<(String, Option<Arc<ScalarMap>>)>>;
 
 /// The text of the file a [`Str`] was parsed from (`scalarSource`). The strings of one file share it through
 /// [`Str::src`]; a string which was not parsed from a file has none.
@@ -35,9 +36,14 @@ impl ScalarSource {
 
     /// `mapOf`: the offset map of the string, or `None` when it cannot be built.
     pub fn map_of(&self, s: &Str) -> Option<Arc<ScalarMap>> {
-        let key = (s.pos, s.value.clone());
         let mut maps = self.maps.lock().unwrap_or_else(|e| e.into_inner());
-        maps.entry(key).or_insert_with(|| decode_scalar(&self.lines, s).map(Arc::new)).clone()
+        let at = maps.entry(s.pos).or_default();
+        if let Some((_, m)) = at.iter().find(|(v, _)| *v == s.value) {
+            return m.clone();
+        }
+        let m = decode_scalar(&self.lines, s).map(Arc::new);
+        at.push((s.value.clone(), m.clone()));
+        m
     }
 
     /// The lines of the source.

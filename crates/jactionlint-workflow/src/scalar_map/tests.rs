@@ -105,3 +105,18 @@ fn a_string_without_source_has_no_place() {
     assert_eq!(s.value_at(0), None);
     assert_eq!(s.end_pos(), None);
 }
+
+/// The map of a string is decoded once, and a string at the same place with another value has a map of its own.
+#[test]
+fn maps_are_cached_by_place_and_value() {
+    let src = format!("{HEAD}'it''s'\n");
+    let s = value_of_k(&src).unwrap();
+    let cache = s.src.clone().unwrap();
+    let m = cache.map_of(&s).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&m, &cache.map_of(&s.clone()).unwrap()), "the map is cached");
+
+    let mut other = s.clone();
+    other.value = "its".to_string();
+    assert!(cache.map_of(&other).is_none(), "the text of the file is not \"its\"");
+    assert!(std::sync::Arc::ptr_eq(&m, &cache.map_of(&s).unwrap()), "the first map is kept");
+}
