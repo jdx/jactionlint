@@ -179,6 +179,14 @@ pub struct EventPayload {
     events: Option<Vec<String>>,
 }
 
+impl EventPayload {
+    /// The events whose payloads the shape is the union of, or `None` when it is the union of the payloads of all the
+    /// events (`eventPayload.events`).
+    pub fn events(&self) -> Option<&[String]> {
+        self.events.as_deref()
+    }
+}
+
 /// What is known of `github.event` of a workflow whose triggers are the webhook events of the names, in the order
 /// of `on:` (the loop of `payloadOfWorkflow` in event_payload.go). It is `None` when an event has no known payload,
 /// or when there is no event.
