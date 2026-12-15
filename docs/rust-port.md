@@ -453,6 +453,11 @@ The rules which report nothing without machinery of a later step are ported with
   `first_key_line`, `larger_runner_compat`, `untrusted_string`, `SECRET_REF_RE`, ...). `RuleBase::pedantic` is
   audit_pedantic.go.
 
+**`unpinnedUsesMessage`** and `usesPolicyFor` (rule_unpinned_uses.go) are `support::unpinned_uses`
+(`unpinned_uses_message`, `uses_policy_for`, `docker_policy`, `reads_actions_lock`), which `workflow-call` of the
+permissions family calls with `workflow_call` true. A rule without a configuration passes `None`, the default
+configuration, as a nil `*Config` of v2.
+
 **`LocalActionsCache`** (action_metadata.go) is `support::action_metadata`, ported by the actions family: the linter
 creates one per repository for a run (`LocalActionsCacheFactory`) and one per file linted alone, and hands it to the
 factories in `RuleEnv::local_actions`. `lookup` and `find_metadata` return what `Lookup` and `FindMetadata` do;
