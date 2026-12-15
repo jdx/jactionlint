@@ -189,8 +189,7 @@ impl Engine {
         let b = std::fs::read(&file).map_err(|e| {
             format!("cannot read the reusable workflow {display}: {}", crate::util::path_error("open", &file, &e))
         })?;
-        let src = String::from_utf8_lossy(&b);
-        let (w, errs) = jactionlint_workflow::parse(&src);
+        let (w, errs) = crate::cli::parse_workflow_bytes(&b);
         match w {
             Some(w) if errs.is_empty() => Ok((w, display)),
             _ => {

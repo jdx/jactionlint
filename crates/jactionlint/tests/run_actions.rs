@@ -273,6 +273,25 @@ jobs:
     assert!(!out.contains("s3cret") && !out.contains("inherited-token"), "a secret leaked\n{out}");
 }
 
+/// A caller and a reusable workflow in UTF-16 with a byte order mark run as in UTF-8 (yaml.v4 decodes them in v2).
+#[test]
+fn utf16_reusable_workflow() {
+    let _serial = one_at_a_time();
+    let caller = "on: push\njobs:\n  call:\n    uses: ./.github/workflows/called.yml\n";
+    let called =
+        "on: workflow_call\njobs:\n  build:\n    runs-on: self-hosted\n    steps:\n      - run: echo called-ran\n";
+    let Some(r) = action_repo("", &[]) else { return };
+    let utf16 = |s: &str| {
+        let mut b = vec![0xff, 0xfe];
+        b.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
+        b
+    };
+    std::fs::write(r.dir.join(".github/workflows/w.yml"), utf16(caller)).unwrap();
+    std::fs::write(r.dir.join(".github/workflows/called.yml"), utf16(called)).unwrap();
+    let out = r.must_run(0, &[]);
+    assert_has(&out, &["[job] call / build", "called-ran", "success   call / build"], "output");
+}
+
 /// `TestParallelCells`.
 #[test]
 fn parallel_cells() {

@@ -117,6 +117,18 @@ fn invalid_workflow() {
     assert!(code == EXIT_ERROR && err.contains("not a valid workflow"), "code {code}: {err:?}");
 }
 
+/// A workflow in UTF-16 with a byte order mark is read as the linter reads it (yaml.v4 decodes it in v2).
+#[test]
+fn utf16_workflow() {
+    let dir = repo_with(&[]);
+    let mut b = vec![0xff, 0xfe];
+    b.extend(ONE_JOB.encode_utf16().flat_map(u16::to_le_bytes));
+    std::fs::create_dir_all(dir.path().join(".github/workflows")).unwrap();
+    std::fs::write(dir.path().join(".github/workflows/u.yml"), b).unwrap();
+    let (code, out, err) = run_main(dir.path(), &["--list", "u"]);
+    assert!(code == EXIT_OK && out.contains("u.yml") && err.is_empty(), "code {code}\n{out}\n{err}");
+}
+
 /// `TestListJobInSomeWorkflowsOnly`.
 #[test]
 fn list_job_in_some_workflows_only() {

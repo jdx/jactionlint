@@ -445,6 +445,26 @@ pub fn main(args: &[String], stdout: Out, stderr: Out, lint: LintFn) -> i32 {
     status
 }
 
+/// `jactionlint.Parse`: the workflow in the bytes of a file, decoded as yaml.v4 decodes them (UTF-8, or UTF-16 with a
+/// byte order mark), as the linter reads it.
+pub(crate) fn parse_workflow_bytes(
+    b: &[u8],
+) -> (Option<jactionlint_workflow::ast::Workflow>, Vec<jactionlint_core::Error>) {
+    match jactionlint_yaml::decode_first_document(b) {
+        Ok(src) => jactionlint_workflow::parse(&src),
+        Err(e) => (
+            None,
+            vec![jactionlint_core::Error::new(
+                jactionlint_workflow::parse::SYNTAX_CHECK_KIND,
+                "yaml-syntax",
+                e.line,
+                e.column,
+                format!("could not parse as YAML: {}", e.message),
+            )],
+        ),
+    }
+}
+
 /// Parses a workflow file, writing its errors as v2 does.
 fn parse_workflow(path: &str, root: &str, stderr: &mut dyn Write) -> Result<jactionlint_workflow::ast::Workflow, i32> {
     let b = match std::fs::read(path) {
@@ -454,8 +474,7 @@ fn parse_workflow(path: &str, root: &str, stderr: &mut dyn Write) -> Result<jact
             return Err(EXIT_ERROR);
         }
     };
-    let src = String::from_utf8_lossy(&b);
-    let (w, errs) = jactionlint_workflow::parse(&src);
+    let (w, errs) = parse_workflow_bytes(&b);
     match w {
         Some(w) if errs.is_empty() => Ok(w),
         _ => {
