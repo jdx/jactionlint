@@ -246,7 +246,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the untrusted, triggers, actions, workflow, taint and scripts families done |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the untrusted, triggers, actions, workflow, taint, scripts and permissions families done |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
@@ -460,7 +460,7 @@ action), and the golden harness makes only the path of a finding portable, not t
 - step 12: `checkRemoteAction` (the inputs of an action read from GitHub with --online). The fixtures
   `err/immutable_release_online` and `err/remote_action_inputs_online` are in the gaps list until then: v2 runs
   them with the online checks.
-- the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports.
+- the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports (ported since).
 
 On purpose: typosquat-uses picks the popular action a typo is one edit from in a Go map, so v2 names either of two
 at random; the port names the first in sorted order. `githubRepositoryOf` reads the remote with git without v2's
@@ -473,6 +473,37 @@ known ones, the `unpinned-uses` findings of reusable workflow calls (the permiss
 `no_fix` above, and two runs which differ by the harness (`-v` logs times, and `--baseline-write=sub/bl.json` reuses
 the file of the Go run). Without `unpinned-uses` in `--select`, 873 of 896 are identical, and the JSON of the
 combined repository is the same as v2's but for `fix` and `no_fix`.
+
+**The permissions family is ported** (`rust/s06-rules-permissions`): permissions (`invalid-permissions`),
+require-permissions (`missing-permissions`), excessive-permissions, undocumented-permissions,
+insufficient-permissions, workflow-call (its seven IDs, and `unpinned-uses` of the `uses:` of a job),
+secrets-inherit, secrets-outside-env, workflow-secret-scope and overprovisioned-secrets, with their Go unit tests.
+The levels of rule_permissions.go are in `rules::permissions`, the table of action_permissions.go in
+`rules::insufficient_permissions::action_permissions` (a slice sorted by name, where v2 has a map), and
+`LocalReusableWorkflowCache` in `support::reusable_workflow` (below), which workflow-call fills from each workflow
+with a `workflow_call` trigger and to which it writes `None` (`write_cache`) for a call it reports invalid. The
+golden harness counts a regular expression whose kind is an alternation (`\[(expression|workflow-call)\]` of
+workflow_call_not_found) as ported when one of the kinds is. What waits:
+
+- step 11: the fix of missing-permissions with its `no_fix` reasons, `jobCommandNeeds` of
+  rule_insufficient_permissions.go (which only that fix reads) and `fix_permissions_table.go`; the `no_fix` of the
+  `unpinned-uses` findings of calls. JSON, SARIF and `--show-fix-status` lack them.
+- step 12: `checkWorkflowCallUsesRemote` (a workflow of another repository read from GitHub with --online). The
+  fixture `err/remote_reusable_workflow_online` is in the gaps list until then.
+- the expression family: v2's expression rule runs first and reports `invalid-local-workflow` for the same call,
+  and the linter keeps the first of the two, so v2's finding has the kind `expression` where the port's has
+  `workflow-call` (only JSON and SARIF show the kind).
+
+On purpose: secrets-outside-env finds the value of `secrets:` that an expression is in by its position and text,
+where v2 compares the pointers of the strings; they are the same strings.
+
+Compared with v2 as below, with `--select` of the ported IDs (69): 803 of 896 runs are identical. The others are the
+8 known ones, `-v` (v2 prints the lines of its goroutines in a random order), and 84 runs in JSON, SARIF,
+`--show-fix-status` and `--finding-context` whose only differences are the fixes and `no_fix` of step 11 (v2 fixes
+missing-permissions in nearly every project) and, in 5 projects, the kind of `invalid-local-workflow` above. On the
+1,503 workflows of testdata/realworld, linted one by one with `--select` of the ported IDs, every output is the
+same as v2's in the default profile (22,523 findings, 4,175 of this family) and the pedantic one (24,296 findings,
+5,680 of this family).
 
 **The shared support**, in `jactionlint_rules::support` unless said otherwise, each module naming its Go file:
 
