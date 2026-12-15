@@ -71,7 +71,7 @@ fn json_empty_and_jsonl_empty() {
 #[test]
 fn fix_status_and_doc_urls() {
     let mut e = finding(1, 1, "x", Severity::Error, "m");
-    e.doc_url = "https://jactionlint.jdx.dev/rules#x".into();
+    e.doc_url = "https://example.com/rules#x".into();
     e.fix = Some(Fix { description: "Add it".into(), unsafe_: false, edits: vec![] });
     let mut e2 = finding(1, 2, "y", Severity::Error, "m");
     e2.no_fix = Some(NoFix { code: NoFixCode::OptionRequired, reason: "set it".into(), option: "y.o".into() });
@@ -79,13 +79,13 @@ fn fix_status_and_doc_urls() {
     let opts = PrinterOptions { doc_urls: true, fix_status: true, ..Default::default() };
     assert_eq!(
         print("text", &opts, &r),
-        "a.yaml:1:1: m [x]\n  = docs: https://jactionlint.jdx.dev/rules#x\n  = fix: Add it (apply it with --fix)\na.yaml:1:2: m [y]\n  = no fix (option-required): set it\n"
+        "a.yaml:1:1: m [x]\n  = docs: https://example.com/rules#x\n  = fix: Add it (apply it with --fix)\na.yaml:1:2: m [y]\n  = no fix (option-required): set it\n"
     );
     // A line per finding stays one line
     assert_eq!(print("oneline", &opts, &r), "a.yaml:1:1: m [x]\na.yaml:1:2: m [y]\n");
     assert_eq!(
         print("github", &opts, &r),
-        "::error file=a.yaml,line=1,col=1,title=x::m%0Adocs: https://jactionlint.jdx.dev/rules#x%0Afix: Add it (apply it with --fix)\n::error file=a.yaml,line=1,col=2,title=y::m%0Ano fix (option-required): set it\n"
+        "::error file=a.yaml,line=1,col=1,title=x::m%0Adocs: https://example.com/rules#x%0Afix: Add it (apply it with --fix)\n::error file=a.yaml,line=1,col=2,title=y::m%0Ano fix (option-required): set it\n"
     );
 }
 
