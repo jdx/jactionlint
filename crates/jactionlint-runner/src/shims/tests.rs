@@ -131,6 +131,30 @@ fn cache_archive_round_trip() {
     assert!(std::fs::symlink_metadata(join2(&w2, "build/out/outside")).is_err());
 }
 
+/// A file behind a link to a directory out of the workspace is not read: the step could have made the link to have
+/// the runner archive a file that the sandbox keeps from it.
+#[cfg(unix)]
+#[test]
+fn cache_archive_does_not_follow_links_to_directories() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h, private) = (join2(&root, "w"), join2(&root, "h"), join2(&root, "private"));
+    write(&w, "ok.txt", "ok");
+    write(&h, "ok.txt", "ok");
+    write(&private, "secret", "s3cret");
+    std::os::unix::fs::symlink(&private, join2(&w, "link")).unwrap();
+    std::os::unix::fs::symlink(&private, join2(&h, "link")).unwrap();
+    let arch = join2(&root, "a.tgz");
+    for pat in ["link/secret", "link/*", "link/**", "~/link/secret"] {
+        let err = write_cache_archive(&arch, &s(&["ok.txt", pat]), &w, &h).unwrap_err();
+        assert!(err.ends_with("link in its path is a symbolic link"), "{pat}: {err}");
+        let b = std::fs::read(&arch).unwrap_or_default();
+        assert!(!b.windows(6).any(|x| x == b"s3cret"), "{pat}: the archive has the private file");
+    }
+    // the link itself is archived as a link
+    assert_eq!(write_cache_archive(&arch, &s(&["link", "ok.txt"]), &w, &h).unwrap(), 2);
+}
+
 fn archive_of(hdrs: &[Header]) -> Vec<u8> {
     let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
     for h in hdrs {

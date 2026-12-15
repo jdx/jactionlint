@@ -829,6 +829,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   between two checkouts.
 - The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the
   sandbox of the step and with its environment. v2 runs it directly, with the rights and the variables of the runner.
+- The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
+  fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
 
 ## Decisions
 

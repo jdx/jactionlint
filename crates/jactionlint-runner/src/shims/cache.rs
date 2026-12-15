@@ -296,7 +296,21 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
     let mut count = 0;
     // the names are sorted: a BTreeMap
     for (name, p) in &files {
-        let Ok(st) = std::fs::symlink_metadata(p) else { continue };
+        let Ok(mut st) = std::fs::symlink_metadata(p) else { continue };
+        // A file is read without following links in its path: the step may have made a directory of it a link out of
+        // the workspace and the home (`link/private-file`), and the runner reads what the sandbox keeps from the step.
+        // The header comes from the file opened, so that it describes what is copied.
+        let mut input = None;
+        if st.file_type().is_file() {
+            let (root, r) = match name.split_once('/') {
+                Some(("h", r)) => (home, r),
+                Some((_, r)) => (work, r),
+                None => (work, ""),
+            };
+            let f = open_beneath(root, r).map_err(|e| format!("cannot save {p}: {e}"))?;
+            st = f.metadata().map_err(|e| path_error("stat", p, &e))?;
+            input = Some(f);
+        }
         let mut hdr = Header { name: name.clone(), mode: perm(&st) as i64, mtime: mod_time(&st), ..Header::default() };
         let ft = st.file_type();
         if ft.is_dir() {
@@ -313,8 +327,7 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
             continue;
         }
         tw.write_header(&hdr).map_err(|e| e.to_string())?;
-        if hdr.typeflag == TYPE_REG {
-            let input = std::fs::File::open(p).map_err(|e| path_error("open", p, &e))?;
+        if let Some(input) = input {
             let want = st.len();
             let copied = std::io::copy(&mut input.take(want), &mut tw)
                 .map_err(|e| format!("{p} changed while it was being saved: {}", os_text(&e)))?;
@@ -328,6 +341,68 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
     let mut w = gz.finish().map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())?;
     Ok(count)
+}
+
+/// Opens the regular file at `rel` (a cleaned relative path) under `root` for reading, one name at a time and without
+/// following a link: a directory of the path that is a link, or a file that is not a regular one, is an error. v2
+/// opens the path as it is, through any link in it.
+#[cfg(unix)]
+fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let cstr = |s: &str| CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let open = |dir: Option<&OwnedFd>, name: &str, flags: i32| -> std::io::Result<OwnedFd> {
+        let c = cstr(name)?;
+        // SAFETY: c is a valid C string and dir an open descriptor; the result is checked
+        let fd = unsafe {
+            match dir {
+                Some(d) => libc::openat(d.as_raw_fd(), c.as_ptr(), flags | libc::O_CLOEXEC),
+                None => libc::open(c.as_ptr(), flags | libc::O_CLOEXEC),
+            }
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: fd was just opened and is owned by nothing else
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    };
+    let names: Vec<&str> = rel.split('/').filter(|n| !n.is_empty() && *n != ".").collect();
+    let Some((last, dirs)) = names.split_last() else {
+        return Err(std::io::Error::other("not a regular file"));
+    };
+    let mut d = open(None, root, libc::O_RDONLY | libc::O_DIRECTORY)?;
+    for n in dirs {
+        if *n == ".." {
+            return Err(std::io::Error::other("the path leaves the directory"));
+        }
+        d = open(Some(&d), n, libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW).map_err(|e| {
+            if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                std::io::Error::other(format!("{n} in its path is a symbolic link"))
+            } else {
+                e
+            }
+        })?;
+    }
+    if *last == ".." {
+        return Err(std::io::Error::other("the path leaves the directory"));
+    }
+    // O_NONBLOCK: a FIFO put in the place of the file must not block the runner
+    let f = std::fs::File::from(open(Some(&d), last, libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK)?);
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok(f)
+}
+
+/// Steps do not run on Windows; the path is checked for links out of the root, then opened.
+#[cfg(not(unix))]
+fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
+    let p = resolve_inside(root, rel).map_err(std::io::Error::other)?;
+    let f = std::fs::File::open(p)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok(f)
 }
 
 /// `fs.FileMode.Perm`.
