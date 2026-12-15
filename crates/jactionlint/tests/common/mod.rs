@@ -107,7 +107,12 @@ pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
         .collect();
     let mut errs: Vec<Error> = errs.iter().filter(|e| ported_finding(e)).cloned().collect();
     errs.sort_by(jactionlint::error::compare);
-    let actual: Vec<String> = errs.iter().map(|e| e.to_string().replace('\\', "/")).collect();
+    // Only the path is made portable, as `filepath.ToSlash(errs[i].Filepath)` of the Go test: a message can quote a
+    // backslash
+    for e in errs.iter_mut() {
+        e.filepath = e.filepath.replace('\\', "/");
+    }
+    let actual: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
     if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
         return None;
     }
