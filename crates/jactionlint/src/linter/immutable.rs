@@ -1,0 +1,168 @@
+//! online_immutable.go: the tags of immutable GitHub releases, which the policy "immutable-release" of
+//! `unpinned-uses` accepts with the online checks.
+
+use jactionlint_core::Error;
+use jactionlint_github::OnlineSession;
+use jactionlint_rules::support::github::{valid_git_ref_name, valid_github_owner, valid_github_repo};
+use jactionlint_rules::support::unpinned_uses::{UsesPolicy, uses_policy_for};
+use jactionlint_workflow::uses::{RefKind, UsesKind, UsesRef};
+
+use super::{Cfg, Linter};
+
+impl Linter {
+    /// `acceptImmutableReleases`: drops the "unpinned-uses" findings of the actions whose policy is
+    /// "immutable-release" and whose ref is the tag of an immutable GitHub release. GitHub locks the tag of such a
+    /// release (it cannot be moved or deleted) and its assets, so the tag is as good as a commit SHA for as long as the
+    /// release exists.
+    ///
+    /// It needs GitHub to tell, so it does nothing without the online checks: then the policy is hash-pin. The tag is
+    /// accepted only when the tag has a published release which says "immutable": true, and no branch has the name of
+    /// the tag, because `uses: owner/repo@v1.2.3` would be ambiguous: a branch can be pushed by whoever can write to
+    /// the repository, whatever the release says.
+    ///
+    /// A moving tag (`v4`), a tag of a release which is not immutable (the setting is for the releases published after
+    /// it was turned on), a branch, a ref which is not looked up and a lookup which fails keep the finding. The lookups
+    /// are the release of each tag and the branch of the same name, once for each in the run.
+    pub(crate) fn accept_immutable_releases(&self, cfg: &Cfg, src: &[u8], errs: Vec<Error>) -> Vec<Error> {
+        let Some(c) = cfg else { return errs };
+        if !c.rule_enabled("unpinned-uses") {
+            return errs;
+        }
+        let policies = c.rule_option_string_map("unpinned-uses", "policies").unwrap_or_default();
+        if !policies.values().any(|p| p == "immutable-release") {
+            return errs;
+        }
+        let Ok(Some(sess)) = self.online_session(cfg) else { return errs };
+        let mut starts: Option<Vec<usize>> = None;
+        let mut kept = Vec::with_capacity(errs.len());
+        for e in errs {
+            if e.id == "unpinned-uses" && e.line > 0 && e.column > 0 {
+                let starts = starts.get_or_insert_with(|| line_starts(src));
+                if e.line <= starts.len()
+                    && let Some(r) = uses_ref_at(src, starts[e.line - 1], e.column)
+                    && uses_policy_for(&policies, &r) == UsesPolicy::ImmutableRelease
+                    && self.is_immutable_release(&sess, &r)
+                {
+                    continue;
+                }
+            }
+            kept.push(e);
+        }
+        kept
+    }
+
+    /// `isImmutableRelease`: whether the ref of the `uses:` value is the tag of an immutable release, and not also a
+    /// branch.
+    fn is_immutable_release(&self, sess: &OnlineSession, r: &UsesRef) -> bool {
+        if r.dynamic
+            || (r.kind != UsesKind::Action && r.kind != UsesKind::ReusableWorkflow)
+            || (r.ref_kind != RefKind::SemverTag && r.ref_kind != RefKind::Other)
+        {
+            return false;
+        }
+        if !valid_github_owner(&r.owner) || !valid_github_repo(&r.repo) || !valid_git_ref_name(&r.reference) {
+            return false;
+        }
+        let rel = match sess.release(&r.owner, &r.repo, &r.reference) {
+            Ok(rel) => rel,
+            Err(e) => {
+                self.debug(&format!("{}: not accepted as an immutable release: {e}", r.raw));
+                return false;
+            }
+        };
+        if !rel.immutable {
+            self.debug(&format!("{}: the release is not immutable", r.raw));
+            return false;
+        }
+        match sess.branch_commit(&r.owner, &r.repo, &r.reference) {
+            Err(e) => {
+                self.debug(&format!("{}: not accepted as an immutable release: {e}", r.raw));
+                false
+            }
+            Ok((_, true)) => {
+                self.debug(&format!("{}: a branch has the name of the tag", r.raw));
+                false
+            }
+            Ok(_) => true,
+        }
+    }
+}
+
+/// `lineStarts`: the byte offset of the start of each line.
+fn line_starts(src: &[u8]) -> Vec<usize> {
+    let mut starts = vec![0];
+    starts.extend(src.iter().enumerate().filter(|(_, b)| **b == b'\n').map(|(i, _)| i + 1));
+    starts
+}
+
+/// The width in bytes of the character at the start of `b`, 1 for a byte which does not start a valid UTF-8 sequence
+/// (`utf8.DecodeRune`).
+fn rune_width(b: &[u8]) -> usize {
+    let n = match b.first() {
+        None => return 0,
+        Some(c) if *c < 0x80 => return 1,
+        Some(c) if *c >= 0xf0 => 4,
+        Some(c) if *c >= 0xe0 => 3,
+        Some(_) => 2,
+    };
+    match b.get(..n).map(std::str::from_utf8) {
+        Some(Ok(_)) => n,
+        _ => 1,
+    }
+}
+
+/// `usesRefAt`: parses the `uses:` value which starts at the column (1-based, in characters) of the line that starts
+/// at `line_start`: plain or quoted, on that line. It returns `None` for anything else.
+pub(crate) fn uses_ref_at(src: &[u8], line_start: usize, col: usize) -> Option<UsesRef> {
+    let rest = &src[line_start..];
+    let line = rest.iter().position(|b| *b == b'\n').map_or(rest, |i| &rest[..i]);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut off = 0;
+    for _ in 1..col {
+        if off >= line.len() {
+            return None;
+        }
+        off += rune_width(&line[off..]);
+    }
+    let (start, end);
+    if off < line.len() && (line[off] == b'"' || line[off] == b'\'') {
+        start = off + 1;
+        let i = line[start..].iter().position(|b| *b == line[off])?;
+        end = start + i;
+    } else {
+        start = off;
+        let mut e = off;
+        while e < line.len() && !matches!(line[e], b' ' | b'\t' | b'#') {
+            e += 1;
+        }
+        end = e;
+    }
+    let spec = String::from_utf8_lossy(&line[start..end]);
+    if spec.is_empty() || spec.contains(['\\', '{', '}', '[', ']', ',']) {
+        return None;
+    }
+    Some(UsesRef::parse(&spec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uses_ref_at_plain_and_quoted() {
+        let src = b"steps:\n  - uses: a/b@v1 # c\n  - uses: \"a/b@v2\"\n  - uses: 'x/y@v3'\r\n  - uses: \"a/b\n";
+        let starts = line_starts(src);
+        assert_eq!(uses_ref_at(src, starts[1], 11).map(|r| r.raw), Some("a/b@v1".to_string()));
+        assert_eq!(uses_ref_at(src, starts[2], 11).map(|r| r.raw), Some("a/b@v2".to_string()));
+        assert_eq!(uses_ref_at(src, starts[3], 11).map(|r| r.raw), Some("x/y@v3".to_string()));
+        // An unterminated quote, a column past the end of the line and an empty value
+        assert!(uses_ref_at(src, starts[4], 11).is_none());
+        assert!(uses_ref_at(src, starts[1], 99).is_none());
+        assert!(uses_ref_at(src, starts[0], 7).is_none());
+        // A flow mapping is not a `uses:` value
+        assert!(uses_ref_at(b"{uses: a/b@v1}", 0, 1).is_none());
+        // The column counts characters
+        let src = "- n: \u{e9}\u{e9} a/b@v1".as_bytes();
+        assert_eq!(uses_ref_at(src, 0, 9).map(|r| r.raw), Some("a/b@v1".to_string()));
+    }
+}

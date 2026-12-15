@@ -11,6 +11,7 @@ mod dependabot;
 mod generated;
 pub mod hint;
 mod ignores;
+mod immutable;
 pub mod online;
 mod required_checks;
 
@@ -1321,7 +1322,7 @@ impl Linter {
         if let Some(sc) = ic.and_then(|ic| ic.scopes.as_ref()) {
             drop_unreachable(&mut all, sc);
         }
-        // TODO(step 12): acceptImmutableReleases, with the online checks
+        let all = self.accept_immutable_releases(cfg, content, all);
         let all = self.annotate_errors(all, content, cfg);
 
         let src_text = String::from_utf8_lossy(content);
