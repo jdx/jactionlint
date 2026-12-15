@@ -1,2 +1,5 @@
 # Workflow fixtures whose findings of the ported rules differ from the Go golden files. See tests/golden.rs.
 # Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint --test golden
+err/environment_gate_artifact_online
+err/environment_gate_blanket_online
+err/environment_gate_checkout_online

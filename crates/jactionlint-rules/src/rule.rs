@@ -273,7 +273,13 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 
 /// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
 /// when it is ported (docs/rust-port.md, "How to port a rule").
-static PORTED: &[&RuleFactory] = &[&crate::rules::env_var::FACTORY];
+static PORTED: &[&RuleFactory] = &[
+    &crate::rules::dangerous_triggers::FACTORY,
+    &crate::rules::env_var::FACTORY,
+    &crate::rules::untrusted_artifact::FACTORY,
+    &crate::rules::untrusted_checkout::FACTORY,
+    &crate::rules::workflow_run::FACTORY,
+];
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
 /// decides which of two findings at the same position comes first.

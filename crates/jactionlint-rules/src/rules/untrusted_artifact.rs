@@ -1,0 +1,423 @@
+//! The port of rule_untrusted_artifact.go: `workflow_run` workflows that use an artifact of the triggering run
+//! without validating it.
+
+use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use jactionlint_shell::runscript::Command;
+use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Workflow, contains_expression};
+use jactionlint_workflow::uses::{UsesKind, UsesRef};
+
+use super::untrusted::code::{
+    command_runs_code, command_touches, normalize_dir, step_workdir, under_dir, word_is_under,
+};
+use super::untrusted::conditions::{condition_is_guard, go_space};
+use super::untrusted::siblings::SiblingWorkflows;
+use super::untrusted::{rule_enabled, upstream_workflows_trusted};
+use crate::pass::{Pass, VisitResult};
+use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::environment_gate::{EnvironmentGates, no_gate};
+use crate::support::helpers::refs_read;
+use crate::support::posture::{action_input, flatten_steps};
+use crate::support::refs::{expr_refs, webhook_events};
+use crate::support::run_context::analyze_run;
+
+/// `RuleUntrustedArtifact`: `workflow_run` workflows that download an artifact of the run that triggered them and
+/// then run it, extract it or put its content in the environment of later steps without checking it. The workflow
+/// that made the artifact runs the code of a pull request, so the artifact is whatever the author of the pull request
+/// wanted it to be.
+pub struct RuleUntrustedArtifact {
+    base: RuleBase,
+    siblings: SiblingWorkflows,
+    active: bool,
+    /// Whether the environment of a job holds it back, with the online checks (see `EnvironmentGates`).
+    gates: Option<EnvironmentGates>,
+}
+
+/// `artifactDownload`: a step that downloads artifacts of another run.
+struct ArtifactDownload {
+    pos: Pos,
+    /// The paths in the workspace that the artifact is put in: the directory or the name of the artifact. They are
+    /// what later commands are linked to the artifact by. It is empty when the artifact lands in the root of the
+    /// workspace under unknown names.
+    prefixes: Vec<String>,
+    /// The artifact comes as an archive that the download did not extract.
+    raw: bool,
+}
+
+impl RuleUntrustedArtifact {
+    /// `NewRuleUntrustedArtifact`: the root of the project can be `None`.
+    pub fn new(project_root: Option<&str>) -> RuleUntrustedArtifact {
+        RuleUntrustedArtifact {
+            base: RuleBase::new(
+                "untrusted-artifact",
+                "Checks that artifacts of the triggering run are validated before they are used",
+            ),
+            siblings: SiblingWorkflows::new(project_root),
+            active: false,
+            gates: None,
+        }
+    }
+}
+
+impl Pass for RuleUntrustedArtifact {
+    fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
+        self.active = false;
+        if !rule_enabled(self.base.config(), "untrusted-artifact") {
+            return Ok(());
+        }
+        for e in webhook_events(n, &["workflow_run"]) {
+            if !upstream_workflows_trusted(&self.siblings, e) {
+                self.active = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_job_pre(&mut self, n: &Job) -> VisitResult {
+        if !self.active || condition_is_guard(n.if_.as_ref()) {
+            return Ok(());
+        }
+        // The reviewers of an environment decide, unless the online checks find that there are none
+        let env_job = n.environment.as_ref().is_some_and(|e| e.name.is_some());
+        if env_job && self.gates.is_none() {
+            return Ok(());
+        }
+        let steps = flatten_steps(n.steps.as_deref().unwrap_or_default());
+        for (i, s) in steps.iter().enumerate() {
+            if condition_is_guard(s.if_.as_ref()) {
+                continue;
+            }
+            let Some(dl) = download_of(s) else { continue };
+            if self.base.pedantic("untrusted-artifact") && is_blanket_download(s) {
+                // The reviewers of the environment decide here too, unless the online checks find that there are none
+                let (mut note, mut held) = (String::new(), false);
+                if env_job {
+                    match no_gate(self.gates.as_ref(), n) {
+                        Some(n) => note = format!(". {n}"),
+                        None => held = true,
+                    }
+                }
+                if !held {
+                    self.base.report_id(
+                        "untrusted-artifact",
+                        dl.pos,
+                        format!(
+                            "this step downloads every artifact of the run that triggered the workflow, which ran the code of a pull request, not only the one it expects{note}. name it with \"name:\" (or select a few with \"pattern:\") so that nothing else of what the pull request uploaded reaches the workspace"
+                        ),
+                    );
+                }
+            }
+            if script_validates(s) {
+                continue;
+            }
+            for later in &steps[i + 1..] {
+                if script_validates(later) {
+                    break; // everything from here on may rely on the check
+                }
+                if condition_is_guard(later.if_.as_ref()) {
+                    continue; // a step a maintainer has to allow does not use the artifact on its own
+                }
+                let Some(how) = artifact_use(later, &dl) else { continue };
+                let mut gate = String::new();
+                if env_job {
+                    let Some(note) = no_gate(self.gates.as_ref(), n) else {
+                        return Ok(()); // the reviewers of the environment decide
+                    };
+                    gate = format!(". {note}");
+                }
+                self.base.report_id(
+                    "untrusted-artifact",
+                    dl.pos,
+                    format!(
+                        "this step downloads an artifact of the run that triggered the workflow, which ran the code of a pull request, and the step at line {} {how} without validating its content first. the artifact is whatever the pull request wanted, and this workflow has a write token and secrets{gate}. match the content against a strict pattern (for example digits only) before you use it, and never run or extract it",
+                        later.pos.line
+                    ),
+                );
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+use super::untrusted::code::script_validates;
+
+/// `downloadOf`: the download of artifacts from another run that the step makes.
+fn download_of(s: &Step) -> Option<ArtifactDownload> {
+    match &s.exec {
+        Some(Exec::Action(e)) => {
+            let uses = e.uses.as_ref()?;
+            if uses.contains_expression() {
+                return None;
+            }
+            let u = UsesRef::parse(&uses.value);
+            if u.kind != UsesKind::Action {
+                return None;
+            }
+            let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), raw: false };
+            match go_to_lower(&u.canonical_name()).as_str() {
+                "actions/download-artifact" => {
+                    // without "run-id", the artifacts of the current run
+                    let input = e.inputs.as_ref()?.get("run-id")?;
+                    let (refs, _) = expr_refs(&input.value);
+                    if !refs_read(&refs, &["github", "event", "workflow_run"]) {
+                        return None;
+                    }
+                }
+                // the same "name" and "path" inputs (blablacar's takes the last artifact of that name of any run,
+                // branch or workflow, so the one of a pull request too)
+                "dawidd6/action-download-artifact"
+                | "aochmann/actions-download-artifact"
+                | "blablacar/action-download-last-artifact" => {}
+                "bettermarks/action-artifact-download" => {
+                    // no "path": the artifact is put in the workspace under "rename" or, without it, "artifact_name".
+                    // A "rename" which is set decides where the files land; one that cannot be read (an expression,
+                    // the root) leaves the place unknown, and "artifact_name" is not it.
+                    let name = if action_input(e, "rename").is_some_and(|v| !v.is_empty()) {
+                        "rename"
+                    } else {
+                        "artifact_name"
+                    };
+                    if let Some(v) = action_input(e, name)
+                        && !v.is_empty()
+                        && !contains_expression(v)
+                        && !normalize_dir(v).is_empty()
+                    {
+                        dl.prefixes.push(normalize_dir(v));
+                    }
+                    return Some(dl);
+                }
+                "actions/github-script" => {
+                    let script = action_input(e, "script")?;
+                    if !script.contains("listWorkflowRunArtifacts") || !script.contains("downloadArtifact") {
+                        return None;
+                    }
+                    dl.raw = true;
+                    return Some(dl);
+                }
+                _ => return None,
+            }
+            if let Some(p) = action_input(e, "path")
+                && !normalize_dir(p).is_empty()
+            {
+                dl.prefixes.push(normalize_dir(p));
+            } else if let Some(n) = action_input(e, "name")
+                && !n.is_empty()
+                && !contains_expression(n)
+                && !n.contains(['*', '?'])
+            {
+                dl.prefixes.push(n.to_string());
+            }
+            Some(dl)
+        }
+        Some(Exec::Run(e)) => {
+            let analyzed = analyze_run(Some(e))?;
+            for c in &analyzed.script.commands {
+                if c.name != "gh" || c.verb() != "run" || c.sub(1) != "download" {
+                    continue;
+                }
+                let pos = e.run_pos.unwrap_or(s.pos);
+                // `gh run download` without a run ID, or with the ID of the current run, does not fetch what the
+                // triggering run uploaded
+                if !downloads_other_run(c) {
+                    continue;
+                }
+                let mut dl = ArtifactDownload { pos, prefixes: Vec::new(), raw: false };
+                for w in c.flag_values(&["-D", "--dir"]) {
+                    let d = normalize_dir(&w.value);
+                    if !d.is_empty() {
+                        dl.prefixes.push(d);
+                    }
+                }
+                if dl.prefixes.is_empty() {
+                    for w in c.flag_values(&["-n", "--name"]) {
+                        if !w.dynamic() {
+                            dl.prefixes.push(w.value.clone());
+                        }
+                    }
+                }
+                return Some(dl);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// `isBlanketDownload`: the step downloads artifacts of another run without saying which: no name and no pattern,
+/// so it fetches all of them.
+fn is_blanket_download(s: &Step) -> bool {
+    match &s.exec {
+        Some(Exec::Action(e)) => {
+            let Some(uses) = &e.uses else { return false };
+            if e.inputs_unknown() {
+                return false;
+            }
+            let has = |names: &[&str]| {
+                names.iter().any(|n| action_input(e, n).is_some_and(|v| !v.trim_matches(go_space).is_empty()))
+            };
+            match go_to_lower(&UsesRef::parse(&uses.value).canonical_name()).as_str() {
+                "actions/download-artifact" => !has(&["name", "pattern", "artifact-ids"]),
+                "dawidd6/action-download-artifact" | "aochmann/actions-download-artifact" => !has(&["name"]),
+                _ => false,
+            }
+        }
+        Some(Exec::Run(e)) => {
+            let Some(analyzed) = analyze_run(Some(e)) else { return false };
+            for c in &analyzed.script.commands {
+                if c.name == "gh" && c.verb() == "run" && c.sub(1) == "download" && downloads_other_run(c) {
+                    return !c.has_flag(&["-n", "--name", "-p", "--pattern"]);
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// `downloadsOtherRun`: `gh run download` names a run other than the current one: its run ID is the first word
+/// after "download" (the other words are flags and their values).
+fn downloads_other_run(c: &Command) -> bool {
+    let Some(id) = c.positional.get(2) else { return false };
+    let raw = go_to_lower(&id.raw);
+    !(raw.contains("github.run_id") || raw.contains("github_run_id"))
+}
+
+/// `artifactUse`: the step runs or extracts something from the artifact, or writes its content to the environment
+/// of later steps, and how.
+fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
+    let e = match &s.exec {
+        Some(Exec::Action(a)) => {
+            // an action below the download directory is code of the artifact
+            let uses = a.uses.as_ref()?;
+            if uses.contains_expression() || UsesRef::parse(&uses.value).kind != UsesKind::Local {
+                return None;
+            }
+            let v = normalize_dir(&uses.value);
+            if dl.prefixes.iter().any(|p| under_dir(&v, p)) {
+                return Some(format!("runs the local action {}", uses.value));
+            }
+            return None;
+        }
+        Some(Exec::Run(e)) => e,
+        _ => return None,
+    };
+    e.run.as_ref()?;
+    let analyzed = analyze_run(Some(e))?;
+    let script = &analyzed.script;
+    let under = |c: &Command| dl.prefixes.iter().any(|p| command_touches(c, p));
+    let wd = step_workdir(s);
+    let mut in_dir = dl.prefixes.iter().any(|p| under_dir(&wd, p));
+    for c in &script.commands {
+        if c.name == "cd" || c.name == "pushd" {
+            if let Some(p0) = c.positional.first()
+                && dl.prefixes.iter().any(|p| word_is_under(Some(p0), p))
+            {
+                in_dir = true;
+            }
+            continue;
+        }
+        if is_extraction(c) && (dl.raw || under(c) || in_dir) {
+            return Some(format!("extracts it with {}", go_quote(&c.name)));
+        }
+        if command_runs_code(c) && (under(c) || in_dir) {
+            return Some(format!("runs it with {}", go_quote(&c.name)));
+        }
+    }
+    for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
+        let writes = || Some(format!("writes its content to ${}", w.var));
+        for &p in &w.producers {
+            let p = &script.commands[p];
+            if under(p) || (in_dir && reads_relative_file(p)) {
+                return writes();
+            }
+            for word in &p.words {
+                for &sub in &word.subs {
+                    let sub = &script.commands[sub];
+                    if under(sub) || (in_dir && reads_relative_file(sub)) {
+                        return writes();
+                    }
+                }
+            }
+        }
+        // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV
+        for r in &script.redirects {
+            if r.op != "<" {
+                continue;
+            }
+            let Some(t) = &r.target else { continue };
+            if in_dir && !t.value.starts_with('/') && !t.value.starts_with('~') && !t.dynamic() {
+                return writes();
+            }
+            if dl.prefixes.iter().any(|p| word_is_under(Some(t), p)) {
+                return writes();
+            }
+        }
+    }
+    None
+}
+
+/// `readsRelativeFile`: the command is one that reads a file named by a relative path, which in the download
+/// directory is a file of the artifact.
+fn reads_relative_file(c: &Command) -> bool {
+    if !matches!(
+        c.name.as_str(),
+        "cat"
+            | "head"
+            | "tail"
+            | "jq"
+            | "yq"
+            | "grep"
+            | "egrep"
+            | "fgrep"
+            | "sed"
+            | "awk"
+            | "cut"
+            | "tr"
+            | "sort"
+            | "uniq"
+            | "wc"
+            | "xargs"
+            | "tac"
+            | "rev"
+            | "nl"
+    ) {
+        return false;
+    }
+    c.positional.iter().any(|w| {
+        let v = &w.value;
+        !v.is_empty() && !v.starts_with('/') && !v.starts_with('~') && !v.starts_with('-')
+    })
+}
+
+/// `isExtraction`: the command unpacks an archive.
+fn is_extraction(c: &Command) -> bool {
+    match c.name.as_str() {
+        "unzip" | "bsdtar" | "ditto" | "gunzip" | "7z" | "7za" | "7zr" | "unrar" => {
+            c.name != "7z" || c.verb() == "x" || c.verb() == "e"
+        }
+        "tar" => c.has_flag(&["-x", "--extract", "--get"]) || (!c.verb().is_empty() && c.verb().starts_with('x')),
+        _ => false,
+    }
+}
+
+impl Rule for RuleUntrustedArtifact {
+    fn base(&self) -> &RuleBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut RuleBase {
+        &mut self.base
+    }
+}
+
+/// The factory of the rule, which `rule::PORTED` lists.
+pub static FACTORY: RuleFactory = RuleFactory {
+    name: "untrusted-artifact",
+    ids: &["untrusted-artifact"],
+    action: ActionScope::CallerDependent,
+    action_except: &[],
+    new: |env| {
+        let mut r = RuleUntrustedArtifact::new(env.project_root);
+        r.gates = EnvironmentGates::new(env, None);
+        vec![Box::new(r)]
+    },
+};
