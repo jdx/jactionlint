@@ -2126,14 +2126,19 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "flate2",
  "jactionlint",
  "jactionlint-config",
  "jactionlint-core",
  "jactionlint-data",
+ "jactionlint-fix",
+ "jactionlint-github",
  "jactionlint-rules",
+ "jactionlint-wasm",
  "jactionlint-workflow",
  "jactionlint-yaml",
+ "miniz_oxide",
  "pulldown-cmark",
  "regex",
  "reqwest",

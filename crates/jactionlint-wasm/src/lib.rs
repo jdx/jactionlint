@@ -12,8 +12,11 @@ use jactionlint_config::ignores::Date;
 use jactionlint_core::Error;
 use serde::Serialize;
 
-/// The configuration which the examples of docs/checks.md are linted with (`exampleconfig.YAML` of
-/// internal/exampleconfig). TestRustExampleConfig in rust_exampleconfig_test.go keeps the copy equal to it.
+/// The configuration which the examples of docs/checks.md are linted with, by `cargo xtask check-checks` (which
+/// writes their outputs) and by the playground (which their links open). One source keeps the two outputs equal.
+/// Every example is a minimal workflow showing one check, so it lacks what the rules of the default profile ask every
+/// real workflow for (timeouts, permissions, pinned actions, a concurrency group): exampleconfig.yaml turns those
+/// rules off. It was `exampleconfig.YAML` of internal/exampleconfig in v2.
 pub const EXAMPLE_CONFIG: &str = include_str!("exampleconfig.yaml");
 
 /// A finding as the page sees it.

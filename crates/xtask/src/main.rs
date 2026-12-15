@@ -1,6 +1,7 @@
 //! `cargo xtask`: the tools of the jactionlint repository. They write the generated files of the repository and check
 //! that those files are current. Run them from the root of the repository.
 
+mod check_checks;
 mod generate;
 mod rules_doc;
 mod schema;
@@ -34,6 +35,9 @@ Tools:
   event-payloads ...    generate-event-payloads with its flags
   rules-doc [--check]   write docs/rules.md from the rule registry, or check that it is current
   schema [--check]      write schema/*.json, or check that they are current
+  check-checks [-fix] [-quiet] FILE
+                        generate the outputs and playground links of the examples of FILE (docs/checks.md),
+                        or check that they are current
 ";
 
 fn main() -> ExitCode {
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
         "availability" => generate::availability::main(rest),
         "event-payloads" => generate::event_payloads::main(rest),
         "rules-doc" => rules_doc::main(rest),
+        "check-checks" => check_checks::main(rest),
         "schema" => schema::main(rest),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");

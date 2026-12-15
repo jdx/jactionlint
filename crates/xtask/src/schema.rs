@@ -30,3 +30,13 @@ pub fn main(args: &[String]) -> crate::Result {
     }
     if stale { Err(crate::Error::Status(1)) } else { Ok(()) }
 }
+
+#[cfg(test)]
+mod tests {
+    /// `TestSchemasAreUpToDate`: the files of schema/ are the documents of the crates.
+    #[test]
+    fn schemas_are_up_to_date() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema");
+        assert!(super::main(&["--check".to_string(), dir.to_string()]).is_ok(), "run `mise run schema`");
+    }
+}

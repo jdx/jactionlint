@@ -11,14 +11,20 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
+flate2.workspace = true
 jactionlint = { path = "../jactionlint" }
 jactionlint-config.workspace = true
 jactionlint-core.workspace = true
 jactionlint-data.workspace = true
+jactionlint-fix.workspace = true
+jactionlint-github.workspace = true
 jactionlint-rules.workspace = true
+# The configuration of the examples of docs/checks.md, which the playground lints with too
+jactionlint-wasm = { path = "../jactionlint-wasm" }
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
-flate2.workspace = true
+miniz_oxide.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true
 reqwest.workspace = true

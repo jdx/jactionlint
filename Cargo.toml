@@ -29,11 +29,14 @@ jactionlint-shell = { path = "crates/jactionlint-shell", version = "0.0.1" }
 jactionlint-workflow = { path = "crates/jactionlint-workflow", version = "0.0.1" }
 jactionlint-yaml = { path = "crates/jactionlint-yaml", version = "0.0.1" }
 
+base64 = "0.23"
 # The tar.gz of octokit/webhooks, read by `cargo xtask event-payloads` (crates/xtask)
 flate2 = "1"
 getrandom = "0.4"
 indexmap = "2"
 libc = "0.2"
+# zlib for the playground links of docs/checks.md (`cargo xtask check-checks`)
+miniz_oxide = "0.9"
 # The contexts reference of github/docs, read by `cargo xtask availability` (crates/xtask)
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
