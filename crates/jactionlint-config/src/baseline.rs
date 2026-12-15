@@ -65,11 +65,12 @@ pub fn read_baseline_file(path: &str) -> Result<Baseline, String> {
 /// Go's `json.Decoder`.
 pub fn parse_baseline(b: &[u8]) -> Result<Baseline, String> {
     let mut bl = Baseline::default();
-    let mut s = Stream { b, pos: 0 };
+    let mut s = Stream { b, pos: 0, depth: 0 };
     if s.peek() != Some(b'{') {
         return Err("a baseline must be a JSON object".to_string());
     }
     s.pos += 1;
+    s.depth = 1;
     let mut first = true;
     loop {
         // dec.More()
@@ -125,6 +126,7 @@ pub fn parse_baseline(b: &[u8]) -> Result<Baseline, String> {
                     return Err(not_array());
                 }
                 s.pos += 1;
+                s.depth += 1;
                 let mut first_el = true;
                 loop {
                     let c = match s.peek() {
@@ -156,7 +158,7 @@ pub fn parse_baseline(b: &[u8]) -> Result<Baseline, String> {
                 }
                 // dec.Token(): the end of the array
                 match s.peek() {
-                    Some(b']') => s.pos += 1,
+                    Some(b']') => s.close(),
                     _ => {
                         let what = if first_el { "looking for beginning of value" } else { "after array element" };
                         return Err(format!("invalid character {} {what}", quote_char(b, s.pos)));
@@ -299,7 +301,13 @@ fn quote_char(b: &[u8], pos: usize) -> String {
 struct Stream<'a> {
     b: &'a [u8],
     pos: usize,
+    /// How many objects and arrays are open, the object of the file included.
+    depth: usize,
 }
+
+/// The deepest nesting of objects and arrays which encoding/json reads, the object of the file included. Deeper
+/// is the error "exceeded max depth".
+const MAX_DEPTH: usize = 10000;
 
 impl Stream<'_> {
     /// The next byte which is not white space, which is not consumed.
@@ -329,74 +337,126 @@ impl Stream<'_> {
         }
     }
 
+    /// A value. Nested values are read with a stack of their own, not by recursion, so that the depth is limited by
+    /// [`MAX_DEPTH`] and not by the stack. Only the members of the outermost object are kept: an entry needs no more.
     fn value(&mut self) -> Result<Value, String> {
-        match self.peek() {
-            None => Err(UNEXPECTED_EOF.to_string()),
-            Some(b'{') => {
-                self.pos += 1;
-                let mut members = Vec::new();
-                match self.peek() {
-                    None => return Err(UNEXPECTED_EOF.to_string()),
-                    Some(b'}') => {
-                        self.pos += 1;
-                        return Ok(Value::Object(members));
-                    }
-                    _ => {}
-                }
-                loop {
+        enum Frame {
+            Object { members: Vec<(String, Value)>, key: String },
+            Array,
+        }
+        let mut stack: Vec<Frame> = Vec::new();
+        loop {
+            let mut v = match self.peek() {
+                None => return Err(UNEXPECTED_EOF.to_string()),
+                Some(b'{') => {
+                    self.open()?;
                     match self.peek() {
                         None => return Err(UNEXPECTED_EOF.to_string()),
-                        Some(b'"') => {}
-                        Some(_) => return Err(self.err("looking for beginning of object key string")),
-                    }
-                    let k = self.string()?;
-                    match self.peek() {
-                        None => return Err(UNEXPECTED_EOF.to_string()),
-                        Some(b':') => self.pos += 1,
-                        Some(_) => return Err(self.err("after object key")),
-                    }
-                    let v = self.value()?;
-                    members.push((k, v));
-                    match self.peek() {
-                        None => return Err(UNEXPECTED_EOF.to_string()),
-                        Some(b',') => self.pos += 1,
                         Some(b'}') => {
-                            self.pos += 1;
-                            return Ok(Value::Object(members));
+                            self.close();
+                            Value::Object(Vec::new())
                         }
-                        Some(_) => return Err(self.err("after object key:value pair")),
+                        _ => {
+                            let key = self.member_key()?;
+                            stack.push(Frame::Object { members: Vec::new(), key });
+                            continue;
+                        }
                     }
                 }
-            }
-            Some(b'[') => {
-                self.pos += 1;
-                match self.peek() {
-                    None => return Err(UNEXPECTED_EOF.to_string()),
-                    Some(b']') => {
-                        self.pos += 1;
-                        return Ok(Value::Array);
-                    }
-                    _ => {}
-                }
-                loop {
-                    self.value()?;
+                Some(b'[') => {
+                    self.open()?;
                     match self.peek() {
                         None => return Err(UNEXPECTED_EOF.to_string()),
-                        Some(b',') => self.pos += 1,
                         Some(b']') => {
+                            self.close();
+                            Value::Array
+                        }
+                        _ => {
+                            stack.push(Frame::Array);
+                            continue;
+                        }
+                    }
+                }
+                Some(b'"') => Value::Str(self.string()?),
+                Some(b'-' | b'0'..=b'9') => self.number()?,
+                Some(b't') => self.literal("true").map(|_| Value::Bool)?,
+                Some(b'f') => self.literal("false").map(|_| Value::Bool)?,
+                Some(b'n') => self.literal("null").map(|_| Value::Null)?,
+                Some(_) => return Err(self.err("looking for beginning of value")),
+            };
+            // The value is complete: add it to the containers it ends, up to one which has more to read
+            loop {
+                let outermost = stack.len() == 1;
+                match stack.last_mut() {
+                    None => return Ok(v),
+                    Some(Frame::Object { members, key }) => {
+                        if outermost {
+                            members.push((std::mem::take(key), v));
+                        }
+                        match self.peek() {
+                            None => return Err(UNEXPECTED_EOF.to_string()),
+                            Some(b',') => {
+                                self.pos += 1;
+                                *key = self.member_key()?;
+                                break;
+                            }
+                            Some(b'}') => {
+                                self.close();
+                                let Some(Frame::Object { members, .. }) = stack.pop() else { unreachable!() };
+                                v = Value::Object(members);
+                            }
+                            Some(_) => return Err(self.err("after object key:value pair")),
+                        }
+                    }
+                    Some(Frame::Array) => match self.peek() {
+                        None => return Err(UNEXPECTED_EOF.to_string()),
+                        Some(b',') => {
                             self.pos += 1;
-                            return Ok(Value::Array);
+                            break;
+                        }
+                        Some(b']') => {
+                            self.close();
+                            stack.pop();
+                            v = Value::Array;
                         }
                         Some(_) => return Err(self.err("after array element")),
-                    }
+                    },
                 }
             }
-            Some(b'"') => self.string().map(Value::Str),
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            Some(b't') => self.literal("true").map(|_| Value::Bool),
-            Some(b'f') => self.literal("false").map(|_| Value::Bool),
-            Some(b'n') => self.literal("null").map(|_| Value::Null),
-            Some(_) => Err(self.err("looking for beginning of value")),
+        }
+    }
+
+    /// Consumes the `{` or `[` which opens a value one level deeper.
+    fn open(&mut self) -> Result<(), String> {
+        self.pos += 1;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err("exceeded max depth".to_string());
+        }
+        Ok(())
+    }
+
+    /// Consumes the `}` or `]` which closes a value.
+    fn close(&mut self) {
+        self.pos += 1;
+        self.depth -= 1;
+    }
+
+    /// The key of a member of an object and the colon after it.
+    fn member_key(&mut self) -> Result<String, String> {
+        match self.peek() {
+            None => return Err(UNEXPECTED_EOF.to_string()),
+            Some(b'"') => {}
+            Some(_) => return Err(self.err("looking for beginning of object key string")),
+        }
+        let k = self.string()?;
+        match self.peek() {
+            None => Err(UNEXPECTED_EOF.to_string()),
+            Some(b':') => {
+                self.pos += 1;
+                Ok(k)
+            }
+            Some(_) => Err(self.err("after object key")),
         }
     }
 
@@ -1196,6 +1256,43 @@ mod tests {
         for (src, want) in cases {
             assert_eq!(parse_baseline(src.as_bytes()).unwrap_err(), want, "{src}");
         }
+    }
+
+    #[test]
+    fn depth_like_v2() {
+        // What v2 reports, with the object of the file and the array of "entries" counted as encoding/json does
+        let arrays = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        let objects = |n: usize| format!("{}1{}", "{\"a\":".repeat(n), "}".repeat(n));
+        let unsupported = "unsupported baseline version 0. this jactionlint reads version 1. regenerate the file with --baseline-write";
+        for (src, want) in [
+            (format!(r#"{{"x":{}}}"#, arrays(9999)), unsupported),
+            (format!(r#"{{"x":{}}}"#, objects(9999)), unsupported),
+            (format!(r#"{{"x":{}"#, "[".repeat(9999)), "unexpected EOF"),
+            (format!(r#"{{"x":{}x"#, "[".repeat(9999)), "invalid character 'x' looking for beginning of value"),
+            (format!(r#"{{"x":{}}}"#, arrays(10000)), "exceeded max depth"),
+            (format!(r#"{{"x":{}}}"#, objects(10000)), "exceeded max depth"),
+            (format!(r#"{{"x":{}x"#, "[".repeat(10000)), "exceeded max depth"),
+            (format!(r#"{{"x":{}"#, "[".repeat(1_000_000)), "exceeded max depth"),
+            (
+                format!(r#"{{"version":{}}}"#, arrays(9999)),
+                "invalid \"version\": json: cannot unmarshal array into Go value of type int",
+            ),
+            (format!(r#"{{"version":{}}}"#, arrays(10000)), "invalid \"version\": exceeded max depth"),
+            (
+                format!(r#"{{"version":1,"entries":[{}]}}"#, arrays(9998)),
+                "invalid entry 1: json: cannot unmarshal array into Go value of type jactionlint.BaselineEntry",
+            ),
+            (format!(r#"{{"version":1,"entries":[{}]}}"#, arrays(9999)), "exceeded max depth"),
+            (
+                format!(r#"{{"version":1,"entries":[{{"file":{}}}]}}"#, objects(9997)),
+                "invalid entry 1: json: cannot unmarshal object into Go struct field BaselineEntry.file of type string",
+            ),
+            (format!(r#"{{"version":1,"entries":[{{"file":{}}}]}}"#, objects(9998)), "exceeded max depth"),
+        ] {
+            assert_eq!(parse_baseline(src.as_bytes()).unwrap_err(), want, "{}", &src[..40]);
+        }
+        let deep_ok = format!(r#"{{"x":{},"version":1,"entries":[]}}"#, objects(9999));
+        assert!(parse_baseline(deep_ok.as_bytes()).is_ok());
     }
 
     #[test]
