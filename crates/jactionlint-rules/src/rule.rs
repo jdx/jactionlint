@@ -279,6 +279,9 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::untrusted_artifact::FACTORY,
     &crate::rules::untrusted_checkout::FACTORY,
     &crate::rules::workflow_run::FACTORY,
+    &crate::rules::cache_poisoning::FACTORY,
+    &crate::rules::checkout_static_credentials::FACTORY,
+    &crate::rules::github_app::FACTORY,
 ];
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
