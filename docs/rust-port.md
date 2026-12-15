@@ -831,6 +831,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   sandbox of the step and with its environment. v2 runs it directly, with the rights and the variables of the runner.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
+- The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
+  own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
 
 ## Decisions
 

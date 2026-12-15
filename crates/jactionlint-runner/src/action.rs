@@ -15,7 +15,7 @@ use crate::explain::explain_ref;
 use crate::job::{CANCEL_GRACE, JobRun, StepResult, probe_files};
 use crate::printer::Label;
 use crate::step::{Effects, Emit};
-use crate::util::{base, dir, equal_fold, in_dir, is_abs, join2, lower};
+use crate::util::{base, equal_fold, in_dir, is_abs, join2, lower};
 
 /// `maxComposite`: how deep composite actions may call composite actions.
 const MAX_COMPOSITE: usize = 10;
@@ -412,8 +412,11 @@ impl JobRun {
                     say(&format!("downloaded {}/{}@{}", r.owner, r.repo, &sha[..12.min(sha.len())]));
                 }
                 if !r.subpath.is_empty() {
-                    d = join2(&d, &r.subpath);
-                    if !in_dir(&dir(&d), &d) {
+                    // against the fetched repository: `owner/repo/../<other sha>@<sha>` would load another commit.
+                    // v2 checks the joined directory against its own parent, which always holds.
+                    let root = d;
+                    d = join2(&root, &r.subpath);
+                    if !in_dir(&root, &d) {
                         return Err(format!("{} points outside the repository", r.raw));
                     }
                 }

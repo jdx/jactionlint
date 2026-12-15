@@ -165,6 +165,27 @@ fn remote_action_pinning_and_trust(r: &HomeRepo) {
     r.must_run(0, &[]);
     assert_eq!(srv.hits(&tar_path), 1, "a second run downloaded again");
 
+    // a subpath cannot leave the pinned commit for another one in the cache
+    let pinned = find_dir(&r.base.join("state"), &sha).expect("the pinned commit is not in the cache");
+    let other = "b".repeat(40);
+    let other_dir = pinned.parent().unwrap().join(&other);
+    std::fs::create_dir_all(&other_dir).unwrap();
+    std::fs::write(
+        other_dir.join("action.yml"),
+        "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo other commit ran\n",
+    )
+    .unwrap();
+    for sub in [format!("../{other}"), format!("sub/../../{other}")] {
+        r.set_workflow(&format!(
+            "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - uses: owner/repo/{sub}@{sha}\n"
+        ));
+        let out = r.must_run(1, &[]);
+        assert!(
+            out.contains("points outside the repository") && !out.contains("other commit ran"),
+            "{sub}: the subpath left the pinned commit:\n{out}"
+        );
+    }
+
     // an unpinned ref is refused unless --trust-actions
     r.set_workflow("on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - uses: owner/repo@v1\n");
     let out = r.must_run(1, &[]);
@@ -178,6 +199,23 @@ fn remote_action_pinning_and_trust(r: &HomeRepo) {
         out.contains(&format!("owner/repo@v1 is {sha}")) && out.contains("remote action ran"),
         "--trust-actions:\n{out}"
     );
+}
+
+/// The directory named `name` under `root`.
+fn find_dir(root: &Path, name: &str) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(root).ok()?.flatten() {
+        let p = e.path();
+        if !e.file_type().ok()?.is_dir() {
+            continue;
+        }
+        if e.file_name() == name {
+            return Some(p);
+        }
+        if let Some(found) = find_dir(&p, name) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn main() {
