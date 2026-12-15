@@ -20,11 +20,14 @@ use crate::support::reusable_workflow::{ReusableWorkflowMetadata, parse_reusable
 /// `actionMetadataFiles`: the names of the file of an action, in the order the runner looks for them.
 pub const ACTION_METADATA_FILES: &[&str] = &["action.yml", "action.yaml"];
 
+/// The key of a remote file: the repository, the path (or subpath) and the ref.
+type RemoteKey = (RepoKey, String, String);
+
 /// The answers of a run about remote actions and workflows (`actions` and `workflows` of the session of v2).
 #[derive(Default)]
 struct RemoteMetadata {
-    actions: Memo<(RepoKey, String, String), GhResult<Option<Arc<ActionMetadata>>>>,
-    workflows: Memo<(RepoKey, String, String), GhResult<Option<Arc<ReusableWorkflowMetadata>>>>,
+    actions: Memo<RemoteKey, GhResult<Option<Arc<ActionMetadata>>>>,
+    workflows: Memo<RemoteKey, GhResult<Option<Arc<ReusableWorkflowMetadata>>>>,
 }
 
 /// `RemoteAction`: the metadata of the action owner/repo[/subpath] at the ref, read from its action.yml (or
