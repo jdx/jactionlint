@@ -25,6 +25,12 @@ struct SuperfluousAction {
     pedantic: bool,
 }
 
+/// The `instead` of the entry of the action, which archived-uses gives for the actions GitHub archived (the entries
+/// whose source is `sourceArchivedGH` in v2).
+pub(crate) fn superfluous_instead(name: &str) -> Option<&'static str> {
+    SUPERFLUOUS_ACTIONS.iter().find(|s| s.action == name).map(|s| s.instead)
+}
+
 const INST_RELEASE_CREATE: &str = "use `gh release create` in a script step";
 
 const fn entry(action: &'static str, instead: &'static str) -> SuperfluousAction {

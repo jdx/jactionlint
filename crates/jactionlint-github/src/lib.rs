@@ -16,6 +16,7 @@ pub mod memo;
 pub mod names;
 pub mod session;
 pub mod time;
+pub mod version;
 
 pub use client::{Capability, Ctx, GitHubClient};
 pub use error::{GhError, GhResult, Sentinel};
