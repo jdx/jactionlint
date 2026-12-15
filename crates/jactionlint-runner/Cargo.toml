@@ -39,3 +39,9 @@ harness = false
 [[test]]
 name = "containers"
 harness = false
+
+# The test of remote actions points the downloads at a fake GitHub with fetch::set_bases, which only reaches its own
+# process, so it runs the workflow there and its steps through the sandbox: it has its own harness too.
+[[test]]
+name = "remote_actions"
+harness = false

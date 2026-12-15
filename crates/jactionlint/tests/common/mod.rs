@@ -10,6 +10,8 @@
 //! fixture outside the list differs (a regression) or a listed one matches (run with `UPDATE_GOLDEN_GAPS=1`).
 #![allow(dead_code)]
 
+pub mod run;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
