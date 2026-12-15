@@ -14,6 +14,7 @@ mod ignores;
 mod immutable;
 pub mod online;
 mod required_checks;
+pub mod timeouts;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
