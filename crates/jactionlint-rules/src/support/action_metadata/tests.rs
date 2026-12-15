@@ -1,0 +1,351 @@
+//! The tests of action_metadata_test.go.
+
+use super::*;
+use std::sync::Mutex as StdMutex;
+
+fn testdir() -> String {
+    gopath::clean(&format!("{}/../../testdata/action_metadata", env!("CARGO_MANIFEST_DIR")))
+}
+
+fn input(name: &str, required: bool, deprecated: bool, msg: &str) -> ActionMetadataInput {
+    ActionMetadataInput { name: name.into(), required, deprecated, deprecation_message: msg.into() }
+}
+
+/// `testGetWantedActionMetadata`.
+fn wanted() -> ActionMetadata {
+    let mut inputs = IndexMap::new();
+    inputs.insert("name".to_string(), input("name", false, false, ""));
+    inputs.insert("message".to_string(), input("message", true, false, ""));
+    inputs.insert("addition".to_string(), input("addition", false, false, ""));
+    let mut outputs = IndexMap::new();
+    outputs.insert("user_id".to_string(), ActionMetadataOutput { name: "user_id".into() });
+    ActionMetadata {
+        name: "My action".into(),
+        description: "my action".into(),
+        inputs: Some(inputs),
+        outputs: Some(outputs),
+        runs: ActionMetadataRuns { using: "node20".into(), main: "index.js".into(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// Compares without the unexported fields, as `testDiffActionMetadata` does.
+fn same(want: &ActionMetadata, have: &ActionMetadata) {
+    let mut have = have.clone();
+    have.dir = String::new();
+    have.file = String::new();
+    assert_eq!(*want, have);
+}
+
+fn check_path(spec: &str, m: &ActionMetadata) {
+    let d = gopath::join(&[&testdir(), spec]);
+    let want = ["action.yml", "action.yaml"]
+        .iter()
+        .map(|f| gopath::join(&[&d, f]))
+        .find(|p| std::path::Path::new(p).exists())
+        .expect("metadata file exists");
+    assert_eq!(m.path(), want, "{spec}");
+    assert_eq!(m.dir(), gopath::dir(&want), "{spec}");
+}
+
+#[test]
+fn find_metadata_ok() {
+    let c = LocalActionsCache::new(&testdir(), None);
+
+    let mut empty = wanted();
+    empty.inputs = None;
+    empty.outputs = None;
+
+    let mut upper = wanted();
+    for i in upper.inputs.as_mut().unwrap().values_mut() {
+        i.name = i.name.to_uppercase();
+    }
+    for o in upper.outputs.as_mut().unwrap().values_mut() {
+        o.name = o.name.to_uppercase();
+    }
+
+    let mut branding = wanted();
+    branding.branding = ActionMetadataBranding { icon: "edit".into(), color: "white".into() };
+
+    let mut node24 = wanted();
+    node24.runs.using = "node24".into();
+
+    let mut deprecated = wanted();
+    for i in deprecated.inputs.as_mut().unwrap().values_mut() {
+        i.deprecated = true;
+        i.deprecation_message = "This is deprecated".into();
+    }
+
+    let docker = ActionMetadata {
+        name: "My action".into(),
+        description: "my action".into(),
+        runs: ActionMetadataRuns { using: "docker".into(), image: "Dockerfile".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let composite = ActionMetadata {
+        name: "My action".into(),
+        description: "my action".into(),
+        runs: ActionMetadataRuns { using: "composite".into(), ..Default::default() },
+        ..Default::default()
+    };
+
+    for (spec, want, ignore_steps) in [
+        ("./action-yml", wanted(), false),
+        ("./action-yaml", wanted(), false),
+        ("./empty", empty, false),
+        ("./uppercase", upper, false),
+        ("./docker", docker, false),
+        ("./composite", composite, true),
+        ("./branding", branding, false),
+        ("./node24", node24, false),
+        ("./deprecated", deprecated, false),
+    ] {
+        for i in 0..3 {
+            let (have, cached) = c.find_metadata(spec).unwrap();
+            let have = have.unwrap_or_else(|| panic!("{spec}: metadata is nil"));
+            assert_eq!(cached, i > 0, "{spec}");
+            let mut have2 = (*have).clone();
+            if ignore_steps {
+                assert!(have2.runs.steps.as_ref().is_some_and(|s| s.len() == 1));
+                have2.runs.steps = None;
+            }
+            same(&want, &have2);
+            check_path(spec, &have);
+        }
+    }
+}
+
+#[test]
+fn find_concurrently() {
+    let c = LocalActionsCache::new(&testdir(), None);
+    std::thread::scope(|s| {
+        let hs: Vec<_> = (0..10).map(|_| s.spawn(|| c.find_metadata("./action-yml"))).collect();
+        for h in hs {
+            let (m, _) = h.join().unwrap().unwrap();
+            same(&wanted(), &m.unwrap());
+        }
+    });
+    let (_, cached) = c.find_metadata("./action-yml").unwrap();
+    assert!(cached);
+}
+
+#[test]
+fn parsing_skipped() {
+    let cases = [
+        (LocalActionsCache::null(None), "./action"),
+        (LocalActionsCache::new("", None), "actions/checkout@v4"),
+        (LocalActionsCache::new(&testdir(), None), "./this-action-does-not-exist"),
+        (LocalActionsCache::new(&testdir(), None), "actions/checkout@v2"),
+        (LocalActionsCache::new(&testdir(), None), "docker://example.com/foo/bar"),
+    ];
+    for (c, spec) in cases {
+        let (m, cached) = c.find_metadata(spec).unwrap();
+        assert!(m.is_none(), "{spec}");
+        assert!(!cached, "{spec}");
+    }
+}
+
+#[test]
+fn log_cache_hit() {
+    let logs: Arc<StdMutex<String>> = Arc::default();
+    let l = logs.clone();
+    let dbg: DebugLog = Arc::new(move |s: &str| l.lock().unwrap().push_str(s));
+    let c = LocalActionsCache::new(&testdir(), Some(dbg));
+    for _ in 0..2 {
+        let (m, _) = c.find_metadata("./action-yml").unwrap();
+        same(&wanted(), &m.unwrap());
+    }
+    let logs = logs.lock().unwrap();
+    let lines: Vec<&str> = logs.trim().split('\n').collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let dir = gopath::join(&[&testdir(), "action-yml"]);
+    assert!(lines[0].contains(&format!("New metadata parsed from action {dir}")), "{}", lines[0]);
+    assert!(lines[1].contains("Cache hit for ./action-yml"), "{}", lines[1]);
+}
+
+#[test]
+fn broken_metadata() {
+    let c = LocalActionsCache::new(&testdir(), None);
+    let e = c.find_metadata("./broken").unwrap_err();
+    assert!(e.contains("could not parse action metadata"), "{e}");
+    // The second search is no error, so that the same error is not reported from several rules
+    let (m, cached) = c.find_metadata("./broken").unwrap();
+    assert!(m.is_none());
+    assert!(cached);
+    // Lookup returns it every time
+    assert_eq!(c.lookup("./broken").unwrap_err(), e);
+    assert_eq!(c.lookup("$/broken").unwrap_err(), e);
+}
+
+#[test]
+fn duplicate_inputs_outputs() {
+    let c = LocalActionsCache::new(&testdir(), None);
+    for (spec, want) in
+        [("./input-duplicate", "input \"FOO\" is duplicated"), ("./output-duplicate", "output \"FOO\" is duplicated")]
+    {
+        let e = c.find_metadata(spec).unwrap_err();
+        assert!(e.contains(want), "{e}");
+    }
+}
+
+#[test]
+fn shares_entry_between_uses_forms() {
+    for (writes, reads) in [
+        ("./action-yml", "./action-yml"),
+        ("$/action-yml", "$/action-yml"),
+        ("./action-yml", "$/action-yml"),
+        ("$/action-yml", "./action-yml"),
+    ] {
+        let c = LocalActionsCache::new(&testdir(), None);
+        let (w, cached) = c.find_metadata(writes).unwrap();
+        assert!(!cached);
+        let w = w.unwrap();
+        same(&wanted(), &w);
+        check_path("action-yml", &w);
+        let (r, cached) = c.find_metadata(reads).unwrap();
+        assert!(cached);
+        assert!(Arc::ptr_eq(&w, &r.unwrap()), "{reads} did not hit the entry of {writes}");
+    }
+}
+
+#[test]
+fn cache_factory() {
+    let mut f = LocalActionsCacheFactory::new(None);
+    let c1 = f.get_cache(Some("path/to/project1"));
+    let c2 = f.get_cache(Some("path/to/project2"));
+    assert!(!Arc::ptr_eq(&c1, &c2));
+    let c3 = f.get_cache(Some("path/to/project1"));
+    assert!(Arc::ptr_eq(&c1, &c3));
+    assert!(f.get_cache(None).root().is_none());
+}
+
+#[test]
+fn siblings_are_shared() {
+    #[derive(Default)]
+    struct S(StdMutex<u32>);
+    let c = LocalActionsCache::null(None);
+    *c.siblings::<S>().0.lock().unwrap() += 1;
+    assert_eq!(*c.siblings::<S>().0.lock().unwrap(), 1);
+}
+
+#[test]
+fn unmarshal_ok() {
+    let (m, errs) = unmarshal(b"name: Test").unwrap();
+    assert!(errs.is_empty());
+    assert_eq!(m, ActionMetadata { name: "Test".into(), ..Default::default() });
+
+    let src = "name: Test\ninputs:\n  input1:\n    description: test\n  input2:\n    description: test\n    required: false\n  input3:\n    description: test\n    required: true\n    default: 'default'\n  input4:\n    description: test\n    required: false\n    default: 'default'\n  input5:\n    description: test\n    required: true\n  input_snake-case:\n    description: test\n  camelCaseInput:\n    description: test\n";
+    let m = decode_action_metadata(src.as_bytes(), false).unwrap();
+    let have: Vec<_> = m.inputs().map(|(k, v)| (k.as_str(), v.name.as_str(), v.required, v.deprecated)).collect();
+    assert_eq!(
+        have,
+        [
+            ("input1", "input1", false, false),
+            ("input2", "input2", false, false),
+            ("input3", "input3", false, false),
+            ("input4", "input4", false, false),
+            ("input5", "input5", true, false),
+            ("input_snake-case", "input_snake-case", false, false),
+            ("camelcaseinput", "camelCaseInput", false, false),
+        ]
+    );
+
+    let m = decode_action_metadata(
+        b"name: Test\noutputs:\n  output1:\n    description: test\n  output2:\n    description: test\n",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        m.outputs().map(|(k, v)| (k.as_str(), v.name.as_str())).collect::<Vec<_>>(),
+        [("output1", "output1"), ("output2", "output2")]
+    );
+
+    let src = "name: Test\ninputs:\n  input1:\n    description: test\n    deprecationMessage: foo\n  input2:\n    description: test\n    deprecationMessage: ' foo bar '\n    required: true\n  input3:\n    description: test\n    deprecationMessage:\n  input4:\n    description: test\n    deprecationMessage: ''\n";
+    let m = decode_action_metadata(src.as_bytes(), false).unwrap();
+    let have: Vec<_> = m.inputs().map(|(_, v)| v.clone()).collect();
+    assert_eq!(
+        have,
+        [
+            input("input1", false, true, "foo"),
+            input("input2", true, true, "foo bar"),
+            input("input3", false, true, ""),
+            input("input4", false, true, ""),
+        ]
+    );
+}
+
+/// The messages of v2's `decodeActionMetadata`, taken from v2.
+#[test]
+fn decode_errors_like_v2() {
+    for (src, want) in [
+        (
+            "name: Test\ninputs: \"foo\"",
+            Some("line 2: yaml: inputs must be mapping node but scalar node was found at line 2, column 9"),
+        ),
+        (
+            "name: Test\ninputs:\n  input1: \"foo\"",
+            Some("line 3: cannot construct !!str `foo` into jactionlint.actionInputMetadata"),
+        ),
+        (
+            "name: Test\ninputs:\n  input1:\n    required: abc\n    default: [1]\n",
+            Some(
+                "yaml: construct errors: line 4: cannot construct !!str `abc` into bool; line 5: cannot construct !!seq into string",
+            ),
+        ),
+        (
+            "name: Test\ninputs:\n  input1:\n    foo: bar\n  FOO:\n    x: y\n",
+            Some("line 3: unexpected key \"x\" for definition of input \"FOO\""),
+        ),
+        ("name: Test\ninputs:\n  a: {}\n  A: {}\n", Some("line 3: input \"A\" is duplicated")),
+        ("name: Test\noutputs:\n  a: {}\n  A: {}\n", Some("line 3: output \"A\" is duplicated")),
+        (
+            "name: [1]\ndescription: {a: 1}\n",
+            Some(
+                "yaml: construct errors: line 1: cannot construct !!seq into string; line 2: cannot construct !!map into string",
+            ),
+        ),
+        ("name: x\nname: y\n", Some("line 2: mapping key \"name\" already defined at line 1")),
+        (
+            "name: x\nruns:\n  using: 1\n  steps: 3\n  args: {}\n  env: []\n",
+            Some(
+                "yaml: construct errors: line 4: cannot construct !!int `3` into []interface {}; line 5: cannot construct !!map into []interface {}; line 6: cannot construct !!seq into map[string]interface {}",
+            ),
+        ),
+        ("foo", Some("line 1: cannot construct !!str `foo` into jactionlint.ActionMetadata")),
+        ("- a", Some("line 1: cannot construct !!seq into jactionlint.ActionMetadata")),
+        ("", None),
+        ("name: 2001-01-01\n", Some("line 1: cannot construct !!timestamp `2001-01-01` into string")),
+        ("name: ~\ndescription: true\nruns:\n  main: 1.5\n", None),
+        (
+            "inputs:\n  a:\n    required: 2001-01-01\n",
+            Some("line 3: cannot construct !!timestamp `2001-01-01` into bool"),
+        ),
+        (
+            "inputs:\n  a: [1]\noutputs: 3\n",
+            Some(
+                "yaml: construct errors: line 2: cannot construct !!seq into jactionlint.actionInputMetadata; line 3: yaml: outputs must be mapping node but scalar node was found at line 3, column 10",
+            ),
+        ),
+        ("inputs:\n  a:\n    deprecationMessage: [x]\n", Some("line 3: cannot construct !!seq into string")),
+        ("x: &a {name: n}\n<<: *a\n", None),
+        ("branding: 3\n", Some("line 1: cannot construct !!int `3` into jactionlint.ActionMetadataBranding")),
+        ("runs: 3\n", Some("line 1: cannot construct !!int `3` into jactionlint.ActionMetadataRuns")),
+    ] {
+        let have = decode_action_metadata(src.as_bytes(), false);
+        assert_eq!(have.as_ref().err().map(String::as_str), want, "{src:?}");
+    }
+    let m = decode_action_metadata(b"x: &a {name: n}\n<<: *a\n", false).unwrap();
+    assert_eq!(m.name, "n");
+    let m = decode_action_metadata(b"name: ~\ndescription: true\nruns:\n  main: 1.5\n", false).unwrap();
+    assert_eq!((m.name.as_str(), m.description.as_str(), m.runs.main.as_str()), ("", "true", "1.5"));
+    let m = decode_action_metadata(b"inputs: \n  a: \n    required: yes\n  b:\n    required: true\n    default: ~\n  c:\n    required: true\n    default: \"\"\n", false).unwrap();
+    assert_eq!(m.inputs().map(|(_, i)| i.required).collect::<Vec<_>>(), [true, true, false]);
+}
+
+#[test]
+fn lenient_decoding() {
+    let src = b"name: Test\ninputs:\n  input1:\n    type: string\n";
+    assert!(decode_action_metadata(src, false).is_err());
+    let m = decode_action_metadata(src, true).unwrap();
+    assert_eq!(m.input("input1").map(|i| i.name.as_str()), Some("input1"));
+}

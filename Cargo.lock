@@ -198,6 +198,7 @@ version = "0.0.1"
 name = "jactionlint-rules"
 version = "0.0.1"
 dependencies = [
+ "indexmap",
  "jactionlint-config",
  "jactionlint-core",
  "jactionlint-data",
