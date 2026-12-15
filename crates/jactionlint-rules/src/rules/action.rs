@@ -1,8 +1,6 @@
 //! The port of rule_action.go: the `uses:` of steps (the format of the value, the pinning policy of
 //! `unpinned-uses`), the inputs of popular actions and of local actions, and the metadata of local actions.
 //!
-//! TODO(step 10): `lockPins`, the commits which the Actions lock file of the repository pins (`RuleEnv.workflowLock`).
-//! Until then a `uses:` which the lock file pins is reported as unpinned; testdata has no such workflow.
 //! TODO(step 12): `checkRemoteAction`, the inputs of an action which is not in the data set, checked against its
 //! action.yml read from GitHub with --online.
 
@@ -22,10 +20,11 @@ use regex::Regex;
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::rules::actions_lock::WorkflowLock;
 use crate::rules::unpinned_images::config_or_default;
 use crate::support::action_metadata::{ActionMetadata, ActionMetadataRuns, LocalActionsCache};
 use crate::support::popular::{PopularRefSource, known_popular_action, resolve_popular_spec};
-use crate::support::unpinned_uses::unpinned_uses_message;
+use crate::support::unpinned_uses::{reads_actions_lock, unpinned_uses_message};
 
 /// `BrandingColors`: the colors allowed at branding.color in action.yml, sorted.
 /// https://docs.github.com/en/actions/creating-actions/metadata-syntax-for-github-actions#brandingcolor
@@ -353,6 +352,8 @@ pub struct RuleAction {
     shared: Vec<Error>,
     /// The comments of the file being checked, for the version comments of the steps.
     comments: Option<CommentIndex>,
+    /// The Actions lock file as it applies to the workflow, `None` when it does not (see `WorkflowLock::of`).
+    lock: Option<WorkflowLock>,
 }
 
 impl RuleAction {
@@ -366,7 +367,14 @@ impl RuleAction {
             cache,
             shared: Vec::new(),
             comments: None,
+            lock: None,
         }
+    }
+
+    /// `lockPins`: whether the Actions lock file pins the action for the workflow, which makes a `uses:` with a tag
+    /// pinned for unpinned-uses. The option "actions-lock" of unpinned-uses turns it off.
+    fn lock_pins(&self, r: &UsesRef) -> bool {
+        self.lock.as_ref().is_some_and(|l| reads_actions_lock(self.base.config()) && l.pins(r))
     }
 
     /// `checkRepoAction`: `{owner}/{repo}@{ref}` or `{owner}/{repo}/{path}@{ref}`.
@@ -379,8 +387,9 @@ impl RuleAction {
             }
         }
 
-        // TODO(step 10): `&& !rule.lockPins(ref)`, the Actions lock file
-        if let Some(msg) = unpinned_uses_message(self.base.config(), r, false) {
+        if let Some(msg) = unpinned_uses_message(self.base.config(), r, false)
+            && !self.lock_pins(r)
+        {
             self.base.report_id("unpinned-uses", pos, msg);
         }
 
@@ -1139,8 +1148,12 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ],
     action: ActionScope::Applies,
     action_except: &[],
-    // TODO(step 10): `r.lock = env.workflowLock()`; TODO(step 12): `r.online = env.online`
-    new: |env| vec![Box::new(RuleAction::new(env.local_actions.clone()))],
+    // TODO(step 12): `r.online = env.online`
+    new: |env| {
+        let mut r = RuleAction::new(env.local_actions.clone());
+        r.lock = WorkflowLock::of(env);
+        vec![Box::new(r)]
+    },
 };
 
 #[cfg(test)]

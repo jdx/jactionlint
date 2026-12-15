@@ -135,6 +135,7 @@ dependencies = [
  "jactionlint-config",
  "jactionlint-core",
  "jactionlint-data",
+ "jactionlint-dependabot",
  "jactionlint-rules",
  "jactionlint-workflow",
  "jactionlint-yaml",
@@ -176,6 +177,14 @@ dependencies = [
 [[package]]
 name = "jactionlint-dependabot"
 version = "0.0.1"
+dependencies = [
+ "jactionlint-config",
+ "jactionlint-core",
+ "jactionlint-data",
+ "jactionlint-workflow",
+ "jactionlint-yaml",
+ "regex",
+]
 
 [[package]]
 name = "jactionlint-expr"
@@ -202,6 +211,7 @@ dependencies = [
  "jactionlint-config",
  "jactionlint-core",
  "jactionlint-data",
+ "jactionlint-dependabot",
  "jactionlint-expr",
  "jactionlint-shell",
  "jactionlint-workflow",

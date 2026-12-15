@@ -7,6 +7,7 @@
 mod baseline;
 pub mod changed_since;
 pub(crate) mod context;
+mod dependabot;
 mod generated;
 pub mod hint;
 mod ignores;
@@ -67,6 +68,15 @@ pub enum ColorOption {
 /// What the rules of a file are handed to before they run (`OnRulesCreated`), to add or remove rules.
 pub type RulesHook = Box<dyn Fn(Vec<Box<dyn Rule>>) -> Vec<Box<dyn Rule>> + Send + Sync>;
 
+/// What the rules of a Dependabot configuration are handed to before they run (`OnDependabotRulesCreated`).
+pub type DependabotRulesHook = Box<
+    dyn Fn(
+            Vec<Box<dyn jactionlint_rules::dependabot::DependabotRule>>,
+        ) -> Vec<Box<dyn jactionlint_rules::dependabot::DependabotRule>>
+        + Send
+        + Sync,
+>;
+
 /// `LinterOptions`: what the command line asks of the linter. The default value is a run with the defaults.
 #[derive(Default)]
 pub struct LinterOptions {
@@ -108,6 +118,8 @@ pub struct LinterOptions {
     /// The current time, for the expiry of the ignores; the clock when `None`.
     pub now: Option<SystemTime>,
     pub on_rules_created: Option<RulesHook>,
+    /// `OnDependabotRulesCreated`: like `on_rules_created`, for the rules of Dependabot configurations.
+    pub on_dependabot_rules_created: Option<DependabotRulesHook>,
     /// `--baseline`.
     pub baseline: bool,
     /// `--baseline=FILE`, relative to the working directory.
@@ -210,6 +222,7 @@ pub struct Linter {
     global_config: Cfg,
     cwd: String,
     on_rules_created: Option<RulesHook>,
+    on_dependabot_rules_created: Option<DependabotRulesHook>,
     config_file: String,
     min_severity: Severity,
     online_enabled: bool,
@@ -223,6 +236,8 @@ pub struct Linter {
     no_ignores: bool,
     warned: Mutex<HashSet<usize>>,
     graphs: Mutex<HashMap<String, Arc<OnceLock<CallGraph>>>>,
+    /// The Actions lock files of the repositories, by root (`locks`).
+    locks: Mutex<HashMap<String, dependabot::LockSlot>>,
     run_hints: bool,
     hint_baseline: AtomicBool,
     hint_beyond_correctness: AtomicBool,
@@ -348,6 +363,7 @@ impl Linter {
             global_config: global,
             cwd,
             on_rules_created: opts.on_rules_created,
+            on_dependabot_rules_created: opts.on_dependabot_rules_created,
             config_file: opts.config_file.clone(),
             min_severity: opts.min_severity,
             online_enabled: !opts.online_off && opts.online,
@@ -361,6 +377,7 @@ impl Linter {
             no_ignores: opts.no_ignores,
             warned: Mutex::new(HashSet::new()),
             graphs: Mutex::new(HashMap::new()),
+            locks: Mutex::new(HashMap::new()),
             run_hints: opts.run_hints,
             hint_baseline: AtomicBool::new(false),
             hint_beyond_correctness: AtomicBool::new(false),
@@ -1098,12 +1115,11 @@ impl Linter {
 
         let bl = self.baseline_for(project, &cfg)?;
 
-        if self.is_dependabot_file(path) || self.is_actions_lock_file(path) {
-            // TODO(step 10): the checks of the Dependabot configuration and of the Actions lock file
-            self.log(&format!("The checks of {path} are not ported yet"));
-            // `checkDependabot` and `checkActionsLock` pass the project, for the baseline and the config ignores
-            let ic = IgnoreContext { project: project.cloned(), scopes: None, skipped: BTreeSet::new(), finding: None };
-            return Ok(self.finish_check(path, content, Vec::new(), &cfg, bl.as_ref(), start, false, Some(&ic)));
+        if self.is_dependabot_file(path) {
+            return self.check_dependabot(path, content, project, &cfg, bl.as_ref(), start);
+        }
+        if self.is_actions_lock_file(path) {
+            return self.check_actions_lock(path, content, project, &cfg, bl.as_ref(), start);
         }
 
         let is_action = self.is_action_file(path);
@@ -1164,6 +1180,12 @@ impl Linter {
                 tools: Arc::new(self.tools.for_check()),
                 proc: caches.proc.clone(),
             };
+            if let Some(p) = project {
+                env.actions_lock = self.actions_lock_of(p);
+                if is_action {
+                    env.lock_workflows = self.lock_workflows_of(p, graph_ref, path);
+                }
+            }
             env.config = cfg.clone();
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {

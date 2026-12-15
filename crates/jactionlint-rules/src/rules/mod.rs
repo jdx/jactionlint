@@ -2,6 +2,7 @@
 
 pub mod action;
 pub mod action_input_dependencies;
+pub mod actions_lock;
 pub mod adhoc_packages;
 pub mod agentic_actions;
 pub mod anonymous_definition;
@@ -20,6 +21,10 @@ pub mod concurrency_limits;
 pub mod continue_on_error;
 pub mod credentials;
 pub mod dangerous_triggers;
+pub mod dependabot_cooldown;
+pub mod dependabot_execution;
+pub mod dependabot_missing_actions_update;
+pub mod dependabot_registry_credentials;
 pub mod deprecated_commands;
 pub mod deprecated_node_runtime;
 pub mod deprecated_runner_label;

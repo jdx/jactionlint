@@ -19,6 +19,7 @@ readme = "README.md"
 jactionlint-config = { path = "crates/jactionlint-config", version = "0.0.1" }
 jactionlint-core = { path = "crates/jactionlint-core", version = "0.0.1" }
 jactionlint-data = { path = "crates/jactionlint-data", version = "0.0.1" }
+jactionlint-dependabot = { path = "crates/jactionlint-dependabot", version = "0.0.1" }
 jactionlint-expr = { path = "crates/jactionlint-expr", version = "0.0.1" }
 jactionlint-rules = { path = "crates/jactionlint-rules", version = "0.0.1" }
 jactionlint-shell = { path = "crates/jactionlint-shell", version = "0.0.1" }
