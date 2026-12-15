@@ -78,8 +78,9 @@ fn lint_finds_the_project_from_the_path() {
         l.lint(path, &b, None).unwrap()
     };
     // The finding which shows that the project was found is the one of invalid-local-workflow: the reusable workflow
-    // is found in the repository. Until the rule is ported, there is no finding at all
-    if common::ported_id("invalid-local-workflow") {
+    // is found in the repository. The rules expression and workflow-call report it; until one of them is ported,
+    // there is no finding at all
+    if common::ported_id("invalid-local-workflow") || common::ported_kinds().contains("expression") {
         assert!(!lint(&f).is_empty(), "no error was detected though the project was found from path parameter");
     } else {
         assert!(lint(&f).is_empty());
