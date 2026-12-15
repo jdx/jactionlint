@@ -1,0 +1,78 @@
+name: Generate
+# Refreshes the generated data tables (the popular actions, the webhook events, the availability of contexts and the
+# payloads of github.event) from GitHub, with `cargo xtask generate` (crates/xtask), and opens or updates a pull request
+# with the changes. It first detects new major releases of the popular actions and registers them in
+# scripts/generate-popular-actions/popular_actions.json, and lists them in the pull request for review. v2 did this in
+# the release pull request of release-please; the release pull request of release-plz is rewritten on every push, so
+# the data gets a pull request of its own.
+on:
+  schedule:
+    # Every Saturday 10:21 in JST
+    - cron: '21 1 * * 6'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: ${{ github.repository == 'jdx/jactionlint' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # Rust comes from the runner, without mbx. A new release never fails the detection: -w registers it.
+      - name: Detect new releases of popular actions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          cargo xtask popular-actions -d -w -r scripts/generate-popular-actions/popular_actions.json | tee "$RUNNER_TEMP/detect.txt"
+      - name: Generate the tables
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cargo xtask generate
+          cargo xtask rules-doc
+      - name: Check changes
+        id: diff
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Generated files are up to date"
+            echo "pr=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git status --short
+          {
+            echo "This PR updates the data tables that \`cargo xtask generate\` writes from GitHub."
+            echo
+            echo "Output of the detection of new releases of popular actions (\`cargo xtask popular-actions -d -w\`):"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/detect.txt"
+            echo '```'
+            echo
+            echo "This PR was created by [this workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          } > "$RUNNER_TEMP/pr-body.md"
+          echo "pr=true" >> "$GITHUB_OUTPUT"
+      # A PAT is required: pull requests opened with GITHUB_TOKEN do not trigger the CI workflows, so their
+      # required checks would never run. The same token is used by release-plz.yaml.
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          branch: ci/generate
+          delete-branch: true
+          commit-message: 'chore(generate): update the generated data tables'
+          committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          title: 'chore(generate): update the generated data tables'
+          body-path: ${{ runner.temp }}/pr-body.md
+          assignees: jdx
+        if: ${{ steps.diff.outputs.pr == 'true' }}

@@ -1,9 +1,8 @@
 min_version = "2026.9.7"
 
 [tools]
-go = "1.27"
-# The Rust port (docs/rust-port.md) builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup
-# locally and from the runner in CI, as in the other Rust projects.
+# jactionlint builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup locally and from the runner
+# in CI, as in the other Rust projects of the maintainer.
 mr-boxington = { version = "latest", minimum_release_age = "0s" }
 hk = "latest"
 pkl = "latest"
@@ -11,53 +10,56 @@ shellcheck = "0.11.0"
 zizmor = "1.33.1"
 uv = "latest"
 "pipx:pyflakes" = "4.0.3"
-"go:honnef.co/go/tools/cmd/staticcheck" = "latest"
-"go:golang.org/x/vuln/cmd/govulncheck" = "latest"
 
 [wrappers.cargo]
 command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
 
 [tasks.build]
-description = "Build the jactionlint executable without cgo"
-env = { CGO_ENABLED = "0" }
-run = "go build ./cmd/jactionlint"
+description = "Build the jactionlint executable (target/release/jactionlint)"
+run = "cargo build --release --locked -p jactionlint"
 
 [tasks.generate]
-description = "Regenerate popular_actions.go, all_webhooks.go, availability.go and event_payloads.go (fetches data from GitHub) and docs/rules.md"
-# The last command writes the Rust copies of the tables (crates/jactionlint-data, docs/rust-port.md)
-run = ["go generate", "go run ./scripts/generate-rules-doc", "go test -run ^TestRustData$ ."]
-env = { JACTIONLINT_UPDATE_RUST_DATA = "1" }
+description = "Regenerate the data tables of crates/jactionlint-data and crates/jactionlint-expr (fetches data from GitHub) and docs/rules.md"
+run = ["cargo xtask generate", "cargo xtask rules-doc"]
 
 [tasks."schema-pin"]
-description = "Pin the latest actions/runner schemas that TestSchemaConformance compares the parser with. Usage: mise run schema-pin [commit]"
+description = "Pin the latest actions/runner schemas that the schema_conformance test compares the parser with. Usage: mise run schema-pin [commit]"
 run = "scripts/update-schema-pin.bash {{arg(name=\"commit\", default=\"\")}}"
 
 [tasks.rules-doc]
 description = "Regenerate docs/rules.md from the rule registry (run after adding or changing a rule)"
-run = "go run ./scripts/generate-rules-doc"
+run = "cargo xtask rules-doc"
 
 [tasks."rules-doc:check"]
 description = "Fail when docs/rules.md is outdated"
-run = "go run ./scripts/generate-rules-doc -check"
+run = "cargo xtask rules-doc --check"
 
 [tasks.schema]
-description = "Regenerate schema/jactionlint-config.json and schema/jactionlint-output.json from the rule registry (run after adding or changing a rule, an option or a config key)"
-run = "go run ./scripts/generate-config-schema"
+description = "Regenerate schema/*.json from the rule registry (run after adding or changing a rule, an option, a config key or a field of the output or the facts)"
+run = "cargo xtask schema"
 
 [tasks."schema:check"]
 description = "Fail when the JSON Schemas in schema/ are outdated"
-run = "go run ./scripts/generate-config-schema -check"
+run = "cargo xtask schema --check"
+
+[tasks."checks-doc"]
+description = "Rewrite the outputs and the playground links of the examples of docs/checks.md"
+run = "cargo xtask check-checks -fix -quiet ./docs/checks.md"
 
 [tasks."rule-ids"]
 description = "Record newly registered rule IDs in testdata/rule_ids.d/<name>.txt. Usage: mise run rule-ids <name>"
-run = "go test -run TestRuleIDsAreStable -update-rule-ids={{arg(name=\"name\")}} ."
+env = { JACTIONLINT_UPDATE_RULE_IDS = "{{arg(name=\"name\")}}" }
+run = "cargo test -p jactionlint --test repo_guards rule_ids_are_stable"
+
+[tasks.profiles]
+description = "Record the group, level and profile of every rule in testdata/profiles.txt (run after changing them)"
+env = { JACTIONLINT_UPDATE_PROFILES = "1" }
+run = "cargo test -p jactionlint --test repo_guards rule_profiles_snapshot"
 
 [tasks.test]
-description = "Run all Go tests"
-run = "go test -race ./..."
-# -race needs cgo, which is hard to set up on Windows
-run_windows = "go test ./..."
+description = "Run all tests"
+run = "cargo test --workspace"
 
 [tasks."upstream:setup"]
 description = "On demand, materialize all four pinned sparse upstream references for review and updates"
@@ -79,37 +81,13 @@ description = "Test upstream management (98% line, 70% branch, 98% function cove
 run = "bash ./scripts/upstream/run-node.sh node --experimental-test-coverage --test-coverage-include=scripts/upstream/main.mjs --test-coverage-include=scripts/upstream/feature-review.mjs --test-coverage-lines=98 --test-coverage-branches=70 --test-coverage-functions=98 --test ./scripts/upstream/main.test.mjs"
 run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node --experimental-test-coverage --test-coverage-include=scripts/upstream/main.mjs --test-coverage-include=scripts/upstream/feature-review.mjs --test-coverage-lines=98 --test-coverage-branches=70 --test-coverage-functions=98 --test ./scripts/upstream/main.test.mjs"
 
-[tasks.cov]
-description = "Generate coverage.html and print the coverage per function"
-run = [
-  "go test -race -coverprofile=coverage.out -covermode=atomic ./...",
-  "go tool cover -html=coverage.out -o coverage.html",
-  "go tool cover -func=coverage.out",
-]
-run_windows = [
-  "go test -coverprofile=coverage.out -covermode=atomic ./...",
-  "go tool cover -html=coverage.out -o coverage.html",
-  "go tool cover -func=coverage.out",
-]
-
-[tasks.bench]
-description = "Run benchmarks"
-run = "go test -bench Lint -benchmem"
-
 [tasks.lint]
-description = "Run all checks (what CI runs): gofmt, vet, staticcheck, govulncheck, shellcheck, docs and workflow checks"
+description = "Run all checks (what CI runs): rustfmt, clippy, shellcheck, the workflows of this repository and the generated docs and schemas"
 run = "hk check --all"
 
 [tasks.lint-fix]
 description = "Run all checks and fix what can be fixed"
 run = "hk fix --all"
-
-[tasks.fuzz]
-description = "Run go-fuzz. Usage: mise run fuzz [FuzzParse]"
-run = [
-  "go run github.com/dvyukov/go-fuzz/go-fuzz-build@latest ./fuzz",
-  "go run github.com/dvyukov/go-fuzz/go-fuzz@latest -bin ./jactionlint_fuzz-fuzz.zip -func {{arg(name=\"func\", default=\"FuzzParse\")}}",
-]
 
 [tasks.man]
 description = "Generate the man page man/jactionlint.1 with ronn"
@@ -125,26 +103,16 @@ run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scri
 description = "Update the test data of generate-jactionlint-matcher after the default error format changes"
 depends = ["build"]
 run = [
-  "./jactionlint --color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/escape.txt || true",
-  "./jactionlint --no-color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/no_escape.txt || true",
-  "./jactionlint --format '{% raw %}{{json .}}{% endraw %}' ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/want.json || true",
+  "./target/release/jactionlint --color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/escape.txt || true",
+  "./target/release/jactionlint --no-color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/no_escape.txt || true",
+  "./target/release/jactionlint --format json ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/want.json || true",
 ]
-
-[tasks.zizmor-diff]
-description = "Compare jactionlint with the pinned zizmor version over scripts/zizmor-diff/corpus.txt"
-depends = ["build"]
-run = "go run ./scripts/zizmor-diff --jactionlint ./jactionlint --jactionlint-config scripts/zizmor-diff/pedantic.yaml"
-
-[tasks.fix-corpus]
-description = "Apply all safe fixes to a copy of the corpus and check validity, idempotence and that no finding count goes up (see scripts/fix-corpus/README.md)"
-depends = ["build"]
-run = "go run ./scripts/fix-corpus -jactionlint ./jactionlint"
 
 [tasks.clean]
 description = "Remove build outputs"
 run = [
-  "rm -f ./jactionlint ./jactionlint.exe ./coverage.out ./coverage.html ./jactionlint_fuzz-fuzz.zip ./man/jactionlint.1 ./man/jactionlint.1.html ./jactionlint-workflow-ast",
-  "rm -rf ./corpus ./crashers ./docs/public/playground ./docs/.vitepress/dist ./docs/.vitepress/cache",
+  "rm -f ./man/jactionlint.1 ./man/jactionlint.1.html",
+  "rm -rf ./target ./docs/public/playground ./docs/.vitepress/dist ./docs/.vitepress/cache",
 ]
 
 [tasks."docs:wasm"]
