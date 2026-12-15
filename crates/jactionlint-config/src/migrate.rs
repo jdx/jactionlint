@@ -296,11 +296,13 @@ fn alias_keys(pairs: &[(&Node, &Node)]) -> Vec<bool> {
 
 /// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
-pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
-    parse_config_inner(src.as_bytes())?;
+pub fn migrate_config(input: &str) -> Result<(String, Vec<String>), String> {
+    parse_config_inner(input.as_bytes())?;
+    // The reader of yaml.v4 skips a byte order mark at the start, and the migrated config which v2 encodes has none
+    let src = input.strip_prefix('\u{feff}').unwrap_or(input);
     let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let Some(top) = doc.root.content.first().filter(|n| n.kind == Kind::Mapping) else {
-        return Ok((src.to_string(), Vec::new()));
+        return Ok((input.to_string(), Vec::new()));
     };
     let mut legacy = LegacyConfig::default();
     let mut ctor = Ctor::default();
@@ -321,7 +323,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             .then_some(*v)
     });
     if entries.is_empty() && profile_value.is_none() {
-        return Ok((src.to_string(), Vec::new()));
+        return Ok((input.to_string(), Vec::new()));
     }
     if top.style == Style::Flow {
         return Err("could not migrate the config: write its top-level mapping in block style".to_string());
@@ -1077,6 +1079,26 @@ paths:
         }
         // "profile" is kept when it is not migrated
         assert_eq!(keeps_the_rest(top, &load(ok), false), changed("the value of \"profile\""));
+    }
+
+    #[test]
+    fn byte_order_mark() {
+        // What v2 writes: yaml.v4 skips the mark and encodes the config without it
+        for (src, want) in [
+            ("\u{feff}require-shell: true\n", "rules:\n  require-shell: error\n"),
+            ("\u{feff}# shell\nrequire-shell: true\n", "# shell\nrules:\n  require-shell: error\n"),
+            (
+                "\u{feff}rules:\n  unpinned-uses: warn\nrequire-shell: true\n",
+                "rules:\n  unpinned-uses: warn\n  require-shell: error\n",
+            ),
+            ("\u{feff}profile: strict\n", "profile: pedantic\n"),
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap();
+            assert!(!migrated.is_empty(), "{src:?}");
+            assert_eq!(out, want, "{src:?}");
+        }
+        let src = "\u{feff}rules: {}\n";
+        assert_eq!(migrate_config(src).unwrap(), (src.to_string(), Vec::new()));
     }
 
     #[test]
