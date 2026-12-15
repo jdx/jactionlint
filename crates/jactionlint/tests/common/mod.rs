@@ -75,7 +75,9 @@ fn quoted_ids(line: &str) -> Vec<String> {
 /// Whether a line of a golden file is the finding of a ported rule.
 pub fn ported_line(line: &str) -> bool {
     let Some(kind) = kind_of(line) else { return false };
-    if !ported_kinds().contains(kind) {
+    // A regular expression may accept several kinds (`\[(expression|workflow-call)\]`): one ported kind is enough
+    let kinds = kind.strip_prefix('(').and_then(|k| k.strip_suffix(')')).unwrap_or(kind);
+    if !kinds.split('|').any(|k| ported_kinds().contains(k)) {
         return false;
     }
     // An ignore for a rule which is not ported is not judged by the port

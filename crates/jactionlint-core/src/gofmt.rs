@@ -61,6 +61,20 @@ pub fn go_to_lower(s: &str) -> String {
         .collect()
 }
 
+/// `strings.ToUpper`, which maps each character by itself with the simple case mapping of Unicode. `str::to_uppercase`
+/// makes several characters of some (`ß` is `SS`), which Go keeps.
+pub fn go_to_upper(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let mut u = c.to_uppercase();
+            match (u.next(), u.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 /// `%v` of a slice of strings in Go: `[a b c]`.
 pub fn go_string_slice(ss: &[impl AsRef<str>]) -> String {
     let v: Vec<&str> = ss.iter().map(AsRef::as_ref).collect();

@@ -5,3 +5,4 @@ err/environment_gate_blanket_online
 err/environment_gate_checkout_online
 err/immutable_release_online
 err/remote_action_inputs_online
+err/remote_reusable_workflow_online

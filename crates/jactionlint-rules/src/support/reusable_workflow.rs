@@ -198,6 +198,16 @@ impl LocalReusableWorkflowCache {
         self.cache.lock().unwrap().get(key).cloned()
     }
 
+    /// `writeCache`: sets the entry of the key. The null cache of files outside a project remembers nothing.
+    /// workflow-call writes `None` for a call which it reports already, so that the file is not reported as unreadable
+    /// too.
+    pub fn write_cache(&self, key: &str, val: Option<Arc<ReusableWorkflowMetadata>>) {
+        if self.root.is_none() {
+            return;
+        }
+        self.cache.lock().unwrap().insert(key.to_string(), val);
+    }
+
     fn write_failure(&self, key: &str, f: ReusableFailure) {
         self.failures.lock().unwrap().insert(key.to_string(), f);
         self.cache.lock().unwrap().insert(key.to_string(), None);
@@ -364,7 +374,7 @@ impl LocalReusableWorkflowCache {
 }
 
 /// `convertASTPermissions`: the permissions of the syntax tree, `None` when none are declared.
-fn convert_ast_permissions(p: Option<&Permissions>) -> Option<ReusableWorkflowPermissions> {
+pub(crate) fn convert_ast_permissions(p: Option<&Permissions>) -> Option<ReusableWorkflowPermissions> {
     let p = p?;
     if let Some(all) = &p.all {
         return Some(ReusableWorkflowPermissions { all: go_to_lower(&all.value), ..Default::default() });
