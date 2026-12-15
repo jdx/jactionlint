@@ -242,11 +242,11 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 1. YAML node tree | (yaml.v4) | | done |
 | 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`jactionlint-workflow`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
-| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
+| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the untrusted, triggers, actions, workflow, taint, scripts and permissions families done |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
@@ -617,6 +617,24 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   differences are not the family's (the Tera templates, the rules of other families that `--format` or no `--select`
   run, the order of two "could not read" errors and `-v`). The six rules also report the same as v2 on the 1,503
   workflows of testdata/realworld and on testdata/err, examples, ok, policy and fix, in both profiles.
+- **expression: done.** Every rule of the row is ported: expression (`rules/expression.rs`, with
+  availability_action.go and the glue of event_payload.go, `payload_of_workflow` and `strict_event_payloads`; the
+  factory also returns the rule of template injection), template injection with injection_sinks.go, shell_scan.go
+  and agent_actions.go (`rules/template_injection/`), obfuscation, malformed-expression-delimiters, agentic-actions
+  and comment-trigger-authorization. The expression rule types the outputs of local actions and the outputs and
+  inputs of local reusable workflows through the two caches of `RuleEnv`. The Go tests which lint whole files are in
+  `crates/jactionlint/tests/expression.rs`. The golden harness reads Go regular expressions with literal braces and
+  compares a regular expression without a kind when it matches a finding of a ported rule; `invalid-local-workflow`, which expression and workflow-call both report, is compared since the permissions family
+  ported workflow-call. The format goldens print from the port's own linting but the SARIF template, whose rules are the kinds of
+  every rule of v2. What waits: the fixes of template-injection, of the `${ x }` and `{{ x }}` delimiters (step 11); the outputs and inputs of
+  remote actions and workflows and the environment gates of agentic-actions, read with --online (step 12: the
+  fixtures `err/remote_reusable_workflow_online` and `err/environment_gate_agentic_online` are gaps until then). v2
+  walks the children of a `*` of the untrusted inputs in the random order of a map; the port walks them sorted.
+  Compared with v2 on the 1,503 workflows of testdata/realworld with `--select` of the ported IDs: identical in the
+  default (18,563 findings) and the pedantic profile (20,570), and, stacked on all the other families (143 IDs), in the
+  default (39,663) and the pedantic profile (45,433). The whole runs: 838 of 896 identical, 870 without
+  `unpinned-uses`; the others are the fixes and `no_fix` above, the `unpinned-uses` of reusable workflow calls, and
+  the known differences of the harness, the templates and the rules which are not ported.
 
 **For a family:**
 
