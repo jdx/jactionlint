@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
+#[cfg(feature = "http")]
 use std::time::Duration;
 
 use jactionlint_config::Config;
@@ -25,6 +26,7 @@ pub(crate) struct OnlineSettings {
     pub(crate) off: bool,
     client: Option<Arc<dyn GitHubClient>>,
     /// `OnlineCacheTTL` in nanoseconds: 0 is the default, a negative value revalidates every answer.
+    #[cfg_attr(not(feature = "http"), allow(dead_code))]
     ttl: i64,
     ctx: Ctx,
     /// The command line, which wins over the configuration.
@@ -120,6 +122,15 @@ impl Linter {
             let _ = o.mode.set(eff.mode);
             let (client, images) = match &o.client {
                 Some(c) => (c.clone(), None),
+                // The playground (crates/jactionlint-wasm) is built without the HTTP client, as github_http_js.go
+                #[cfg(not(feature = "http"))]
+                None => {
+                    return Err(format!(
+                        "\"online: true\" in the configuration cannot be used: {}",
+                        jactionlint_github::Sentinel::OnlineUnsupported.text()
+                    ));
+                }
+                #[cfg(feature = "http")]
                 None => {
                     let ttl = if let Some(t) = o.opts.cache_ttl {
                         t
@@ -204,6 +215,7 @@ impl Linter {
     }
 
     /// `debug` as a callback.
+    #[cfg_attr(not(feature = "http"), allow(dead_code))]
     fn debug_notify(&self) -> Option<jactionlint_github::session::Notify> {
         if self.log_level < super::LogLevel::Debug {
             return None;

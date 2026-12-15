@@ -5,9 +5,9 @@
 pub mod source;
 
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
 
 use jactionlint_config::Config;
+use jactionlint_core::time::Instant;
 use jactionlint_dependabot::{Dependabot, DependabotUpdate};
 use jactionlint_workflow::graph::CallGraph;
 

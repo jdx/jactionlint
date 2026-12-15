@@ -9,6 +9,7 @@ mod fold_table;
 pub mod gofmt;
 mod severity;
 pub mod stack;
+pub mod time;
 
 pub use error::{Error, Fix, NoFix, NoFixCode, TextEdit};
 pub use severity::Severity;

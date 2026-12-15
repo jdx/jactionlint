@@ -10,12 +10,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jactionlint_config::Config;
 use jactionlint_config::gopath;
 use jactionlint_config::goregex::{GoRegexp, quote_meta};
 use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use jactionlint_core::time::Instant;
 use jactionlint_workflow::ast::{Event, Workflow, go_space};
 use jactionlint_workflow::git::{git_read_command, output_until};
 use jactionlint_workflow::graph::REPOSITORY_MARKERS;

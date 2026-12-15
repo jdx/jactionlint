@@ -586,6 +586,7 @@ name = "jactionlint-core"
 version = "0.0.1"
 dependencies = [
  "unicode-general-category",
+ "web-time",
 ]
 
 [[package]]
@@ -692,6 +693,18 @@ version = "0.0.1"
 dependencies = [
  "jactionlint-core",
  "regex",
+]
+
+[[package]]
+name = "jactionlint-wasm"
+version = "0.0.0"
+dependencies = [
+ "jactionlint",
+ "jactionlint-config",
+ "jactionlint-core",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

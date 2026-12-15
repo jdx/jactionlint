@@ -4,6 +4,7 @@
 pub mod completion;
 pub mod explain;
 pub mod options;
+#[cfg(feature = "run")]
 mod run;
 pub mod update;
 
@@ -290,6 +291,7 @@ impl Command<'_> {
 
     /// `Main`: runs the command with the arguments, the program name first, and returns the exit status.
     pub fn main(&mut self, args: &[String]) -> i32 {
+        #[cfg(feature = "run")]
         if let Some(code) = run::main(args, &self.stdout, &self.stderr) {
             return code;
         }
