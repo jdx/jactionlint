@@ -193,8 +193,8 @@ impl Started {
 
     /// Waits for the command, as `Run` and `RunUnrestricted` do: when the context ends first, the process group gets
     /// SIGTERM, and SIGKILL after the grace time. `status` runs before the wait (it reports why the sandbox could not
-    /// start the command). After the command, whatever it left in its process group is killed. It returns the exit
-    /// status and what `status` said.
+    /// start the command). After the command, whatever it left in its process group is killed, and then the output is
+    /// copied to its end. It returns the exit status and what `status` said.
     pub(super) fn wait(&mut self, ctx: &Context, status: impl FnOnce() -> String) -> io::Result<(ExitStatus, String)> {
         let pid = self.pid();
         let finished = Arc::new(AtomicBool::new(false));
@@ -226,14 +226,16 @@ impl Started {
         }
         let reason = status();
         let st = self.child.wait();
+        finished.store(true, Ordering::SeqCst);
+        // Kill what the command left behind in its process group. Without process groups the command is gone already.
+        // This comes before the wait for the output: a process left in the background can hold the pipes open, and
+        // the copying would wait for it forever. v2 kills after `exec.Cmd.Wait`, which waits for the copying.
+        #[cfg(unix)]
+        signal_group(pid, SIGKILL);
         // exec.Cmd.Wait waits for the copying of the output too
         for c in self.copiers.drain(..) {
             let _ = c.join();
         }
-        finished.store(true, Ordering::SeqCst);
-        // Kill what the command left behind in its process group. Without process groups the command is gone already.
-        #[cfg(unix)]
-        signal_group(pid, SIGKILL);
         st.map(|s| (s, reason))
     }
 }

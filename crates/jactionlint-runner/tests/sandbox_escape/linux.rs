@@ -32,6 +32,7 @@ pub const TESTS: &[super::Test] = &[
     ("run_exit_status_and_fail_closed", run_exit_status_and_fail_closed),
     ("run_cancel_kills_tree", run_cancel_kills_tree),
     ("run_unrestricted", run_unrestricted),
+    ("background_keeps_output_open", background_keeps_output_open),
 ];
 
 fn s(p: &Path) -> String {
@@ -609,4 +610,42 @@ fn run_unrestricted() {
     let r = sandbox::run_unrestricted(&Context::background(), &pol, Io::default());
     assert!(matches!(&r, Err(RunError::Setup(m)) if m == "policy has no command"), "{r:?}");
     cancel_kills_tree(sandbox::run_unrestricted, &e);
+}
+
+/// A process that the command leaves in the background with its output open does not hold up the end of the run:
+/// it is killed with the process group when the command exits, and the output ends there.
+fn background_keeps_output_open() {
+    let e = Env::new();
+    let pidfile = e.workspace.join("background.pid");
+    for (name, run) in [
+        ("run", sandbox::run as fn(&Context, &Policy, Io) -> Result<i32, RunError>),
+        ("run_unrestricted", sandbox::run_unrestricted),
+    ] {
+        let _ = std::fs::remove_file(&pidfile);
+        let mut pol = default_policy(&Options {
+            workspace: s(&e.workspace),
+            home: s(&e.home),
+            temp: s(&e.tmp),
+            path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+            net: Net::Open,
+            ..Options::default()
+        });
+        pol.env = vec!["PATH=/usr/bin:/bin".into()];
+        pol.dir = s(&e.workspace);
+        pol.argv = vec!["sh".into(), "-c".into(), format!("sleep 60 & echo $! > {}; echo done", pidfile.display())];
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        // a deadline, so that a regression fails instead of hanging the suite
+        let ctx = Context::background().with_timeout(Duration::from_secs(30));
+        let start = Instant::now();
+        let r = run(&ctx, &pol, Io { stdin: None, stdout: Some(out.clone()), stderr: Some(out.clone()) });
+        assert!(matches!(r, Ok(0)), "{name}: {r:?}");
+        assert!(start.elapsed() < Duration::from_secs(10), "{name}: the run took {:?}", start.elapsed());
+        assert_eq!(String::from_utf8_lossy(&out.lock().unwrap()), "done\n", "{name}");
+        let mut b = String::new();
+        std::fs::File::open(&pidfile).and_then(|mut f| f.read_to_string(&mut b)).unwrap_or_default();
+        let pid: i32 = b.trim().parse().unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_ne!(pid, 0, "{name}: no background pid: {b:?}");
+        assert!(gone(pid), "{name}: the background process {pid} survived");
+    }
 }
