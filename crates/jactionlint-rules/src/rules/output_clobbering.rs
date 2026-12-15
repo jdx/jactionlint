@@ -1,0 +1,649 @@
+//! The port of rule_output_clobbering.go: input that an outsider controls and that is written to $GITHUB_OUTPUT in a
+//! way that lets it end the record and add others.
+//!
+//! The file is read line by line. `name=value` sets an output, and a value that holds a newline ends the record: the
+//! rest is read as the next one. The multi-line form `name<<DELIMITER` ... `DELIMITER` has the same flaw when the
+//! delimiter is a constant, because the value can hold the delimiter on a line of its own: the one thing that makes
+//! the form safe is a delimiter that nobody can guess (`$(uuidgen)`). See CodeQL's actions/output-clobbering/high.
+//!
+//! The rule judges what is written with the data flow of github-env ([`Flow`]). What differs:
+//!
+//!   - only input that can hold a line break counts;
+//!   - the step needs an `id` and the job (or, in an action, its outputs) must read an output of the step other than
+//!     the one that is written: the attacker can only change what is read;
+//!   - `inputs.*` of a composite action does not count.
+
+use jactionlint_core::gofmt::{go_equal_fold, go_to_lower};
+use jactionlint_shell::runscript::{Command, Heredoc, Redirect, Script, Write};
+use jactionlint_workflow::ast::{Exec, ExecRun, Job, Step, Workflow};
+
+use super::github_env::rule_enabled;
+use super::taint::flow::{describe_untrusted, expr_may_have_newline};
+use super::taint::run_exprs::{exprs_in, parse_expr_text};
+use super::taint::sanitize::{DEST_OUTPUT, DEST_OUTPUT_LINE, command_sanitizes};
+use super::taint::{Data, Flow, FlowOptions, GoRe, StepCursor, go_regex, quote, trim_space};
+use crate::pass::{Pass, VisitResult};
+use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::refs::{ExprRef, RefSet, collect_expr_refs, job_refs, workflow_refs};
+use crate::support::run_context::{AnalyzedRun, RunContext};
+
+/// `RuleOutputClobbering`.
+pub struct RuleOutputClobbering {
+    base: RuleBase,
+    ctx: RunContext,
+    cursor: StepCursor,
+    action: bool,
+    /// The references of the action file to the outputs of its steps, when the file is one.
+    action_refs: Option<RefSet>,
+    refs: Option<RefSet>,
+}
+
+/// `RuleGitHubEnv{dest: destOutput, skipInputs: true, multilineOnly: true}`.
+const OPTIONS: FlowOptions =
+    FlowOptions { vars_only: false, skip_inputs: true, multiline_only: true, free_text_only: false };
+
+impl RuleOutputClobbering {
+    pub fn new() -> RuleOutputClobbering {
+        RuleOutputClobbering {
+            base: RuleBase::new(
+                "output-clobbering",
+                "Checks for input that an outsider controls and that is written to GITHUB_OUTPUT as a record",
+            ),
+            ctx: RunContext::default(),
+            cursor: StepCursor::default(),
+            action: false,
+            action_refs: None,
+            refs: None,
+        }
+    }
+}
+
+impl Default for RuleOutputClobbering {
+    fn default() -> RuleOutputClobbering {
+        RuleOutputClobbering::new()
+    }
+}
+
+/// `reUserCond`: the condition reads who the user is.
+static RE_USER_COND: GoRe = GoRe::new(|| {
+    go_regex(
+        r"author_association|\.user\.(login|type)\b|github\.(triggering_)?actor\b|github\.event\.label\b|\.labels\b|\.head\.repo\b",
+    )
+});
+/// `reUserCheck`: the check of the permission or of the association of a user in a script.
+static RE_USER_CHECK: GoRe = GoRe::new(|| {
+    go_regex(
+        r#"collaborators/[^\s"]*/permission|author_association|get_?[cC]ollaborator_?[pP]ermission|getCollaboratorPermissionLevel"#,
+    )
+});
+/// `reRecordStart`: the first line of a multi-line record: `name<<DELIMITER`.
+static RE_RECORD_START: GoRe = GoRe::new(|| go_regex(r"^([A-Za-z_][A-Za-z0-9_.-]*)<<(.+)$"));
+/// `reRecordName`: the name of a `name=value` record.
+static RE_RECORD_NAME: GoRe = GoRe::new(|| go_regex(r"^([A-Za-z_][A-Za-z0-9_.-]*)="));
+/// `reRandomSource`: what makes the delimiter a value that nobody can guess.
+static RE_RANDOM_SOURCE: GoRe = GoRe::new(|| {
+    go_regex(
+        r"\$\{?S?RANDOM\b|\$\(\([^)]*\bS?RANDOM\b|\$\[[^\]]*\bS?RANDOM\b|(?:^|[^$\w{])(?:uuidgen|uuid|mktemp|shuf|secrets)(?:$|\W)|/dev/u?random|\bopenssl\s+rand\b|\bdate\s[^)]*%N",
+    )
+});
+static RE_VAR_REF: GoRe = GoRe::new(|| go_regex(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)"));
+/// `reConversion`: a conversion of the format of printf; %% is none.
+static RE_CONVERSION: GoRe = GoRe::new(|| go_regex(r"%[-+ #0-9.*]*[a-zA-Z]|%%"));
+
+/// `outputDelimiter`: the open multi-line record: `name<<text`.
+struct OutputDelimiter {
+    name: String,
+    text: String,
+    random: bool,
+}
+
+/// `outputChunk`: a piece of what a script writes to the file: one command or one line of a here document.
+struct OutputChunk<'s> {
+    /// The first line of the chunk as written (`$BODY`, `body=$BODY`, `body<<EOF`).
+    text: String,
+    /// The judgement of the text as the value of a record with a constant name; `d_line` the judgement when the
+    /// text is a whole line, which only a strict cut-down makes safe.
+    d: Data,
+    d_line: Data,
+    cmd: Option<&'s Command>,
+    /// The names of the records of the lines that hold a value.
+    names: Vec<String>,
+}
+
+/// `gated`: the step runs only for people that the workflow trusts: its condition or the condition of the job
+/// reads who the user is, or the script checks the permission of the user.
+fn gated(job: Option<&Job>, n: &Step, run: &ExecRun) -> bool {
+    if n.if_.as_ref().is_some_and(|c| RE_USER_COND.is_match(&c.value))
+        || job.and_then(|j| j.if_.as_ref()).is_some_and(|c| RE_USER_COND.is_match(&c.value))
+    {
+        return true;
+    }
+    run.run.as_ref().is_some_and(|r| RE_USER_CHECK.is_match(&r.value))
+}
+
+/// `chunksOf`: splits a write into its pieces in the order they are written: the commands that print, then the
+/// lines of the here document that feeds them.
+fn chunks_of<'s>(f: &mut Flow<'_>, s: &'s Script, w: &Write<'_>) -> Vec<OutputChunk<'s>> {
+    let mut producers: Vec<&Command> = w.producers.iter().map(|&i| &s.commands[i]).collect();
+    producers.sort_by_key(|p| p.loc.offset);
+    f.in_loop = false;
+    let mut out = Vec::new();
+    let judge = |f: &mut Flow<'_>, dest: &'static str, run: &mut dyn FnMut(&mut Flow<'_>) -> Data| {
+        f.dest = dest;
+        let d = run(f);
+        f.dest = DEST_OUTPUT;
+        d
+    };
+    for p in producers {
+        f.at = p.loc.offset;
+        f.in_loop = p.loop_body || p.in_func;
+        let reach_v = reaches_file(s, p, w.redirect, DEST_OUTPUT);
+        let reach_l = reaches_file(s, p, w.redirect, DEST_OUTPUT_LINE);
+        if !reach_v && !reach_l {
+            continue;
+        }
+        let mut text = printed_text(p);
+        if text.is_empty() {
+            // `tee -a "$GITHUB_OUTPUT" <<< "body=$BODY"`: the here string is what is written
+            for &r in &p.redirects {
+                let r = &s.redirects[r];
+                if r.op == "<<<"
+                    && let Some(t) = &r.target
+                {
+                    text = t.value.clone();
+                }
+            }
+        }
+        let names = untrusted_record_names(f, s, p);
+        let mut c = OutputChunk { text, d: Data::default(), d_line: Data::default(), cmd: Some(p), names };
+        if reach_v {
+            c.d = judge(f, DEST_OUTPUT, &mut |f| f.judge_command(s, p));
+        }
+        if reach_l {
+            c.d_line = judge(f, DEST_OUTPUT_LINE, &mut |f| f.judge_command(s, p));
+        }
+        out.push(c);
+    }
+    if let Some(h) = w.heredoc {
+        f.at = w.redirect.loc.offset;
+        let body = h.body.strip_suffix('\n').unwrap_or(&h.body);
+        for line in body.split('\n') {
+            let mut one = |f: &mut Flow<'_>| {
+                if !h.quoted {
+                    let hd = Heredoc {
+                        quoted: h.quoted,
+                        body: line.to_string(),
+                        exprs: exprs_in(line),
+                        ..Default::default()
+                    };
+                    return f.judge_heredoc(s, &hd);
+                }
+                f.judge_expr_list(&exprs_in(line), 0)
+            };
+            let d = judge(f, DEST_OUTPUT, &mut one);
+            let d_line = judge(f, DEST_OUTPUT_LINE, &mut one);
+            out.push(OutputChunk { text: line.to_string(), d, d_line, cmd: None, names: Vec::new() });
+        }
+    }
+    out
+}
+
+/// `recordsAfterCloser`: the command goes on with plain records after the first line, which closed a record: it
+/// prints more lines and none of them starts a record with a delimiter.
+fn records_after_closer(c: Option<&Command>) -> bool {
+    let Some(c) = c else { return false };
+    let lines = printed_lines(c);
+    if lines.len() < 2 {
+        return false;
+    }
+    lines[1..].iter().all(|l| !RE_RECORD_START.is_match(trim_space(l)))
+}
+
+/// `isWholeLine`: the first line of a text has no constant record name in front of it (`name=` or `name<<`).
+fn is_whole_line(text: &str) -> bool {
+    let t = trim_space(text);
+    !RE_RECORD_START.is_match(t) && !RE_RECORD_NAME.is_match(t)
+}
+
+/// `transparentCommands`: the commands that pass on the text that they read, perhaps changed.
+const TRANSPARENT_COMMANDS: &[&str] = &[
+    "cat", "tee", "sed", "tr", "cut", "sort", "uniq", "head", "tail", "grep", "egrep", "fgrep", "awk", "gawk", "fold",
+    "nl", "rev", "tac", "column", "paste", "jq", "yq", "envsubst",
+];
+
+/// `reachesFile`: what the command prints goes into the file: it is not the test of an `if` or a loop, its output is
+/// not redirected elsewhere, and every later stage of its pipeline passes the text on without cutting it down to
+/// something that cannot add a record.
+fn reaches_file(s: &Script, c: &Command, file: &Redirect, dest: &str) -> bool {
+    if c.tested || c.loop_cond {
+        return false;
+    }
+    for &ri in &c.redirects {
+        let r = &s.redirects[ri];
+        if std::ptr::eq(r, file) || (!r.fd.is_empty() && r.fd != "1") {
+            continue;
+        }
+        if matches!(r.op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>" | ">&") {
+            return false;
+        }
+    }
+    let Some(p) = c.pipeline else { return true };
+    for st in &s.pipelines[p].stages[c.stage + 1..] {
+        for &sc in &st.commands {
+            let sc = &s.commands[sc];
+            if !TRANSPARENT_COMMANDS.contains(&sc.name.as_str())
+                || command_sanitizes(sc, dest).satisfies(dest)
+                || discards_output(sc)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `discardsOutput`: the command prints nothing: `grep -q`.
+fn discards_output(c: &Command) -> bool {
+    match c.name.as_str() {
+        "grep" | "egrep" | "fgrep" => {
+            c.has_flag(&["-q", "--quiet", "--silent", "-l", "-L", "--files-with-matches", "--files-without-match"])
+        }
+        _ => false,
+    }
+}
+
+/// `printedText`: the text a printing command writes, as it is written in the script: the first argument of echo
+/// (without its options) or the format of printf. It is "" for any other command.
+fn printed_text(c: &Command) -> String {
+    if c.name != "echo" && c.name != "printf" {
+        return String::new();
+    }
+    let mut escapes = c.name == "printf";
+    for a in &c.args {
+        if c.name == "echo" && a.value.starts_with('-') && !a.dynamic() {
+            escapes = escapes || a.value.contains('e'); // `echo -e` reads \n as a line break
+            continue;
+        }
+        let mut v = a.value.clone();
+        if escapes {
+            v = v.replace(r"\n", "\n");
+            if let Some(t) = v.strip_suffix('\n') {
+                v = t.to_string();
+            }
+            if let Some(i) = v.find('\n') {
+                v.truncate(i);
+            }
+        }
+        return v;
+    }
+    String::new()
+}
+
+/// `printedLines`: [`printed_text`] for all the lines that the command prints.
+fn printed_lines(c: &Command) -> Vec<String> {
+    if c.name != "echo" && c.name != "printf" {
+        return Vec::new();
+    }
+    let mut escapes = c.name == "printf";
+    for a in &c.args {
+        if c.name == "echo" && a.value.starts_with('-') && !a.dynamic() {
+            escapes = escapes || a.value.contains('e');
+            continue;
+        }
+        let mut v = a.value.clone();
+        if escapes {
+            v = v.replace(r"\n", "\n");
+        }
+        return v.trim_end_matches('\n').split('\n').map(str::to_string).collect();
+    }
+    Vec::new()
+}
+
+/// `untrustedRecordNames`: the names of the records, among the lines that an echo or a printf prints, whose value is
+/// untrusted text that can hold a line break.
+fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<String> {
+    if p.name != "echo" && p.name != "printf" {
+        return Vec::new();
+    }
+    let words: Vec<_> =
+        p.args.iter().filter(|a| !(p.name == "echo" && a.value.starts_with('-') && !a.dynamic())).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let (first, rest) = (words[0], &words[1..]);
+    f.at = p.loc.offset;
+    f.in_loop = p.loop_body || p.in_func;
+    let hostile = |d: Data| d.is_untrusted() && d.may_have_newline();
+    let mut conv = 0;
+    let mut names = Vec::new();
+    for l in printed_lines(p) {
+        let mut tainted = false;
+        f.dest = if is_whole_line(&l) { DEST_OUTPUT_LINE } else { DEST_OUTPUT };
+        for m in RE_VAR_REF.captures_iter(&l) {
+            for v in &first.vars {
+                if *v == m[1] && hostile(f.judge_var(s, v, 0)) {
+                    tainted = true;
+                }
+            }
+        }
+        if !first.exprs.is_empty() && l.contains("${{") && hostile(f.judge_expr_list(&exprs_in(&l), 0)) {
+            tainted = true;
+        }
+        if p.name == "printf" {
+            for cv in RE_CONVERSION.find_iter(&l) {
+                if cv.as_str() == "%%" {
+                    continue;
+                }
+                if conv < rest.len() && hostile(f.judge_word(s, rest[conv], 0)) {
+                    tainted = true;
+                }
+                conv += 1;
+            }
+        }
+        if !tainted {
+            continue;
+        }
+        let t = trim_space(&l);
+        if let Some(m) = RE_RECORD_START.captures(t) {
+            names.push(m[1].to_string());
+        } else if let Some(m) = RE_RECORD_NAME.captures(t) {
+            names.push(m[1].to_string());
+        } else {
+            names.push(String::new()); // a whole line: the attacker writes the name too
+        }
+    }
+    f.dest = DEST_OUTPUT;
+    names
+}
+
+/// `randomText`: the text, as the shell expands it at the offset, holds something that nobody can guess: a random
+/// source, a variable of the script that was assigned one, or an environment value of the workflow that holds a
+/// secret or the token.
+fn random_text(f: &Flow<'_>, s: &Script, step: &Step, text: &str, at: usize, depth: usize) -> bool {
+    if !text.contains(['$', '`']) {
+        return false; // EOF, END_OF_OUTPUT, ghadelimiter: a constant
+    }
+    if RE_RANDOM_SOURCE.is_match(text) {
+        return true;
+    }
+    if depth > 4 {
+        return true; // too deep to follow: do not report
+    }
+    for m in RE_VAR_REF.captures_iter(text) {
+        let name = &m[1];
+        // the assignment in effect for the command: the last plain one before it
+        let mut last = None;
+        for a in &s.assignments {
+            if a.name != name || a.value.is_none() || a.loc.offset >= at || a.cmd.is_some_and(|c| !s.commands[c].decl) {
+                continue;
+            }
+            if last.is_none_or(|l: &jactionlint_shell::runscript::Assignment| a.loc.offset > l.loc.offset) {
+                last = Some(a);
+            }
+        }
+        if let Some(last) = last {
+            if random_text(f, s, step, &last.value.as_ref().unwrap().raw, last.loc.offset, depth + 1) {
+                return true;
+            }
+            continue;
+        }
+        if let Some(v) = f.ctx.env_value(step, name) {
+            // what the workflow set is a constant, an expression that has a value somebody can read or choose, or a
+            // secret or the token
+            if exprs_unguessable(&v.value) {
+                return true;
+            }
+            continue;
+        }
+        return true; // not known: do not report
+    }
+    false
+}
+
+/// `printfDelimiter`: resolves the conversions of the delimiter of a record that printf writes to the words they
+/// take. It returns the text unchanged for any other command, and "$UNKNOWN_PRINTF_ARGUMENT" when an argument is
+/// missing.
+fn printf_delimiter(c: Option<&Command>, line: &str, delim: &str) -> String {
+    let Some(c) = c else { return delim.to_string() };
+    if c.name != "printf" || !delim.contains('%') || c.args.is_empty() {
+        return delim.to_string();
+    }
+    let args = &c.args[1..];
+    let mut idx = RE_CONVERSION.find_iter(line.strip_suffix(delim).unwrap_or(line)).count();
+    RE_CONVERSION
+        .replace_all(delim, |caps: &regex::Captures| {
+            if &caps[0] == "%%" {
+                return "%".to_string();
+            }
+            idx += 1;
+            if idx - 1 < args.len() {
+                return args[idx - 1].raw.trim_matches(['"', '\'']).to_string();
+            }
+            "$UNKNOWN_PRINTF_ARGUMENT".to_string()
+        })
+        .into_owned()
+}
+
+/// `exprsUnguessable`: a value of the workflow holds an expression that nobody can guess: a secret or the token.
+fn exprs_unguessable(value: &str) -> bool {
+    for e in exprs_in(value) {
+        let Some(n) = parse_expr_text(&e) else { continue };
+        let mut refs: Vec<ExprRef> = Vec::new();
+        collect_expr_refs(&n, None, &mut refs);
+        for r in &refs {
+            if r.chain[0] == "secrets" || (r.chain.len() == 2 && r.chain[0] == "github" && r.chain[1] == "token") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `clobberable`: the job reads an output of the step other than the names: that is what an attacker can set.
+fn clobberable(rs: &RefSet, id: &str, names: &[String]) -> bool {
+    if rs.unknown {
+        return false; // a reference may be in an expression that does not parse; the rule reports only what it knows
+    }
+    for r in &rs.refs {
+        let c = &r.chain;
+        if c.len() < 3 || c[0] != "steps" || !go_equal_fold(&c[1], id) || c[2] != "outputs" {
+            continue;
+        }
+        if c.len() == 3 {
+            return true; // the whole object: toJSON(steps.id.outputs)
+        }
+        if !names.iter().any(|n| c[3] == go_to_lower(n)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn name_or_value(name: &str) -> &str {
+    if name.is_empty() { "name" } else { name }
+}
+
+impl RuleOutputClobbering {
+    /// `outputRefs`: the references of the job (or of the action) to outputs of the steps.
+    fn output_refs(&mut self) -> &RefSet {
+        if self.refs.is_none() {
+            self.refs = Some(if let Some(r) = &self.action_refs {
+                r.clone() // the outputs of the action
+            } else if let Some(j) = self.cursor.job() {
+                job_refs(j)
+            } else {
+                RefSet { unknown: true, ..RefSet::default() }
+            });
+        }
+        self.refs.as_ref().unwrap()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report(
+        &mut self,
+        a: &AnalyzedRun<'_>,
+        id: &str,
+        w: &Write<'_>,
+        c: &OutputChunk<'_>,
+        name: &str,
+        delim: &str,
+        kind: &str,
+    ) {
+        // the record of the line that holds the value is the one that the attacker writes
+        let names = if kind == "delimiter" || c.names.is_empty() { vec![name.to_string()] } else { c.names.clone() };
+        if !clobberable(self.output_refs(), id, &names) {
+            return;
+        }
+        let r = w.redirect;
+        let src = format!("untrusted input {}", describe_untrusted(&c.d));
+        let msg = if kind == "delimiter" {
+            format!(
+                "{src} is written to $GITHUB_OUTPUT between the delimiter {}, which is a constant, so the value can hold a line with the delimiter and then any other record: an attacker who controls it sets the other outputs of the step (steps.{id}.outputs.*) that later steps trust. a constant delimiter is not a fix. use a delimiter that nobody can guess (delimiter=$(uuidgen); echo \"{name}<<$delimiter\" ...; echo \"$delimiter\") or write a value without line breaks",
+                quote(delim)
+            )
+        } else {
+            let what = if name.is_empty() {
+                "a record".to_string()
+            } else {
+                format!("the record {}", quote(&format!("{name}=...")))
+            };
+            format!(
+                "{src} is written to $GITHUB_OUTPUT as {what} and can hold a line break: an attacker who controls it ends the record and adds others, so it sets the other outputs of the step (steps.{id}.outputs.*) that later steps trust. write a value without line breaks (validate it, or cut it down with tr -d '\\n'), or write it between a delimiter that nobody can guess (delimiter=$(uuidgen); echo \"{}<<$delimiter\" ...; echo \"$delimiter\")",
+                name_or_value(name)
+            )
+        };
+        let e = self.base.error_id_at("output-clobbering", a.pos(r.loc.offset), msg);
+        let end = a.pos(r.loc.end);
+        e.end_line = end.line;
+        e.end_column = end.col;
+    }
+}
+
+impl Pass for RuleOutputClobbering {
+    fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
+        self.ctx.enter_workflow(n);
+        self.action = n.action.is_some();
+        self.action_refs = self.action.then(|| workflow_refs(n));
+        self.refs = None;
+        Ok(())
+    }
+
+    fn visit_job_pre(&mut self, n: &Job) -> VisitResult {
+        self.ctx.enter_job(n);
+        self.cursor.enter_job(n);
+        self.refs = None;
+        Ok(())
+    }
+
+    fn visit_job_post(&mut self, _n: &Job) -> VisitResult {
+        self.ctx.leave_job();
+        self.cursor.leave_job();
+        self.refs = None;
+        Ok(())
+    }
+
+    fn visit_step(&mut self, n: &Step) -> VisitResult {
+        self.cursor.visit_step();
+        let Some(Exec::Run(run)) = &n.exec else { return Ok(()) };
+        let Some(id) = n.id.as_ref().filter(|id| !id.value.is_empty() && !id.contains_expression()) else {
+            return Ok(());
+        };
+        let Some(a) = self.ctx.script(Some(run)) else { return Ok(()) };
+        let s = &a.script;
+        let writes = s.writes_to(&["GITHUB_OUTPUT"]);
+        if writes.is_empty() || gated(self.cursor.job(), n, run) {
+            return Ok(());
+        }
+        let mut f = Flow::new(&self.ctx, &self.cursor, n, self.action, OPTIONS);
+        f.errexit = self.ctx.shell_errexit(run);
+        f.dest = DEST_OUTPUT;
+        let step = f.step;
+        let mut open: Option<OutputDelimiter> = None;
+        let mut reports = Vec::new();
+        for w in &writes {
+            for mut c in chunks_of(&mut f, s, w) {
+                let t = trim_space(&c.text).to_string();
+                // a text that is a whole line is judged strictly, except inside a multi-line record
+                if open.is_none() && is_whole_line(&t) && !RE_RECORD_START.is_match(&t) {
+                    c.d = c.d_line.clone();
+                }
+                if let Some(o) = &open {
+                    // the closer is compared as the shell expands it
+                    if printf_delimiter(c.cmd, &t, &t) == o.text {
+                        open = None;
+                        // the same command can go on with records after the closer: judge the ones it names, but
+                        // never open another record from it
+                        if c.d.is_untrusted()
+                            && expr_may_have_newline(&c.d.input)
+                            && !c.names.is_empty()
+                            && records_after_closer(c.cmd)
+                        {
+                            let name = c.names[0].clone();
+                            reports.push((w, c, name, String::new(), "record"));
+                        }
+                        continue;
+                    }
+                    if c.d.is_untrusted() && c.d.may_have_newline() && !o.random {
+                        let (name, text) = (o.name.clone(), o.text.clone());
+                        reports.push((w, c, name, text, "delimiter"));
+                    }
+                    continue;
+                }
+                if let Some(m) = RE_RECORD_START.captures(&t) {
+                    let at = c.cmd.map_or(w.redirect.loc.offset, |cmd| cmd.loc.offset);
+                    let delim = printf_delimiter(c.cmd, &t, &m[2]);
+                    let random = random_text(&f, s, step, delim.trim_matches(['"', '\'']), at, 0);
+                    let o = OutputDelimiter { name: m[1].to_string(), text: delim, random };
+                    // a printf or an echo that writes the delimiter and the value in one command
+                    if c.d.is_untrusted() && c.d.may_have_newline() && !o.random {
+                        let (name, text) = (o.name.clone(), o.text.clone());
+                        reports.push((w, c, name, text, "delimiter"));
+                    }
+                    open = Some(o);
+                    continue;
+                }
+                if c.d.is_untrusted() && c.d.may_have_newline() {
+                    let name = if let Some(n) = c.names.first() {
+                        n.clone() // the record whose value is untrusted, not the first of the command
+                    } else if let Some(m) = RE_RECORD_NAME.captures(&t) {
+                        m[1].to_string()
+                    } else {
+                        String::new()
+                    };
+                    reports.push((w, c, name, String::new(), "record"));
+                }
+            }
+        }
+        drop(f);
+        for (w, c, name, delim, kind) in reports {
+            self.report(&a, &id.value, w, &c, &name, &delim, kind);
+        }
+        Ok(())
+    }
+}
+
+impl Rule for RuleOutputClobbering {
+    fn base(&self) -> &RuleBase {
+        &self.base
+    }
+    fn base_mut(&mut self) -> &mut RuleBase {
+        &mut self.base
+    }
+}
+
+/// The factory of the rule, which `rule::PORTED` lists.
+pub static FACTORY: RuleFactory = RuleFactory {
+    name: "output-clobbering",
+    ids: &["output-clobbering"],
+    action: ActionScope::Applies,
+    action_except: &[],
+    new: |env| {
+        if !rule_enabled(env, "output-clobbering") {
+            return vec![];
+        }
+        vec![Box::new(RuleOutputClobbering::new())]
+    },
+};
+
+#[cfg(test)]
+mod tests;
