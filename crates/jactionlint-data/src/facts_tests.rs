@@ -47,6 +47,10 @@ fn floats_as_go() {
         (123456789.125, "123456789.125"),
         (1e100, "1e+100"),
         (5e-324, "5e-324"),
+        // Exactly halfway between two shortest decimals: strconv keeps the even digit, Rust would round up.
+        (f64::from_bits(4834896754337641385), "1759488449117418.2"),
+        (f64::from_bits(4820175442989259876), "182107541568739.12"),
+        (-f64::from_bits(4816111108291878568), "-97917285315450.62"),
     ] {
         assert_eq!(go_json_float(f), want, "{f}");
     }

@@ -460,7 +460,11 @@ impl serde_json::ser::Formatter for GoFormatter<'_> {
 /// 1e21 on (`floatEncoder.encode`).
 fn go_json_float(f: f64) -> String {
     let abs = f.abs();
-    if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
+    let exponent = abs != 0.0 && !(1e-6..1e21).contains(&abs);
+    if let Some((digits, exp)) = go_shortest_tie(f) {
+        return go_format_digits(f.is_sign_negative(), &digits, exp, exponent);
+    }
+    if exponent {
         let s = format!("{f:e}");
         match s.split_once('e') {
             Some((m, e)) if !e.starts_with('-') => format!("{m}e+{e}"),
@@ -469,4 +473,65 @@ fn go_json_float(f: f64) -> String {
     } else {
         format!("{f}")
     }
+}
+
+/// The digits and the decimal exponent of strconv's shortest decimal of `f`, when they differ from Rust's. Both pick
+/// the shortest decimal nearest to `f`, but when `f` lies exactly halfway between two of them, Rust takes the larger
+/// and strconv the one with an even last digit.
+fn go_shortest_tie(f: f64) -> Option<(String, i32)> {
+    let s = format!("{:e}", f.abs());
+    let (mantissa, exp) = s.split_once('e')?;
+    let mut digits: Vec<u8> = mantissa.bytes().filter(|&b| b != b'.').collect();
+    let last = *digits.last()?;
+    if (last - b'0').is_multiple_of(2) {
+        return None;
+    }
+    // The exact value of a double has at most 767 significant digits.
+    let exact = format!("{:.800e}", f.abs());
+    let (exact_mantissa, exact_exp) = exact.split_once('e')?;
+    if exact_exp != exp {
+        return None;
+    }
+    let exact_digits: Vec<u8> = exact_mantissa.bytes().filter(|&b| b != b'.').collect();
+    let exact_digits = &exact_digits[..exact_digits.iter().rposition(|&b| b != b'0')? + 1];
+    // A shortest decimal never ends in 0, so the neighbors of an odd last digit differ only in that digit.
+    let n = digits.len();
+    let halfway = exact_digits.len() == n + 1
+        && exact_digits[n] == b'5'
+        && exact_digits[n - 1] == last - 1
+        && exact_digits[..n - 1] == digits[..n - 1];
+    if !halfway {
+        return None;
+    }
+    digits[n - 1] = last - 1;
+    Some((String::from_utf8(digits).ok()?, exp.parse().ok()?))
+}
+
+/// The decimal `0.d1d2...` times 10 to `exp + 1` in the `'e'` or `'f'` format of strconv, with the exponent of
+/// `'e'` cleaned up as encoding/json does (`e-07` to `e-7`).
+fn go_format_digits(negative: bool, digits: &str, exp: i32, exponent: bool) -> String {
+    let mut out = String::from(if negative { "-" } else { "" });
+    if exponent {
+        out.push_str(&digits[..1]);
+        if digits.len() > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push_str(&format!("e{}{}", if exp < 0 { '-' } else { '+' }, exp.abs()));
+    } else if exp < 0 {
+        out.push_str("0.");
+        out.push_str(&"0".repeat((-exp - 1) as usize));
+        out.push_str(digits);
+    } else {
+        let int_len = exp as usize + 1;
+        if digits.len() <= int_len {
+            out.push_str(digits);
+            out.push_str(&"0".repeat(int_len - digits.len()));
+        } else {
+            out.push_str(&digits[..int_len]);
+            out.push('.');
+            out.push_str(&digits[int_len..]);
+        }
+    }
+    out
 }
