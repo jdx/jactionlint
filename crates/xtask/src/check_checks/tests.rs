@@ -193,8 +193,8 @@ fn merge_configs() {
 #[test]
 fn merged_config_parses() {
     let over = "rules:\n  unpinned-uses: warn\n  forbidden-uses:\n    deny: ['a/b@*', \"c: d\"]\nprofile: pedantic\n";
-    let b = merge_config(jactionlint_wasm::EXAMPLE_CONFIG, over).unwrap();
-    jactionlint_config::parse_config(b.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{b}"));
+    let b = merge_config(arbitre_wasm::EXAMPLE_CONFIG, over).unwrap();
+    arbitre_config::parse_config(b.as_bytes()).unwrap_or_else(|e| panic!("{e}\n{b}"));
     let m = parse_map(&b, "").unwrap();
     let Some(Value::Map(rules)) = m.get("rules") else { panic!("{b}") };
     assert_eq!(rules.get("unpinned-uses"), Some(&Value::Str("warn".into())));
@@ -242,7 +242,7 @@ fn links() {
     assert_eq!(u.playground_link(&link), link);
     assert_eq!(u.playground_link("[Playground](URL_WILL_BE_AUTO_GENERATED)"), link);
     // The link of v2 (Go's compress/zlib) of the input of the minimal fixture
-    let go = "[Playground](https://jactionlint.jdx.dev/#eNokyjEOhSAQRdGeVbzit2yA3XwMCVEzQ5x5sSDs3YxWtzhXpWDQetq1WkmAN/MocFEsh7NSnPn8h71k3oZ9F5DjLGhbV/zmBOUQvQVrPQMASLkdHQ==)";
+    let go = "[Playground](https://arbitre.jdx.dev/#eNokyjEOhSAQRdGeVbzit2yA3XwMCVEzQ5x5sSDs3YxWtzhXpWDQetq1WkmAN/MocFEsh7NSnPn8h71k3oZ9F5DjLGhbV/zmBOUQvQVrPQMASLkdHQ==)";
     let mut u = Updater::new(true);
     u.input =
         "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ unknown }}\n".into();
@@ -292,6 +292,6 @@ fn checks_page_is_current() {
     assert!(
         have == want,
         "docs/checks.md is outdated: run `cargo xtask check-checks -fix docs/checks.md`\n{}",
-        jactionlint_fix::diff::unified_diff("docs/checks.md", "docs/checks.md", have.as_bytes(), want.as_bytes())
+        arbitre_fix::diff::unified_diff("docs/checks.md", "docs/checks.md", have.as_bytes(), want.as_bytes())
     );
 }

@@ -5,9 +5,9 @@
     {
       "tool": {
         "driver": {
-          "name": "jactionlint",
+          "name": "arbitre",
           "version": "(devel)",
-          "informationUri": "https://github.com/jdx/jactionlint",
+          "informationUri": "https://github.com/jdx/arbitre",
           "rules": []
         }
       },

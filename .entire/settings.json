@@ -3,7 +3,7 @@
   "strategy_options": {
     "checkpoint_remote": {
       "provider": "github",
-      "repo": "jdx/jactionlint-checkpoints"
+      "repo": "jdx/arbitre-checkpoints"
     }
   },
   "checkpoints": {

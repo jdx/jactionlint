@@ -1,6 +1,6 @@
 # generate-webhook-events
 
-`cargo xtask webhook-events` writes [webhooks_data.rs](../../crates/jactionlint-data/src/webhooks_data.rs), the table of every webhook event that can trigger a workflow and the activity types of each. It reads the HTML page of the GitHub documentation about events that trigger workflows. The check [Webhook events validation](../../docs/checks.md#check-webhook-events) uses the table to report an unknown event or an activity type that the event does not have.
+`cargo xtask webhook-events` writes [webhooks_data.rs](../../crates/arbitre-data/src/webhooks_data.rs), the table of every webhook event that can trigger a workflow and the activity types of each. It reads the HTML page of the GitHub documentation about events that trigger workflows. The check [Webhook events validation](../../docs/checks.md#check-webhook-events) uses the table to report an unknown event or an activity type that the event does not have.
 
 ## When to run it
 
@@ -31,13 +31,13 @@ cargo xtask webhook-events [[srcfile] dstfile]
 A `dstfile` of `-` writes to stdout. More than two arguments are a usage error, and every failure exits with status 1. The tool replaces `dstfile` atomically: it writes a temporary file next to it and renames it, and it touches nothing when the parsing fails, so a failed refresh never empties the existing file.
 
 ```sh
-cargo xtask webhook-events crates/jactionlint-data/src/webhooks_data.rs
+cargo xtask webhook-events crates/arbitre-data/src/webhooks_data.rs
 ```
 
 Read a saved copy of the HTML page instead of fetching it:
 
 ```sh
-cargo xtask webhook-events ./input.html crates/jactionlint-data/src/webhooks_data.rs
+cargo xtask webhook-events ./input.html crates/arbitre-data/src/webhooks_data.rs
 ```
 
 Print the result to stdout to compare it with the file:

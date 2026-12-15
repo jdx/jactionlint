@@ -1,8 +1,8 @@
-# release-plz releases jactionlint (crates/). See CONTRIBUTING.md ("Cut a release") and docs/rust-port.md.
+# release-plz releases arbitre (crates/). See CONTRIBUTING.md ("Cut a release") and docs/rust-port.md.
 #
 # On every push to main it opens or updates a release pull request that bumps the versions and writes the changelogs.
 # Merging it publishes to crates.io with trusted publishing, tags `vX.Y.Z`, and drafts the GitHub release of
-# `jactionlint`, which .github/workflows/release-plz.yaml fills with the binaries (release-v3.yaml), rewrites with
+# `arbitre`, which .github/workflows/release-plz.yaml fills with the binaries (release-v3.yaml), rewrites with
 # communique and publishes.
 [workspace]
 pr_labels = ["release"]
@@ -19,13 +19,13 @@ git_release_enable = false
 
 # Two version tiers, as in mr-boxington:
 #
-# `jactionlint` is the command. Its promise is the command line, the configuration and the output, and its version
+# `arbitre` is the command. Its promise is the command line, the configuration and the output, and its version
 # continues the one of the Go releases of v2: 3.0.0 is the first release from Rust.
 #
 # The other crates are internals with no promise. They share one 0.x version, so that a release moves them together
 # and semver itself says that any release may break them.
 [[package]]
-name = "jactionlint"
+name = "arbitre"
 publish = true
 git_release_enable = true
 # Drafted so that communique rewrites the notes before anyone sees them; release-plz.yaml publishes it afterwards
@@ -35,74 +35,74 @@ git_release_type = "auto"
 # The release of the command is the release of the project, as the Go releases of v2 were
 git_release_latest = true
 # The tags of the Go releases (v2.7.2), so that the action, the download script and the docs, which name `vX.Y.Z`,
-# keep working. The other crates keep the default of a workspace (`jactionlint-core-v0.0.2`).
+# keep working. The other crates keep the default of a workspace (`arbitre-core-v0.0.2`).
 git_tag_name = "v{{ version }}"
 # The changelog of v1 and v2, which release-please wrote, goes on with v3
 changelog_path = "./CHANGELOG.md"
 
 [[package]]
-name = "jactionlint-config"
-version_group = "jactionlint-internals"
+name = "arbitre-config"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-core"
-version_group = "jactionlint-internals"
+name = "arbitre-core"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-data"
-version_group = "jactionlint-internals"
+name = "arbitre-data"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-dependabot"
-version_group = "jactionlint-internals"
+name = "arbitre-dependabot"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-expr"
-version_group = "jactionlint-internals"
+name = "arbitre-expr"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-fix"
-version_group = "jactionlint-internals"
+name = "arbitre-fix"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-github"
-version_group = "jactionlint-internals"
+name = "arbitre-github"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-rules"
-version_group = "jactionlint-internals"
+name = "arbitre-rules"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-runner"
-version_group = "jactionlint-internals"
+name = "arbitre-runner"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-shell"
-version_group = "jactionlint-internals"
+name = "arbitre-shell"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-workflow"
-version_group = "jactionlint-internals"
+name = "arbitre-workflow"
+version_group = "arbitre-internals"
 publish = true
 
 [[package]]
-name = "jactionlint-yaml"
-version_group = "jactionlint-internals"
+name = "arbitre-yaml"
+version_group = "arbitre-internals"
 publish = true
 
 # The playground in WebAssembly is built for the docs site, never published (publish = false in its Cargo.toml)
 [[package]]
-name = "jactionlint-wasm"
+name = "arbitre-wasm"
 release = false
 
 # The tools of the repository (`cargo xtask`), never published (publish = false in its Cargo.toml)

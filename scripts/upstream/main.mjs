@@ -12,7 +12,7 @@ import { reviewLeads } from './feature-review.mjs'
 
 export { reviewLeads }
 
-const root = path.resolve(process.env.JACTIONLINT_UPSTREAM_TEST_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'))
+const root = path.resolve(process.env.ARBITRE_UPSTREAM_TEST_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'))
 const repositories = {
   actionlint: {
     name: 'actionlint', path: 'upstream/actionlint',
@@ -47,15 +47,15 @@ function selectRepository(name) {
   const definition = repositories[name]
   if (!definition) throw new Error(`unknown upstream ${name}; choose one of ${Object.keys(repositories).join(', ')}`)
   repo = { ...definition }
-  if (name === 'actionlint' || process.env.JACTIONLINT_UPSTREAM_TEST_REPO === name) {
-    repo.url = process.env.JACTIONLINT_UPSTREAM_TEST_URL ?? repo.url
-    repo.archive = process.env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE ?? repo.archive
+  if (name === 'actionlint' || process.env.ARBITRE_UPSTREAM_TEST_REPO === name) {
+    repo.url = process.env.ARBITRE_UPSTREAM_TEST_URL ?? repo.url
+    repo.archive = process.env.ARBITRE_UPSTREAM_TEST_ARCHIVE ?? repo.archive
   }
   sparsePaths = repo.sparsePaths
 }
 
 function isTestRepositoryOverride() {
-  return repo.name === 'actionlint' || process.env.JACTIONLINT_UPSTREAM_TEST_REPO === repo.name
+  return repo.name === 'actionlint' || process.env.ARBITRE_UPSTREAM_TEST_REPO === repo.name
 }
 
 export function parseSubmodules(text) {
@@ -77,7 +77,7 @@ export function parseSubmodules(text) {
 }
 
 function git(args, cwd = root, inherit = false) {
-  const configured = process.env.JACTIONLINT_UPSTREAM_TEST_GIT ? JSON.parse(process.env.JACTIONLINT_UPSTREAM_TEST_GIT) : ['git']
+  const configured = process.env.ARBITRE_UPSTREAM_TEST_GIT ? JSON.parse(process.env.ARBITRE_UPSTREAM_TEST_GIT) : ['git']
   const [command, ...prefix] = configured
   const output = execFileSync(command, [...prefix, ...args], {
     cwd, encoding: 'utf8', stdio: inherit ? 'inherit' : 'pipe',
@@ -103,7 +103,7 @@ async function readPin() {
   if (shallow !== 'true') throw new Error(`${repo.path} must set shallow = true`)
   if ((entry.fields['sparse-checkout'] ?? '').split(/\s+/).join('\n') !== sparsePaths.join('\n')) throw new Error(`${repo.path} sparse-checkout must match the declared source and fixture paths`)
   if (!integrity || integrityMatch[1] !== label) throw new Error(`${repo.path} needs a matching archive sha256 comment immediately above its submodule block`)
-  const expectedUrl = isTestRepositoryOverride() ? (process.env.JACTIONLINT_UPSTREAM_TEST_URL ?? repo.url) : repo.url
+  const expectedUrl = isTestRepositoryOverride() ? (process.env.ARBITRE_UPSTREAM_TEST_URL ?? repo.url) : repo.url
   if (url !== expectedUrl) throw new Error(`${repo.path} URL differs from the declared upstream`)
   const manifest = JSON.parse(await readFile(path.join(root, '.config/repo/lockstep.json'), 'utf8'))
   const row = manifest.rows.find(item => item.kind === 'version-pin' && item.id === repo.name)
@@ -112,7 +112,7 @@ async function readPin() {
   const metadataUrl = (manifestUpstream?.repo ?? '').replace(/\.git$/, '')
   const declaredUrl = url.replace(/\.git$/, '')
   if (!manifestUpstream || manifestUpstream.submodule !== repo.path || metadataUrl !== declaredUrl) throw new Error(`${repo.name} upstream metadata does not match the declared repository`)
-  if (!isTestRepositoryOverride() || !process.env.JACTIONLINT_UPSTREAM_TEST_URL) {
+  if (!isTestRepositoryOverride() || !process.env.ARBITRE_UPSTREAM_TEST_URL) {
     if (metadataUrl !== repo.url.replace(/\.git$/, '')) throw new Error(`${repo.name} metadata URL differs from its declared upstream`)
   }
   const toolName = { shellcheck: 'shellcheck', pyflakes: 'pipx:pyflakes', zizmor: 'zizmor' }[repo.name]
@@ -262,7 +262,7 @@ async function hashArchive(sha) {
   const hash = createHash('sha256')
   const response = await new Promise((resolve, reject) => {
     const client = repo.archive.startsWith('http://') ? http : https
-    const archiveRef = process.env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE_REF ?? sha
+    const archiveRef = process.env.ARBITRE_UPSTREAM_TEST_ARCHIVE_REF ?? sha
     const request = client.get(`${repo.archive}/${archiveRef}`, res => {
       if (res.statusCode !== 200) { res.resume(); reject(new Error(`archive request returned HTTP ${res.statusCode}`)); return }
       resolve(res)
@@ -308,8 +308,8 @@ function changedFiles(dir, oldSha, newSha) {
   return git(['-C', dir, 'diff', '--name-only', `${oldSha}..${newSha}`], root).split(/\r?\n/).filter(Boolean)
 }
 
-// The local files of the integration with each upstream, in the Rust crates of jactionlint (upstream actionlint stays Go)
-const rulesDir = 'crates/jactionlint-rules/src/rules'
+// The local files of the integration with each upstream, in the Rust crates of arbitre (upstream actionlint stays Go)
+const rulesDir = 'crates/arbitre-rules/src/rules'
 const shellcheckReviewFiles = [`${rulesDir}/shellcheck.rs`, `${rulesDir}/shellcheck/tests.rs`]
 const pyflakesReviewFiles = [`${rulesDir}/pyflakes.rs`, `${rulesDir}/pyflakes/tests.rs`]
 
@@ -343,11 +343,11 @@ function gitBlob(dir, sha, file) {
 function localReviewIndex(name) {
   if (name === 'zizmor') {
     const mapping = JSON.parse(requireText(path.join(root, 'scripts/zizmor-diff/mapping.json')))
-    return Object.fromEntries(Object.entries(mapping.audits ?? {}).map(([id, row]) => [id, row.jactionlint.map(item => item.rule)]))
+    return Object.fromEntries(Object.entries(mapping.audits ?? {}).map(([id, row]) => [id, row.arbitre.map(item => item.rule)]))
   }
   if (name === 'actionlint') {
     // The rules of the port keep the names of the rule types of actionlint (RuleExpression, ...)
-    const rules = rustFiles(path.join(root, 'crates/jactionlint-rules/src')).flatMap(file => {
+    const rules = rustFiles(path.join(root, 'crates/arbitre-rules/src')).flatMap(file => {
       const text = readFileSync(path.join(root, file), 'utf8')
       return [...text.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?struct (Rule[A-Za-z0-9]+)\b/gm)].map(match => [match[1], `${match[1]} (${file})`])
     })
@@ -414,10 +414,10 @@ async function verifyCandidate(sha, tag, candidateDir) {
     changed_pattern_fixtures: changes.filter(item => item.classification === 'pattern-fixture-review').map(item => item.file),
     likely_local_rules: [...new Set(featureReviewLeads.flatMap(lead => lead.local_matches.map(match => match.local)))].sort(),
     local_review_files: [...new Set(featureReviewLeads.flatMap(lead => lead.local_review_files))].sort(),
-    scope: `upstream ${repo.name} detection source, tests, and pattern fixtures changed since the accepted pin; review these for behavior jactionlint should cover`,
+    scope: `upstream ${repo.name} detection source, tests, and pattern fixtures changed since the accepted pin; review these for behavior arbitre should cover`,
   }
   checks.push({
-    command: `review ${repo.name} detection patterns, scans, tests, and fixtures against jactionlint behavior`,
+    command: `review ${repo.name} detection patterns, scans, tests, and fixtures against arbitre behavior`,
     status: changes.length ? 'review-required' : 'passed',
     ...detectionAudit,
   })
@@ -467,7 +467,7 @@ async function update(args) {
   assertReleaseUnchanged(target)
   if (target.sha === pin.ref && sha256 !== pin.integrity) throw new Error(`archive hash for accepted ${pin.tag} differs from its recorded checksum`)
   const plan = { current: { sha: pin.ref, tag: pin.tag }, candidate: { sha: target.sha, tag: target.tag, sha256 } }
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'jactionlint-upstream-'))
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'arbitre-upstream-'))
   try {
     const receipt = await verifyCandidate(target.sha, target.tag, path.join(temp, repo.name))
     assertReleaseUnchanged(target)
@@ -520,7 +520,7 @@ async function update(args) {
     }
     assertReleaseUnchanged(target)
     if ((await digestInputs()).digest !== receipt.verification_input_digest) throw new Error('verification inputs changed before applying the candidate; rerun mise run upstream:update')
-    const transactionPath = path.join(repositoryGitDir(), 'jactionlint-upstream-apply.json')
+    const transactionPath = path.join(repositoryGitDir(), 'arbitre-upstream-apply.json')
     const files = {
       '.gitmodules': { before: await readFile(gm, 'utf8'), after: updated },
       '.config/repo/lockstep.json': { before: await readFile(manifestPath, 'utf8'), after: manifestUpdated },
@@ -571,7 +571,7 @@ async function atomicWrite(file, content) {
 }
 
 async function recoverInterruptedApply() {
-  const transactionPath = path.join(repositoryGitDir(), 'jactionlint-upstream-apply.json')
+  const transactionPath = path.join(repositoryGitDir(), 'arbitre-upstream-apply.json')
   let transaction
   try { transaction = JSON.parse(await readFile(transactionPath, 'utf8')) }
   catch (error) {
@@ -605,7 +605,7 @@ async function recoverInterruptedApply() {
 }
 
 async function withLock(action) {
-  const lockPath = path.join(repositoryGitDir(), 'jactionlint-upstream.lock')
+  const lockPath = path.join(repositoryGitDir(), 'arbitre-upstream.lock')
   const token = randomUUID()
   for (;;) {
     try {
@@ -629,7 +629,7 @@ async function withLock(action) {
 
 async function main(argv) {
   const cliName = argv[0] && Object.hasOwn(repositories, argv[0]) ? argv.shift() : undefined
-  const requestedName = cliName ?? process.env.JACTIONLINT_UPSTREAM_NAME
+  const requestedName = cliName ?? process.env.ARBITRE_UPSTREAM_NAME
   const [command, ...args] = argv
   const manifest = JSON.parse(await readFile(path.join(root, '.config/repo/lockstep.json'), 'utf8'))
   const names = requestedName ? [requestedName] : Object.keys(manifest.upstreams ?? {})

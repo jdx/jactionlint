@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "tool": "jactionlint",
+  "tool": "arbitre",
   "tool_version": "test",
   "workflows": [
     {

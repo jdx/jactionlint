@@ -1,6 +1,6 @@
 # generate-availability
 
-`cargo xtask availability` writes [availability_data.rs](../../crates/jactionlint-data/src/availability_data.rs), the table of the contexts and special functions that each workflow key allows. It reads the "Context availability" table of the GitHub documentation.
+`cargo xtask availability` writes [availability_data.rs](../../crates/arbitre-data/src/availability_data.rs), the table of the contexts and special functions that each workflow key allows. It reads the "Context availability" table of the GitHub documentation.
 
 GitHub Actions limits contexts and functions to certain places. For example, only some workflow keys can read the `secrets` context, and `always()` is available in places such as `jobs.<job_id>.if` and `jobs.<job_id>.steps.if` but not everywhere. The check [Contexts and built-in functions](../../docs/checks.md#check-contexts-and-builtin-func) uses the generated table to report an expression in a place where its context or function is not available.
 
@@ -33,13 +33,13 @@ cargo xtask availability [[srcfile] dstfile]
 A `dstfile` of `-` writes to stdout. More than two arguments print the usage and exit with status 1, and so does any failure.
 
 ```sh
-cargo xtask availability crates/jactionlint-data/src/availability_data.rs
+cargo xtask availability crates/arbitre-data/src/availability_data.rs
 ```
 
 Read a local copy of the source instead of fetching it:
 
 ```sh
-cargo xtask availability /path/to/contexts.md crates/jactionlint-data/src/availability_data.rs
+cargo xtask availability /path/to/contexts.md crates/arbitre-data/src/availability_data.rs
 ```
 
 Print the result to stdout to compare it with the file:

@@ -1,10 +1,10 @@
 name: release-plz
 
-# Releases jactionlint (crates/). See release-plz.toml and "Cut a release" in CONTRIBUTING.md.
+# Releases arbitre (crates/). See release-plz.toml and "Cut a release" in CONTRIBUTING.md.
 #
 # On every push to main, release-plz opens or updates a release pull request that bumps the versions and writes the
 # changelogs. Merging it runs the release job: it publishes the crates to crates.io with trusted publishing, tags
-# them (`vX.Y.Z` for `jactionlint`) and drafts the GitHub release of `jactionlint`. release-v3.yaml then attaches the
+# them (`vX.Y.Z` for `arbitre`) and drafts the GitHub release of `arbitre`. release-v3.yaml then attaches the
 # binaries and pushes the image, communique rewrites the notes of the draft, and publish-release publishes it. After
 # that the wheels go to PyPI, the download script is checked against the release, a commit to main bumps the version
 # that the action, the download script and the docs name and updates the Homebrew cask, and the issues and pull
@@ -55,7 +55,7 @@ jobs:
       - name: Authenticate with crates.io
         id: crates-io-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      # Publishes the versions crates.io does not have yet, tags them and drafts the release of `jactionlint`. Without
+      # Publishes the versions crates.io does not have yet, tags them and drafts the release of `arbitre`. Without
       # a merged release pull request there is nothing new, and it does nothing.
       - name: Run release-plz
         id: release-plz
@@ -66,17 +66,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
       # A run can release any of the crates, in any order, so the tag of the command is picked by name
-      - name: Find the tag of jactionlint
+      - name: Find the tag of arbitre
         id: tag
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
         run: |
           tag=""
           if [[ -n "$RELEASES" ]]; then
-            tag=$(jq -r '[.[] | select(.package_name == "jactionlint")][0].tag // ""' <<<"$RELEASES")
+            tag=$(jq -r '[.[] | select(.package_name == "arbitre")][0].tag // ""' <<<"$RELEASES")
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "jactionlint tag: ${tag:-<not released>}"
+          echo "arbitre tag: ${tag:-<not released>}"
 
   # The archives, the checksums, the packslip and the image of the release (release-v3.yaml), on the draft before
   # it is published
@@ -102,7 +102,7 @@ jobs:
       APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
   # release-plz drafts the release with its changelog. communique replaces that with notes written from the commits,
-  # pull requests and diffs since the previous release (the `jactionlint` package of communique.toml: the `v*` tags),
+  # pull requests and diffs since the previous release (the `arbitre` package of communique.toml: the `v*` tags),
   # and a sponsor section is appended. It improves the release and does not gate it: when it fails, the release-plz
   # notes stay.
   enhance-release:
@@ -144,7 +144,7 @@ jobs:
             fi
           }
           trap append_coverage EXIT
-          communique generate "$TAG" --package jactionlint --github-release --review-report "$RUNNER_TEMP/communique-coverage.md"
+          communique generate "$TAG" --package arbitre --github-release --review-report "$RUNNER_TEMP/communique-coverage.md"
       # Also when communique failed: the notes of release-plz get the section too
       - name: Append the sponsor section
         if: ${{ !cancelled() }}
@@ -152,7 +152,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
         run: |
           body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
-          if grep -qiE '^##.*Sponsor jactionlint' <<<"$body"; then
+          if grep -qiE '^##.*Sponsor arbitre' <<<"$body"; then
             echo "Sponsor section already present in $TAG release notes; skipping append."
             exit 0
           fi
@@ -160,11 +160,11 @@ jobs:
             printf '%s\n' "$body"
             cat <<'EOF'
 
-          ## 💚 Sponsor jactionlint
+          ## 💚 Sponsor arbitre
 
-          jactionlint is a fork of [rhysd/actionlint](https://github.com/rhysd/actionlint), maintained by [@jdx](https://github.com/jdx), an open source developer at [**entire.io**](https://entire.io/), the title sponsor of his open source work.
+          arbitre is a fork of [rhysd/actionlint](https://github.com/rhysd/actionlint), maintained by [@jdx](https://github.com/jdx), an open source developer at [**entire.io**](https://entire.io/), the title sponsor of his open source work.
 
-          If jactionlint has a place in your development workflow, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep jactionlint fast, free, and independent.
+          If arbitre has a place in your development workflow, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep arbitre fast, free, and independent.
           EOF
           } > "$RUNNER_TEMP/release-notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
@@ -186,7 +186,7 @@ jobs:
 
   # The wheels of release-v3.yaml, for pip, pipx and uv, after the release is published. A pre-release is never
   # published to PyPI. A trusted publisher on PyPI cannot name a called workflow, so this job is here and not in
-  # release-v3.yaml: the trusted publisher of the project jactionlint names this file, release-plz.yaml, and the
+  # release-v3.yaml: the trusted publisher of the project arbitre names this file, release-plz.yaml, and the
   # environment pypi.
   pypi:
     name: Publish to PyPI
@@ -229,9 +229,9 @@ jobs:
         run: |
           set -euo pipefail
           dir="$(mktemp -d)"
-          bash ./scripts/download-jactionlint.bash "${TAG#v}" "$dir"
-          "$dir/jactionlint" --version
-          version="$("$dir/jactionlint" --version)"
+          bash ./scripts/download-arbitre.bash "${TAG#v}" "$dir"
+          "$dir/arbitre" --version
+          version="$("$dir/arbitre" --version)"
           [ "${version%%$'\n'*}" = "${TAG#v}" ]
 
   # What names the published release, which the release pull request cannot bump: the default of the download
@@ -267,8 +267,8 @@ jobs:
           set -euxo pipefail
           version="${TAG#v}"
           sha="$(git rev-list -n 1 "$TAG")"
-          sed -i -E "s/^version=\"[0-9]+\.[0-9]+\.[0-9]+\"/version=\"${version}\"/" scripts/download-jactionlint.bash
-          grep -qxF "version=\"${version}\"" scripts/download-jactionlint.bash
+          sed -i -E "s/^version=\"[0-9]+\.[0-9]+\.[0-9]+\"/version=\"${version}\"/" scripts/download-arbitre.bash
+          grep -qxF "version=\"${version}\"" scripts/download-arbitre.bash
           # The lines that carry the marker x-release-version, whatever the syntax of their file
           for f in action.yml docs/.vitepress/version.ts docs/ci.md; do
             sed -i -E "/x-release-version/ s/[0-9]+\.[0-9]+\.[0-9]+/${version}/" "$f"
@@ -276,13 +276,13 @@ jobs:
           done
           # The delimiter of the s command is | because the pattern contains a #
           for doc in README.md docs/index.md docs/ci.md; do
-            sed -i -E "s|(uses: jdx/jactionlint@)[0-9a-f]{40}( # v)[0-9]+\.[0-9]+\.[0-9]+|\1${sha}\2${version}|" "$doc"
-            grep -q "uses: jdx/jactionlint@${sha} # v${version}" "$doc"
+            sed -i -E "s|(uses: jdx/arbitre@)[0-9a-f]{40}( # v)[0-9]+\.[0-9]+\.[0-9]+|\1${sha}\2${version}|" "$doc"
+            grep -q "uses: jdx/arbitre@${sha} # v${version}" "$doc"
           done
           git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
             commit -am "chore(release): update the version to ${version} in the download script, action.yml and the docs"
-          cp "$RUNNER_TEMP/cask/jactionlint.rb" Casks/jactionlint.rb
-          git add Casks/jactionlint.rb
+          cp "$RUNNER_TEMP/cask/arbitre.rb" Casks/arbitre.rb
+          git add Casks/arbitre.rb
           git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
             commit -m "chore(release): update the Homebrew cask to ${version}"
           git show --stat HEAD~1 HEAD
@@ -300,7 +300,7 @@ jobs:
     uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@4c952564543dd54d60f15ef4062af7fb60c5561d # v1.1.0
     with:
       tag: ${{ needs.release.outputs.tag }}
-      marker_prefix: jactionlint-fixed-in
+      marker_prefix: arbitre-fixed-in
 
   release-pr:
     name: Release PR
@@ -322,10 +322,10 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-      # The tagged commit carries its own version: `uses: jdx/jactionlint@vX.Y.Z`, or the commit of that tag, which the
+      # The tagged commit carries its own version: `uses: jdx/arbitre@vX.Y.Z`, or the commit of that tag, which the
       # docs pin, downloads the default `version` of action.yml. release-please bumped it in the release pull request
       # of v2; release-plz bumps only the crates and their changelogs, so this step sets the lines marked
-      # x-release-version on the branch of the pull request to the version of the crate jactionlint. What needs the
+      # x-release-version on the branch of the pull request to the version of the crate arbitre. What needs the
       # published release (the download script, the cask, the commit hash in the docs) waits for bump-version. The
       # commit is the bot's, so that release-plz keeps updating the pull request instead of recreating it. A
       # pre-release leaves the defaults at the last release.
@@ -347,9 +347,9 @@ jobs:
           BRANCH: ${{ steps.pr.outputs.branch }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/jactionlint/Cargo.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/arbitre/Cargo.toml | head -n 1)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "jactionlint $version is a pre-release: the defaults stay at the last release"
+            echo "arbitre $version is a pre-release: the defaults stay at the last release"
             exit 0
           fi
           for f in action.yml docs/.vitepress/version.ts docs/ci.md; do

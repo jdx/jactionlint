@@ -1,0 +1,48 @@
+[package]
+name = "arbitre"
+# The command has a version of its own, apart from the internal crates (see release-plz.toml): it continues the
+# version of the Go releases of v2.
+version = "3.0.0"
+description = "A static checker for GitHub Actions workflow files: syntax, expressions, actions, runner labels and security"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter", "workflow", "ci", "security"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "arbitre"
+path = "src/main.rs"
+required-features = ["run", "http"]
+
+# Both are on for the command. The WebAssembly playground (crates/arbitre-wasm) turns them off, since it has
+# no processes, sockets or files.
+[features]
+default = ["run", "http"]
+# The command line (`arbitre::cli`), with `arbitre run` and `arbitre cache`
+run = ["dep:arbitre-runner", "dep:usage-rs"]
+# The HTTP clients of the online checks
+http = ["arbitre-github/http"]
+
+[dependencies]
+indexmap.workspace = true
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+arbitre-data.workspace = true
+arbitre-dependabot.workspace = true
+arbitre-fix.workspace = true
+arbitre-github.workspace = true
+arbitre-rules.workspace = true
+arbitre-runner = { workspace = true, optional = true }
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+regex.workspace = true
+sha2.workspace = true
+tera.workspace = true
+unicode-segmentation.workspace = true
+usage-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

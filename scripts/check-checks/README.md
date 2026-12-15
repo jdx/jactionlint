@@ -6,7 +6,7 @@ The tool is `check-checks` of `cargo xtask`, in [crates/xtask/src/check_checks.r
 
 ## When to run it
 
-Run it after every change to `docs/checks.md`, and after every change that alters what jactionlint prints for an example: the text of a finding, the behavior of a rule or the example configuration. You rarely start it by hand, because hk runs it in the `checks_doc` step of `hk.pkl`:
+Run it after every change to `docs/checks.md`, and after every change that alters what arbitre prints for an example: the text of a finding, the behavior of a rule or the example configuration. You rarely start it by hand, because hk runs it in the `checks_doc` step of `hk.pkl`:
 
 | Where | Command |
 | --- | --- |
@@ -80,9 +80,9 @@ Explanation for the check...
 
 The parts, in order:
 
-1. **Anchor.** `<a id="..."></a>` alone on a line. The id is not empty and appears once in the file. Several anchor lines in a row may precede one heading. The anchor is the public name of the section: `jactionlint --explain` and the documentation URLs use it. An anchor that no `## ` heading follows, such as one above a `###` heading, starts no section, but its id must be unique too.
+1. **Anchor.** `<a id="..."></a>` alone on a line. The id is not empty and appears once in the file. Several anchor lines in a row may precede one heading. The anchor is the public name of the section: `arbitre --explain` and the documentation URLs use it. An anchor that no `## ` heading follows, such as one above a `###` heading, starts no section, but its id must be unique too.
 2. **Heading.** The next line starts with `## ` and its text appears once in the file. The text also selects the kind of file the examples are (see below).
-3. **Example input.** The line `Example input:`, then a fence of exactly ```` ```yaml ````. The input is not empty and must make jactionlint report at least one finding, otherwise the tool stops with `the input example caused no error`.
+3. **Example input.** The line `Example input:`, then a fence of exactly ```` ```yaml ````. The input is not empty and must make arbitre report at least one finding, otherwise the tool stops with `the input example caused no error`.
 4. **Configuration and files (optional).** The blocks `Example config:` and `Example file: PATH` that an example needs, between the input and the output (see below).
 5. **Output.** The line `Output:`, then a fence of exactly three backticks. The tool replaces the content of the fence.
 6. **Link.** A line that starts with `[Playground](` and ends with `)`. The tool replaces the line.
@@ -120,7 +120,7 @@ An example that shows a rule the example configuration turns off, a pedantic or 
 
 **`Example config:`.** The line, a blank line and a fence of exactly ```` ```yaml ````, after the input. The block is the configuration file the example runs with. It is merged over the [example configuration](#the-example-configuration): a key of the block replaces the same key, and an entry of `rules` replaces the entry of the same rule, so every other rule keeps its level. To turn on an opt-in rule write `rules: {my-rule: warn}`. A section has one `Example config:` per example, the block is not empty and the configuration must be valid.
 
-**`Example file:`.** The line `Example file: PATH`, a blank line and a fence, after the input. The tool writes the content to PATH in a temporary directory that is the repository of the example (it has `.git`, `.github/workflows` and nothing else), and lints the example there. The path is relative to the repository, uses slashes, and has no empty, `.`, `..` or `.git` part. The fence names any language (```` ```yaml ````, ```` ```go ````), and an empty fence makes an empty file, which is how an example shows that a directory exists. Use it for the local action or reusable workflow that the example calls, the files that a path filter matches, or the second workflow of a deadlock. Because the repository is a directory of its own, a message about a file of the jactionlint repository cannot leak into the output.
+**`Example file:`.** The line `Example file: PATH`, a blank line and a fence, after the input. The tool writes the content to PATH in a temporary directory that is the repository of the example (it has `.git`, `.github/workflows` and nothing else), and lints the example there. The path is relative to the repository, uses slashes, and has no empty, `.`, `..` or `.git` part. The fence names any language (```` ```yaml ````, ```` ```go ````), and an empty fence makes an empty file, which is how an example shows that a directory exists. Use it for the local action or reusable workflow that the example calls, the files that a path filter matches, or the second workflow of a deadlock. Because the repository is a directory of its own, a message about a file of the arbitre repository cannot leak into the output.
 
 This is a complete example. Its rules are on in no profile of the default configuration, so it says which one it shows:
 
@@ -195,8 +195,8 @@ Skip the link whenever the example runs with a configuration, a marker or files.
 ## How it works
 
 1. The tool parses the page with a small state machine: anchor, heading, example input, output header, output block and link.
-2. For every example input it lints the text with the `jactionlint` crate of the working tree, not an installed binary, under [the example configuration](#the-example-configuration) (with the `Example config:` block merged over it) and with these settings:
-   - The example runs in a new temporary directory that is a repository: it has `.git`, `.github/workflows` and the `Example file:` blocks, and the tool changes into it. With `# branches:` the directory is a real clone, and `.git` is its git directory. A file of the jactionlint repository is never seen, so a message about a missing file is the same on every machine.
+2. For every example input it lints the text with the `arbitre` crate of the working tree, not an installed binary, under [the example configuration](#the-example-configuration) (with the `Example config:` block merged over it) and with these settings:
+   - The example runs in a new temporary directory that is a repository: it has `.git`, `.github/workflows` and the `Example file:` blocks, and the tool changes into it. With `# branches:` the directory is a real clone, and `.git` is its git directory. A file of the arbitre repository is never seen, so a message about a missing file is the same on every machine.
    - The file has the name of its kind (see above), or the path of `# file:`, so findings read `test.yaml:5:14`.
    - The markers `# select:` and `# profile:` set the options `--select` and `--profile`.
    - Color is off.
@@ -208,17 +208,17 @@ Skip the link whenever the example runs with a configuration, a marker or files.
 
 ### The example configuration
 
-The configuration of [exampleconfig.yaml](../../crates/jactionlint-wasm/src/exampleconfig.yaml), in the crate of the playground, is the default profile with the rules `artipacked`, `concurrency-limits`, `dangerous-triggers`, `excessive-permissions`, `missing-permissions`, `missing-timeout`, `obfuscation`, `unpinned-images` and `unpinned-uses` turned off, and with the option `pedantic` of `unpinnable-action` on. An example is a minimal workflow, so it lacks the timeouts, permissions, pinned actions and concurrency group that these rules ask for, and their findings would hide the check the section explains.
+The configuration of [exampleconfig.yaml](../../crates/arbitre-wasm/src/exampleconfig.yaml), in the crate of the playground, is the default profile with the rules `artipacked`, `concurrency-limits`, `dangerous-triggers`, `excessive-permissions`, `missing-permissions`, `missing-timeout`, `obfuscation`, `unpinned-images` and `unpinned-uses` turned off, and with the option `pedantic` of `unpinnable-action` on. An example is a minimal workflow, so it lacks the timeouts, permissions, pinned actions and concurrency group that these rules ask for, and their findings would hide the check the section explains.
 
 Every other rule of the default and `correctness` profiles is on. An example for one rule must not trigger another one: give a job `runs-on`, pin `uses:` and so on. When a new rule fires on most examples, turn it off in `exampleconfig.yaml`. That changes the CLI and the playground together, because the playground lints with the same configuration.
 
 ### Playground links
 
-A link is `https://jactionlint.jdx.dev/#` followed by the example input compressed with zlib and encoded in base64. The tool removes every line whose first non-blank character is `#` before it compresses: comments such as `# ERROR: ...` and the `# requires --online` marker. The playground therefore reports other line numbers than the `Output:` block when the example has comments.
+A link is `https://arbitre.jdx.dev/#` followed by the example input compressed with zlib and encoded in base64. The tool removes every line whose first non-blank character is `#` before it compresses: comments such as `# ERROR: ...` and the `# requires --online` marker. The playground therefore reports other line numbers than the `Output:` block when the example has comments.
 
 The tool keeps a link whose decoded content is the example input without those lines, and writes a link again only when the input changed. v2 compressed with Go's compress/zlib, and the tool compresses with miniz_oxide, whose bytes differ, so keeping the links that are current leaves the page alone. Any zlib stream opens in the playground.
 
-The link goes to the site root on purpose. A script of the home page moves a hash that looks like a permalink to [the playground](https://jactionlint.jdx.dev/playground), and `docs/tests/wasm.test.ts` decodes every link of the page, lints it with the real wasm build as of `exampleDay` and compares the messages with the `Output:` block above it. Run that test with `mise run docs:test`. The playground cannot enable a rule that the example configuration turns off, so a section that shows such a rule skips the link.
+The link goes to the site root on purpose. A script of the home page moves a hash that looks like a permalink to [the playground](https://arbitre.jdx.dev/playground), and `docs/tests/wasm.test.ts` decodes every link of the page, lints it with the real wasm build as of `exampleDay` and compares the messages with the `Output:` block above it. Run that test with `mise run docs:test`. The playground cannot enable a rule that the example configuration turns off, so a section that shows such a rule skips the link.
 
 ## Pitfalls
 
@@ -229,17 +229,17 @@ The link goes to the site root on purpose. A script of the home page moves a has
 - Do not edit a generated block or a `[Playground]` link by hand. The next run overwrites them.
 - The index at the top of the page is written by hand. The tool leaves everything above the first anchor alone, and `checks_index_lists_every_section` keeps the index complete.
 - A change to the message of any rule changes the output of every example that shows it. Review the diff before you commit it.
-- An example input always makes jactionlint report something. To show code that jactionlint accepts, put it in a fence that no `Example input:` line precedes. The tool ignores such a fence.
+- An example input always makes arbitre report something. To show code that arbitre accepts, put it in a fence that no `Example input:` line precedes. The tool ignores such a fence.
 
 ## Tests
 
 `cargo test -p xtask check_checks` runs the tool over the fixtures in `scripts/check-checks/testdata`: each `ok/*.in` must become the matching `ok/*.out` (comparing the content of a new link, not its bytes), each `ok/*.out` must be current, and each `err/*.md` must fail. `checks_page_is_current` checks the checks page. Other tests read the checks page itself:
 
-- `every_rule_can_be_explained` (`crates/jactionlint/src/cli/explain.rs`) and `rule_registry_is_well_formed` (`crates/jactionlint/tests/repo_guards.rs`) require an anchor for the `docs_anchor` of every rule.
+- `every_rule_can_be_explained` (`crates/arbitre/src/cli/explain.rs`) and `rule_registry_is_well_formed` (`crates/arbitre/tests/repo_guards.rs`) require an anchor for the `docs_anchor` of every rule.
 - `action_scope_is_documented` (`repo_guards.rs`) requires the section `check-composite-actions` to name every rule ID in backticks.
 - `checks_index_lists_every_section` (`repo_guards.rs`) requires the index above the first anchor of the page to link every section and every subsection that has an anchor of its own. Add the link there when you add a section.
 - `checks_page_skips_no_output` (in `check_checks/tests.rs`) fails when the checks page has an `<!-- Skip update output -->` line.
-- `docs_example` of `crates/jactionlint/tests/actions_lock.rs` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
+- `docs_example` of `crates/arbitre/tests/actions_lock.rs` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
 
 ## Next steps
 

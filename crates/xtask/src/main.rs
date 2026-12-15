@@ -1,4 +1,4 @@
-//! `cargo xtask`: the tools of the jactionlint repository. They write the generated files of the repository and check
+//! `cargo xtask`: the tools of the arbitre repository. They write the generated files of the repository and check
 //! that those files are current. Run them from the root of the repository.
 
 mod check_checks;
@@ -36,7 +36,7 @@ Tools:
   event-payloads ...    generate-event-payloads with its flags
   rules-doc [--check]   write docs/rules.md from the rule registry, or check that it is current
   schema [--check]      write schema/*.json, or check that they are current
-  cli-doc [--check]     write the usage spec jactionlint.usage.kdl and docs/cli-reference.md, or check them
+  cli-doc [--check]     write the usage spec arbitre.usage.kdl and docs/cli-reference.md, or check them
   check-checks [-fix] [-quiet] FILE
                         generate the outputs and playground links of the examples of FILE (docs/checks.md),
                         or check that they are current

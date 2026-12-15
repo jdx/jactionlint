@@ -1,0 +1,19 @@
+[package]
+name = "arbitre-config"
+version = "0.0.1"
+description = "Internal crate of arbitre: configuration, profiles, rule registry and ignores. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+arbitre-core.workspace = true
+arbitre-expr.workspace = true
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+indexmap.workspace = true
+regex.workspace = true

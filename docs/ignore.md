@@ -13,7 +13,7 @@ Pick the mechanism by what you want to silence. Prefer the narrowest scope that 
 | A rule, or a message, in some files | `paths.<glob>.ignore` | The files that match the glob | [Config file](#ignore-patterns-in-some-files) |
 | One finding or one block of a file | An [ignore comment](#ignore-comments) | A line and what is nested under it | The workflow file |
 | A finding that you accept for now, with a reason and an end date | A [durable ignore](#durable-ignores): an entry of `ignores:` | A rule in a file, job, step or `uses:`, until an optional date | [Config file](#durable-ignores) |
-| Every finding that exists today | A [baseline](./baseline.md#baseline) | The findings recorded in it | `.github/jactionlint-baseline.json` |
+| Every finding that exists today | A [baseline](./baseline.md#baseline) | The findings recorded in it | `.github/arbitre-baseline.json` |
 | One run | [`--ignore`](#ignore-on-the-command-line) | Every file of the run | The command line |
 | What a repository already accepted with zizmor | A [zizmor comment](#zizmor-ignore-comments) | A step, a job or the triggers | The workflow file |
 
@@ -49,7 +49,7 @@ jobs:
 ```
 
 ```sh
-jactionlint --format oneline
+arbitre --format oneline
 ```
 
 ```
@@ -75,7 +75,7 @@ Older spellings still work and print a warning once per run:
 
 ## Ignore comments
 
-An ignore comment sits next to the code it is about. Its form is `# jactionlint ignore=PATTERN`, with more patterns after commas. The form `# actionlint ignore=PATTERN` is read in the same way, so comments that you wrote for actionlint keep working. Ignore comments work in workflow files, composite actions and `.github/dependabot.yml`.
+An ignore comment sits next to the code it is about. Its form is `# arbitre ignore=PATTERN`, with more patterns after commas. The form `# actionlint ignore=PATTERN` is read in the same way, so comments that you wrote for actionlint keep working. Ignore comments work in workflow files, composite actions and `.github/dependabot.yml`.
 
 ### Forms and scope
 
@@ -108,8 +108,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # jactionlint ignore=artipacked
-      # jactionlint ignore=unpinned-uses
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 # arbitre ignore=artipacked
+      # arbitre ignore=unpinned-uses
       - uses: actions/cache@v4
         with:
           path: ~/.cache
@@ -118,7 +118,7 @@ jobs:
 ```
 
 ```sh
-jactionlint
+arbitre
 ```
 
 ```
@@ -135,27 +135,27 @@ A tool that rewrites a `uses:` line, such as Renovate or Dependabot updating a p
 The comment at the end of the `run: |` line is an ordinary YAML comment and covers the whole script:
 
 ```yaml
-      - run: | # jactionlint ignore=template-injection
+      - run: | # arbitre ignore=template-injection
           echo '${{ github.event.pull_request.title }}'
 ```
 
-Inside the script nothing is a comment, because the text of a block scalar or a quoted YAML string belongs to the value, not to the YAML file. A line of the script that starts with `# jactionlint ignore=` is a line of the script, like any other, and it ignores nothing. Put the comment at the end of the `run: |` line, or above the `run:` key or the step, as in the example above:
+Inside the script nothing is a comment, because the text of a block scalar or a quoted YAML string belongs to the value, not to the YAML file. A line of the script that starts with `# arbitre ignore=` is a line of the script, like any other, and it ignores nothing. Put the comment at the end of the `run: |` line, or above the `run:` key or the step, as in the example above:
 
 ```yaml
       - run: |
           echo start
-          # jactionlint ignore=template-injection   # not read: this is script text
+          # arbitre ignore=template-injection   # not read: this is script text
           echo '${{ github.event.pull_request.title }}'
 ```
 
 ### A comment that is broken
 
-A pattern in a comment that is not a valid regular expression is a finding of its own, `invalid-ignore-comment` ([correctness profile](./config.md#profiles), level `error`), and it ignores nothing. The finding points at the comment. This is the finding for the comment `# jactionlint ignore=(` on line 11 of a workflow file:
+A pattern in a comment that is not a valid regular expression is a finding of its own, `invalid-ignore-comment` ([correctness profile](./config.md#profiles), level `error`), and it ignores nothing. The finding points at the comment. This is the finding for the comment `# arbitre ignore=(` on line 11 of a workflow file:
 
 ```
 .github/workflows/ci.yaml:11:9: invalid regular expression "(" in inline ignore comment: error parsing regexp: missing closing ): `(` [invalid-ignore-comment]
    |
-11 |       # jactionlint ignore=(
+11 |       # arbitre ignore=(
    |         ^~~~~~~~~~~
 ```
 
@@ -164,7 +164,7 @@ A pattern in a comment that is not a valid regular expression is a finding of it
 `--ignore PATTERN` (or `-i PATTERN`) ignores the findings that match the pattern in every file of the run. Repeat the option for more patterns. It adds to the comments and to the config file. On the sample of [Forms and scope](#forms-and-scope), where one finding is left, it removes that finding:
 
 ```sh
-jactionlint --ignore 'actions/setup-node@v4'
+arbitre --ignore 'actions/setup-node@v4'
 ```
 
 The command prints nothing and exits with status 0. A pattern that is not a valid regular expression exits with status 2. Use `--ignore` for a single run or a script. An exception that should stay belongs in a comment or in the config file, where a reviewer sees it.
@@ -209,12 +209,12 @@ ignores:
 With this config file, the sample of [Forms and scope](#forms-and-scope) has no finding left. Replace the date with `"2020-01-01"`, and the finding comes back together with a finding about the entry:
 
 ```sh
-jactionlint --format oneline
+arbitre --format oneline
 ```
 
 ```
 .github/workflows/ci.yaml:18:15: action "actions/setup-node@v4" must be pinned to a full-length commit SHA like "{owner}/{repo}@{sha}" because the "unpinned-uses" rule is enabled [unpinned-uses]
-.github/jactionlint.yaml:2:5: the ignore for "unpinned-uses" (uses "actions/setup-node") expired on 2020-01-01 and no longer suppresses anything. fix the findings, or renew it with a new date in "expires" (reason: pinned by an organization ruleset) [expired-ignore]
+.github/arbitre.yaml:2:5: the ignore for "unpinned-uses" (uses "actions/setup-node") expired on 2020-01-01 and no longer suppresses anything. fix the findings, or renew it with a new date in "expires" (reason: pinned by an organization ruleset) [expired-ignore]
 ```
 
 ## Keep your ignores honest
@@ -244,15 +244,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # jactionlint ignore=unpinned-uses,artipacked
+      # arbitre ignore=unpinned-uses,artipacked
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: echo hi # jactionlint ignore=template-injection
+      - run: echo hi # arbitre ignore=template-injection
 ```
 
 Turn the rule on in the config file:
 
 ```yaml
-# .github/jactionlint.yaml
+# .github/arbitre.yaml
 rules:
   unused-ignore: error
 ```
@@ -260,24 +260,24 @@ rules:
 A plain run reports both:
 
 ```sh
-jactionlint
+arbitre
 ```
 
 ```
 .github/workflows/ci.yaml:12:28: ignore pattern "unpinned-uses" did not suppress any error. remove it [unused-ignore]
    |
-12 |       # jactionlint ignore=unpinned-uses,artipacked
+12 |       # arbitre ignore=unpinned-uses,artipacked
    |                            ^~~~~~~~~~~~~~~~~~~~~~~~
 .github/workflows/ci.yaml:14:43: ignore pattern "template-injection" did not suppress any error. remove it [unused-ignore]
    |
-14 |       - run: echo hi # jactionlint ignore=template-injection
+14 |       - run: echo hi # arbitre ignore=template-injection
    |                                           ^~~~~~~~~~~~~~~~~~
 ```
 
 `--diff` prints what `--fix` would change as a diff on stdout and writes nothing ([Preview and apply fixes](./fix.md#preview-and-apply-fixes)). The count of the fixes goes to stderr and is not shown here:
 
 ```sh
-jactionlint --diff --fix-rules unused-ignore
+arbitre --diff --fix-rules unused-ignore
 ```
 
 ```
@@ -287,17 +287,17 @@ jactionlint --diff --fix-rules unused-ignore
      runs-on: ubuntu-latest
      timeout-minutes: 10
      steps:
--      # jactionlint ignore=unpinned-uses,artipacked
-+      # jactionlint ignore=artipacked
+-      # arbitre ignore=unpinned-uses,artipacked
++      # arbitre ignore=artipacked
        - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
--      - run: echo hi # jactionlint ignore=template-injection
+-      - run: echo hi # arbitre ignore=template-injection
 +      - run: echo hi
 ```
 
-`--no-ignores` applies none of the ways to accept a finding that the repository carries: the ignore comments (`# jactionlint ignore=` and `# zizmor: ignore[...]`), the `ignores` and the `paths.<glob>.ignore` of the config file, and the [baseline](./baseline.md#baseline). The `--ignore` options of the same command stay, because you wrote them for this run. Nothing is applied, so `unused-ignore`, `expired-ignore` and `invalid-ignore-comment` report nothing. `--no-ignores` exits with status 2 when you combine it with `--baseline`, `--baseline-check` or `--baseline-write`.
+`--no-ignores` applies none of the ways to accept a finding that the repository carries: the ignore comments (`# arbitre ignore=` and `# zizmor: ignore[...]`), the `ignores` and the `paths.<glob>.ignore` of the config file, and the [baseline](./baseline.md#baseline). The `--ignore` options of the same command stay, because you wrote them for this run. Nothing is applied, so `unused-ignore`, `expired-ignore` and `invalid-ignore-comment` report nothing. `--no-ignores` exits with status 2 when you combine it with `--baseline`, `--baseline-check` or `--baseline-write`.
 
 ```sh
-jactionlint --no-ignores --format summary
+arbitre --no-ignores --format summary
 ```
 
 On the sample of [Forms and scope](#forms-and-scope) with its two comments, the summary shows all three findings: the two that the comments hide and the one that remains.
@@ -315,20 +315,20 @@ by file                    findings
 
 ## zizmor ignore comments
 
-A repository that used [zizmor](https://docs.zizmor.sh/usage/#ignoring-results) keeps the findings that it already triaged. jactionlint reads the ignore comments of zizmor, so you can keep them while you switch, and move them to jactionlint comments later.
+A repository that used [zizmor](https://docs.zizmor.sh/usage/#ignoring-results) keeps the findings that it already triaged. arbitre reads the ignore comments of zizmor, so you can keep them while you switch, and move them to arbitre comments later.
 
 ### Syntax and names
 
 The comment is `# zizmor: ignore[name,name]`:
 
 - It must be a YAML comment spelled exactly like this, with one space after `#` and one after `:`. A reason may follow the closing bracket after white space. The comment may follow another comment, as in `# v4.1.0 # zizmor: ignore[unpinned-uses]`.
-- Names are separated by commas. A name is a rule ID of jactionlint, or one of the audit names of [the alias table](#audit-names-that-differ). A name that has no rule is skipped and does not fail the run.
+- Names are separated by commas. A name is a rule ID of arbitre, or one of the audit names of [the alias table](#audit-names-that-differ). A name that has no rule is skipped and does not fail the run.
 - `# zizmor: ignore` without a list in brackets does nothing.
 - Text inside a block scalar or a quoted string is never a comment.
 
 ### Scope of a zizmor comment
 
-A zizmor finding has more than the line it points at: it also belongs to the step, the job or the trigger it is about. jactionlint follows that. A comment applies to a finding in these cases:
+A zizmor finding has more than the line it points at: it also belongs to the step, the job or the trigger it is about. arbitre follows that. A comment applies to a finding in these cases:
 
 | The comment is on | It applies to |
 | --- | --- |
@@ -347,13 +347,13 @@ A name stands for the rule of the same ID. These audit names of zizmor are repor
 
 | zizmor audit | Applies to | Note |
 | --- | --- | --- |
-| `excessive-permissions` | The rules `excessive-permissions` and `missing-permissions` | zizmor reports a missing `permissions:` block as `excessive-permissions`, and jactionlint reports it as `missing-permissions` |
+| `excessive-permissions` | The rules `excessive-permissions` and `missing-permissions` | zizmor reports a missing `permissions:` block as `excessive-permissions`, and arbitre reports it as `missing-permissions` |
 | `unsafe-checkout` | The finding of `untrusted-checkout` about the input `allow-unsafe-pr-checkout` | zizmor reports the input as an audit of its own. A comment does not apply to the finding of `untrusted-checkout` about the code that the step checks out |
 | `unpinned-images` | The rule `unpinned-images` and the Docker image findings of `unpinned-uses` | A comment on a `uses: docker://...` line applies to the Docker finding. It does not apply to the other findings of `unpinned-uses` |
 
 ### Migrate the comments
 
-`jactionlint --migrate-ignores [files]` rewrites the zizmor comments at the end of a line into `# jactionlint ignore=` comments on the line above, and moves the reason into a plain comment line. Without files, it rewrites the workflow files and the `action.yml` or `action.yaml` at the root of the repository. This file has three zizmor comments:
+`arbitre --migrate-ignores [files]` rewrites the zizmor comments at the end of a line into `# arbitre ignore=` comments on the line above, and moves the reason into a plain comment line. Without files, it rewrites the workflow files and the `action.yml` or `action.yaml` at the root of the repository. This file has three zizmor comments:
 
 ```yaml
 on: pull_request
@@ -373,7 +373,7 @@ jobs:
 ```
 
 ```sh
-jactionlint --migrate-ignores .github/workflows/ci.yaml
+arbitre --migrate-ignores .github/workflows/ci.yaml
 ```
 
 ```
@@ -386,9 +386,9 @@ The first two comments move above their steps. The third stays: a comment above 
 ```yaml
     steps:
       # pinned by the mirror
-      # jactionlint ignore=artipacked,unpinned-uses
+      # arbitre ignore=artipacked,unpinned-uses
       - uses: actions/checkout@v4
-      # jactionlint ignore=template-injection
+      # arbitre ignore=template-injection
       - run: echo '${{ github.event.pull_request.title }}'
       - name: Node # zizmor: ignore[unpinned-uses]
         uses: actions/setup-node@v4
@@ -397,7 +397,7 @@ The first two comments move above their steps. The third stays: a comment above 
 More details:
 
 - A version after the comment on a `uses:` line, as in `# zizmor: ignore[artipacked] v4.2.2`, stays on that line as `# v4.2.2`. It is the version comment of Renovate and Dependabot, not a reason.
-- A name stays in the zizmor comment when jactionlint has no rule of that name, and when moving it would widen the scope (`unpinned-images` covers only some findings of `unpinned-uses`).
+- A name stays in the zizmor comment when arbitre has no rule of that name, and when moving it would widen the scope (`unpinned-images` covers only some findings of `unpinned-uses`).
 - A comment on a line of its own is not migrated.
 - Running the command again changes nothing. It prints `No zizmor ignore comment could be migrated. Nothing was changed` and lists the comments that stay.
 
@@ -417,4 +417,4 @@ rules:
 - [Durable ignores](./config.md#durable-ignores): every key of an `ignores:` entry and how a finding is matched.
 - [Run one rule](./usage.md#run-one-rule-or-run-without-the-ignores): `--select` reports only the rules that you name.
 - [Fix findings automatically](./fix.md#fix-errors-automatically): fix a finding instead of ignoring it.
-- [How jactionlint relates to zizmor](./zizmor-parity.md): where the two tools overlap.
+- [How arbitre relates to zizmor](./zizmor-parity.md): where the two tools overlap.

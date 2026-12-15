@@ -1,26 +1,26 @@
 # Go API
 
-jactionlint v3 is written in Rust and has no library API. The Go library `github.com/jdx/jactionlint/v2` is the API of v2: it stays at the releases of v2 and has no v3 successor. This page says what to use from a program instead: the command and its documented output, or, for a Go program that cannot move yet, the library of v2.
+arbitre v3 is written in Rust and has no library API. The Go library `github.com/jdx/jactionlint/v2` is the API of v2: it stays at the releases of v2 and has no v3 successor. This page says what to use from a program instead: the command and its documented output, or, for a Go program that cannot move yet, the library of v2.
 
 ## Use the command from a program
 
-The command is the interface of jactionlint: its options, its configuration file and its output formats are what each release keeps compatible. Run it as a process and read what it prints:
+The command is the interface of arbitre: its options, its configuration file and its output formats are what each release keeps compatible. Run it as a process and read what it prints:
 
 | You want | Run | Read |
 | --- | --- | --- |
-| The findings, with their rule IDs, positions, levels and fixes | `jactionlint --format json` (or `jsonl` for one finding per line) | [The fields of a finding](./output.md#fields-of-a-finding), checked by the [JSON Schema of the output](./output.md#json-schema-of-the-output) |
-| Findings for code scanning or an editor | `jactionlint --format sarif` | [SARIF](./output.md#sarif) |
+| The findings, with their rule IDs, positions, levels and fixes | `arbitre --format json` (or `jsonl` for one finding per line) | [The fields of a finding](./output.md#fields-of-a-finding), checked by the [JSON Schema of the output](./output.md#json-schema-of-the-output) |
+| Findings for code scanning or an editor | `arbitre --format sarif` | [SARIF](./output.md#sarif) |
 | Whether the run passed | The exit status | [Exit status](./cli.md#exit-status) |
-| What the workflows declare: events, permissions, calls, inputs | `jactionlint --export-facts` | [Export the facts of the repository](./output.md#export-the-facts-of-the-repository) |
-| Fixed files, or the diff of the fixes | `jactionlint --fix`, `jactionlint --diff` | [Fix findings automatically](./fix.md) |
-| The rules and their metadata | `jactionlint --list-rules`, `jactionlint --explain ID` | [Rules](./rules.md) |
-| The schema of the configuration file | `jactionlint --print-config-schema` | [Configuration](./config.md) |
+| What the workflows declare: events, permissions, calls, inputs | `arbitre --export-facts` | [Export the facts of the repository](./output.md#export-the-facts-of-the-repository) |
+| Fixed files, or the diff of the fixes | `arbitre --fix`, `arbitre --diff` | [Fix findings automatically](./fix.md) |
+| The rules and their metadata | `arbitre --list-rules`, `arbitre --explain ID` | [Rules](./rules.md) |
+| The schema of the configuration file | `arbitre --print-config-schema` | [Configuration](./config.md) |
 
 Pass `-` and `--stdin-filename` to lint text that is not in a file. Every option is in [the command line reference](./cli.md#command-line-options).
 
 ## The Rust crates
 
-jactionlint is published to [crates.io](https://crates.io/crates/jactionlint) as the crate `jactionlint` and the internal crates it depends on (`jactionlint-core`, `jactionlint-workflow`, `jactionlint-rules` and the others), because `cargo install jactionlint` needs them there. They are internals with no stability promise: they share one `0.x` version, and any release may change or remove what they export. Do not build on them; run the command instead. A Rust library API, if there is one, is a later decision.
+arbitre is published to [crates.io](https://crates.io/crates/arbitre) as the crate `arbitre` and the internal crates it depends on (`arbitre-core`, `arbitre-workflow`, `arbitre-rules` and the others), because `cargo install arbitre` needs them there. They are internals with no stability promise: they share one `0.x` version, and any release may change or remove what they export. Do not build on them; run the command instead. A Rust library API, if there is one, is a later decision.
 
 ## The Go library of v2
 

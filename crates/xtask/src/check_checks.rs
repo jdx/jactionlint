@@ -15,11 +15,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use arbitre::{ColorOption, Linter, LinterOptions, Output};
+use arbitre_config::registry::Profile;
+use arbitre_yaml::{Kind, Node, Style};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use jactionlint::{ColorOption, Linter, LinterOptions, Output};
-use jactionlint_config::registry::Profile;
-use jactionlint_yaml::{Kind, Node, Style};
 
 /// `exampleDay`: the day the outputs of the examples of the document are made on, 2026-10-13 in UTC.
 fn example_day() -> SystemTime {
@@ -51,7 +51,7 @@ const EXAMPLE_CONFIG_HEADER: &str = "Example config:";
 const EXAMPLE_FILE_HEADER: &str = "Example file: ";
 
 /// The address of the playground in a link.
-const PLAYGROUND_URL: &str = "https://jactionlint.jdx.dev/#";
+const PLAYGROUND_URL: &str = "https://arbitre.jdx.dev/#";
 
 /// The longest line which the bufio.Scanner of v2 reads (`bufio.MaxScanTokenSize`).
 const MAX_LINE: usize = 64 * 1024;
@@ -113,7 +113,7 @@ fn parse_markers(src: &str) -> Result<Markers, String> {
 }
 
 fn go_quote(s: &str) -> String {
-    jactionlint_core::gofmt::go_quote(s)
+    arbitre_core::gofmt::go_quote(s)
 }
 
 /// `checkExampleFilePath`: rejects a path that is not inside the project of the example.
@@ -213,7 +213,7 @@ fn write_map(out: &mut String, m: &BTreeMap<String, Value>, indent: usize) {
 }
 
 fn parse_map(src: &str, what: &str) -> Result<BTreeMap<String, Value>, String> {
-    let doc = jactionlint_yaml::load(src)
+    let doc = arbitre_yaml::load(src)
         .map_err(|e| format!("{what}go-yaml load error at L{}.C{}: {}", e.line, e.column, e.message))?;
     match to_value(&doc.root)? {
         Value::Map(m) => Ok(m),
@@ -273,9 +273,9 @@ impl Drop for TempDir {
 fn lint_example(ex: &Example) -> Result<String, String> {
     let m = parse_markers(ex.src)?;
 
-    let cfg_yaml = merge_config(jactionlint_wasm::EXAMPLE_CONFIG, ex.config)?;
-    let cfg = jactionlint_config::parse_config(cfg_yaml.as_bytes())
-        .map_err(|e| format!("the example config is invalid: {e}"))?;
+    let cfg_yaml = merge_config(arbitre_wasm::EXAMPLE_CONFIG, ex.config)?;
+    let cfg =
+        arbitre_config::parse_config(cfg_yaml.as_bytes()).map_err(|e| format!("the example config is invalid: {e}"))?;
 
     let mut name = if ex.heading.starts_with("Dependabot") {
         ".github/dependabot.yml"
@@ -311,7 +311,7 @@ fn lint_example(ex: &Example) -> Result<String, String> {
     if m.online {
         let b = std::fs::read(repo_root.join("testdata").join("online").join("github.json"))
             .map_err(|e| format!("could not read testdata/online/github.json: {e}"))?;
-        let c = jactionlint_github::FixtureGitHubClient::new(&b)?;
+        let c = arbitre_github::FixtureGitHubClient::new(&b)?;
         opts.online = true;
         opts.github_client = Some(Arc::new(c));
         // The repository whose environments the checks look at, which testdata/online/github.json has. As in v2, it
@@ -351,7 +351,7 @@ fn lint_example(ex: &Example) -> Result<String, String> {
     let dir_str = dir.0.to_string_lossy().into_owned();
     opts.working_dir = dir_str.clone();
 
-    let project = jactionlint::project::Projects::new().at(&dir_str).map_err(|e| e.to_string())?;
+    let project = arbitre::project::Projects::new().at(&dir_str).map_err(|e| e.to_string())?;
     let root = project.as_ref().map_or(dir_str.clone(), |p| p.root_dir().to_string());
 
     let (out, buf) = Output::buffer();
@@ -703,7 +703,7 @@ impl Updater {
                     Ok(out) => self.out.push_str(&out),
                     Err(e) => self.err(e),
                 }
-                self.state(State::AfterOutput, "End code block for output and generate jactionlint output");
+                self.state(State::AfterOutput, "End code block for output and generate arbitre output");
             }
             State::AfterOutput => {
                 if is_skip_playground_link {
@@ -862,7 +862,7 @@ pub fn main(args: &[String]) -> crate::Result {
         return Err(crate::Error::Message(format!(
             "checks document has some update. run `cargo xtask check-checks -fix {}` and commit the changes on Linux or macOS. the diff:\n\n{}",
             rest[0],
-            jactionlint_fix::diff::unified_diff(&rest[0], &rest[0], input.as_bytes(), out.as_bytes())
+            arbitre_fix::diff::unified_diff(&rest[0], &rest[0], input.as_bytes(), out.as_bytes())
         )));
     }
     if !quiet {

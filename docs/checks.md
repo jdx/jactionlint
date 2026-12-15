@@ -1,12 +1,12 @@
-All checks done by jactionlint
+All checks done by arbitre
 ==============================
 
-jactionlint reports every finding with the ID of the rule that found it at the end of the line. This page describes each check: what it reports, an example input with the real output, and how to fix or configure it. Look a rule up with `jactionlint --explain RULE`, which prints its section of this page in your terminal, or find it by topic in the list below.
+arbitre reports every finding with the ID of the rule that found it at the end of the line. This page describes each check: what it reports, an example input with the real output, and how to fix or configure it. Look a rule up with `arbitre --explain RULE`, which prints its section of this page in your terminal, or find it by topic in the list below.
 
 **How to read a section.**
 
 - A heading that ends in **(pedantic)**, **(online)**, **(opt-in)** or **(online, opt-in)** names a check that is off by default. A pedantic check runs only under the `pedantic` profile, an online check runs only with the [online checks](online.md), and an opt-in check runs only after you configure it. [Rules](rules.md) lists the group, default level, profile and fix of every rule ID.
-- An example is a small workflow with the output that jactionlint prints for it. The examples run with a shared configuration that turns off a few rules that every short example would break, such as `missing-timeout` and `unpinned-uses`, so that the output shows the check of the section. To see one rule on your own file, run `jactionlint --select RULE`. The playground link under an example opens it in the [online playground](https://jactionlint.jdx.dev/playground).
+- An example is a small workflow with the output that arbitre prints for it. The examples run with a shared configuration that turns off a few rules that every short example would break, such as `missing-timeout` and `unpinned-uses`, so that the output shows the check of the section. To see one rule on your own file, run `arbitre --select RULE`. The playground link under an example opens it in the [online playground](https://arbitre.jdx.dev/playground).
 - To turn a rule off, set `RULE: off` under `rules` in [the configuration file](config.md#rules). To silence one finding, see [Ignore findings](ignore.md).
 
 **Checks by topic.**
@@ -233,7 +233,7 @@ test.yaml:12:9: unexpected key "Shell" for step to run shell command. expected o
    |         ^~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8jEEOAiEMRfdzin8Bwp5reAIYqqCEEtrGeHsDcVy1zXuv3AOGSTmenCQcgJLomsC0Lm5xS9bVXIuLbZTpHq39vG1eK/Dm+ar94XKddCrPT4AfUYtX9rnO7YnSkCtxuwedhVGoNf6/uq0zIEUp3wEAtPsxjA==)
+[Playground](https://arbitre.jdx.dev/#eNo8jEEOAiEMRfdzin8Bwp5reAIYqqCEEtrGeHsDcVy1zXuv3AOGSTmenCQcgJLomsC0Lm5xS9bVXIuLbZTpHq39vG1eK/Dm+ar94XKddCrPT4AfUYtX9rnO7YnSkCtxuwedhVGoNf6/uq0zIEUp3wEAtPsxjA==)
 
 The [workflow syntax](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions) defines which keys each mapping accepts, and a key that it does not define makes the workflow fail. The message lists the keys that the mapping accepts, so a typo is easy to spot.
 
@@ -275,7 +275,7 @@ test.yaml:8:9: key "VERSION_NAME" is duplicated in "matrix" section. previously 
   |         ^~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8zLEKwkAQhOE+TzFdmljEcjuLFBZGULgmSDhl8SLJbbjdHPr2Ihqr4eeDkUiYFw3FQ65KBWCs9llALXnj++tbwOQtDc+1gMxJB4l99BMTulxXyNvLn11zOu+Pbd/uDg2hc3UF92M1nnU92iAtkcC3ICgDj6OU7wEANm8osg==)
+[Playground](https://arbitre.jdx.dev/#eNo8zLEKwkAQhOE+TzFdmljEcjuLFBZGULgmSDhl8SLJbbjdHPr2Ihqr4eeDkUiYFw3FQ65KBWCs9llALXnj++tbwOQtDc+1gMxJB4l99BMTulxXyNvLn11zOu+Pbd/uDg2hc3UF92M1nnU92iAtkcC3ICgDj6OU7wEANm8osg==)
 
 Some mappings must include specific keys. A job that does not call a reusable workflow must have `runs-on:` and `steps:`, for example.
 
@@ -302,7 +302,7 @@ test.yaml:2:6: "jobs" section should not be empty. please remove this section if
   |      ^
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtgIMACULBOo=)
+[Playground](https://arbitre.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtgIMACULBOo=)
 
 Some mappings and sequences need at least one entry. An empty `jobs:`, an empty `steps: []` and an empty element of `steps:` are reported. The message points at the empty node and says to remove the section when it is not needed.
 
@@ -346,7 +346,7 @@ test.yaml:13:26: expecting a single ${{...}} expression or float number literal,
    |                          ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo0zEEKAjEMheH9nOJdoDIKbnKbDKQ6kmlLk6DeXqp1Fd5P+GohtLD78qib0QK4mI8LmHd2ub1/C8i8a8psTqg5z3jwKzXurCpKOJ+u396jWBp0bFE8kvJgpyrN/mQanwRTkYbLus4M+H5IDU/HXsLFCP6smOMzAGy5NWY=)
+[Playground](https://arbitre.jdx.dev/#eNo0zEEKAjEMheH9nOJdoDIKbnKbDKQ6kmlLk6DeXqp1Fd5P+GohtLD78qib0QK4mI8LmHd2ub1/C8i8a8psTqg5z3jwKzXurCpKOJ+u396jWBp0bFE8kvJgpyrN/mQanwRTkYbLus4M+H5IDU/HXsLFCP6smOMzAGy5NWY=)
 
 Keys such as `fail-fast:` expect a boolean, `max-parallel:` an integer and `timeout-minutes:` a number. Only `true` and `false` are booleans, so `fail-fast: off` is reported. A single `${{ }}` expression is accepted in place of a literal. Some keys accept only fixed strings, such as the `type:` of an input of [`workflow_dispatch`](#check-workflow-dispatch-events). The message says what was expected and what was found.
 
@@ -401,7 +401,7 @@ test.yaml:17:3: invalid job ID "2d-game". job ID must start with a letter or _ a
    |   ^~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkzTEOgzAMheGdU7yNyUilG3OXHgOKaUBpHooTuH6VNjdgtPzp/QwD9myuaTZONjTAQspx6/ruXi4g5mBSWJ5ySFn8mNTS72VJd/srQIocoC9HtBsnPB841+RwaLSVoa0OWOfKFkbUMXHqPeVk9LNcCJO7lVI/y3v86NWl7wCDIlSH)
+[Playground](https://arbitre.jdx.dev/#eNqkzTEOgzAMheGdU7yNyUilG3OXHgOKaUBpHooTuH6VNjdgtPzp/QwD9myuaTZONjTAQspx6/ruXi4g5mBSWJ5ySFn8mNTS72VJd/srQIocoC9HtBsnPB841+RwaLSVoa0OWOfKFkbUMXHqPeVk9LNcCJO7lVI/y3v86NWl7wCDIlSH)
 
 An ID must start with a letter or `_` and contain only alphanumeric characters, `-` or `_`. An ID that contains a `${{ }}` expression is not checked. A repeated ID is a different check: see [Job ID and step ID uniqueness](#check-job-step-ids).
 
@@ -447,7 +447,7 @@ test.yaml:12:3: key "TEST" is duplicated in "jobs" section. previously defined a
    |   ^~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtuJSUChJLS4B0QoKRaV5xbog+dKk0rySUt2cRJAcWKq4JLWgGKJKQUEXpNJKITU5I19BPSM1JydfHSqjoJCZYgVWHJ+Zgk11UmUqqtrgENeAeE8XLgWFENfgEJq4AzAAioFDag==)
+[Playground](https://arbitre.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtuJSUChJLS4B0QoKRaV5xbog+dKk0rySUt2cRJAcWKq4JLWgGKJKQUEXpNJKITU5I19BPSM1JydfHSqjoJCZYgVWHJ+Zgk11UmUqqtrgENeAeE8XLgWFENfgEJq4AzAAioFDag==)
 
 A step ID must be unique within its job, and the same step ID may appear in another job. A job ID must be unique within the workflow. IDs are compared without regard to case, so `step_id` and `STEP_ID` are the same ID, as are `test` and `TEST`. Each finding names the line and column of the first definition.
 
@@ -489,7 +489,7 @@ test.yaml:3:3: cyclic dependencies in "needs" job configurations are detected. d
   |   ^~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkjjEOwyAMRXdO8TcmLsBVqg7QWEoqZBC2719BvWTOZvn5v+/OGcPkDN9eJQdgTBpl0hoBJjok41Xtasd7r6axpJWyaqyWWlES3UiUhvyDQFqXGfQ5O6JLYwAuFi2t3f3OHzS4djXsZ+9+pw/8Wxp/AwC/J1vk)
+[Playground](https://arbitre.jdx.dev/#eNqkjjEOwyAMRXdO8TcmLsBVqg7QWEoqZBC2719BvWTOZvn5v+/OGcPkDN9eJQdgTBpl0hoBJjok41Xtasd7r6axpJWyaqyWWlES3UiUhvyDQFqXGfQ5O6JLYwAuFi2t3f3OHzS4djXsZ+9+pw/8Wxp/AwC/J1vk)
 
 Job dependencies are defined at [`needs:`](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#jobsjob_idneeds). When the dependencies form a cycle, none of the jobs in it can start. The finding names the cycle, starting at the job that comes first in the file.
 
@@ -527,7 +527,7 @@ test.yaml:8:3: job "bar" needs job "unknown" which does not exist in this workfl
   |   ^~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkjDsOAjEMRPucYrptyAXcwRFoEUUMRuEjexXb4vooS0VNNdLMvGdKWNN7eRg7FeBmNgNQkasTTtzGDof98by1I9XrhJJTI+urhXhsk4es/mWBOp8EuXTD0u9LAbiNX3PqU+2t/4k/AwB6DTh7)
+[Playground](https://arbitre.jdx.dev/#eNqkjDsOAjEMRPucYrptyAXcwRFoEUUMRuEjexXb4vooS0VNNdLMvGdKWNN7eRg7FeBmNgNQkasTTtzGDof98by1I9XrhJJTI+urhXhsk4es/mWBOp8EuXTD0u9LAbiNX3PqU+2t/4k/AwB6DTh7)
 
 A job ID that is defined twice is reported as `duplicate-key` (see [Job ID and step ID uniqueness](#check-job-step-ids)): the parser finds the repeated key before this check runs and drops the second job. The rule `duplicate-job-id` of this check is meant for the same mistake, but a repeated job ID of a workflow file never reaches it.
 
@@ -575,7 +575,7 @@ test.yaml:12:13: "platform" in "exclude" section does not exist in matrix. avail
    |             ^~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpskMGOhCAQRO9+RR32KER298SvmD2gsuNMlDY0JE6M/z4h4jgmHggpqHrpanIaU+S+eFDDugCC5ZBugIM3wd6emwJGE/x93hXgqLMatapKqO8S6jedv/c3sUYdm+hCFINJ2BKjaYmzOpx2bofY2YMMiExXPx+PG/OEvIpUp8g0mPBPfrwK+uhYpA18LUuuJ4mxrrm/nXgfSiSzhm17gpTyNQBUwlNB)
+[Playground](https://arbitre.jdx.dev/#eNpskMGOhCAQRO9+RR32KER298SvmD2gsuNMlDY0JE6M/z4h4jgmHggpqHrpanIaU+S+eFDDugCC5ZBugIM3wd6emwJGE/x93hXgqLMatapKqO8S6jedv/c3sUYdm+hCFINJ2BKjaYmzOpx2bofY2YMMiExXPx+PG/OEvIpUp8g0mPBPfrwK+uhYpA18LUuuJ4mxrrm/nXgfSiSzhm17gpTyNQBUwlNB)
 
 [`matrix:`](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#jobsjob_idstrategymatrix) defines combinations of values. `include:` adds combinations and `exclude:` removes them.
 
@@ -621,7 +621,7 @@ test.yaml:7:7: environment variable name "FOO BAR" is invalid. '&', '=' and spac
   |       ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtuJSUChJLS4B0QoKRaV5xbog+dKk0rySUt2cRJAcWCo1rwyiRkHBzd/f1skxyEohLT8fIaSAIlRcklpQDNOgCzLYSiE1OSNfQT0jNScnXx0wAPhYJMc=)
+[Playground](https://arbitre.jdx.dev/#eNrKz7NSKCgtzuDKyk8qtuJSUChJLS4B0QoKRaV5xbog+dKk0rySUt2cRJAcWCo1rwyiRkHBzd/f1skxyEohLT8fIaSAIlRcklpQDNOgCzLYSiE1OSNfQT0jNScnXx0wAPhYJMc=)
 
 `=` cannot be part of the name of an environment variable. In almost all cases a name with `&` or a space is a mistake too, and in a shell these characters have a special meaning.
 
@@ -632,9 +632,9 @@ The check covers the `env:` of the workflow, of a job, of a step and of the cont
 
 The rules `unused-anchor`, `recursive-alias` and `merge-key` report mistakes with YAML anchors and aliases in a workflow, and `yaml-syntax` reports an alias whose anchor is not defined.
 
-GitHub Actions [supports](https://github.blog/changelog/2025-09-18-actions-yaml-anchors-and-non-public-workflow-templates/) YAML [anchor and alias nodes](https://yaml.org/spec/1.2.2/#71-alias-nodes), and jactionlint checks them in workflows.
+GitHub Actions [supports](https://github.blog/changelog/2025-09-18-actions-yaml-anchors-and-non-public-workflow-templates/) YAML [anchor and alias nodes](https://yaml.org/spec/1.2.2/#71-alias-nodes), and arbitre checks them in workflows.
 
-jactionlint checks the content under an anchor. When an alias node refers to an anchor that has a finding, jactionlint checks the alias as if it were replaced with the anchor node. One anchor node may be checked several times, so jactionlint may report several similar findings at the same source location.
+arbitre checks the content under an anchor. When an alias node refers to an anchor that has a finding, arbitre checks the alias as if it were replaced with the anchor node. One anchor node may be checked several times, so arbitre may report several similar findings at the same source location.
 
 Example input:
 
@@ -677,9 +677,9 @@ test.yaml:13:11: unexpected key "email" for "credentials" section. expected one 
    |           ^~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8kM1KxDAUhfd9irNyIaS6zmoewTeQTHNpI703JSdxxreXMLUUBVfhOz/kcLN5bI3LMHzkK/0AVGHtL0Apn2kSPgiwOdn9B4CkYRa/q2vovcObikSxmsJKj6cTHQmgUYoFFQ/9ch1cp1NgC+Qtl+jxdiFvryWeTNGQVg+Vi9yDbquMU9bdLxIT/wx9qP8Nff49tDSj6ydq12a1uVOZVbbjD9eTHuNLzO/MKnVJNo9cvgcAl3xngQ==)
+[Playground](https://arbitre.jdx.dev/#eNp8kM1KxDAUhfd9irNyIaS6zmoewTeQTHNpI703JSdxxreXMLUUBVfhOz/kcLN5bI3LMHzkK/0AVGHtL0Apn2kSPgiwOdn9B4CkYRa/q2vovcObikSxmsJKj6cTHQmgUYoFFQ/9ch1cp1NgC+Qtl+jxdiFvryWeTNGQVg+Vi9yDbquMU9bdLxIT/wx9qP8Nff49tDSj6ydq12a1uVOZVbbjD9eTHuNLzO/MKnVJNo9cvgcAl3xngQ==)
 
-jactionlint also checks the use of anchors and aliases. This example has an unused anchor (`unused-anchor`) and a recursive alias (`recursive-alias`). Its output also has two `workflow-syntax` findings: the anchored `env:` has no value, and the alias `*recursive` stands where `env:` needs a mapping.
+arbitre also checks the use of anchors and aliases. This example has an unused anchor (`unused-anchor`) and a recursive alias (`recursive-alias`). Its output also has two `workflow-syntax` findings: the anchored `env:` has no value, and the alias `*recursive` stands where `env:` needs a mapping.
 
 Example input:
 
@@ -729,7 +729,7 @@ test.yaml:22:14: recursive alias "recursive" is found. anchor was declared at li
    |              ^~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpsj8FqwzAQRO/+ijkUHwp27/qZothLomKvxI7kFEL+vYjGwiE5mRm/p92N6pAKL133E090HZCFuX4Bim1hEv4nQM9Bf/cAhNWfxT3axVev/ZtMZtEc/EKH/pAaARSKqV/F4eN2A2UyyRxri/v9wCVPXqPNz9ze7qwV5VCvKaeiuQyHhZgltSOGSjqMX3O86hL9PPLSholuDp+v6zappLdK/07pTaZiDJs0+PEK4yrfnCyk/Dq9WX8DAAHceU8=)
+[Playground](https://arbitre.jdx.dev/#eNpsj8FqwzAQRO/+ijkUHwp27/qZothLomKvxI7kFEL+vYjGwiE5mRm/p92N6pAKL133E090HZCFuX4Bim1hEv4nQM9Bf/cAhNWfxT3axVev/ZtMZtEc/EKH/pAaARSKqV/F4eN2A2UyyRxri/v9wCVPXqPNz9ze7qwV5VCvKaeiuQyHhZgltSOGSjqMX3O86hL9PPLSholuDp+v6zappLdK/07pTaZiDJs0+PEK4yrfnCyk/Dq9WX8DAAHceU8=)
 
 An alias whose anchor is not defined is a YAML syntax error, which is reported as `yaml-syntax` at the alias. `yaml-syntax` is also the rule ID for any other workflow file that is not valid YAML.
 
@@ -756,7 +756,7 @@ test.yaml:9:14: could not parse as YAML: unknown anchor 'credentials' referenced
   |              ^~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNosyjEOwjAMheE9p3gzUsqe26TEUkGRXeXZcH1k6PQP/2facAaPUl62sxXAhZ4FVihrgthDPers+X6LLif/CqgpG7b7sI9O62PjcS1A9N1weywZov7sk98BAKp1Iic=)
+[Playground](https://arbitre.jdx.dev/#eNosyjEOwjAMheE9p3gzUsqe26TEUkGRXeXZcH1k6PQP/2facAaPUl62sxXAhZ4FVihrgthDPers+X6LLif/CqgpG7b7sI9O62PjcS1A9N1weywZov7sk98BAKp1Iic=)
 
 A `<<:` key that merges the mapping of an alias into another mapping is reported as `merge-key`, because GitHub Actions does not support the YAML merge key: `GitHub Actions does not support YAML merge key "<<"`. Write the merged keys in the mapping instead.
 
@@ -790,7 +790,7 @@ test.yaml:11:17: "serverr" is not the ID of a preceding background step. "wait" 
    |                 ^~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpczssNAjEMBND7VjG3nNKA26CCJGuxwOKs/KF+FD4R4mTJz6NxF8IRti3XXo0WwNl8TEBDLA+PGuKR9zLsReZ82PsKyJByZ8LJizqM9cH6IeCy0v9KQwjcto5kI5Km1NJuZ+0hK8E1eBb8RMYPlqa0Io33b4c+BwCanjvx)
+[Playground](https://arbitre.jdx.dev/#eNpczssNAjEMBND7VjG3nNKA26CCJGuxwOKs/KF+FD4R4mTJz6NxF8IRti3XXo0WwNl8TEBDLA+PGuKR9zLsReZ82PsKyJByZ8LJizqM9cH6IeCy0v9KQwjcto5kI5Km1NJuZ+0hK8E1eBb8RMYPlqa0Io33b4c+BwCanjvx)
 
 Steps can run in parallel. A step with `background: true` starts, and the job goes on with the next step without waiting for it. `wait: <id>` (or a list of IDs) pauses the job until the named background steps are done, `wait-all:` until all of them are done, and `cancel: <id>` stops one background step. `parallel:` holds a list of steps that run at the same time.
 
@@ -836,7 +836,7 @@ test.yaml:9:24: outputs and results of the background step "server" are not avai
 
 **Fix.** Move the step that reads the value after the `wait` step that names the background step, or add a `wait-all:` step before it.
 
-**What is not reported.** A step whose `background:` is an expression is not tracked, because jactionlint cannot tell whether it runs in the background. Only the expressions of the later steps of the same job are looked at.
+**What is not reported.** A step whose `background:` is an expression is not tracked, because arbitre cannot tell whether it runs in the background. Only the expressions of the later steps of the same job are looked at.
 
 **Related.** [Parallel steps](#check-parallel-step-refs) reports a `wait` or `cancel` step that names the wrong step.
 
@@ -884,9 +884,9 @@ test.yaml:13:38: unexpected end of input while parsing object property dereferen
    |                                      ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp0zUGKwzAMheF9TvEwA85kJgnZ5gBd9BaJEXVaY4VK7ib47kXtOisJ/g8e5xl7kdjceZW5AZRE7QLPkqW3XtaStfRpsfZJorTLVwG9yRkUIsP/HAdcpJTYoVZ/Rib8YToBzoDyVTi3cZF42RJJ67tuTBwe/h/2hiVEGv0vanVnI7dNY1kHelHWwcbeAwDH30Qz)
+[Playground](https://arbitre.jdx.dev/#eNp0zUGKwzAMheF9TvEwA85kJgnZ5gBd9BaJEXVaY4VK7ib47kXtOisJ/g8e5xl7kdjceZW5AZRE7QLPkqW3XtaStfRpsfZJorTLVwG9yRkUIsP/HAdcpJTYoVZ/Rib8YToBzoDyVTi3cZF42RJJ67tuTBwe/h/2hiVEGv0vanVnI7dNY1kHelHWwcbeAwDH30Qz)
 
-jactionlint lexes and parses every expression in `${{ }}` with [the expression syntax of GitHub Actions](https://docs.github.com/en/actions/learn-github-actions/expressions). The four findings of the example are a string delimited by double quotes (only single quotes delimit a string), the operator `+` (GitHub Actions has no arithmetic operator), a missing closing parenthesis and an expression that ends in the middle of a property access.
+arbitre lexes and parses every expression in `${{ }}` with [the expression syntax of GitHub Actions](https://docs.github.com/en/actions/learn-github-actions/expressions). The four findings of the example are a string delimited by double quotes (only single quotes delimit a string), the operator `+` (GitHub Actions has no arithmetic operator), a missing closing parenthesis and an expression that ends in the middle of a property access.
 
 **Related.** [Type checks for expression syntax in `${{ }}`](#check-type-check-expression) report an expression that parses but has a wrong type. [Expressions written with the wrong delimiters](#check-malformed-expression-delimiters) reports text that is meant as an expression but is not delimited as one.
 
@@ -934,7 +934,7 @@ test.yaml:12:14: "{{ github.run_number }}" is not an expression: it has no `$`, 
    |              ^~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpkz7FqwzAQxvHdT/FhvNrdtTmgxIGmLanb1VjlGrkkctDpsgi9e1Eat4VMEvz+w3ezUzgL26L4mg2rAgjEIb+AF8d1DsSIC1Ifx2xXInf5aYC9XitUEYcpWDGNp0+kG712rUKF+ItsR6RF+3ajcKn/1IsbnJwM+X+R3r08tr1WKGNE8z4ehbiZTuOBkFJ5q7rnnR5W26c8JP/Tg5nc1TjQmZepdT5JgT7sjLKKm23fva2GvV6nu43l9wDlrVHO)
+[Playground](https://arbitre.jdx.dev/#eNpkz7FqwzAQxvHdT/FhvNrdtTmgxIGmLanb1VjlGrkkctDpsgi9e1Eat4VMEvz+w3ezUzgL26L4mg2rAgjEIb+AF8d1DsSIC1Ifx2xXInf5aYC9XitUEYcpWDGNp0+kG712rUKF+ItsR6RF+3ajcKn/1IsbnJwM+X+R3r08tr1WKGNE8z4ehbiZTuOBkFJ5q7rnnR5W26c8JP/Tg5nc1TjQmZepdT5JgT7sjLKKm23fva2GvV6nu43l9wDlrVHO)
 
 **What is reported.** The text `${ github.ref }`, `$ {{ github.sha }}` and `{{ github.sha }}` is passed on as it is: the environment variable, the input of the action or the condition then holds the text of the typo, and nothing says so. The rule reports such text when the text inside starts with the name of a context (`github`, `env`, `vars`, `secrets`, `matrix`, `needs`, `steps`, `job`, `jobs`, `runner`, `inputs`, `strategy`) followed by a property, or with a function of expressions (`format(`, `contains(`, `fromJSON(`, ...).
 
@@ -953,7 +953,7 @@ The rule looks at the keys that take an expression:
 <a id="check-type-check-expression"></a>
 ## Type checks for expression syntax in `${{ }}`
 
-The rules `expression-type` and `undefined-property` (both in the `correctness` profile) report an expression in `${{ }}` whose types do not fit: an index of the wrong type, a property read from a value that is not an object, a property that an object does not have, or an object, an array or null that is evaluated into text. jactionlint checks the types of every expression, and more strictly than GitHub Actions does at run time:
+The rules `expression-type` and `undefined-property` (both in the `correctness` profile) report an expression in `${{ }}` whose types do not fit: an index of the wrong type, a property read from a value that is not an object, a property that an object does not have, or an object, an array or null that is evaluated into text. arbitre checks the types of every expression, and more strictly than GitHub Actions does at run time:
 
 - Where a string is expected, only a string, a number or `any` is accepted.
 - Where a number is expected, only a number or `any` is accepted.
@@ -998,11 +998,11 @@ test.yaml:13:20: object, array, and null values should not be evaluated in templ
    |                    ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8yzEKwzAMheE9p3hDIVNMZ1+ldIiDqB2KZCwppYTcvbidm+kN//eEI6prHlZJGgfASK0v0Jx16t2Ts/n0nHv7JjWq+lPA1GUELVkwXvYdxNvtesdxjP/EKikswjYXphZEz+yjWPYUGlXRYtLeQV5M7exCvPX8GQCnCkLw)
+[Playground](https://arbitre.jdx.dev/#eNp8yzEKwzAMheE9p3hDIVNMZ1+ldIiDqB2KZCwppYTcvbidm+kN//eEI6prHlZJGgfASK0v0Jx16t2Ts/n0nHv7JjWq+lPA1GUELVkwXvYdxNvtesdxjP/EKikswjYXphZEz+yjWPYUGlXRYtLeQV5M7exCvPX8GQCnCkLw)
 
 **What is reported.** The four findings of the example: `env[0]` indexes an object with a number (`expression-type`), `job.container.os` reads a property that the type of `job.container` does not have (`undefined-property`), `github.repository.owner` reads a property of a string (`expression-type`), and `${{ env }}` evaluates an object (`expression-type`).
 
-GitHub Actions replaces an object with the string `'Object'`, an array with the string `'Array'` and null with the empty string, so `echo '${{ env }}'` becomes `echo 'Object'`. Such a conversion is a bug in almost every case, and jactionlint reports it. To print the content of an object or an array, use `toJSON()`:
+GitHub Actions replaces an object with the string `'Object'`, an array with the string `'Array'` and null with the empty string, so `echo '${{ env }}'` becomes `echo 'Object'`. Such a conversion is a bug in almost every case, and arbitre reports it. To print the content of an object or an array, use `toJSON()`:
 
 ```
 echo '${{ toJSON(github.event) }}'
@@ -1028,7 +1028,7 @@ An object is strict or not. Reading a property that a strict object does not hav
 
 #### Expanding an object or array with one expression
 
-A whole object or array can be expanded by one `${{ }}`. In the example, the object `matrix.env_object` is expanded at `env:`, and jactionlint checks the type of the expanded value: a string cannot be expanded as an object.
+A whole object or array can be expanded by one `${{ }}`. In the example, the object `matrix.env_object` is expanded at `env:`, and arbitre checks the type of the expanded value: a string cannot be expanded as an object.
 
 Example input:
 
@@ -1063,7 +1063,7 @@ test.yaml:19:14: type of expression at "env" must be object but found type strin
    |              ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqckD8LgzAUxHc/xSGCU/oBAh10EDqluHUqKsE/tIkkL6VF8t1LULHi1inckbv3e08rjtHZLhp0bXkEkLQUXsCSqUi2n1kBz4pM/14VINXrbsn0qt08gCEthDjnWZke3evlJtJdga4H2dC+oBCCI8/KoxnyEQAYpywL7K52ihx7VIF7wZajXQtZ+Mkhm04jTgoh4t/pHMk0LXudNhp4/198vga8/w4AgQRZVA==)
+[Playground](https://arbitre.jdx.dev/#eNqckD8LgzAUxHc/xSGCU/oBAh10EDqluHUqKsE/tIkkL6VF8t1LULHi1inckbv3e08rjtHZLhp0bXkEkLQUXsCSqUi2n1kBz4pM/14VINXrbsn0qt08gCEthDjnWZke3evlJtJdga4H2dC+oBCCI8/KoxnyEQAYpywL7K52ihx7VIF7wZajXQtZ+Mkhm04jTgoh4t/pHMk0LXudNhp4/198vga8/w4AgQRZVA==)
 
 **Related.** [Expressions for a whole mapping or list](#check-whole-value-expressions) lists the keys that accept such an expression.
 
@@ -1106,14 +1106,14 @@ test.yaml:16:17: "bool" value cannot be compared to "number" value with ">" oper
    |                 ^~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpsj81KwDAQhO99ihGEnFo8eQjUV5Gmbtto3C3NxiIl7y7pH4jednc+ZmaFbQWssnwMQdbXvguhHADPc9J4zID6T5Kk1wro90wWTiRQx1X1Lm5nleIJLYljLWyRXGJNdeiKtktRab6d60JaUD8JTImntwdzx/jB4nHbMHqdkmvoi1jRtjC/Ghvk/J/d2Ro+QkUQhMe/1sejzcW+4PkJOf8MAEdGU1w=)
+[Playground](https://arbitre.jdx.dev/#eNpsj81KwDAQhO99ihGEnFo8eQjUV5Gmbtto3C3NxiIl7y7pH4jednc+ZmaFbQWssnwMQdbXvguhHADPc9J4zID6T5Kk1wro90wWTiRQx1X1Lm5nleIJLYljLWyRXGJNdeiKtktRab6d60JaUD8JTImntwdzx/jB4nHbMHqdkmvoi1jRtjC/Ghvk/J/d2Ro+QkUQhMe/1sejzcW+4PkJOf8MAEdGU1w=)
 
-GitHub Actions supports the operators `==`, `!=`, `>`, `>=`, `<` and `<=` for operands of any type. When the types differ, the operands are implicitly converted to numbers before the comparison (see [the operators of GitHub Actions](https://docs.github.com/en/actions/learn-github-actions/expressions#operators)). Some comparisons are meaningless, and jactionlint reports them:
+GitHub Actions supports the operators `==`, `!=`, `>`, `>=`, `<` and `<=` for operands of any type. When the types differ, the operands are implicitly converted to numbers before the comparison (see [the operators of GitHub Actions](https://docs.github.com/en/actions/learn-github-actions/expressions#operators)). Some comparisons are meaningless, and arbitre reports them:
 
 - Objects and arrays are converted to `NaN`, so comparing an object or an array with a value of another type is always false.
 - Comparing booleans, null, objects and arrays with `>`, `>=`, `<` or `<=` makes no sense.
 
-**What is not reported.** GitHub Actions has some more surprising behaviors, which jactionlint accepts to avoid false findings:
+**What is not reported.** GitHub Actions has some more surprising behaviors, which arbitre accepts to avoid false findings:
 
 - `0 == null`, `'0' == null` and `false == null` are true, because both sides are converted to `0`.
 - `'0' == false` and `0 == false` are true for the same reason.
@@ -1172,9 +1172,9 @@ test.yaml:15:51: 2nd argument of function call is not assignable. "object" canno
    |                                                   ^~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqckMFKxDAQhu/7FMMiRCXNA/RFPEpSBxPNziydGVcoeXeJBVGwPfSUw/99f36GaYSrST69cZLxBKAo2l+A2UiGnlsyUhtq7Nl3JIpXWSmAoZMj4JQZ3N2ygNE78Y2eJybFT4XW3Bb6WjRbCviBpLIBnjsoGmd9KprvXcZa2cON5/riPLjK3j1Aa+ddV/6Rj1n+z+rdjn6BWEgOjP5Rf38WiohhqDFhlfAYKF7Qg0PKkSa8IOla+jUA1HySLw==)
+[Playground](https://arbitre.jdx.dev/#eNqckMFKxDAQhu/7FMMiRCXNA/RFPEpSBxPNziydGVcoeXeJBVGwPfSUw/99f36GaYSrST69cZLxBKAo2l+A2UiGnlsyUhtq7Nl3JIpXWSmAoZMj4JQZ3N2ygNE78Y2eJybFT4XW3Bb6WjRbCviBpLIBnjsoGmd9KprvXcZa2cON5/riPLjK3j1Aa+ddV/6Rj1n+z+rdjn6BWEgOjP5Rf38WiohhqDFhlfAYKF7Qg0PKkSa8IOla+jUA1HySLw==)
 
-[Contexts](https://docs.github.com/en/actions/learn-github-actions/contexts) and [built-in functions](https://docs.github.com/en/actions/learn-github-actions/expressions#functions) are strongly typed, so a typo in a property access, a typo in a function name and an invalid call are all reported. jactionlint handles functions that
+[Contexts](https://docs.github.com/en/actions/learn-github-actions/contexts) and [built-in functions](https://docs.github.com/en/actions/learn-github-actions/expressions#functions) are strongly typed, so a typo in a property access, a typo in a function name and an invalid call are all reported. arbitre handles functions that
 
 - are overloaded (for example `contains(str, substr)` and `contains(array, item)`)
 - have optional parameters (for example `join(strings, sep)` and `join(strings)`)
@@ -1182,7 +1182,7 @@ test.yaml:15:51: 2nd argument of function call is not assignable. "object" canno
 
 Context names and function names are case-insensitive: `toJSON` and `toJson` are the same function.
 
-**Functions with a check of their own.** jactionlint checks some built-in functions further:
+**Functions with a check of their own.** arbitre checks some built-in functions further:
 
 - `format()`: the placeholders in the format string against the number of arguments, when the first argument is a string literal.
 - `fromJSON()`: the JSON string is valid, and the return value is typed from it, when the argument is a string literal.
@@ -1228,9 +1228,9 @@ test.yaml:14:31: broken JSON string is passed to fromJSON() at offset 23: unexpe
    |                               ^~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMj0FL9DAQhu/7K95v+CAtZMVdb/kJHvSgt0Uk7aY20k5KJnGFkP8ure5R8DJzmPeZhzewwZJl3O3eQydmByQnad1AzCz7NfC/FAwxzPdPjw+NKnTxTGad53CR/WRXhDRNnvMnGcpd5pSn66Gq9qRm26sX1Lo9luQW+XYA+9Vj4PoxgDZTiLNNjSq3tRyq0jhoHDXuWtRKf4PK8cr9Bj2PXuAFFrK43tsJXbTcj/9+soAfDPrAyXqWZmsvgRt1otl6Jk3RTc6KI01n90Gq1XjzaczdTXTDK9vZtV8DAMITaRA=)
+[Playground](https://arbitre.jdx.dev/#eNqMj0FL9DAQhu/7K95v+CAtZMVdb/kJHvSgt0Uk7aY20k5KJnGFkP8ure5R8DJzmPeZhzewwZJl3O3eQydmByQnad1AzCz7NfC/FAwxzPdPjw+NKnTxTGad53CR/WRXhDRNnvMnGcpd5pSn66Gq9qRm26sX1Lo9luQW+XYA+9Vj4PoxgDZTiLNNjSq3tRyq0jhoHDXuWtRKf4PK8cr9Bj2PXuAFFrK43tsJXbTcj/9+soAfDPrAyXqWZmsvgRt1otl6Jk3RTc6KI01n90Gq1XjzaczdTXTDK9vZtV8DAMITaRA=)
 
-GitHub Actions has no syntax for an array or object constant, so workflows create one with `fromJSON()`. Because jactionlint types the result, the example reports the key `mac` that the constant does not have.
+GitHub Actions has no syntax for an array or object constant, so workflows create one with `fromJSON()`. Because arbitre types the result, the example reports the key `mac` that the constant does not have.
 
 <a id="check-contextual-step-object"></a>
 ## Contextual typing for `steps.<step_id>` objects
@@ -1281,14 +1281,14 @@ test.yaml:22:24: property "get_value" is not defined in object type {} [undefine
    |                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqskDFrhEAQhXt/xWMRrPQHLMQiTZIqKbQWNWs0mB1xZtKI/z3sxgQODo7jrprifd88eOQtFuUx+aSObQKIYwkXWNVzHnLt1IvmcxuyGJHKosK/HDAQWWTptoHFLVx8OGm+21ldcYCFb78c9j2LQoT+3Dz0WLh+pCtenHpmIHqItEFZwqRPL9Vz/di81tVbXZnDAKZ3i//Hd+w/6/Xk+1l5In9YJKNbL0572zg/AwAkVZJl)
+[Playground](https://arbitre.jdx.dev/#eNqskDFrhEAQhXt/xWMRrPQHLMQiTZIqKbQWNWs0mB1xZtKI/z3sxgQODo7jrprifd88eOQtFuUx+aSObQKIYwkXWNVzHnLt1IvmcxuyGJHKosK/HDAQWWTptoHFLVx8OGm+21ldcYCFb78c9j2LQoT+3Dz0WLh+pCtenHpmIHqItEFZwqRPL9Vz/di81tVbXZnDAKZ3i//Hd+w/6/Xk+1l5In9YJKNbL0572zg/AwAkVZJl)
 
 The outputs of a step are read through `steps.<step_id>` objects. The `steps` context is dynamic:
 
-- Reading the outputs of a step before it runs gives `null`, so jactionlint reports the read.
+- Reading the outputs of a step before it runs gives `null`, so arbitre reports the read.
 - Only the steps of the same job are accessible. Step objects are job-local, and the outputs of a job are read from other jobs through `needs`.
 
-Reading the outputs of the wrong step is a common mistake when steps are copied and their placeholders are not updated. jactionlint reports these reads.
+Reading the outputs of the wrong step is a common mistake when steps are copied and their placeholders are not updated. arbitre reports these reads.
 
 The first finding of the example, `unused-job-output`, is not about `steps`: no other job reads `needs.test.outputs.foo`. See [Unused job outputs](#check-unused-job-output).
 
@@ -1330,9 +1330,9 @@ test.yaml:18:23: property "cache_hit" is not defined in object type {cache-hit: 
    |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkjsFKxDAQhu99iv8grBbaXjzNyZOvIdk4OLElCc6MIsu+uyRd6lUwlzDzfT//lEyorjIM7+WsNADGau0HPjzr1AQ/ezafttBYR2pcdbeAqZkEjlJwd7nscI4hCs/FrbrdpkmS4Xo9Yq6shBAtlaxLV54+H28YSK+Evjw2X8mEjglY+Zt6pQSV57Sx3p/GcRnnrcT19PDb1V4NJoR5qSGu4Y31v9f/Mfayx34GAIltbNw=)
+[Playground](https://arbitre.jdx.dev/#eNqkjsFKxDAQhu99iv8grBbaXjzNyZOvIdk4OLElCc6MIsu+uyRd6lUwlzDzfT//lEyorjIM7+WsNADGau0HPjzr1AQ/ezafttBYR2pcdbeAqZkEjlJwd7nscI4hCs/FrbrdpkmS4Xo9Yq6shBAtlaxLV54+H28YSK+Evjw2X8mEjglY+Zt6pQSV57Sx3p/GcRnnrcT19PDb1V4NJoR5qSGu4Y31v9f/Mfayx34GAIltbNw=)
 
-The `actions/cache` action sets the output `cache-hit`, which later steps read to know whether the cache was hit. In the first read of the example the cache step has not run, so `steps.cache` does not exist yet. After the step with the ID `cache` has run, `steps.cache` is typed `{conclusion: string; outcome: string; outputs: {cache-hit: string}}`. In the last read the output name has a typo, which jactionlint reports because the properties of `steps.cache.outputs` are typed. For an action that is not popular, `--online` reads its outputs from GitHub: see [Inputs and outputs of any action (online)](#check-remote-action-metadata).
+The `actions/cache` action sets the output `cache-hit`, which later steps read to know whether the cache was hit. In the first read of the example the cache step has not run, so `steps.cache` does not exist yet. After the step with the ID `cache` has run, `steps.cache` is typed `{conclusion: string; outcome: string; outputs: {cache-hit: string}}`. In the last read the output name has a typo, which arbitre reports because the properties of `steps.cache.outputs` are typed. For an action that is not popular, `--online` reads its outputs from GitHub: see [Inputs and outputs of any action (online)](#check-remote-action-metadata).
 
 **Local actions.** The same strict typing applies to a local action. The example defines the action `.github/actions/my-action-with-output/action.yaml`, which declares one output.
 
@@ -1455,9 +1455,9 @@ test.yaml:34:24: property "os" is not defined in object type {} [undefined-prope
    |                        ^~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMUk1v6yAQvOdXzOFJJFJsKU+xIiG9XxK9A7FxQmsDYiFplfLfK+JQ58NVe0K7zCyzMxjNYQMdZi9mR3wGeEk+nQB5J7zcvw8V0Avv1FuuAEMc27AL2oeiE4m3xEnpxpzoWv//wmrTSI7tar3EqhrbVtSvYi/HmUABLXrJwVpj2E0fMNYro0XH4V2QU5SdcN9RWtHRyFG67kLz+O5F46q6m6Btz7Epq3J9abugqUie/Tmfr4aUhhDj1TFpKQ8tEphD1gcDdgO3nfCtcT1iZD9BB3vKRh6f0R83OgdmCuRRF3tCpTVxlI7Uwx6XiylGTgkT0pLziBHzbPW/CVC+Q4yLyZ217bMkKAJZWatWyWbUotrh+dpoL5SmeRZt+yXYpqzYYkgh/bu//D6su0/6+6QGAz8HAKxO5N4=)
+[Playground](https://arbitre.jdx.dev/#eNqMUk1v6yAQvOdXzOFJJFJsKU+xIiG9XxK9A7FxQmsDYiFplfLfK+JQ58NVe0K7zCyzMxjNYQMdZi9mR3wGeEk+nQB5J7zcvw8V0Avv1FuuAEMc27AL2oeiE4m3xEnpxpzoWv//wmrTSI7tar3EqhrbVtSvYi/HmUABLXrJwVpj2E0fMNYro0XH4V2QU5SdcN9RWtHRyFG67kLz+O5F46q6m6Btz7Epq3J9abugqUie/Tmfr4aUhhDj1TFpKQ8tEphD1gcDdgO3nfCtcT1iZD9BB3vKRh6f0R83OgdmCuRRF3tCpTVxlI7Uwx6XiylGTgkT0pLziBHzbPW/CVC+Q4yLyZ217bMkKAJZWatWyWbUotrh+dpoL5SmeRZt+yXYpqzYYkgh/bu//D6su0/6+6QGAz8HAKxO5N4=)
 
-jactionlint types the `matrix` context from the `matrix:` section of the job. The type of a matrix value is deduced from the elements of its array. When the elements are objects, their properties are checked strictly, like `package.name` in the example. The values that `include:` adds are supported, and the `matrix` of another job is not accessible. When `strategy` is one expression, `matrix` is any object and none of its properties is reported (see [Expressions for a whole mapping or list](#check-whole-value-expressions)).
+arbitre types the `matrix` context from the `matrix:` section of the job. The type of a matrix value is deduced from the elements of its array. When the elements are objects, their properties are checked strictly, like `package.name` in the example. The values that `include:` adds are supported, and the `matrix` of another job is not accessible. When `strategy` is one expression, `matrix` is any object and none of its properties is reported (see [Expressions for a whole mapping or list](#check-whole-value-expressions)).
 
 When the elements of an array do not have the same type, the type of the matrix value falls back to `any`:
 
@@ -1550,11 +1550,11 @@ test.yaml:33:24: property "build" is not defined in object type {} [undefined-pr
    |                        ^~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkkUFOxDAMRfdzir9A6ob2ALkKQqglhnRU4qh2xGLUuyNnMqmAESBmUamu7f/+dzk6pCzhcORJ3AGYo+i4LPYKcNaUVc5F65F36IZh6MrnNUfpTSZPOWrul1FJtLREKbXl3iYd6DkwuqoE4TfSMMdX00orpXGlq+jau51sKvZ8Rn8buzudEIm8DJU8VEOX2mPbbHPK8+LPpDLv8FDD3V9MP14LZHt6c5pC36PgfdaA3Xt10ry3H4htwxg9/hzzhwN9hbww/75klp+OPNVJ1kCr+/8dduFykebFKjXGxwDMHOsV)
+[Playground](https://arbitre.jdx.dev/#eNqkkUFOxDAMRfdzir9A6ob2ALkKQqglhnRU4qh2xGLUuyNnMqmAESBmUamu7f/+dzk6pCzhcORJ3AGYo+i4LPYKcNaUVc5F65F36IZh6MrnNUfpTSZPOWrul1FJtLREKbXl3iYd6DkwuqoE4TfSMMdX00orpXGlq+jau51sKvZ8Rn8buzudEIm8DJU8VEOX2mPbbHPK8+LPpDLv8FDD3V9MP14LZHt6c5pC36PgfdaA3Xt10ry3H4htwxg9/hzzhwN9hbww/75klp+OPNVJ1kCr+/8dduFykebFKjXGxwDMHOsV)
 
 A job runs after all jobs in [`needs:`](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#jobsjob_idneeds) are done. Their outputs are read through [the `needs` context](https://docs.github.com/en/actions/learn-github-actions/contexts#needs-context), and only by a job that lists them in its own `needs:`, not through another job.
 
-jactionlint types `needs` contextually, by looking at the `outputs:` section and the `needs:` section of each job. For each needed job, `needs.<job_id>.outputs.<name>` and `needs.<job_id>.result` are known.
+arbitre types `needs` contextually, by looking at the `outputs:` section and the `needs:` section of each job. For each needed job, `needs.<job_id>.outputs.<name>` and `needs.<job_id>.result` are known.
 
 The output of the example has one more finding that is not about typing: `gate-job-skipped-on-failure` reports that the job `build` reads `needs` without an `if:` that has a status check function. See [Gate jobs that are skipped when a job fails](#check-gate-job-skipped-on-failure).
 
@@ -1613,11 +1613,11 @@ test.yaml:14:29: property "nubmer" is not defined in github.event.workflow_run.p
    |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqcj09Lw0AQxe/9FEMRqtIsnnP15GcoIWS3o0ndzKzzxyCl312SotKDRTzO2/fb9x5TvQKYWF6fM0+t+HL/KFrD7vGpWTT7KDjficeS0XDfrA4cdQYEC4udUXHSiqkGj07mVe4M1ZYnNSx6dgFUs7MGTD3D+uZ4hJfBeo8B35EsTCxfjUJiStl1YILTaf1X/HtR6LHbt1G61F/jDzzQ7e+fFM+5FXxzVNNwH8jjiLKFzRY2d//rdbELrnsv4ncPTSAfI8oc/DkANsuZCg==)
+[Playground](https://arbitre.jdx.dev/#eNqcj09Lw0AQxe/9FEMRqtIsnnP15GcoIWS3o0ndzKzzxyCl312SotKDRTzO2/fb9x5TvQKYWF6fM0+t+HL/KFrD7vGpWTT7KDjficeS0XDfrA4cdQYEC4udUXHSiqkGj07mVe4M1ZYnNSx6dgFUs7MGTD3D+uZ4hJfBeo8B35EsTCxfjUJiStl1YILTaf1X/HtR6LHbt1G61F/jDzzQ7e+fFM+5FXxzVNNwH8jjiLKFzRY2d//rdbELrnsv4ncPTSAfI8oc/DkANsuZCg==)
 
 The type of `github.event` stays an untyped object, but the names are checked on the top level and in the objects below it (`github.event.pull_request`, `github.event.workflow_run.head_commit`, the elements of `github.event.commits` and so on), down to three levels of objects, which is as far as the payloads are known for certain. The names come from the JSON schemas of the webhooks of [octokit/webhooks](https://github.com/octokit/webhooks/tree/main/payload-schemas) and from the webhooks of [the OpenAPI description of the REST API of GitHub](https://github.com/github/rest-api-description). A property is known when either of them has it, in the payload of any activity type of any event.
 
-**What is not checked.** To keep a false finding out of the default profile, jactionlint does not check:
+**What is not checked.** To keep a false finding out of the default profile, arbitre does not check:
 
 - the contents of an account, an app, an installation or a licence (`sender`, `pull_request.user`, `organization`, ...), because GitHub adds properties to them from time to time. The property itself (`github.event.sender`) is checked
 - objects that are arbitrary or hold the old values of an edit: `changes`, `inputs`, `client_payload` and the `payload` of a deployment, and everything deeper than three levels of objects
@@ -1689,7 +1689,7 @@ test.yaml:27:15: type of expression at "with" must be object but found type stri
    |               ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMkU1PMkEQhO/8ij68CS8HRmM87UmC+BUDhI+DJzIszc4ozGymuxcNzH83Cyyo2RhPm2xVPanq8S6BXMg0Xv2ckgYAI3H5BQjiqF3q/7ZbWGsO9l15ghj3KnHQjNnHQV4Gv34aD/r/Cx1IjSejzqR3/9KqzAtcalkxHcB7dF1uNO3Pbnt3nenzZHzKpt6xtg5DFbZrnWECzi8wubo8/sx9YKpjDgejLzB0RYUprdYRBoYYv41EV8Bud+Y0t7HZOu/G/LSjDUJICeiUrXd0kerU4E1xfZQBNpZNXatup/vQmz32h9NTuU3wLvtxeZmLY2mvdPkqv51930oRsuTKC+fCpCrrH6sbTN+8cH37zLKRuSKjIcbPAQCqSa3j)
+[Playground](https://arbitre.jdx.dev/#eNqMkU1PMkEQhO/8ij68CS8HRmM87UmC+BUDhI+DJzIszc4ozGymuxcNzH83Cyyo2RhPm2xVPanq8S6BXMg0Xv2ckgYAI3H5BQjiqF3q/7ZbWGsO9l15ghj3KnHQjNnHQV4Gv34aD/r/Cx1IjSejzqR3/9KqzAtcalkxHcB7dF1uNO3Pbnt3nenzZHzKpt6xtg5DFbZrnWECzi8wubo8/sx9YKpjDgejLzB0RYUprdYRBoYYv41EV8Bud+Y0t7HZOu/G/LSjDUJICeiUrXd0kerU4E1xfZQBNpZNXatup/vQmz32h9NTuU3wLvtxeZmLY2mvdPkqv51930oRsuTKC+fCpCrrH6sbTN+8cH37zLKRuSKjIcbPAQCqSa3j)
 
 **Where an expression is valid.** The schema of GitHub Actions gives some keys a list of contexts, and a value that is one expression `${{ }}` is valid there instead of the mapping or the list. These are `strategy` and its `matrix`, `include` and `exclude`, `env`, the `run` section of `defaults` of a job, `container` and `services` (the whole value, `env`, `credentials`, `ports` and `volumes`), `concurrency`, `environment`, `runs-on` and `with` of a step. An expression is not valid for `defaults` of a workflow, `with` and `secrets` of a job that calls a reusable workflow, `needs`, `steps` and `permissions`, which have no contexts.
 
@@ -1772,14 +1772,14 @@ test.yaml:32:33: calling function "success" is not allowed here. "success" is on
    |                                 ^~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8j01q60AQhPdzilo88MtCOoA2IYGELAyG+ASS3LKUjGdE/8QxRncPI1uWCDiroaa+7qqOoUBv0jq3o6Y0r1I4gC2kB5CWvC/w73wGha98+/ayXmMYnPuI1UgqiV5R5VJpf7oo4FAqd9+TAnYdU62RT/MXkI2r9522VuXHyJ+Nj8cU8BthC4E4Vzr0k80WJEv9rbKglvkylRmt5S1XdE69dxOA9DGBr5vNDD0/vU+IKPW3xdly4q+pe8ELO5UE1W3Eamt1TSKPIysX8f8Bw7C60V1TzM7PAHL9fcg=)
+[Playground](https://arbitre.jdx.dev/#eNp8j01q60AQhPdzilo88MtCOoA2IYGELAyG+ASS3LKUjGdE/8QxRncPI1uWCDiroaa+7qqOoUBv0jq3o6Y0r1I4gC2kB5CWvC/w73wGha98+/ayXmMYnPuI1UgqiV5R5VJpf7oo4FAqd9+TAnYdU62RT/MXkI2r9522VuXHyJ+Nj8cU8BthC4E4Vzr0k80WJEv9rbKglvkylRmt5S1XdE69dxOA9DGBr5vNDD0/vU+IKPW3xdly4q+pe8ELO5UE1W3Eamt1TSKPIysX8f8Bw7C60V1TzM7PAHL9fcg=)
 
 Some contexts are available only at some keys. For example, the `env` context is not available at `jobs.<job_id>.env`, but it is available at `jobs.<job_id>.steps.env`. Some functions are special in the same way:
 
 - `success()`, `failure()`, `always()` and `cancelled()` are available only in the `if:` of a job and of a step.
 - `hashFiles()` is available only at the keys of a step: `name`, `if`, `env`, `run`, `with`, `working-directory`, `timeout-minutes` and `continue-on-error`.
 
-[The context availability table of GitHub](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs#context-availability) lists which contexts and special functions are available at which workflow keys. jactionlint reports a context or a special function that is used where the table does not list it. The finding says which contexts are available at that key or, for a special function, at which keys the function is available.
+[The context availability table of GitHub](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs#context-availability) lists which contexts and special functions are available at which workflow keys. arbitre reports a context or a special function that is used where the table does not list it. The finding says which contexts are available at that key or, for a special function, at which keys the function is available.
 
 **Related.** [Expressions for a whole mapping or list](#check-whole-value-expressions) applies the same table to a value that is one expression.
 
@@ -1839,7 +1839,7 @@ test.yaml:29:13: if: condition "${{ github.event_name == 'push' }} && ${{ github
    |             ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNq0zz1OxDAQBeA+p3hYyK7CASxtw484ATVyYEKM1vZqZ0yz+O7Iy18iohBAVFH03nwzTtFil3lomsfUsW0AIZb6BfY5clsLuctRcrt1NTtGLLTj1xbQ1qYF3Q0J6vLq/Ob6BKeHAx68DLk7oyeKchtdIJSi3mYA31v0bss0o5iLFIIXeD4eR/dmMjaPbzYwtW1Qys/N548/LNl/g//jcPU9CrWGhSQE5+OUX5K1fo/31H+GY+QXG1e8R+tx6+tylPIyANrl1qA=)
+[Playground](https://arbitre.jdx.dev/#eNq0zz1OxDAQBeA+p3hYyK7CASxtw484ATVyYEKM1vZqZ0yz+O7Iy18iohBAVFH03nwzTtFil3lomsfUsW0AIZb6BfY5clsLuctRcrt1NTtGLLTj1xbQ1qYF3Q0J6vLq/Ob6BKeHAx68DLk7oyeKchtdIJSi3mYA31v0bss0o5iLFIIXeD4eR/dmMjaPbzYwtW1Qys/N548/LNl/g//jcPU9CrWGhSQE5+OUX5K1fo/31H+GY+QXG1e8R+tx6+tylPIyANrl1qA=)
 
 **What is reported.**
 
@@ -1959,9 +1959,9 @@ test.yaml:15:3: unknown Webhook event "pullreq". see https://docs.github.com/en/
    |   ^~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpcjkGuwyAMRPecYtaRIHvfhuT7h1QIU2wq9fYVJJt2NbLf6NlSyAG1axoJbC2WPRH+ReZcoyWlGavJ+rX251Gk8S89VTvrpbN3ZSXsjaPxnwMaZ47KN42HEl5LWMIyv8i58ZOce8g2BcZqV7X1ol4KoW+9WPc5DjaRGtf7HOBHk8B7EoQQPgMAdVRCRg==)
+[Playground](https://arbitre.jdx.dev/#eNpcjkGuwyAMRPecYtaRIHvfhuT7h1QIU2wq9fYVJJt2NbLf6NlSyAG1axoJbC2WPRH+ReZcoyWlGavJ+rX251Gk8S89VTvrpbN3ZSXsjaPxnwMaZ47KN42HEl5LWMIyv8i58ZOce8g2BcZqV7X1ol4KoW+9WPc5DjaRGtf7HOBHk8B7EoQQPgMAdVRCRg==)
 
-At `on:`, webhook events trigger the workflow. The [webhook event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#webhook-events) defines which events exist and which activity types each of them accepts at `types:`. The events and the activity types that jactionlint knows are built into the binary.
+At `on:`, webhook events trigger the workflow. The [webhook event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#webhook-events) defines which events exist and which activity types each of them accepts at `types:`. The events and the activity types that arbitre knows are built into the binary.
 
 **What is reported.**
 
@@ -2081,7 +2081,7 @@ test.yaml:39:24: property "massage" is not defined in object type {age: string; 
    |                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMkcFOwzAMhu97Cmvi2j5Ar5y5cUMIOa3XmrZ2VTsd07R3R+0CEwpM3KzPn538iUq1Azjq3B8GPb41bBN63a0QgGWKbtcagJuvCsBPE1Xg9OEJ9SxZu+6Ua0pQcKS7AoBOzip2swAKeMYRf4An7m8jDR0wDl7BY6eBEx7JDNvsNPOZpU1woTmoZU5QHQgl338iS/CXzRLHQHM+5ESy271r2DI5mV8n5yhWqFQQQxSPxYBrb2uZ0/T9AsVqVkB1p7B/OJ/Th5QjbgHhctn/ZZIsL8lOUV//qWN7X23ZuxhKWki8zC/0OQCbKqYK)
+[Playground](https://arbitre.jdx.dev/#eNqMkcFOwzAMhu97Cmvi2j5Ar5y5cUMIOa3XmrZ2VTsd07R3R+0CEwpM3KzPn538iUq1Azjq3B8GPb41bBN63a0QgGWKbtcagJuvCsBPE1Xg9OEJ9SxZu+6Ua0pQcKS7AoBOzip2swAKeMYRf4An7m8jDR0wDl7BY6eBEx7JDNvsNPOZpU1woTmoZU5QHQgl338iS/CXzRLHQHM+5ESy271r2DI5mV8n5yhWqFQQQxSPxYBrb2uZ0/T9AsVqVkB1p7B/OJ/Th5QjbgHhctn/ZZIsL8lOUV//qWN7X23ZuxhKWki8zC/0OQCbKqYK)
 
 [`workflow_dispatch`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) starts a workflow manually. The event can have parameters called inputs. Each input has a name, a description, a default value and an [input type](https://github.blog/changelog/2021-11-10-github-actions-input-types-for-manual-workflows/).
 
@@ -2197,9 +2197,9 @@ test.yaml:14:9: '.' and '..' are not allowed in glob path. note: filter pattern 
    |         ^~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpMjMGqAyEMRfd+xd0J76FDl/VXSgs6OJVSEtGk9PPL6MZVODmHyxQMULWX8wKpRdpL7pMAB/s4mJ0dLPG5ms/fv13odnWX+3zUKGUp/XYwbyk2L18x5sVpSMldZtSUumMK0KQk6t7xdEN1yXWZakoBeS8M7/1vADXfMEo=)
+[Playground](https://arbitre.jdx.dev/#eNpMjMGqAyEMRfd+xd0J76FDl/VXSgs6OJVSEtGk9PPL6MZVODmHyxQMULWX8wKpRdpL7pMAB/s4mJ0dLPG5ms/fv13odnWX+3zUKGUp/XYwbyk2L18x5sVpSMldZtSUumMK0KQk6t7xdEN1yXWZakoBeS8M7/1vADXfMEo=)
 
-For filtering branches, tags and paths in webhook events, the [glob syntax](https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#filter-pattern-cheat-sheet) is available. jactionlint validates the patterns of `branches:`, `branches-ignore:`, `tags:`, `tags-ignore:`, `paths:` and `paths-ignore:` in a workflow. It reports:
+For filtering branches, tags and paths in webhook events, the [glob syntax](https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#filter-pattern-cheat-sheet) is available. arbitre validates the patterns of `branches:`, `branches-ignore:`, `tags:`, `tags-ignore:`, `paths:` and `paths-ignore:` in a workflow. It reports:
 
 - invalid syntax, such as a missing closing bracket of a character range `[..]`
 - invalid usage, such as `?` following `*` or the invalid character range `[9-1]`
@@ -2270,7 +2270,7 @@ test.yaml:10:9: warning: the entry "doc/**" of "paths-ignore" matches no file or
 
 <!-- Skip playground link -->
 
-The example is linted in a repository that has the directories `src` and `docs`, and not `source` and `doc`: the files of the example are the two blocks that start with `Example file:`. The output keeps only this rule: `jactionlint --select unmatched-paths-filter` prints it in such a repository. In the default profile the rule is off, and the entry `unmatched-paths-filter: warn` under `rules` of the [configuration file](config.md#rules) turns it on at the level `warn` (the profile `pedantic` turns it on too).
+The example is linted in a repository that has the directories `src` and `docs`, and not `source` and `doc`: the files of the example are the two blocks that start with `Example file:`. The output keeps only this rule: `arbitre --select unmatched-paths-filter` prints it in such a repository. In the default profile the rule is off, and the entry `unmatched-paths-filter: warn` under `rules` of the [configuration file](config.md#rules) turns it on at the level `warn` (the profile `pedantic` turns it on too).
 
 GitHub starts a workflow for a push or a pull request only when a changed file matches an entry of `paths`. When a directory is renamed or moved, or an entry has a typo (`.yml` for `.yaml`), the entry matches nothing, the workflow does not start for the files it was written for and nothing says so. The rule matches every entry of `paths` and `paths-ignore` of `push`, `pull_request` and `pull_request_target` against the files of the repository and reports the entries that match none.
 
@@ -2397,9 +2397,9 @@ test.yaml:9:17: invalid timezone "Asia/Somewhere" in schedule event. it must be 
   |                 ^~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpkzU0KAjEMBeB9T/F2hUJbQdxk5xk8wUwNdGSmkaZF8PRSf0BxF94X3pNCBtCU+dxXHjfgkaoUgt3BxT0cnP3N3Sf/l3iA+xagLRvfpTDBHnWZ4kk2vmWubI25yKxkgMbaXtu1F/Wjqs+9tO7XadiTtPFV6d3qxyeBUxaEEB4DAMYnMuQ=)
+[Playground](https://arbitre.jdx.dev/#eNpkzU0KAjEMBeB9T/F2hUJbQdxk5xk8wUwNdGSmkaZF8PRSf0BxF94X3pNCBtCU+dxXHjfgkaoUgt3BxT0cnP3N3Sf/l3iA+xagLRvfpTDBHnWZ4kk2vmWubI25yKxkgMbaXtu1F/Wjqs+9tO7XadiTtPFV6d3qxyeBUxaEEB4DAMYnMuQ=)
 
-A [scheduled event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#scheduled-events) starts a workflow at the times of a [POSIX cron expression](https://pubs.opengroup.org/onlinepubs/9699919799/utilities/crontab.html#tag_20_25_07). jactionlint checks the syntax of the expression (`invalid-cron`) and how often the job runs (`cron-too-frequent`). [The official documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#scheduled-events) says:
+A [scheduled event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#scheduled-events) starts a workflow at the times of a [POSIX cron expression](https://pubs.opengroup.org/onlinepubs/9699919799/utilities/crontab.html#tag_20_25_07). arbitre checks the syntax of the expression (`invalid-cron`) and how often the job runs (`cron-too-frequent`). [The official documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#scheduled-events) says:
 
 > The shortest interval you can run scheduled workflows is once every 5 minutes.
 
@@ -2473,7 +2473,7 @@ test.yaml:1:6: warning: "push" has no branch filter and "pull_request" is used t
 
 <!-- Skip playground link -->
 
-The output of the example is at the level `warn`, which this entry of the [configuration file](config.md#rules) sets. The default level is `error`, and the finding then has no `warning:` prefix. The example runs with a shared example configuration, and the output keeps only this rule: with the entry in your configuration file, `jactionlint --select duplicate-triggers` prints it.
+The output of the example is at the level `warn`, which this entry of the [configuration file](config.md#rules) sets. The default level is `error`, and the finding then has no `warning:` prefix. The example runs with a shared example configuration, and the output keeps only this rule: with the entry in your configuration file, `arbitre --select duplicate-triggers` prints it.
 
 A commit that is pushed to a branch of the repository that has a pull request starts the workflow twice, once for each event, and both runs say the same thing.
 
@@ -2547,7 +2547,7 @@ test.yaml:14:48: warning: "github.event_name == 'workflow_dispatch'" is always f
 
 <!-- Skip playground link -->
 
-The example enables the rule with this entry of the [configuration file](config.md#rules), which is how to turn it on in the default profile (the profile `pedantic` turns it on too). The example runs with a shared example configuration, and the output keeps only this rule: `jactionlint --select event-name-never-received` prints it as well.
+The example enables the rule with this entry of the [configuration file](config.md#rules), which is how to turn it on in the default profile (the profile `pedantic` turns it on too). The example runs with a shared example configuration, and the output keeps only this rule: `arbitre --select event-name-never-received` prints it as well.
 
 A run of a workflow has one event, and `github.event_name` is its name. When the workflow lists the events it runs on and never lists `pull_request`, the comparison `github.event_name == 'pull_request'` is always false: the step or the job never runs, or the comparison is a dead branch of a larger condition. It is a typo in the name, a trigger that was removed, or a condition copied from another workflow. Two comparisons with different events in one `&&` chain cannot both be true either. The rule reports them in every expression of the workflow, in `if:` conditions with or without `${{ }}` too.
 
@@ -2577,7 +2577,7 @@ jobs:
           - [self-hosted, linux, x64]
           # OK: Single preset label for self-hosted runner
           - arm64
-          # ERROR: Unknown label "gpu". Custom label must be defined in jactionlint.yaml config file
+          # ERROR: Unknown label "gpu". Custom label must be defined in arbitre.yaml config file
           - gpu
     runs-on: ${{ matrix.runner }}
     steps:
@@ -2593,25 +2593,25 @@ jobs:
 Output:
 
 ```
-test.yaml:10:13: label "linux-latest" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in jactionlint.yaml config file [unknown-runner-label]
+test.yaml:10:13: label "linux-latest" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in arbitre.yaml config file [unknown-runner-label]
    |
 10 |           - linux-latest
    |             ^~~~~~~~~~~~
-test.yaml:16:13: label "gpu" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in jactionlint.yaml config file [unknown-runner-label]
+test.yaml:16:13: label "gpu" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in arbitre.yaml config file [unknown-runner-label]
    |
 16 |           - gpu
    |             ^~~
-test.yaml:23:14: label "macos-10.13" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in jactionlint.yaml config file [unknown-runner-label]
+test.yaml:23:14: label "macos-10.13" is unknown. available labels are "windows-latest", "windows-latest-8-cores", "windows-2025", "windows-2025-vs2026", "windows-2022", "windows-11-arm", "windows-11-vs2026-arm", "ubuntu-slim", "ubuntu-latest", "ubuntu-latest-4-cores", "ubuntu-latest-8-cores", "ubuntu-latest-16-cores", "ubuntu-26.04", "ubuntu-26.04-arm", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-22.04", "ubuntu-22.04-arm", "macos-latest", "macos-latest-xlarge", "macos-latest-large", "macos-26-intel", "macos-26-xlarge", "macos-26-large", "macos-26", "macos-15-intel", "macos-15-xlarge", "macos-15-large", "macos-15", "macos-14-xlarge", "macos-14-large", "macos-14", "xcode-27", "xcode-27-xlarge", "self-hosted", "x64", "arm", "arm64", "linux", "macos", "windows". if it is a custom label for self-hosted runner, set list of labels in arbitre.yaml config file [unknown-runner-label]
    |
 23 |     runs-on: macos-10.13
    |              ^~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqEj8GqwyAQRfd+xV28ZZSXNmThr5QubGqTlESDo5AS8u9FNBSh0JVcZ+ZyjjUSS6CBPe2NJAO8Jh9fgLxTXvevlIBZeTeuRwJcMEa7TwY4ZtVZ4pOKLcVgGk1Yvw0upKcHHyx5fa/SWoW1ba7FlnJz2xQ//RJYpiAeLf62LSOKRIZ9zx56oQOTxwMJ3Q0WQgiWjU+yLEse9b+ozz873gMASPlVEA==)
+[Playground](https://arbitre.jdx.dev/#eNqEj8GqwyAQRfd+xV28ZZSXNmThr5QubGqTlESDo5AS8u9FNBSh0JVcZ+ZyjjUSS6CBPe2NJAO8Jh9fgLxTXvevlIBZeTeuRwJcMEa7TwY4ZtVZ4pOKLcVgGk1Yvw0upKcHHyx5fa/SWoW1ba7FlnJz2xQ//RJYpiAeLf62LSOKRIZ9zx56oQOTxwMJ3Q0WQgiWjU+yLEse9b+ozz873gMASPlVEA==)
 
 A label that GitHub has retired leaves the list of available labels on the day of its retirement, so the list in your output can differ from the one shown.
 
-**What is checked.** GitHub Actions has two kinds of job runners, [GitHub-hosted runners](https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners) and [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners/about-self-hosted-runners). Each runner has one or more labels, and GitHub Actions finds a runner for a job from the labels at `runs-on:`. When an expression is used, as in `runs-on: ${{ matrix.foo }}`, jactionlint parses the expression, resolves the possible values and validates each of them.
+**What is checked.** GitHub Actions has two kinds of job runners, [GitHub-hosted runners](https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners) and [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners/about-self-hosted-runners). Each runner has one or more labels, and GitHub Actions finds a runner for a job from the labels at `runs-on:`. When an expression is used, as in `runs-on: ${{ matrix.foo }}`, arbitre parses the expression, resolves the possible values and validates each of them.
 
 **Labels made of text and a matrix value.** A label that is a matrix value written together with text (`runs-on: ${{ matrix.os }}-latest`, `ubuntu-${{ matrix.version }}`) is resolved the same way: with `os: [macos, linux]` the labels are `macos-latest` and `linux-latest`, and the second one is reported at `linux` in the matrix. The label is resolved only when:
 
@@ -2619,11 +2619,11 @@ A label that GitHub has retired leaves the list of available labels on the day o
 - the values are strings (a number such as `20.10`, which GitHub prints as `20.1`, is skipped);
 - the job certainly has the value of the row.
 
-jactionlint models the matrix as GitHub documents it. The base is the cross product of the rows, an `exclude` entry removes the combinations that have all of its pairs (so `{os: linux, node: 18}` leaves `linux` with `node: 20`), and `include` adds jobs afterwards, so a value that `include` names always has one. Wherever an expression makes the effect unknown (a value in an `exclude` entry, an entry or the whole `exclude`, a row of another key), the value is not reported.
+arbitre models the matrix as GitHub documents it. The base is the cross product of the rows, an `exclude` entry removes the combinations that have all of its pairs (so `{os: linux, node: 18}` leaves `linux` with `node: 20`), and `include` adds jobs afterwards, so a value that `include` names always has one. Wherever an expression makes the effect unknown (a value in an `exclude` entry, an entry or the whole `exclude`, a row of another key), the value is not reported.
 
-**Custom labels of self-hosted runners.** jactionlint does not know the custom labels of your self-hosted runners. List them in `self-hosted-runner.labels` of the [configuration file](./config.md#runners). A job that has the label `self-hosted` runs on a runner of its owner, who chooses the other labels, so a label next to `self-hosted` is never reported as unknown (unless `self-hosted-runner.strict-labels` is on). A label made of a known GitHub-hosted label and the size of a larger runner (`ubuntu-latest-16-cores`, `ubuntu-24.04-xl`, `macos-15-xl`, `windows-2022-32cpu`) is accepted too. The names that an organization gives to its larger runners are custom labels: list them in the configuration file.
+**Custom labels of self-hosted runners.** arbitre does not know the custom labels of your self-hosted runners. List them in `self-hosted-runner.labels` of the [configuration file](./config.md#runners). A job that has the label `self-hosted` runs on a runner of its owner, who chooses the other labels, so a label next to `self-hosted` is never reported as unknown (unless `self-hosted-runner.strict-labels` is on). A label made of a known GitHub-hosted label and the size of a larger runner (`ubuntu-latest-16-cores`, `ubuntu-24.04-xl`, `macos-15-xl`, `windows-2022-32cpu`) is accepted too. The names that an organization gives to its larger runners are custom labels: list them in the configuration file.
 
-**Retired labels.** A label of an image that GitHub has retired (`macos-13`, `macos-12`, `ubuntu-20.04`, `windows-2019` and older) is unknown. The message says when GitHub retired the image and which labels to use instead, with the announcement. A job on such a label never gets a runner. A label that is still available but has a date for its retirement is reported by the pedantic rule [`deprecated-runner-label`](#check-deprecated-runner-label) until that day. On the day of the retirement `unknown-runner-label` reports it, with the same message as for the labels that went before it, whatever the version of jactionlint.
+**Retired labels.** A label of an image that GitHub has retired (`macos-13`, `macos-12`, `ubuntu-20.04`, `windows-2019` and older) is unknown. The message says when GitHub retired the image and which labels to use instead, with the announcement. A job on such a label never gets a runner. A label that is still available but has a date for its retirement is reported by the pedantic rule [`deprecated-runner-label`](#check-deprecated-runner-label) until that day. On the day of the retirement `unknown-runner-label` reports it, with the same message as for the labels that went before it, whatever the version of arbitre.
 
 **Labels of runner services.** The labels of the services that host runners for GitHub Actions are accepted without configuration, so that a workflow that runs fine is not reported:
 
@@ -2658,7 +2658,7 @@ test.yaml:4:30: label "windows-latest" conflicts with label "ubuntu-latest" defi
   |                              ^~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNosi0EKgDAMBO99xT7A9gH9iniwWqgiSTEJ/b5EPS3LzDBldJMWTi6SA6BV1Be4jSQ6n60YqcVrdThhHLTzkP8vryxau3wdEL3NqFtjpJSeAQBe4h8M)
+[Playground](https://arbitre.jdx.dev/#eNosi0EKgDAMBO99xT7A9gH9iniwWqgiSTEJ/b5EPS3LzDBldJMWTi6SA6BV1Be4jSQ6n60YqcVrdThhHLTzkP8vryxau3wdEL3NqFtjpJSeAQBe4h8M)
 
 **Fix.** In most cases a conflict is a misunderstanding: a matrix combination cannot be written at `runs-on:` directly. Use `matrix:` and expand it with `${{ }}` at `runs-on:` to run the workflow on several runners. For an unknown label, use one of the labels that the message lists, or list your own label in `self-hosted-runner.labels`.
 
@@ -2755,13 +2755,13 @@ test.yaml:4:14: warning: runner label "ubuntu-latest" is an alias that GitHub mo
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=mutable-runner-label`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=mutable-runner-label`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
-**What is reported.** The rule reads `runs-on` and the values of `matrix.<key>` that `runs-on: ${{ matrix.<key> }}` selects. The message names the fixed label that the alias points to, according to the label table of jactionlint, and says when GitHub has announced a move of the alias to a newer image. The [conflicting labels](#check-runner-labels) check accepts both images next to such an alias.
+**What is reported.** The rule reads `runs-on` and the values of `matrix.<key>` that `runs-on: ${{ matrix.<key> }}` selects. The message names the fixed label that the alias points to, according to the label table of arbitre, and says when GitHub has announced a move of the alias to a newer image. The [conflicting labels](#check-runner-labels) check accepts both images next to such an alias.
 
 **What is not reported.** Jobs with `self-hosted` among the labels, and labels that other expressions give.
 
-**Fix.** The fix is only offered when you decide the replacement, because jactionlint does not know which image you want. Configure it with the `pin` option. The finding of a label with an entry then has a fix, which `jactionlint --fix` applies by writing the fixed label in its place:
+**Fix.** The fix is only offered when you decide the replacement, because arbitre does not know which image you want. Configure it with the `pin` option. The finding of a label with an entry then has a fix, which `arbitre --fix` applies by writing the fixed label in its place:
 
 ```yaml
 rules:
@@ -2807,13 +2807,13 @@ test.yaml:4:14: warning: runner label "macos-14" is deprecated: GitHub retires i
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=deprecated-runner-label`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=deprecated-runner-label`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
-**What is reported.** The rule knows the labels of the images that GitHub has announced to retire, with the date of each, from a table in jactionlint. A deprecation that GitHub announces later is one more row in a later release. The rule reads `runs-on` and the values of `matrix.<key>` that `runs-on: ${{ matrix.<key> }}` selects. Jobs with `self-hosted` among the labels are not reported.
+**What is reported.** The rule knows the labels of the images that GitHub has announced to retire, with the date of each, from a table in arbitre. A deprecation that GitHub announces later is one more row in a later release. The rule reads `runs-on` and the values of `matrix.<key>` that `runs-on: ${{ matrix.<key> }}` selects. Jobs with `self-hosted` among the labels are not reported.
 
 **Level and exit status.** The rule is not in the `default` profile, and a warning does not fail a run unless `--strict-exit` is set (see the [exit status](./cli.md#exit-status)), because the label works until its day. From the day of the retirement the label is unknown, and [`unknown-runner-label`](#check-runner-labels) reports it in every profile.
 
-**Fix.** The rule has no automatic fix: jactionlint does not know which image your jobs can move to.
+**Fix.** The rule has no automatic fix: arbitre does not know which image your jobs can move to.
 
 <a id="check-self-hosted-runner"></a>
 ## Self-hosted runners (pedantic)
@@ -2849,7 +2849,7 @@ test.yaml:4:15: info: job runs on a self-hosted runner (label "self-hosted"). se
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=self-hosted-runner`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=self-hosted-runner`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
 **What is reported.** A job is reported when it has:
 
@@ -2923,7 +2923,7 @@ test.yaml:9:22: "timeout-minutes" is 120, which is greater than the maximum 60 m
 
 The example enables both rules with the `rules` section of the example config, which is an entry of the [configuration file](./config.md#rule-levels-and-options). `missing-timeout` is on without it, and its line shows the default level.
 
-The output keeps only these two rules. To reproduce it, save the example as `.github/workflows/test.yaml`, use the configuration of this section and run `jactionlint --select=missing-timeout,timeout-too-long`.
+The output keeps only these two rules. To reproduce it, save the example as `.github/workflows/test.yaml`, use the configuration of this section and run `arbitre --select=missing-timeout,timeout-too-long`.
 
 **What is reported.**
 
@@ -2946,7 +2946,7 @@ Then a job without `timeout-minutes` is accepted when it has steps and every one
 
 #### Fixing missing timeouts
 
-jactionlint has no built-in number of minutes, because the right limit depends on your jobs. The finding tells you to set `timeout-minutes`, and `jactionlint --fix` adds it only when you configure the number with the `default-minutes` option:
+arbitre has no built-in number of minutes, because the right limit depends on your jobs. The finding tells you to set `timeout-minutes`, and `arbitre --fix` adds it only when you configure the number with the `default-minutes` option:
 
 ```yaml
 rules:
@@ -2956,9 +2956,9 @@ rules:
 
 Then `--fix` adds `timeout-minutes: 15` to every job which has none. It is a safe fix: a job which is cancelled after that time is the only way it can change a workflow, and one which really needs longer sets its own value. The line goes right after `runs-on:` (or after `name:`, or as the first key of the job when it has neither), with the indentation of the job's other keys and the line endings of the file. Without `default-minutes` the finding has no fix.
 
-When `timeout-too-long` has a `max` smaller than `default-minutes`, the fix uses `max` so the result stays clean. On a job that runs only on `ubuntu-slim` the fix writes at most 15, the [limit of that runner](#check-ubuntu-slim-limits), so that it does not add a finding of that check. Jobs calling a reusable workflow are skipped, since they do not support `timeout-minutes`. A job written in the flow style (`job: {runs-on: ...}`) or with a YAML anchor is still reported but has no fix: jactionlint does not guess where to put a key there.
+When `timeout-too-long` has a `max` smaller than `default-minutes`, the fix uses `max` so the result stays clean. On a job that runs only on `ubuntu-slim` the fix writes at most 15, the [limit of that runner](#check-ubuntu-slim-limits), so that it does not add a finding of that check. Jobs calling a reusable workflow are skipped, since they do not support `timeout-minutes`. A job written in the flow style (`job: {runs-on: ...}`) or with a YAML anchor is still reported but has no fix: arbitre does not guess where to put a key there.
 
-To choose the number from data, run `jactionlint --suggest-timeouts`. It reports how long the jobs of the latest successful runs of each workflow took, read from GitHub, with the number of samples and a `timeout-minutes` to consider for each job. It implies `--online`, writes nothing and suggests no value for a job that has too few samples. [Suggest timeouts from the history of the runs](./online.md#suggest-timeouts) shows the report, and [the online options](./cli.md#github-api-online-checks) list `--timeout-history-runs` and `--timeout-buffer`, which tune it.
+To choose the number from data, run `arbitre --suggest-timeouts`. It reports how long the jobs of the latest successful runs of each workflow took, read from GitHub, with the number of samples and a `timeout-minutes` to consider for each job. It implies `--online`, writes nothing and suggests no value for a job that has too few samples. [Suggest timeouts from the history of the runs](./online.md#suggest-timeouts) shows the report, and [the online options](./cli.md#github-api-online-checks) list `--timeout-history-runs` and `--timeout-buffer`, which tune it.
 
 <a id="check-concurrency-limits"></a>
 ## Concurrency limits
@@ -2997,7 +2997,7 @@ test.yaml:1:1: workflow has no "concurrency:", so every run of it executes at th
 
 <!-- Skip playground link -->
 
-The rule is on in the `default` profile at the level `error`. The output keeps only this rule: to reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=concurrency-limits`. This `rules` section of the [configuration file](./config.md#rule-levels-and-options) sets the level explicitly; the example config of this section is such an entry.
+The rule is on in the `default` profile at the level `error`. The output keeps only this rule: to reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=concurrency-limits`. This `rules` section of the [configuration file](./config.md#rule-levels-and-options) sets the level explicitly; the example config of this section is such an entry.
 
 **Fix.** Add a top-level `concurrency:` with a group and `cancel-in-progress: true` (or an expression which is true in most cases):
 
@@ -3036,7 +3036,7 @@ A caller workflow whose jobs all call reusable workflows is reported like any ot
 
 The mapping form without `cancel-in-progress`, or with `cancel-in-progress: false`, is accepted for every kind of workflow, also with the option. A `concurrency:` that is an expression (`concurrency: ${{ github.workflow }}`) can be a whole configuration, so it is not taken for a group name. A workflow in which every job has a `concurrency:` of its own is not reported.
 
-**What `--fix` does.** `jactionlint --fix` adds the `concurrency:` block of the fix after `on:`, with a blank line between `on:` and the block (as it does for the `permissions:` it adds). It does this only when it is safe to do so, that is, for a workflow where:
+**What `--fix` does.** `arbitre --fix` adds the `concurrency:` block of the fix after `on:`, with a blank line between `on:` and the block (as it does for the `permissions:` it adds). It does this only when it is safe to do so, that is, for a workflow where:
 
 - all triggers are events of a pull request (`pull_request`, `pull_request_target`, `pull_request_review` and `pull_request_review_comment`);
 - no job has an `environment:`, or publishes or deploys anything;
@@ -3076,7 +3076,7 @@ test.yaml:4:10: concurrency group "ci" is the same for every pull request (event
   |          ^~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNokzLsNwzAMhOFeU9wCWoDLBDZBOA4EUuGjyPaB5Pr/7kypAbPGeLl8SyKpsSmXuyj/VrzcahL4bgAfyjL6rX26XS4RhPSS9rEzFs79AABeGt2UUGdpVh/HajtFyoxHAX1JgvDb9vo/APykLz4=)
+[Playground](https://arbitre.jdx.dev/#eNokzLsNwzAMhOFeU9wCWoDLBDZBOA4EUuGjyPaB5Pr/7kypAbPGeLl8SyKpsSmXuyj/VrzcahL4bgAfyjL6rX26XS4RhPSS9rEzFs79AABeGt2UUGdpVh/HajtFyoxHAX1JgvDb9vo/APykLz4=)
 
 **Fix.** Add the pull request to the group:
 
@@ -3096,7 +3096,7 @@ There is no automatic fix, because which value distinguishes the runs is up to y
 - For `pull_request_review`, `github.event.review.id` is different for every review, and for `pull_request_review_comment` `github.event.comment.id` is different for every comment, so a group that reads them is fine.
 - A `concurrency` block is not reported for an event when the `if:` of every job it covers is false for it (`if: github.event_name == 'push'` under `pull_request`).
 
-**Configure.** To turn the rule off, use `rules: {concurrency-cancels-prs: off}` in the [configuration file](./config.md#rule-levels-and-options), or put an [ignore comment](./ignore.md#ignore-some-errors) on the `group:` line (`# jactionlint ignore=concurrency-cancels-prs`).
+**Configure.** To turn the rule off, use `rules: {concurrency-cancels-prs: off}` in the [configuration file](./config.md#rule-levels-and-options), or put an [ignore comment](./ignore.md#ignore-some-errors) on the `group:` line (`# arbitre ignore=concurrency-cancels-prs`).
 
 <a id="check-concurrency-cancels-release"></a>
 ## Concurrency that cancels a release
@@ -3132,7 +3132,7 @@ test.yaml:11:14: "cargo publish" publishes to crates.io. prefer trusted publishi
    |              ^~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo0zD2qwzAQxPFepxhcPtAFdJVHCnlZFAexK/YjkNsHx7iaYv78VFoBVvrzXCD68Ib/7f23PQqpUJqx0Od8h2muBuPJ3bkA1IV41kPqMh3G7g1hyeWlu1/uPo+bthSvKg25p0TW2YM9fpcHL78qoJ5lA3UbegvfAQA6LzT4)
+[Playground](https://arbitre.jdx.dev/#eNo0zD2qwzAQxPFepxhcPtAFdJVHCnlZFAexK/YjkNsHx7iaYv78VFoBVvrzXCD68Ib/7f23PQqpUJqx0Od8h2muBuPJ3bkA1IV41kPqMh3G7g1hyeWlu1/uPo+bthSvKg25p0TW2YM9fpcHL78qoJ5lA3UbegvfAQA6LzT4)
 
 The second finding of the output belongs to another rule, `use-trusted-publishing`: the `cargo publish` of the example triggers it.
 
@@ -3161,11 +3161,11 @@ concurrency:
   queue: max # when no release may be skipped
 ```
 
-`cancel-in-progress: false` lets the running release finish. Without `queue`, GitHub keeps one pending run per group and a newer pending run replaces the older pending one, which skips that release. `queue: max` keeps the pending runs in a queue instead, so every release runs. It cannot be combined with `cancel-in-progress: true`, and jactionlint accepts it. A group per tag or ref is what keeps the releases of different tags from queueing behind each other.
+`cancel-in-progress: false` lets the running release finish. Without `queue`, GitHub keeps one pending run per group and a newer pending run replaces the older pending one, which skips that release. `queue: max` keeps the pending runs in a queue instead, so every release runs. It cannot be combined with `cancel-in-progress: true`, and arbitre accepts it. A group per tag or ref is what keeps the releases of different tags from queueing behind each other.
 
 **Fix.** The fix sets a literal `cancel-in-progress: true` to `false`. It is **unsafe** (`--fix=unsafe`, see [safe and unsafe fixes](./fix.md#safe-and-unsafe-fixes)) because the runs of a group queue instead of replacing each other, which changes when and how often the workflow runs. Expressions are not fixed.
 
-**Configure.** To ignore the rule, put `# jactionlint ignore=concurrency-cancels-release` on the line (see [ignore comments](./ignore.md#ignore-some-errors)), or turn it off with `rules: {concurrency-cancels-release: off}`.
+**Configure.** To ignore the rule, put `# arbitre ignore=concurrency-cancels-release` on the line (see [ignore comments](./ignore.md#ignore-some-errors)), or turn it off with `rules: {concurrency-cancels-release: off}`.
 
 <a id="check-gate-job-skipped-on-failure"></a>
 ## Gate jobs that are skipped when a job fails
@@ -3197,7 +3197,7 @@ test.yaml:7:3: job "final" reads "needs.test.result" but has no "if" with a stat
   |   ^~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqUzEEKgzAQheG9p3hIt/EAgR5G0ym2hIn4Zlbi3cs0pXtXIXz/vKYZm3Md3m1hHgATWrzA7soU7oureapz2JdosrFXQIoyQ8ra8CueL51rdxV5MON/enE1EOPtOPrQFP9pF3o1nOeIO+ilCPkZABeBPj4=)
+[Playground](https://arbitre.jdx.dev/#eNqUzEEKgzAQheG9p3hIt/EAgR5G0ym2hIn4Zlbi3cs0pXtXIXz/vKYZm3Md3m1hHgATWrzA7soU7oureapz2JdosrFXQIoyQ8ra8CueL51rdxV5MON/enE1EOPtOPrQFP9pF3o1nOeIO+ilCPkZABeBPj4=)
 
 **Fix.** Add a status check function that lets the job run, and check the results yourself:
 
@@ -3339,7 +3339,7 @@ test.yaml:5:24: info: "continue-on-error: true" makes the workflow pass even whe
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=continue-on-error`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=continue-on-error`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
 **What is not reported.** An expression (`continue-on-error: ${{ matrix.experimental }}`), because it is the usual way to allow the failure of some matrix entries only.
 
@@ -3386,7 +3386,7 @@ test.yaml:6:7: output "version" of job "build" is never used: no other job reads
   |       ^~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqEjrHKgzAUhXef4hBcDf5r4Hfo0nZqB51LrQEtkoj3Xhfx3UtiSqFLt4TznXs+7wwmoT57+pZMBrQyjF14ALM4KgIgrTiWYryzJY6RF56EaeeAxc40BDJfVxDbifSiE6NTiG2LdIzfxQJDZ7CkX5w0sI/eQ6Xa/58udalQVVD58VyfmsPt0tTXplYZEIT2W87ajsyu/8v+S+EzGojXALG2Uaw=)
+[Playground](https://arbitre.jdx.dev/#eNqEjrHKgzAUhXef4hBcDf5r4Hfo0nZqB51LrQEtkoj3Xhfx3UtiSqFLt4TznXs+7wwmoT57+pZMBrQyjF14ALM4KgIgrTiWYryzJY6RF56EaeeAxc40BDJfVxDbifSiE6NTiG2LdIzfxQJDZ7CkX5w0sI/eQ6Xa/58udalQVVD58VyfmsPt0tTXplYZEIT2W87ajsyu/8v+S+EzGojXALG2Uaw=)
 
 **What counts as a read.** The rule reads every expression of the workflow. A read of a whole object counts as a read of everything in it: `toJSON(needs.build.outputs)`, `toJSON(needs)`, `needs[matrix.job].outputs.x`. When an expression does not parse, nothing is reported. Outputs can only be read inside the workflow, so an output of a reusable workflow that its callers use is a `workflow_call` output, not a job output.
 
@@ -3436,7 +3436,7 @@ test.yaml:13:13: info: job "publish" needs "build" but never reads its outputs o
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=unused-needs`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=unused-needs`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
 **What is reported.** An entry is reported only when this can be shown. The other needed job must wait for the job directly or through other jobs, and none of the jobs on the way may have a status check function in its `if:` (`always()`, `!cancelled()`, `failure()`, ...), because such a job runs even when its needs failed, and then the entry changes the result.
 
@@ -3505,9 +3505,9 @@ test.yaml:27:16: shell name "sh" is invalid on Windows. available names are "bas
    |                ^~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkkMHKgzAQhO8+xdw8Cf85bxN1Jf6s2eBmsVD67mWtlOKp2Nsk85F8jOSAYpqaf+k1NADP2W4egNWydg5Yb7lax7GS1r3SSkVfFNA5GUBDErSJmKU9GkD9HDBGTd/TRTZa99wASxxOOkscRD9tRpqicX0L+QfnN6dZ0yX1ttDKuP89vNnmPMqmJ6Hj9peBrs3zHAA+f36k)
+[Playground](https://arbitre.jdx.dev/#eNqkkMHKgzAQhO8+xdw8Cf85bxN1Jf6s2eBmsVD67mWtlOKp2Nsk85F8jOSAYpqaf+k1NADP2W4egNWydg5Yb7lax7GS1r3SSkVfFNA5GUBDErSJmKU9GkD9HDBGTd/TRTZa99wASxxOOkscRD9tRpqicX0L+QfnN6dZ0yX1ttDKuP89vNnmPMqmJ6Hj9peBrs3zHAA+f36k)
 
-**What is reported.** The shell names that [GitHub documents](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#using-a-specific-shell) depend on the system of the runner. jactionlint reads the system from the labels of `runs-on:`: `windows` and `windows-*` are Windows, and `linux`, `macos`, `macos-*` and `ubuntu-*` are Linux or macOS. A name is compared without regard to case.
+**What is reported.** The shell names that [GitHub documents](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#using-a-specific-shell) depend on the system of the runner. arbitre reads the system from the labels of `runs-on:`: `windows` and `windows-*` are Windows, and `linux`, `macos`, `macos-*` and `ubuntu-*` are Linux or macOS. A name is compared without regard to case.
 
 | Runner of the job | Accepted names |
 | --- | --- |
@@ -3561,11 +3561,11 @@ test.yaml:14:19: shellcheck reported issue in this script: SC2086:info:1:6: Doub
 
 <!-- Skip playground link -->
 
-**What is reported.** In `SC2086:info:1:6:`, shellcheck reports the code SC2086 at level `info`, at line 1 and column 6 of the script. The location is relative to the script of the `run:`, not to the workflow file. jactionlint reports the finding at the token of the script in the workflow file, whatever the style of the `run:` scalar. An [ignore comment](./ignore.md#ignore-some-errors) on the step or at the `run:` key covers the lines of the script; [where shellcheck findings are reported](./actionlint.md#where-shellcheck-findings-are-reported) lists how this differs from actionlint.
+**What is reported.** In `SC2086:info:1:6:`, shellcheck reports the code SC2086 at level `info`, at line 1 and column 6 of the script. The location is relative to the script of the `run:`, not to the workflow file. arbitre reports the finding at the token of the script in the workflow file, whatever the style of the `run:` scalar. An [ignore comment](./ignore.md#ignore-some-errors) on the step or at the `run:` key covers the lines of the script; [where shellcheck findings are reported](./actionlint.md#where-shellcheck-findings-are-reported) lists how this differs from actionlint.
 
-**Which scripts are checked.** jactionlint detects the shell as [the GitHub documentation](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#using-a-specific-shell) describes it. The default shell is `bash` on Linux and macOS and `pwsh` on Windows, and `shell:` at the workflow level, the job level or the step changes it. jactionlint remembers the default shell, checks which system the job runs on, and applies shellcheck only when the shell is `bash` or `sh`. In the example, the Windows job runs its first script with `pwsh`, so shellcheck does not see it, and its second script has `shell: bash`, so shellcheck does.
+**Which scripts are checked.** arbitre detects the shell as [the GitHub documentation](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#using-a-specific-shell) describes it. The default shell is `bash` on Linux and macOS and `pwsh` on Windows, and `shell:` at the workflow level, the job level or the step changes it. arbitre remembers the default shell, checks which system the job runs on, and applies shellcheck only when the shell is `bash` or `sh`. In the example, the Windows job runs its first script with `pwsh`, so shellcheck does not see it, and its second script has `shell: bash`, so shellcheck does.
 
-When the shell cannot be determined statically, jactionlint assumes `shell: bash`. In this job, for example, the shell depends on the matrix:
+When the shell cannot be determined statically, arbitre assumes `shell: bash`. In this job, for example, the shell depends on the matrix:
 
 ```yaml
 strategy:
@@ -3578,7 +3578,7 @@ steps:
     if: ${{ matrix.os == 'windows-latest' }}
 ```
 
-The script 'Show file content' runs only on Windows because of the `matrix.os == 'windows-latest'` condition, and `pwsh` runs it. jactionlint does not know that. It checks the script with shellcheck and probably reports a false positive, because of the file separator. Name the shell to avoid this kind of false positive. It also makes the workflow easier to maintain.
+The script 'Show file content' runs only on Windows because of the `matrix.os == 'windows-latest'` condition, and `pwsh` runs it. arbitre does not know that. It checks the script with shellcheck and probably reports a false positive, because of the file separator. Name the shell to avoid this kind of false positive. It also makes the workflow easier to maintain.
 
 ```yaml
 - name: Show file content
@@ -3587,11 +3587,11 @@ The script 'Show file content' runs only on Windows because of the `matrix.os ==
   shell: pwsh
 ```
 
-**What shellcheck sees.** The syntax `${{ }}` and the variable access `$FOO` both use `$`, so a remaining `${{ }}` would confuse shellcheck. jactionlint replaces each `${{ }}` with underscores of the same length: `echo '${{ matrix.os }}'` is checked as `echo '________________'`. Some shellcheck codes report that replacement instead of a mistake in the script, so jactionlint disables them:
+**What shellcheck sees.** The syntax `${{ }}` and the variable access `$FOO` both use `$`, so a remaining `${{ }}` would confuse shellcheck. arbitre replaces each `${{ }}` with underscores of the same length: `echo '${{ matrix.os }}'` is checked as `echo '________________'`. Some shellcheck codes report that replacement instead of a mistake in the script, so arbitre disables them:
 
 | Code | Why it is disabled |
 | --- | --- |
-| [SC1091](https://github.com/koalaman/shellcheck/wiki/SC1091) | The file that `source` reads is not found. The script is written for the runner, not for the machine that runs jactionlint. |
+| [SC1091](https://github.com/koalaman/shellcheck/wiki/SC1091) | The file that `source` reads is not found. The script is written for the runner, not for the machine that runs arbitre. |
 | [SC2043](https://github.com/koalaman/shellcheck/wiki/SC2043) | A loop over a replaced expression looks like it runs once: `for foo in ${{ inputs.foo }}; do`. |
 | [SC2050](https://github.com/koalaman/shellcheck/wiki/SC2050) | A condition on a replaced expression looks constant: `[ "${{ matrix.foo }}" = "x" ]`. |
 | [SC2153](https://github.com/koalaman/shellcheck/wiki/SC2153) | Same reason as SC2154. |
@@ -3601,35 +3601,35 @@ The script 'Show file content' runs only on Windows because of the `matrix.os ==
 
 To report one of them again, list it in [`shellcheck.reenable`](./config.md#shellcheck), for example `reenable: [SC1091]` when the sourced files are in the repository. Every other check keeps running. Passing `--include=SC1091` in `args` instead would make shellcheck report only SC1091.
 
-**Configure.** jactionlint looks for the command `shellcheck` and uses it when it finds one.
+**Configure.** arbitre looks for the command `shellcheck` and uses it when it finds one.
 
 - `--shellcheck=PATH` sets the executable of shellcheck, and `--shellcheck=` with an empty value turns the integration off.
 - When the default command is not found, the run prints a note on stderr that says how many scripts were not checked ([external tools](./usage.md#external-tools)). A path given with `--shellcheck` that does not exist stops the run with exit status 3.
-- jactionlint runs shellcheck with `--norc` unless you give a rc file. The `--shellcheck-rcfile` option and the [`shellcheck` section of the config file](./config.md#shellcheck) (a `rcfile`, more `args`, optional checks to `enable`, default exclusions to `reenable`) keep the settings with the repository.
+- arbitre runs shellcheck with `--norc` unless you give a rc file. The `--shellcheck-rcfile` option and the [`shellcheck` section of the config file](./config.md#shellcheck) (a `rcfile`, more `args`, optional checks to `enable`, default exclusions to `reenable`) keep the settings with the repository.
 - The [`SHELLCHECK_OPTS` environment variable](https://github.com/koalaman/shellcheck/wiki/Integration#environment-variables) works too. From the command line:
 
 ```sh
 # Enable some optional rules
-SHELLCHECK_OPTS='--enable=avoid-nullary-conditions' jactionlint
+SHELLCHECK_OPTS='--enable=avoid-nullary-conditions' arbitre
 
 # Disable some rules
-SHELLCHECK_OPTS='--exclude=SC2129' jactionlint
+SHELLCHECK_OPTS='--exclude=SC2129' arbitre
 ```
 
 On GitHub Actions:
 
 ```yaml
-- run: jactionlint
+- run: arbitre
   env:
     SHELLCHECK_OPTS: --exclude=SC2129
 ```
 
-**Related.** When shellcheck does not run, [`shell-syntax`](#check-shell-syntax) reports the syntax errors of a script with a parser that is built into jactionlint.
+**Related.** When shellcheck does not run, [`shell-syntax`](#check-shell-syntax) reports the syntax errors of a script with a parser that is built into arbitre.
 
 <a id="check-shell-syntax"></a>
 ## Syntax errors in shell scripts without shellcheck
 
-The rule `shell-syntax` (in the `default` profile, at the level `error`) reports a syntax error in the script of a `run:` step when [shellcheck](https://github.com/koalaman/shellcheck) does not check that script. shellcheck reports a script that bash cannot read, such as an unclosed quote or a missing `fi`, with its SC1xxx codes, but only when it is installed. This rule reads the script with a bash parser that is built into jactionlint ([mvdan.cc/sh](https://github.com/mvdan/sh)), offline, and reports a syntax error where the step would stop with status 2.
+The rule `shell-syntax` (in the `default` profile, at the level `error`) reports a syntax error in the script of a `run:` step when [shellcheck](https://github.com/koalaman/shellcheck) does not check that script. shellcheck reports a script that bash cannot read, such as an unclosed quote or a missing `fi`, with its SC1xxx codes, but only when it is installed. This rule reads the script with a bash parser that is built into arbitre ([mvdan.cc/sh](https://github.com/mvdan/sh)), offline, and reports a syntax error where the step would stop with status 2.
 
 Example input:
 
@@ -3677,7 +3677,7 @@ test.yaml:26:19: syntax error in the bash script of this step (line 1 of the scr
 
 <!-- Skip playground link -->
 
-The output of the example is what jactionlint prints when shellcheck does not run (`--shellcheck=` turns it off). To turn the rule off, set it in [the configuration file](config.md#rules):
+The output of the example is what arbitre prints when shellcheck does not run (`--shellcheck=` turns it off). To turn the rule off, set it in [the configuration file](config.md#rules):
 
 ```yaml
 rules:
@@ -3688,7 +3688,7 @@ rules:
 
 The finding is at the token where the parser stopped, which is the opening token (the quote, the `if`, the `$(`) for a construct that is not closed. Only the mistakes that bash finds while it reads a script are reported: an unclosed quote or substitution, a `fi`, `done` or `esac` that is missing or has nothing to close, a keyword where it does not belong, and an operator without its operand.
 
-**What is not reported.** jactionlint reads only what it can read as faithfully as bash does, and reports less rather than a script that bash accepts:
+**What is not reported.** arbitre reads only what it can read as faithfully as bash does, and reports less rather than a script that bash accepts:
 
 - The shell must be `bash` or `sh`, or a custom template that starts with one of them (`bash -el {0}`). `pwsh`, `powershell`, `cmd`, `python` and every other shell are not read. A step without `shell:` is read only when the job runs on a runner that is known to be Linux or macOS (labels written out, none of them Windows): the default shell of a Windows runner is `pwsh`, and a runner chosen with an expression (`${{ matrix.os }}`) or a self-hosted runner without an operating system in its labels can be one.
 - `sh` is read with the bash grammar as well, and reports only what is a syntax error in bash. The `/bin/sh` of a runner is `dash` on Ubuntu but `bash` on macOS and in Git Bash for Windows, so `[[ ]]` or an array in a `shell: sh` script is not called an error here.
@@ -3754,9 +3754,9 @@ test.yaml:23:9: pyflakes reported issue in this script: 1:1: 'time.sleep' import
 
 The `linux2` job of the example sets `shell: python` for all its steps with `defaults.run`. Its two scripts show findings of ordinary Python mistakes without a comment in the input: a loop variable that shadows an import, and an import that is not used.
 
-**Which scripts are checked.** A script is Python when the `shell:` of its step is `python` (or starts with `python `), or when `defaults.run.shell` of its job or of the workflow says so. `${{ }}` is not valid Python, so a remaining `${{ }}` would confuse pyflakes. jactionlint replaces each `${{ }}` with underscores of the same length: `print('${{ matrix.os }}')` is checked as `print('________________')`.
+**Which scripts are checked.** A script is Python when the `shell:` of its step is `python` (or starts with `python `), or when `defaults.run.shell` of its job or of the workflow says so. `${{ }}` is not valid Python, so a remaining `${{ }}` would confuse pyflakes. arbitre replaces each `${{ }}` with underscores of the same length: `print('${{ matrix.os }}')` is checked as `print('________________')`.
 
-**Configure.** jactionlint looks for the command `pyflakes` and uses it when it finds one.
+**Configure.** arbitre looks for the command `pyflakes` and uses it when it finds one.
 
 - `--pyflakes=PATH` sets the executable of pyflakes, and `--pyflakes=` with an empty value turns the integration off.
 - As with shellcheck, a missing default is noted on stderr, and a path given with `--pyflakes` that does not exist stops the run with exit status 3 ([external tools](./usage.md#external-tools)).
@@ -3812,13 +3812,13 @@ test.yaml:24:19: the script of actions/github-script has a syntax error: Identif
 
 <!-- Skip playground link -->
 
-**How the script is checked.** The action runs the script as the body of an `async` function (`new AsyncFunction(...names, script)`), which is why `await` and `return` work at the top level, and why the names of the arguments of the function (`github`, `context`, `core`, `exec`, `glob`, `io`, `require`, ...) are already taken in the script. jactionlint checks the script with `node --check`, wrapped in a function with the arguments of the version of the action, and reports the first syntax error at its place in the workflow file. Only the syntax is checked: node does not run the script, so a module that does not exist or a variable that is not defined is not reported.
+**How the script is checked.** The action runs the script as the body of an `async` function (`new AsyncFunction(...names, script)`), which is why `await` and `return` work at the top level, and why the names of the arguments of the function (`github`, `context`, `core`, `exec`, `glob`, `io`, `require`, ...) are already taken in the script. arbitre checks the script with `node --check`, wrapped in a function with the arguments of the version of the action, and reports the first syntax error at its place in the workflow file. Only the syntax is checked: node does not run the script, so a module that does not exist or a variable that is not defined is not reported.
 
 **Requirements.** The rule needs `node` in the `PATH`, in version 20 or later, so that newer syntax is not taken for a syntax error. Without `node` the rule does nothing, and the run says so in a note and in the `externalTools` property of the SARIF log ([external tools](./usage.md#external-tools), [SARIF output](./output.md#format-error-messages)).
 
 **Arguments by version.** The arguments of the function are those of the version in the reference: `context`, `core`, `github`, `io` and `require` for all versions, `glob` since v3, `exec` and `__original_require__` since v4, `octokit` since v8 and `getOctokit` since v9. A reference that does not name a version (a commit, a branch) has the arguments that every version has.
 
-**Expressions.** GitHub replaces an expression `${{ }}` before node sees the script, so jactionlint replaces it by underscores of the same length, as it does for `run:` scripts. The replacement is sound only where any value could stand, so jactionlint does not check a script when an expression is not closed, spans lines, has `}}` inside a string, or touches a letter, a digit, `_` or `$` (`1${{ x }}`, `a${{ x }}b`), because the value could continue a number or a name.
+**Expressions.** GitHub replaces an expression `${{ }}` before node sees the script, so arbitre replaces it by underscores of the same length, as it does for `run:` scripts. The replacement is sound only where any value could stand, so arbitre does not check a script when an expression is not closed, spans lines, has `}}` inside a string, or touches a letter, a digit, `_` or `$` (`1${{ x }}`, `a${{ x }}b`), because the value could continue a number or a name.
 
 <a id="check-multiline-plain-run"></a>
 ## Scripts folded into one line
@@ -3858,7 +3858,7 @@ test.yaml:9:11: this "run:" is not a block scalar, so YAML folds its 3 lines int
   |           ^~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqkzDEOwyAMheGdUzxldw+Q2wBBCW1qrNjeeviKVkKoa1mQnj/9jVeI6xHCvSVdA2BFrf/A5azUgSdnczpjvwUAUCuiXwVQlytKPhqW5PXcKu9LwHgsT+T6M4zWCLwm8Xdsa/lRLnwKEyayuCOKTNvtPQD6TkJF)
+[Playground](https://arbitre.jdx.dev/#eNqkzDEOwyAMheGdUzxldw+Q2wBBCW1qrNjeeviKVkKoa1mQnj/9jVeI6xHCvSVdA2BFrf/A5azUgSdnczpjvwUAUCuiXwVQlytKPhqW5PXcKu9LwHgsT+T6M4zWCLwm8Xdsa/lRLnwKEyayuCOKTNvtPQD6TkJF)
 
 In the first step of the example, the shell runs the single command `echo "building" npm ci npm test`, which prints its arguments and does nothing else ([actionlint#441](https://github.com/rhysd/actionlint/issues/441)).
 
@@ -3924,7 +3924,7 @@ test.yaml:10:11: failure of "make" is hidden in the pipeline "make 2>&1 | tee bu
 
 #### How pipeline-without-pipefail decides
 
-jactionlint reports a pipeline when all of the following hold:
+arbitre reports a pipeline when all of the following hold:
 
 - The shell has no pipefail: the default shell on a runner that is known to be Linux or macOS, `shell: sh`, or a custom `bash` or `sh` template with errexit and without `pipefail`. The default shell of Windows is `pwsh`, so jobs on Windows runners, and jobs whose runner is not known from `runs-on:`, are skipped. The shell of the step, of `defaults.run.shell` of the job and of the workflow are considered.
 - The script does not turn it on before the pipeline with `set -o pipefail`, `set -eo pipefail`, `set -euxo pipefail`, `set -o errexit -o pipefail` or `SHELLOPTS=pipefail` (and does not turn it off again with `set +o pipefail`).
@@ -3944,7 +3944,7 @@ jactionlint reports a pipeline when all of the following hold:
 
 ### Known limits of this rule
 
-The rule decides from the words of a script without running it, so it is wrong in these ways. Silence a finding that is one of them with `# jactionlint ignore=pipeline-without-pipefail`, or turn the rule off with `rules: {pipeline-without-pipefail: off}`:
+The rule decides from the words of a script without running it, so it is wrong in these ways. Silence a finding that is one of them with `# arbitre ignore=pipeline-without-pipefail`, or turn the rule off with `rules: {pipeline-without-pipefail: off}`:
 
 - It cannot tell whether the first stage fails in practice. A producer that never fails (a command of your own) is reported like `curl`, unless it is in the list of commands that cannot fail.
 - Functions, aliases and sourced files are not followed: `pipefail` set in a script that is `source`d, or a pipeline inside a shell function that is called with `set -o pipefail` already on, is judged by the lines in front of it.
@@ -4073,7 +4073,7 @@ test.yaml:14:22: `>` empties $GITHUB_OUTPUT before it writes, so what this scrip
    |                      ^~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8jj3LwjAURvf+iofwrim0fadAOriokw7tLP0ItCJJ6U2c/PGSGMTgxxRyz7mHa7TA4mjKsrPpSWSAVWT9C6xOE/eC6522jl86zwIiqxZ6WADHPApc1Uqz0XEWtgXUMBmwiGSRl3nFUNfY7ptduzkd2ubYNklm6eY1bdyeX8ReJ4tQYX9Jh72JvSwZvnr89cZBVr+aiTvK/0/Z+wCol1U1)
+[Playground](https://arbitre.jdx.dev/#eNp8jj3LwjAURvf+iofwrim0fadAOriokw7tLP0ItCJJ6U2c/PGSGMTgxxRyz7mHa7TA4mjKsrPpSWSAVWT9C6xOE/eC6522jl86zwIiqxZ6WADHPApc1Uqz0XEWtgXUMBmwiGSRl3nFUNfY7ptduzkd2ubYNklm6eY1bdyeX8ReJ4tQYX9Jh72JvSwZvnr89cZBVr+aiTvK/0/Z+wCol1U1)
 
 `GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` and `GITHUB_STATE` are variables that hold the path of the file the runner reads after the step.
 
@@ -4117,7 +4117,7 @@ test.yaml:8:14: workflow command "set-output" was deprecated. use `echo "{name}=
   |              ^~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpsyjGOgzAQRuGeU/yyVqLyBUaCYpvdrVgpUEc2GUIi4kH2TM4fOWmpXvE+SYTdyto0d4mFGkC5aC2QLRVfgUVLan4L9b1XUd7LRwG+SgLPq6AlKqxeTHdTpPDgbhEhiiG3B9wtIl0M2aHv4b5+/sbf6fs8TOP/NLojT3ThaFeiEyt0ZQyzyhwUz5BvIW7sXgMAzI0+6A==)
+[Playground](https://arbitre.jdx.dev/#eNpsyjGOgzAQRuGeU/yyVqLyBUaCYpvdrVgpUEc2GUIi4kH2TM4fOWmpXvE+SYTdyto0d4mFGkC5aC2QLRVfgUVLan4L9b1XUd7LRwG+SgLPq6AlKqxeTHdTpPDgbhEhiiG3B9wtIl0M2aHv4b5+/sbf6fs8TOP/NLojT3ThaFeiEyt0ZQyzyhwUz5BvIW7sXgMAzI0+6A==)
 
 **What is reported.** GitHub deprecated these commands ([`set-output` and `save-state`](https://github.blog/changelog/2022-10-11-github-actions-deprecating-save-state-and-set-output-commands/), [`set-env` and `add-path`](https://github.blog/changelog/2020-10-01-github-actions-deprecating-set-env-and-add-path-commands/)):
 
@@ -4159,13 +4159,13 @@ test.yaml:8:11: the step enables the deprecated insecure workflow commands "set-
   |           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8y8GKgzAYBOC7TzEEr673HISsK6ugZlmVHoOxAS0hEZO/z19sS28zzDfecewU1uTmdeAJoGmz1zMAB7mQnYA0uUiZnaMJ8TmFaPbwUkB2Sg6zrB4srWVX5V/WL7PN9eYYigIs/W3GevpWf2Ks2fsGGHfnnwKIcmxkPyjRtvKipn6oyum/UqXsOtH/DBzxIPMYAK27MTc=)
+[Playground](https://arbitre.jdx.dev/#eNo8y8GKgzAYBOC7TzEEr673HISsK6ugZlmVHoOxAS0hEZO/z19sS28zzDfecewU1uTmdeAJoGmz1zMAB7mQnYA0uUiZnaMJ8TmFaPbwUkB2Sg6zrB4srWVX5V/WL7PN9eYYigIs/W3GevpWf2Ks2fsGGHfnnwKIcmxkPyjRtvKipn6oyum/UqXsOtH/DBzxIPMYAK27MTc=)
 
-**Why it matters.** GitHub [deprecated the workflow commands](https://github.blog/changelog/2020-10-01-github-actions-deprecating-set-env-and-add-path-commands/) `::set-env` and `::add-path`, because anything that can print a line to the log of a step can use them to inject environment variables, and so to run code. This variable opts back in to them. The value counts when it is `true` in any case; `1` does not enable the commands, so jactionlint does not report it.
+**Why it matters.** GitHub [deprecated the workflow commands](https://github.blog/changelog/2020-10-01-github-actions-deprecating-set-env-and-add-path-commands/) `::set-env` and `::add-path`, because anything that can print a line to the log of a step can use them to inject environment variables, and so to run code. This variable opts back in to them. The value counts when it is `true` in any case; `1` does not enable the commands, so arbitre does not report it.
 
 **Fix.** Write to the environment files instead (`$GITHUB_ENV`, `$GITHUB_PATH`) and remove the variable. The [deprecated workflow commands](#check-deprecated-workflow-commands) check reports the commands themselves.
 
-The rule is fixable, but the fix is **unsafe**: `jactionlint --fix=unsafe` removes the variable, and the `env:` mapping when it was the only entry. It does so only for an entry on a single line of a block mapping. A step that still prints `::set-env` or `::add-path` stops working after that, so replace the commands first.
+The rule is fixable, but the fix is **unsafe**: `arbitre --fix=unsafe` removes the variable, and the `env:` mapping when it was the only entry. It does so only for an entry on a single line of a block mapping. A step that still prints `::set-env` or `::add-path` stops working after that, so replace the commands first.
 
 <a id="check-gh-without-token"></a>
 ## The gh command without a token
@@ -4200,7 +4200,7 @@ test.yaml:8:14: command "gh pr list" stops with "set the GH_TOKEN environment va
   |              ^~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqUzLEKAjEMxvH9nuIbXOMDdBcFQRd3uUK4Vo+0NMktx727VMHFySmE/4+vSEB1TcPwKFHDABir9Qs0F6UOPLqY0zz29k5qXPWjAOoyYEqoDXNWA5HaaIxSWf5BAMsSvg9wPN1v1/PhErBbV0zZkse9lScLtu1nmWjhprnIawBNrD3Z)
+[Playground](https://arbitre.jdx.dev/#eNqUzLEKAjEMxvH9nuIbXOMDdBcFQRd3uUK4Vo+0NMktx727VMHFySmE/4+vSEB1TcPwKFHDABir9Qs0F6UOPLqY0zz29k5qXPWjAOoyYEqoDXNWA5HaaIxSWf5BAMsSvg9wPN1v1/PhErBbV0zZkse9lScLtu1nmWjhprnIawBNrD3Z)
 
 **What is reported.** A `gh` command of a `run:` script on a GitHub-hosted runner, when none of these variables is set in the `env:` of the step, of the job (and its `container:`) or of the workflow ([actionlint#246](https://github.com/rhysd/actionlint/issues/246)). The rule finds the command by parsing the script, so a name in a comment, a string, a heredoc or an `echo` is not a command. It reports the first `gh` command of each step.
 
@@ -4260,7 +4260,7 @@ test.yaml:13:15: specifying action ".github/my-actions/do-something" in invalid 
    |               ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpczbEOwyAMBNA9X+EtE0XqyNRfAWIBTbGj2K7Uv69olYXppHsnHVOAw6QuT04SFgBF0ZEAp5G44ZaM1NwrDvuRKB7yXwE4MEEJELM2JvG5Yt7ZdOKrfrzvk6wb5x3P4H3rsWBYJ7+VptWS7x93fWzshDtqbVS+AwCoTjwo)
+[Playground](https://arbitre.jdx.dev/#eNpczbEOwyAMBNA9X+EtE0XqyNRfAWIBTbGj2K7Uv69olYXppHsnHVOAw6QuT04SFgBF0ZEAp5G44ZaM1NwrDvuRKB7yXwE4MEEJELM2JvG5Yt7ZdOKrfrzvk6wb5x3P4H3rsWBYJ7+VptWS7x93fWzshDtqbVS+AwCoTjwo)
 
 GitHub defines the formats of `uses:` in [the workflow syntax reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsuses). A step takes one of these forms:
 
@@ -4271,7 +4271,7 @@ GitHub defines the formats of `uses:` in [the workflow syntax reference](https:/
 
 `invalid-uses` reports a value that follows none of them, as the four findings of the example show.
 
-**Self-repository form.** The form `$/path` resolves against the repository that runs the workflow, at the exact commit that runs it, so it needs no checkout and takes no `@ref`. It is accepted everywhere the workspace-relative `./` form is, and jactionlint resolves both to the same path in the repository. The pedantic rule [`self-repository`](#check-self-repository) asks you to write `$/` instead of `./`.
+**Self-repository form.** The form `$/path` resolves against the repository that runs the workflow, at the exact commit that runs it, so it needs no checkout and takes no `@ref`. It is accepted everywhere the workspace-relative `./` form is, and arbitre resolves both to the same path in the repository. The pedantic rule [`self-repository`](#check-self-repository) asks you to write `$/` instead of `./`.
 
 For that reason `$/` is checked more strictly than `./`. The rule `invalid-local-action` reports a `$/path@ref` (a self-repository reference cannot have a ref), a path that leaves the repository (`$/../x`), and a `$/path` without an `action.yml` or `action.yaml` in the repository, which is a certain failure at run time. The last one is not reported when the path is in a submodule or when the repository is not known (standard input). The same checks apply to the steps of a composite action and, for the ref and the path, to a reusable workflow called with `$/`.
 
@@ -4288,7 +4288,7 @@ rules:
   unpinned-uses: error
 ```
 
-**What is reported.** jactionlint reports the following at `uses:`:
+**What is reported.** arbitre reports the following at `uses:`:
 
 - an action hosted on GitHub (`owner/repo@ref`, `owner/repo/path@ref`) whose ref is not a full-length 40-digit hexadecimal commit SHA (abbreviated SHAs, tags and branches are reported)
 - a Docker action (`docker://image`) that is not pinned by digest, that is `docker://image@sha256:{64 hex digits}`
@@ -4296,7 +4296,7 @@ rules:
 
 **What is not reported.** Local actions and workflows (`./path`, `$/path`) always run at the commit of the workflow itself, so they are not reported. A `uses:` value that contains a `${{ }}` expression is skipped, since it cannot be checked statically. A tag that the [Actions lock file](#check-actions-lock) pins to a commit for the workflow is accepted.
 
-**Fix.** Replace the tag with the commit SHA and keep the tag in a comment (`uses: actions/checkout@<sha> # v4.2.2`). With `--online --fix` jactionlint does it: it pins the tag to its commit and names the tag in a comment, which is the most specific version tag of the commit (`# v4.2.2` for `@v4`), or the tag as written with the option `short-pin-comment: true` of `unpinned-uses`. See [the online checks](online.md#online-checks).
+**Fix.** Replace the tag with the commit SHA and keep the tag in a comment (`uses: actions/checkout@<sha> # v4.2.2`). With `--online --fix` arbitre does it: it pins the tag to its commit and names the tag in a comment, which is the most specific version tag of the commit (`# v4.2.2` for `@v4`), or the tag as written with the option `short-pin-comment: true` of `unpinned-uses`. See [the online checks](online.md#online-checks).
 
 **Configure.** By default every action must be pinned to a full commit SHA. The option `policies` relaxes that for the repositories you trust. The policies follow those of the `unpinned-uses` audit of zizmor; [the parity page](zizmor-parity.md) lists the differences:
 
@@ -4348,7 +4348,7 @@ rules:
 The rule `unpinned-uses` accepts a tag that the Actions lock file of the repository pins to a commit, and the rule `actions-lock` reports where the lock file and the workflows disagree. With `--online`, the rule `actions-lock-drift` compares the pins of the lock file with GitHub.
 
 > [!WARNING]
-> The Actions lock file is a **technical preview** of GitHub and its format is pre-1.0 (jactionlint reads the versions `v0.0.2` and `v0.0.3`). It may change without notice. jactionlint reads only what is described in this section, ignores the keys it does not know, and does not trust a file of a version whose shape it does not know, so a change of the format brings back findings and never hides one.
+> The Actions lock file is a **technical preview** of GitHub and its format is pre-1.0 (arbitre reads the versions `v0.0.2` and `v0.0.3`). It may change without notice. arbitre reads only what is described in this section, ignores the keys it does not know, and does not trust a file of a version whose shape it does not know, so a change of the format brings back findings and never hides one.
 
 A repository can lock the actions of its workflows with the [`gh actions-lock`](https://github.com/github/gh-actions-lock) extension of the GitHub CLI. It writes `.github/workflows/actions.lock`, which records for each workflow which actions it uses and, for every action, the commit it was resolved to (the format is defined in [github/actions-lockfile](https://github.com/github/actions-lockfile)). A workflow that is listed there keeps `uses: actions/checkout@v6.0.2` in its YAML, and the runner checks out the locked commit. That is why the rule `unpinned-uses` does not report such a tag:
 
@@ -4377,7 +4377,7 @@ dependencies:
 - the repository has no lock file, it is not valid YAML, it does not have the shape of the format, it has no `version` or the version is not `v0.0.2` or `v0.0.3` (`v0.0.1` is not read), or a key is repeated (a workflow, a dependency, or a key of one): the official parser rejects such a file, so neither the first nor the last entry is trusted;
 - the workflow is not listed in the file: workflows are onboarded to the lock file one by one, and only a listed workflow is held to it (`gh actions-lock --verify` reports the others);
 - the entry of the action is missing or malformed (a ref that differs from the one of the pin, a `commit` that is not a digest);
-- the `uses:` is a reusable workflow call (`owner/repo/.github/workflows/x.yml@ref`) or a Docker image. `gh actions-lock` does not record them, so they are judged as without a lock file. Some lock files in the wild list the pins of reusable workflows too; jactionlint does not rely on them.
+- the `uses:` is a reusable workflow call (`owner/repo/.github/workflows/x.yml@ref`) or a Docker image. `gh actions-lock` does not record them, so they are judged as without a lock file. Some lock files in the wild list the pins of reusable workflows too; arbitre does not rely on them.
 
 **Local actions.** A step of a local action (`action.yml`) is read the way the lock file records it: the actions that a local action uses are listed under the workflows that run it with `uses: $/path` or `./path` (directly or through other local actions; a reusable workflow in between is a workflow of its own). Such a step is accepted when every workflow that runs the action is listed in the lock file and pins it. An action that no workflow of the repository runs is not locked, so its steps are reported.
 
@@ -4394,7 +4394,7 @@ rules:
 
 #### The rule `actions-lock`
 
-The rule `actions-lock` reads the lock file the way `gh actions-lock --verify-local` does (offline, nothing is looked up), and reports where the lock file and the workflows disagree. It reports nothing in a repository that has no lock file, and nothing from a lock file of another version number than `v0.0.2` or `v0.0.3` (a `version` that is not a version number at all, such as `vx`, is reported). It is in the `default` profile and reports `error`, because a workflow that the lock file lists must list every action it uses (the README of `gh actions-lock`: "Workflows that are onboarded to the lockfile enforce that all dependencies are present in the lockfile"). jactionlint checks the lock file with the workflows when it lints the repository (`jactionlint` with no file names), when you name `.github/workflows/actions.lock`, and when you name a workflow of a repository that has a lock file. In the last case the lock file is added to the files: a hook that passes only the changed files then still learns that a deleted workflow or a removed action left a stale entry behind, although the lock file itself did not change. `--fix` can then rewrite the lock file, which was not among the files you named.
+The rule `actions-lock` reads the lock file the way `gh actions-lock --verify-local` does (offline, nothing is looked up), and reports where the lock file and the workflows disagree. It reports nothing in a repository that has no lock file, and nothing from a lock file of another version number than `v0.0.2` or `v0.0.3` (a `version` that is not a version number at all, such as `vx`, is reported). It is in the `default` profile and reports `error`, because a workflow that the lock file lists must list every action it uses (the README of `gh actions-lock`: "Workflows that are onboarded to the lockfile enforce that all dependencies are present in the lockfile"). arbitre checks the lock file with the workflows when it lints the repository (`arbitre` with no file names), when you name `.github/workflows/actions.lock`, and when you name a workflow of a repository that has a lock file. In the last case the lock file is added to the files: a hook that passes only the changed files then still learns that a deleted workflow or a removed action left a stale entry behind, although the lock file itself did not change. `--fix` can then rewrite the lock file, which was not among the files you named.
 
 The example is a workflow and the lock file of the repository. The first line of each listing names the file and is not part of it:
 
@@ -4431,9 +4431,9 @@ dependencies:
         repo_id: 197814629
 ```
 
-The `# ERROR` comments on the lines of the lock file mark them for you. The output was produced from the lock file without them, so remove them to get exactly this output. The output keeps only the findings of `actions-lock`: `jactionlint --select actions-lock` prints it for these two files.
+The `# ERROR` comments on the lines of the lock file mark them for you. The output was produced from the lock file without them, so remove them to get exactly this output. The output keeps only the findings of `actions-lock`: `arbitre --select actions-lock` prints it for these two files.
 
-The output of `jactionlint` for this repository:
+The output of `arbitre` for this repository:
 
 ```
 .github/workflows/ci.yml:7:15: action "actions/checkout@v5" is not in .github/workflows/actions.lock for this workflow, which pins actions/checkout at "v4". the ref was changed after the lock file was written. run `gh actions-lock` to lock the new ref [actions-lock]
@@ -4460,7 +4460,7 @@ The output of `jactionlint` for this repository:
 - **In the lock file, an entry that does not follow the format:** a file that is not YAML or has not the keys `version`, `workflows` and `dependencies` of the right shape; a pin that is not `owner/repo@ref`; a dependency without `ref`, without a `commit` that is a digest (`sha1-` and 40 hex digits, or `sha256-` and 64), or without a positive `owner_id` and `repo_id`; a `ref` that differs from the ref of the key (unless the key is a commit SHA, where `ref` is the tag it was found by); a key that is a commit SHA with another `commit`; a `hostname` that is not `github.com` or a tenant of `ghe.com`; a workflow path that goes out of the repository; a pin that has no entry under `dependencies`; dependencies that use each other in a circle. Keys that the rule does not know are ignored.
 - **In the lock file, an entry that nothing uses:** a workflow that does not exist any more, a pin that a listed workflow does not use any more (a version bump without `gh actions-lock` leaves the old pin behind and the new one missing, as in the example), and a dependency that no workflow reaches. The actions that a workflow reaches through `$/path` or `./path` local actions count as used. When something the workflow runs cannot be read (an expression in `uses:`, a local action that does not exist), its pins are not reported as stale.
 
-**Fix.** `--fix` (and the fixes of `--format sarif`) removes the entries that nothing uses: the entry of a workflow that does not exist, a pin that its workflow does not use, and a dependency that no workflow reaches any more, including the ones that only the removed entries reached. Each edit deletes whole lines and leaves the rest of the file byte for byte as it was, comments included; a list or mapping that loses all its entries is written `[]` or `{}`, as `gh actions-lock` writes it. Several findings whose entries together empty a list or mapping share one fix, which the first of them carries. An entry whose finding is ignored stays, with the dependencies it uses, and a workflow that exists but cannot be read is not reported as deleted. When what a remaining workflow uses is not known (it cannot be read, or it has an expression in `uses:`), the dependencies that only the removed entries reached stay, since that workflow may use them. Each fix is applied and the result read again before it is offered: when it is not the same lock file without exactly those entries (for example because a deleted line holds an anchor that an alias still uses), the finding says the fix is not offered. jactionlint does not add entries: an entry needs the commit, `owner_id` and `repo_id` that `gh actions-lock` looks up on GitHub, and the actions that a composite action runs. So an action that is missing from the lock file, or listed at another ref, has no fix and says to run `gh actions-lock`. An entry that does not follow the format, a collection written in the flow style (`{...}` or `[...]`), and a lock file of a version jactionlint does not know are not edited.
+**Fix.** `--fix` (and the fixes of `--format sarif`) removes the entries that nothing uses: the entry of a workflow that does not exist, a pin that its workflow does not use, and a dependency that no workflow reaches any more, including the ones that only the removed entries reached. Each edit deletes whole lines and leaves the rest of the file byte for byte as it was, comments included; a list or mapping that loses all its entries is written `[]` or `{}`, as `gh actions-lock` writes it. Several findings whose entries together empty a list or mapping share one fix, which the first of them carries. An entry whose finding is ignored stays, with the dependencies it uses, and a workflow that exists but cannot be read is not reported as deleted. When what a remaining workflow uses is not known (it cannot be read, or it has an expression in `uses:`), the dependencies that only the removed entries reached stay, since that workflow may use them. Each fix is applied and the result read again before it is offered: when it is not the same lock file without exactly those entries (for example because a deleted line holds an anchor that an alias still uses), the finding says the fix is not offered. arbitre does not add entries: an entry needs the commit, `owner_id` and `repo_id` that `gh actions-lock` looks up on GitHub, and the actions that a composite action runs. So an action that is missing from the lock file, or listed at another ref, has no fix and says to run `gh actions-lock`. An entry that does not follow the format, a collection written in the flow style (`{...}` or `[...]`), and a lock file of a version arbitre does not know are not edited.
 
 **Configure.** The option `pedantic` (true under the `pedantic` profile) adds two checks that are a matter of taste: a workflow that the lock file does not list although it uses actions (workflows are onboarded one by one, so this can be on purpose; a workflow without actions has nothing to lock), and a commit SHA whose version comment (`# v4.0.0`) names another version than the one the lock file resolved the commit from (`# v4` is accepted for `v4.3.1`).
 
@@ -4486,7 +4486,7 @@ Mutable refs (`v4`, a branch) may move, so only the history of the commit is che
 
 The rule `local-action-checkout` reports the first local action of a job that no checkout step precedes in the same job. A local action (`uses: ./.github/actions/foo`) is loaded from the workspace of the runner. When the repository has not been checked out yet, the step fails at run time with "Can't find 'action.yml'".
 
-The rule is in the `correctness` profile. jactionlint cannot know how your runner prepares the workspace, so turn the rule off when it does not apply to your runners, in [the configuration file](config.md#rules):
+The rule is in the `correctness` profile. arbitre cannot know how your runner prepares the workspace, so turn the rule off when it does not apply to your runners, in [the configuration file](config.md#rules):
 
 ```yaml
 rules:
@@ -4595,14 +4595,14 @@ Both forms name an action or a reusable workflow of the repository that runs the
 
 **Configure.** The output shows only the findings of this rule, at the level `error` that the example config sets: `rules: {self-repository: error}`. The default level is `info`, and a finding of that level starts with `info:`. The workflow of the example runs in a repository that has the action `.github/actions/setup` and the workflow `.github/workflows/reusable.yml`, which are the two `Example file:` blocks.
 
-**Fix.** `jactionlint --fix=unsafe` rewrites `./` to `$/`. The fix is unsafe because the two forms are not the same when a step replaces the workspace content, which is exactly the case the rule is about, and because `$/` needs runner 2.336.0 or newer. Older versions of the original actionlint reject it (`specifying action "$/..." in invalid format`), so a repository that also runs actionlint starts to fail there. Check which tools read your workflows before you apply the fix; [the migration guide](v2-migration.md#fix) has the details.
+**Fix.** `arbitre --fix=unsafe` rewrites `./` to `$/`. The fix is unsafe because the two forms are not the same when a step replaces the workspace content, which is exactly the case the rule is about, and because `$/` needs runner 2.336.0 or newer. Older versions of the original actionlint reject it (`specifying action "$/..." in invalid format`), so a repository that also runs actionlint starts to fail there. Check which tools read your workflows before you apply the fix; [the migration guide](v2-migration.md#fix) has the details.
 
 **Related.** `uses: $/path` needs no checkout step, and [`local-action-checkout`](#check-local-action-checkout) does not report it. [Action format in `uses:`](#check-action-format) lists what `invalid-local-action` reports for a `$/` reference.
 
 <a id="check-local-action-inputs"></a>
 ## Local action inputs validation at `with:`
 
-The rules `missing-action-input` and `unknown-action-input` report a required input that a step does not set at `with:`, and an input that the action does not define. For an action of the same repository, jactionlint reads the `action.yml` file of the action. Both rules are in the `correctness` profile.
+The rules `missing-action-input` and `unknown-action-input` report a required input that a step does not set at `with:`, and an input that the action does not define. For an action of the same repository, arbitre reads the `action.yml` file of the action. Both rules are in the `correctness` profile.
 
 The example calls the local action `My action`, defined in `.github/actions/my-action/action.yaml`.
 
@@ -4663,16 +4663,16 @@ test.yaml:14:11: input "additions" is not defined in action "My action" defined 
 
 <!-- Skip playground link -->
 
-When a step runs an action of the same repository (with the `./` or the `$/` form), jactionlint reads the `action.yml` or `action.yaml` file in the directory of the action and validates the inputs at `with:`. It reports a required input that is missing, and an input that the action does not define (this commonly occurs by a typo).
+When a step runs an action of the same repository (with the `./` or the `$/` form), arbitre reads the `action.yml` or `action.yaml` file in the directory of the action and validates the inputs at `with:`. It reports a required input that is missing, and an input that the action does not define (this commonly occurs by a typo).
 
-The output keeps only the findings of these two rules: `jactionlint --select missing-action-input,unknown-action-input` prints it when the action is in the repository. The workflow of the example has no checkout step, so a full run reports `local-action-checkout` for the first step as well.
+The output keeps only the findings of these two rules: `arbitre --select missing-action-input,unknown-action-input` prints it when the action is in the repository. The workflow of the example has no checkout step, so a full run reports `local-action-checkout` for the first step as well.
 
 **Related.** The same two rules check the inputs of [popular actions](#check-popular-action-inputs), of [actions whose inputs only work together](#check-action-input-dependencies) and, with `--online`, of [any other action](#check-remote-action-metadata).
 
 <a id="check-popular-action-inputs"></a>
 ## Popular action inputs validation at `with:`
 
-The rules `missing-action-input` and `unknown-action-input` also check the `with:` of popular actions such as `actions/checkout` and `actions/cache`, from a data set that is built into the binary, so jactionlint reads no `action.yml` for them. Both rules are in the `correctness` profile.
+The rules `missing-action-input` and `unknown-action-input` also check the `with:` of popular actions such as `actions/checkout` and `actions/cache`, from a data set that is built into the binary, so arbitre reads no `action.yml` for them. Both rules are in the `correctness` profile.
 
 Example input:
 
@@ -4705,23 +4705,23 @@ test.yaml:9:11: input "keys" is not defined in action "actions/cache@v4". availa
   |           ^~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqEjrHKwkAQhPs8xRQ/5DeQpLG6ysr32ByLFy/eHdlbRWLeXRIliI3VsvN9MBODQVJxRXGOnZgCyCx5ucCoQepF0E5D1nqgha1IMid5WUANFRYDsrmPQVpL1vHhun9j4NZnZ7YP8HwXg8dHAvxNExyJO/YDy39ZVW3VDNH6cod5/mmuld9qouwMmjaR9XRi2eaOGgwu5Pk5APtlRBU=)
+[Playground](https://arbitre.jdx.dev/#eNqEjrHKwkAQhPs8xRQ/5DeQpLG6ysr32ByLFy/eHdlbRWLeXRIliI3VsvN9MBODQVJxRXGOnZgCyCx5ucCoQepF0E5D1nqgha1IMid5WUANFRYDsrmPQVpL1vHhun9j4NZnZ7YP8HwXg8dHAvxNExyJO/YDy39ZVW3VDNH6cod5/mmuld9qouwMmjaR9XRi2eaOGgwu5Pk5APtlRBU=)
 
-jactionlint reports:
+arbitre reports:
 
 - an input that the action requires and that is not set at `with:`
 - an input set at `with:` that the action does not define (this commonly occurs by a typo)
 
-The data set is generated ahead of time from the `action.yml` of each action and compiled into the binary, so the check needs no network access. [The data set](https://github.com/jdx/jactionlint/blob/main/crates/jactionlint-data/src/popular_actions_data.rs) lists the actions and their inputs. To request more actions, [open an issue](https://github.com/jdx/jactionlint/issues/new). With `--online`, jactionlint reads the other actions from GitHub: see [Inputs and outputs of any action](#check-remote-action-metadata).
+The data set is generated ahead of time from the `action.yml` of each action and compiled into the binary, so the check needs no network access. [The data set](https://github.com/jdx/arbitre/blob/main/crates/arbitre-data/src/popular_actions_data.rs) lists the actions and their inputs. To request more actions, [open an issue](https://github.com/jdx/arbitre/issues/new). With `--online`, arbitre reads the other actions from GitHub: see [Inputs and outputs of any action](#check-remote-action-metadata).
 
-The data set has one entry per major version of an action. jactionlint looks it up with the major version of
+The data set has one entry per major version of an action. arbitre looks it up with the major version of
 
 - a version tag, however precise: `actions/cache@v4.2.4`, `actions/cache@v4.2` and `actions/cache@4.2.4` are checked as `actions/cache@v4`
 - a commit SHA with a version comment after it, the form that `pinact`, Dependabot and Renovate keep up to date and that the `default` profile asks for: `actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4` is checked as `actions/cache@v4`. The comment must start with the version (`# v4`, `# v4.2.4`, `# 4.2.4`, `# tag=v4.2.4`, `# v4.2.4 (some note)`).
 
-When the version comes from a comment the finding says so, because nothing verifies the comment offline: a comment that went stale (the commit is another major version than the comment says) makes jactionlint check the inputs against the wrong version. [Version comments of pinned actions](#check-ref-version-mismatch) finds those with `--online`.
+When the version comes from a comment the finding says so, because nothing verifies the comment offline: a comment that went stale (the commit is another major version than the comment says) makes arbitre check the inputs against the wrong version. [Version comments of pinned actions](#check-ref-version-mismatch) finds those with `--online`.
 
-**What is not checked.** jactionlint does not guess. A commit without a version comment, a comment that names several versions (`# v4 -> v5`) or none (`# keep in sync with v4`), a bare number (`# 4`), a pre-release (`v4.2.4-beta.1`), a branch (`actions/checkout@main`) and a major version that is not in the data set are not checked. The data set holds the inputs of the latest release of each major version, so an input that a later release of the major version added or removed is judged by that release even when you pin an older one. The outputs of `steps.<id>.outputs` are looked up the same way for a version tag, but not for a commit with a comment.
+**What is not checked.** arbitre does not guess. A commit without a version comment, a comment that names several versions (`# v4 -> v5`) or none (`# keep in sync with v4`), a bare number (`# 4`), a pre-release (`v4.2.4-beta.1`), a branch (`actions/checkout@main`) and a major version that is not in the data set are not checked. The data set holds the inputs of the latest release of each major version, so an input that a later release of the major version added or removed is judged by that release even when you pin an older one. The outputs of `steps.<id>.outputs` are looked up the same way for a version tag, but not for a commit with a comment.
 
 <a id="check-action-input-dependencies"></a>
 ## Inputs which only work together
@@ -4775,9 +4775,9 @@ test.yaml:21:11: inputs "workload_identity_provider" and "credentials_json" of a
    |           ^~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp0kc/O2yAQxO/fU6ysSjkR1KYnTrn21jewMGxsEswidrFrRXn3yvnzyYqUE4KZYX8MlAzkysPXmTo2XwCCLOsKUGpiteq1q0mqinbV7hILZn64ABRURjZgnQRKrD3NKZL1yhYJJ+vkOP1+WgHmIIP53gEkO6KBroboN6elJhW8gR/XK/RBhtrtccIk+5nK5RRpbktN++DhdtumMBMHobIYICekSQYsb5QpuIs6BYyedUEpy3E6fKQb7b/WiuCYhQ0cNoqjcbTJGxjtBd9G9ER9RPUAV69abJXhOP36OGt92lpbGzwmCbK0udAUPBYDudAZnbD+qSM5+7iwj9TZqF+5P8/YX6LIOutXmnW/5S5499nI7ZnX391dG1kyNgYaxjIFh611jmqS5rb7PwDl26jL)
+[Playground](https://arbitre.jdx.dev/#eNp0kc/O2yAQxO/fU6ysSjkR1KYnTrn21jewMGxsEswidrFrRXn3yvnzyYqUE4KZYX8MlAzkysPXmTo2XwCCLOsKUGpiteq1q0mqinbV7hILZn64ABRURjZgnQRKrD3NKZL1yhYJJ+vkOP1+WgHmIIP53gEkO6KBroboN6elJhW8gR/XK/RBhtrtccIk+5nK5RRpbktN++DhdtumMBMHobIYICekSQYsb5QpuIs6BYyedUEpy3E6fKQb7b/WiuCYhQ0cNoqjcbTJGxjtBd9G9ER9RPUAV69abJXhOP36OGt92lpbGzwmCbK0udAUPBYDudAZnbD+qSM5+7iwj9TZqF+5P8/YX6LIOutXmnW/5S5499nI7ZnX391dG1kyNgYaxjIFh611jmqS5rb7PwDl26jL)
 
-The data set of popular actions knows which inputs exist and which are required, but not that some inputs only work together. A few well-known actions have such inputs, and the mistake is quiet or late: `actions/download-artifact` downloads from the current run when `run-id` or `repository` is given without `github-token`, and `nick-fields/retry` fails only when it runs. jactionlint has a table of these dependencies, checked for the versions that the sources of each entry describe:
+The data set of popular actions knows which inputs exist and which are required, but not that some inputs only work together. A few well-known actions have such inputs, and the mistake is quiet or late: `actions/download-artifact` downloads from the current run when `run-id` or `repository` is given without `github-token`, and `nick-fields/retry` fails only when it runs. arbitre has a table of these dependencies, checked for the versions that the sources of each entry describe:
 
 | Action | Dependency | Reported as |
 | --- | --- | --- |
@@ -4792,7 +4792,7 @@ The version is the major version of the tag, or of the version comment after a c
 <a id="check-remote-action-metadata"></a>
 ## Inputs and outputs of any action (online)
 
-With `--online`, jactionlint reads the `action.yml` (or `action.yaml`) of an action from GitHub, at the ref that the workflow pins, when [the data set of popular actions](#check-popular-action-inputs) does not know the action. It checks the step the way it checks [a local action](#check-local-action-inputs), with these rules:
+With `--online`, arbitre reads the `action.yml` (or `action.yaml`) of an action from GitHub, at the ref that the workflow pins, when [the data set of popular actions](#check-popular-action-inputs) does not know the action. It checks the step the way it checks [a local action](#check-local-action-inputs), with these rules:
 
 - `missing-action-input`: an input that the action requires (`required: true` and no `default`) is not set at `with:`
 - `unknown-action-input`: an input is set that the action does not declare (often a typo)
@@ -4853,7 +4853,7 @@ Run the example with `--online`. `taiki-e/install-action` is a real action. `exa
 - **The metadata at the pinned ref.** `owner/repo@ref` reads `action.yml` of the root of the repository, `owner/repo/path@ref` reads `path/action.yml`, and each tries `action.yaml` when there is no `action.yml`. The ref is a tag, a branch or a commit. It costs one request for each action and ref (two when the file is `action.yaml`), made once for the whole run however many steps use the action. A `@main` or `@v1` is read as it is at the time of the run, not as it was when the workflow was written.
 - **Nothing is reported when the metadata is not known.** A private action, a repository that `--online-deny` or `--online-allow` leaves out, a rate limit, a timeout, a repository without `action.yml` (an action that is only a `Dockerfile`) or a file that is not valid metadata gives no finding, exactly as without `--online`. The lookup counts as skipped, except for the repositories that are left out on purpose: `--online=strict` fails on it, and the coverage of the run says so. See [the online checks](online.md#online-checks).
 - **Outputs only for composite actions.** A composite action has the outputs it declares and no others. A JavaScript or Docker action may set an output with `core.setOutput` or `$GITHUB_OUTPUT` that its `action.yml` does not declare (`tj-actions/changed-files` sets one for each key of `files_yaml`, `dorny/paths-filter` one for each filter), so its outputs are not checked.
-- **Required inputs are the ones the action declares.** An action may default a required input in its code, which jactionlint cannot see. It is the same limit as for local and popular actions.
+- **Required inputs are the ones the action declares.** An action may default a required input in its code, which arbitre cannot see. It is the same limit as for local and popular actions.
 - **The file of another repository is read leniently.** `type: string` in an input is not documented by GitHub but many actions write it; it is read and not reported. A file that does not parse at all is skipped.
 
 <a id="deprecated-inputs-usage"></a>
@@ -4884,11 +4884,11 @@ test.yaml:9:11: avoid using deprecated input "fail_on_error" in action "reviewdo
   |           ^~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8yksKwkAQhOF9TlEXGMTtrLxJmGhrWobu0I/k+jJGXBXF96tUbOnr9NbF6wQEeYwFLMXL8FxSIktvw77kQZufFVCQTl5htDMdD31d2j1YpZzTWeK2X38xcHCs9f+AZ+M+q8xkplYRlvQZAIfnLew=)
+[Playground](https://arbitre.jdx.dev/#eNo8yksKwkAQhOF9TlEXGMTtrLxJmGhrWobu0I/k+jJGXBXF96tUbOnr9NbF6wQEeYwFLMXL8FxSIktvw77kQZufFVCQTl5htDMdD31d2j1YpZzTWeK2X38xcHCs9f+AZ+M+q8xkplYRlvQZAIfnLew=)
 
-jactionlint knows the deprecated inputs of the popular actions from its built-in data, as in the example. For any other action, it reads the metadata of the action with `--online`: see [Inputs and outputs of any action](#check-remote-action-metadata).
+arbitre knows the deprecated inputs of the popular actions from its built-in data, as in the example. For any other action, it reads the metadata of the action with `--online`: see [Inputs and outputs of any action](#check-remote-action-metadata).
 
-**Local actions.** For a local action, jactionlint also checks the input definitions in the metadata file `action.yml` or `action.yaml`: the rule `invalid-local-action` reports an input that is deprecated with an empty `deprecationMessage`.
+**Local actions.** For a local action, arbitre also checks the input definitions in the metadata file `action.yml` or `action.yaml`: the rule `invalid-local-action` reports an input that is deprecated with an empty `deprecationMessage`.
 
 The example uses the local action `.github/actions/my-action/action.yml`, whose metadata marks an input as deprecated and leaves the message of another empty.
 
@@ -4948,7 +4948,7 @@ test.yaml:10:11: avoid using deprecated input "old-input" in action "My action" 
 
 <!-- Skip playground link -->
 
-The output keeps only the findings of `invalid-local-action` and `deprecated-action-input`: `jactionlint --select invalid-local-action,deprecated-action-input` prints it when the files of the example are in a repository. The workflow has no checkout step, so a full run reports `local-action-checkout` as well.
+The output keeps only the findings of `invalid-local-action` and `deprecated-action-input`: `arbitre --select invalid-local-action,deprecated-action-input` prints it when the files of the example are in a repository. The workflow has no checkout step, so a full run reports `local-action-checkout` as well.
 
 **What is not reported.** The use of a deprecated input that the action marks as `required: true` is not reported, because the step cannot avoid it.
 
@@ -4980,13 +4980,13 @@ test.yaml:8:15: the runner of "actions/checkout@v3" action is too old to run on 
   |               ^~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNokyjEOxCAMRNGeU8wF0BbbUe1VAFlik8hGGTvnj0iqX/xnWjCDI6XNGksCXOirwBnKvEC0UI981PWeRZfJVwEZQWFB7f435acP6buF/67vPQB0iR3O)
+[Playground](https://arbitre.jdx.dev/#eNokyjEOxCAMRNGeU8wF0BbbUe1VAFlik8hGGTvnj0iqX/xnWjCDI6XNGksCXOirwBnKvEC0UI981PWeRZfJVwEZQWFB7f435acP6buF/67vPQB0iR3O)
 
-jactionlint knows the popular actions from the same data set as for [their inputs](#check-popular-action-inputs). An action is outdated when its `action.yml` declares a Node.js runtime older than `node20`, which GitHub Actions no longer runs (`node12` is an example), and the data set also lists the first versions of `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact` (`v1`) as outdated. A major version of an action that is not in the data set is not checked.
+arbitre knows the popular actions from the same data set as for [their inputs](#check-popular-action-inputs). An action is outdated when its `action.yml` declares a Node.js runtime older than `node20`, which GitHub Actions no longer runs (`node12` is an example), and the data set also lists the first versions of `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact` (`v1`) as outdated. A major version of an action that is not in the data set is not checked.
 
 The version is found as for the inputs: `actions/checkout@v3.6.0` and `actions/checkout@<sha> # v3.6.0` are reported like `actions/checkout@v3`. For a commit, the finding says that it rests on the version comment, which may be out of date.
 
-**What is not reported.** The rule does not report that a newer version exists. If you use `actions/checkout@v4` and `actions/checkout@v5` is available, jactionlint reports nothing as long as `actions/checkout@v4` is not outdated. To keep the actions of your workflows up to date, use [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot).
+**What is not reported.** The rule does not report that a newer version exists. If you use `actions/checkout@v4` and `actions/checkout@v5` is available, arbitre reports nothing as long as `actions/checkout@v4` is not outdated. To keep the actions of your workflows up to date, use [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot).
 
 **Related.** An action on `node20` still runs; the pedantic rule [`deprecated-node-runtime`](#check-deprecated-node-runtime) reports it.
 
@@ -5036,9 +5036,9 @@ test.yaml:10:15: warning: action "actions/setup-node@49933ea5288caeca8642d1e84af
 
 GitHub removed Node.js 20 on 2026-09-23 ([changelog](https://github.blog/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions); the plan with its phases is in the [deprecation notice](https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/)). Since then a runner on github.com runs every JavaScript action on Node.js 24, whatever its `runs.using` says, so an action that declares an older runtime keeps working unless its code breaks on Node.js 24.
 
-That is why the rule is in the `pedantic` profile and not in `default` or `correctness`: the action does not fail, and jactionlint cannot tell a runner on github.com from GitHub Enterprise Server or an old self-hosted runner, where `node20` can still be the runtime that runs. The finding says what holds everywhere: the action declares a runtime that the runner on github.com does not provide.
+That is why the rule is in the `pedantic` profile and not in `default` or `correctness`: the action does not fail, and arbitre cannot tell a runner on github.com from GitHub Enterprise Server or an old self-hosted runner, where `node20` can still be the runtime that runs. The finding says what holds everywhere: the action declares a runtime that the runner on github.com does not provide.
 
-**Configure.** List the rule to enable it without the `pedantic` profile; `warn` is its default level. The output shows only the findings of this rule: `jactionlint --select deprecated-node-runtime` prints it.
+**Configure.** List the rule to enable it without the `pedantic` profile; `warn` is its default level. The output shows only the findings of this rule: `arbitre --select deprecated-node-runtime` prints it.
 
 The rule checks three things.
 
@@ -5069,7 +5069,7 @@ The `env:` of a `container:` or of a service is not looked at, and neither is a 
 <a id="action-metadata-syntax"></a>
 ## Metadata of local actions
 
-The rule `invalid-local-action` reports a local action that cannot be loaded or whose metadata file (`action.yml` or `action.yaml`) is invalid. jactionlint checks the metadata of an action when a workflow uses it, and reports at the `uses:` of that step, once for each action. The rule is in the `correctness` profile.
+The rule `invalid-local-action` reports a local action that cannot be loaded or whose metadata file (`action.yml` or `action.yaml`) is invalid. arbitre checks the metadata of an action when a workflow uses it, and reports at the `uses:` of that step, once for each action. The rule is in the `correctness` profile.
 
 The example uses the local action `.github/actions/my-invalid-action/action.yml`, whose metadata has several mistakes.
 
@@ -5083,7 +5083,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # jactionlint checks an action when it is actually used in a workflow
+      # arbitre checks an action when it is actually used in a workflow
       - uses: ./.github/actions/my-invalid-action
 ```
 
@@ -5141,7 +5141,7 @@ test.yaml:9:15: invalid runner name "node16" at runs.using in "My action" action
 
 <!-- Skip playground link -->
 
-The output keeps only the findings of `invalid-local-action`: `jactionlint --select invalid-local-action` prints it when the action is in the repository. The workflow of the example has no checkout step, so a full run reports `local-action-checkout` for it as well.
+The output keeps only the findings of `invalid-local-action`: `arbitre --select invalid-local-action` prints it when the action is in the repository. The workflow of the example has no checkout step, so a full run reports `local-action-checkout` for it as well.
 
 All actions require a metadata file, `action.yml` or `action.yaml`, whose syntax [GitHub documents](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax). The rule reports a metadata file that does not follow it:
 
@@ -5153,7 +5153,7 @@ All actions require a metadata file, `action.yml` or `action.yaml`, whose syntax
 - The color at `branding.color` is one of white, black, yellow, blue, green, orange, red, purple and gray-dark.
 - An input that is deprecated has a `deprecationMessage`, see [Deprecated inputs usage](#deprecated-inputs-usage).
 
-**Related.** The checks of this section run where a workflow uses the action. When you lint the file of an action directly (`jactionlint .github/actions/foo/action.yml`), the rules of [composite actions](#check-composite-actions) run on it instead, and [`action-syntax`](#check-composite-action-syntax) accepts `node` followed by a version number at `runs.using`. The pedantic rule [`deprecated-node-runtime`](#check-deprecated-node-runtime) reports `node20`, `node16` and `node12` in the metadata.
+**Related.** The checks of this section run where a workflow uses the action. When you lint the file of an action directly (`arbitre .github/actions/foo/action.yml`), the rules of [composite actions](#check-composite-actions) run on it instead, and [`action-syntax`](#check-composite-action-syntax) accepts `node` followed by a version number at `runs.using`. The pedantic rule [`deprecated-node-runtime`](#check-deprecated-node-runtime) reports `node20`, `node16` and `node12` in the metadata.
 
 <a id="check-fail-fast-action-inputs"></a>
 ## Actions that do not fail by default (pedantic)
@@ -5221,7 +5221,7 @@ test.yaml:18:15: warning: softprops/action-gh-release does not fail by default: 
 
 Some actions pass when the thing they exist for did not happen: `actions/upload-artifact` only warns when its `path` matches no file, `softprops/action-gh-release` creates the release without the `files` that matched nothing, and a test report action passes when it found no test result. A broken build is then green, and nobody notices until the artifact or the release is needed. Each of them has an input that makes it fail, and the rule asks for it. The rule is pedantic because a missing file is sometimes fine and nothing in the workflow says which jobs it is for.
 
-**Configure.** List the rule under `rules`, as the example config does, to enable it without the `pedantic` profile; `warn` is its default level. The output shows only the findings of this rule: `jactionlint --select fail-fast-action-inputs` prints it.
+**Configure.** List the rule under `rules`, as the example config does, to enable it without the `pedantic` profile; `warn` is its default level. The output shows only the findings of this rule: `arbitre --select fail-fast-action-inputs` prints it.
 
 The table lists the actions, from the `action.yml` of each:
 
@@ -5235,7 +5235,7 @@ The table lists the actions, from the `action.yml` of each:
 
 **What is not reported.** A step that gives the input with any value (`if-no-files-found: warn` or `ignore` included) has decided and is not reported. A step that can only run after a failure or a cancellation (`if: failure()`, `if: cancelled()`, `if: failure() && matrix.os == 'linux'`), which uploads logs on a best effort basis, a step with `continue-on-error` and a step that never runs are not reported either. The condition of a job, or of a group of `parallel:` steps, counts for the steps in it. A condition that is true after a success too (`always()`, `!cancelled()`, `!failure()`, `success() || failure()`) does not make a step best effort, because a missing file would keep the job green.
 
-**Fix.** `jactionlint --fix=unsafe` adds the input under `with:` of the step (and the `with:` when there is none). The fix is **unsafe**: a build that was green without the files is red with the input. That is the point of the finding, but it changes what the workflow does, so `--fix` does not apply it.
+**Fix.** `arbitre --fix=unsafe` adds the input under `with:` of the step (and the `with:` when there is none). The fix is **unsafe**: a build that was green without the files is red with the input. That is the point of the finding, but it changes what the workflow does, so `--fix` does not apply it.
 
 <a id="check-superfluous-actions"></a>
 ## Superfluous actions
@@ -5264,7 +5264,7 @@ test.yaml:6:15: action "softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8a
   |               ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8jcGOgzAMRO98haW9rRRYsgWSnPorDjglFUoi7LS/X9Gi3mY0T29yclAqr809e3YNwE4bIdMRAfaaWB1I9TVJVRsKsbwnFir8oQAUVCZ2wDlI2XPhDmeJOanbqk7hdbZDoP5i7L8dAxm05M00/6EPBnHwmoIep7Ag/MBDt7rtTzfAM8rqvg0gxO04WyJL9/saALZkOPY=)
+[Playground](https://arbitre.jdx.dev/#eNo8jcGOgzAMRO98haW9rRRYsgWSnPorDjglFUoi7LS/X9Gi3mY0T29yclAqr809e3YNwE4bIdMRAfaaWB1I9TVJVRsKsbwnFir8oQAUVCZ2wDlI2XPhDmeJOanbqk7hdbZDoP5i7L8dAxm05M00/6EPBnHwmoIep7Ag/MBDt7rtTzfAM8rqvg0gxO04WyJL9/saALZkOPY=)
 
 An action like that is a dependency that can be compromised, with nothing gained. The rule reports the ones with a simple replacement: the release actions (`softprops/action-gh-release`, `ncipollo/release-action`, `elgohr/Github-Release-Action`, `svenstaro/upload-release-action` and the archived `actions/create-release` and `actions/upload-release-asset`), which `gh release` replaces, `robinraju/release-downloader` (`gh release download`), `dacbd/create-issue-action`, `actions-ecosystem/action-add-labels` and `action-remove-labels` (`gh issue`, `gh pr`), `addnab/docker-run-action` (`docker run`), `benc-uk/workflow-dispatch` (`gh workflow run`, [zizmor#2181](https://github.com/zizmorcore/zizmor/issues/2181)) and `sergeysova/jq-action` (`jq`). The rule has no automatic fix: replace the action with the command in a `run:` step.
 
@@ -5323,7 +5323,7 @@ test.yaml:11:16: shell "cmd" is the Windows cmd shell, which has no formal gramm
 <a id="check-reusable-workflows"></a>
 ## Reusable workflows
 
-A [reusable workflow](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows) is a workflow that other workflows call with `uses:` in a job. jactionlint checks the workflow that is called (the callee) and the job that calls it (the caller) with these rules, which are in the `correctness` profile and so run in every profile:
+A [reusable workflow](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows) is a workflow that other workflows call with `uses:` in a job. arbitre checks the workflow that is called (the callee) and the job that calls it (the caller) with these rules, which are in the `correctness` profile and so run in every profile:
 
 | Rule | Reports |
 | --- | --- |
@@ -5406,7 +5406,7 @@ test.yaml:31:84: "inputs.path" is an input chosen by whoever runs this, which is
    |                                                                                    ^~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8kctu8yAQhff/U4yiX8oqiXpZ8Qxd9KKuK4zHxSlmyDAojSLevcJ2IsuNu4NvZg6HOeTVP4Aj8Vfj6PhhtHMFALQ+JInDGSAaix1ebgA1RsNtkJa8gre+CNTA++vTpKXRyYkCKxLiFcspoIIo3PrPEVqKon7P4bfugsOtoe6v6UAsC8aeiWXR1lrd3T88rmfSPnUV8ggPCfm0oP1SanPxQYOqPRq52NNil+xpsXMFxkNqGWsFwglvuF7f3sWeqj6smlTfwMnHTXkkVclL2jgtGAdPUTBcg92UTgVoLMHq//k85r4dAoec1W43wSWqAieo7B9ynpLyr5xXPwMAtTmuwA==)
+[Playground](https://arbitre.jdx.dev/#eNp8kctu8yAQhff/U4yiX8oqiXpZ8Qxd9KKuK4zHxSlmyDAojSLevcJ2IsuNu4NvZg6HOeTVP4Aj8Vfj6PhhtHMFALQ+JInDGSAaix1ebgA1RsNtkJa8gre+CNTA++vTpKXRyYkCKxLiFcspoIIo3PrPEVqKon7P4bfugsOtoe6v6UAsC8aeiWXR1lrd3T88rmfSPnUV8ggPCfm0oP1SanPxQYOqPRq52NNil+xpsXMFxkNqGWsFwglvuF7f3sWeqj6smlTfwMnHTXkkVclL2jgtGAdPUTBcg92UTgVoLMHq//k85r4dAoec1W43wSWqAieo7B9ynpLyr5xXPwMAtTmuwA==)
 
 Unlike the inputs of an action, the inputs of a reusable workflow must specify a type: `boolean`, `number` or `string`. `invalid-workflow-call-input` reports a default value that cannot be parsed as the type of the input, and a default value on a required input, which GitHub never uses. `workflow-syntax` reports a type that is none of the three. The last three findings of the output are `template-injection`: the value of an input is chosen by whoever runs the workflow, so it does not belong in a `run:` script. See [Creating a reusable workflow](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows#creating-a-reusable-workflow) in the GitHub documentation.
 
@@ -5457,7 +5457,7 @@ test.yaml:19:11: could not read reusable workflow file for "./.github/workflows/
    |           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqEzjFywyAQBdBep9gLIEZJKqpcBTQrgYJYhl1CcnsPYuxxZVdQ/P/2UzKQK/vpIMdmAjjILf0FqIxsgFrCogtm0tmK10K6UfnZIrX5/4zfv8sVLjWx6lh1NUlV0QqyDO/j2Zv1vAfx1T0Y1mu4qNOGNBqfo9GC+PED2IgMOFteXwNgwcz3kupJA7h6Ao8x0uC/3g1KJAr/AktIe592GwBtJVzI)
+[Playground](https://arbitre.jdx.dev/#eNqEzjFywyAQBdBep9gLIEZJKqpcBTQrgYJYhl1CcnsPYuxxZVdQ/P/2UzKQK/vpIMdmAjjILf0FqIxsgFrCogtm0tmK10K6UfnZIrX5/4zfv8sVLjWx6lh1NUlV0QqyDO/j2Zv1vAfx1T0Y1mu4qNOGNBqfo9GC+PED2IgMOFteXwNgwcz3kupJA7h6Ao8x0uC/3g1KJAr/AktIe592GwBtJVzI)
 
 A job that calls a reusable workflow supports [only some keys](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows#supported-keywords-for-jobs-that-call-a-reusable-workflow). `workflow-syntax` reports a key that does not belong to the kind of job: `runs-on` or `timeout-minutes` on a job that calls a workflow (the called workflow decides where its jobs run), and `with` or `secrets` on a job that runs steps.
 
@@ -5512,9 +5512,9 @@ test.yaml:23:22: property "credentials" is not defined in object type {actions_r
    |                      ^~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8UL1q80AQ7PUUU3ygSuIjuLo+VUIC+amNdNqEi897Yu82Rph792CdIpkU7pbZ+dnZwKYCTkEOHz6c9rbz/gIAjkdNscyAiv8dgYGiFTcmF9ignoIK3l8e63WfppEMYhLHnwvo1R6mPeuxJ7lpNBNRiH8dCzqDkazQdp4VGoiT625fudHqqvoK/axPFFNRiXJsLmztlZM2d7v2/67EJRrXsAbcHcnglXjA0KVujRRlA6vi8e98Xj7YqjjkjGa4Bq//gZxXB+LvrQHw9vxw/2Rm4dK43TpE5PwzAKvehKY=)
+[Playground](https://arbitre.jdx.dev/#eNp8UL1q80AQ7PUUU3ygSuIjuLo+VUIC+amNdNqEi897Yu82Rph792CdIpkU7pbZ+dnZwKYCTkEOHz6c9rbz/gIAjkdNscyAiv8dgYGiFTcmF9ignoIK3l8e63WfppEMYhLHnwvo1R6mPeuxJ7lpNBNRiH8dCzqDkazQdp4VGoiT625fudHqqvoK/axPFFNRiXJsLmztlZM2d7v2/67EJRrXsAbcHcnglXjA0KVujRRlA6vi8e98Xj7YqjjkjGa4Bq//gZxXB+LvrQHw9vxw/2Rm4dK43TpE5PwzAKvehKY=)
 
-In a job of a reusable workflow, `inputs.*` holds the inputs that `on.workflow_call.inputs` defines and `secrets.*` holds the secrets that `on.workflow_call.secrets` defines. jactionlint types both contexts from the definition: `inputs` allows only the defined names, each typed by its `type:`, and `secrets` allows only the defined names and the secrets that GitHub always provides, such as `GITHUB_TOKEN`. `undefined-property` reports any other name, such as the typos `inputs.uri` and `secrets.credentials` in the example. See [Creating a reusable workflow](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows#creating-a-reusable-workflow).
+In a job of a reusable workflow, `inputs.*` holds the inputs that `on.workflow_call.inputs` defines and `secrets.*` holds the secrets that `on.workflow_call.secrets` defines. arbitre types both contexts from the definition: `inputs` allows only the defined names, each typed by its `type:`, and `secrets` allows only the defined names and the secrets that GitHub always provides, such as `GITHUB_TOKEN`. `undefined-property` reports any other name, such as the typos `inputs.uri` and `secrets.credentials` in the example. See [Creating a reusable workflow](https://docs.github.com/en/actions/learn-github-actions/reusing-workflows#creating-a-reusable-workflow).
 
 A caller can pass all its secrets to a reusable workflow with `secrets: inherit` ([announcement](https://github.blog/changelog/2022-05-03-github-actions-simplify-using-secrets-with-reusable-workflows/)):
 
@@ -5525,7 +5525,7 @@ jobs:
     secrets: inherit
 ```
 
-When jactionlint checks a reusable workflow, it cannot know whether the callers inherit the secrets. It assumes:
+When arbitre checks a reusable workflow, it cannot know whether the callers inherit the secrets. It assumes:
 
 - When `secrets:` is omitted in a reusable workflow, the workflow inherits the secrets of the caller, so any `secrets.NAME` is accepted.
 - When `secrets:` exists in a reusable workflow, the workflow inherits no other secret, so `secrets.NAME` is reported unless it is defined there.
@@ -5594,7 +5594,7 @@ test.yaml:12:7: output "image_tag" of job "gen-image-version" is never used: no 
    |       ^~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp0j8FuwyAQRO/5ipHVK/TOuf9hEWdLaShY7JIcovx7tcZGqqocGT3mzZbsTsC91OtnKvd58SlpAJQmaxPuDyD++EDmRpVjyUcIXIiXGlfRENNHWa5UO4udnQZ786mRw9vjge9yZhsomz+1dnfaLRUf8HyeFFXfP7qPqC2zUXk7tyzNJC/E8vKCWXxwmHQDC606QjQb6m7tozfi+G5U5WDfOzmPOstf48R4cdgbfwcA2ORuYw==)
+[Playground](https://arbitre.jdx.dev/#eNp0j8FuwyAQRO/5ipHVK/TOuf9hEWdLaShY7JIcovx7tcZGqqocGT3mzZbsTsC91OtnKvd58SlpAJQmaxPuDyD++EDmRpVjyUcIXIiXGlfRENNHWa5UO4udnQZ786mRw9vjge9yZhsomz+1dnfaLRUf8HyeFFXfP7qPqC2zUXk7tyzNJC/E8vKCWXxwmHQDC606QjQb6m7tozfi+G5U5WDfOzmPOstf48R4cdgbfwcA2ORuYw==)
 
 A reusable workflow defines its outputs at `on.workflow_call.outputs`, as described in [using outputs from a reusable workflow](https://docs.github.com/en/actions/using-workflows/reusing-workflows#using-outputs-from-a-reusable-workflow). The `value` of an output reads the outputs of the jobs of the workflow through the `jobs` context. `undefined-property` reports a job or an output of a job that does not exist, such as `imagetag` in the example. The typo also leaves the output `image_tag` of the job unread, which `unused-job-output` reports.
 
@@ -5689,7 +5689,7 @@ test.yaml:25:16: input "message" is typed as string by reusable workflow "./.git
 
 <!-- Skip playground link -->
 
-A reusable workflow defines required and optional inputs and secrets, and a call passes values to them. Every input of a reusable workflow has a `type:`, and a call passes constants (`input: 42`) or expressions (`input: ${{ ... }}`), which jactionlint types. The rules compare the call with the definition:
+A reusable workflow defines required and optional inputs and secrets, and a call passes values to them. Every input of a reusable workflow has a `type:`, and a call passes constants (`input: 42`) or expressions (`input: ${{ ... }}`), which arbitre types. The rules compare the call with the definition:
 
 - `missing-workflow-input` and `missing-workflow-secret` report a required input or secret that the call does not pass.
 - `unknown-workflow-input` and `unknown-workflow-secret` report a name that the called workflow does not define, and list the names that it defines.
@@ -5751,7 +5751,7 @@ test.yaml:14:24: property "tag" is not defined in object type {version: string} 
 
 <!-- Skip playground link -->
 
-The outputs of a called workflow are set on the outputs of the calling job, which downstream jobs read through `needs:`. The called workflow defines which outputs exist. jactionlint types the outputs object of the calling job from `on.workflow_call.outputs` of the called workflow: in the example, `get-build-info.yaml` has one output `version`, so the object is `{version: string}`, and `undefined-property` reports the unknown name `tag` in the downstream job.
+The outputs of a called workflow are set on the outputs of the calling job, which downstream jobs read through `needs:`. The called workflow defines which outputs exist. arbitre types the outputs object of the calling job from `on.workflow_call.outputs` of the called workflow: in the example, `get-build-info.yaml` has one output `version`, so the object is `{version: string}`, and `undefined-property` reports the unknown name `tag` in the downstream job.
 
 This check reads a called workflow of the repository (`./` or `$/`). For a workflow of another repository it needs `--online`, see [Reusable workflows of other repositories (online)](#check-remote-reusable-workflows).
 
@@ -5808,14 +5808,14 @@ GitHub validates `permissions:` when it loads a workflow. Every scope that a job
 
 **Fix.** Grant the missing scope in the `permissions:` of the calling job, or of the calling workflow.
 
-**Configure.** When the caller has no `permissions:` block at the workflow level and none on the calling job, the token gets the default of the repository (Settings, Actions, General, "Workflow permissions"), which jactionlint cannot read from a workflow file. It does not guess: it assumes the permissive default, so only a scope that even a read-write token lacks is reported, and the message says so. Set [`assume-default-permissions`](./config.md#permissions) to `restricted` when the repository uses the restricted token (only `contents: read` and `packages: read` are granted), and every other scope that the called workflow needs is reported. The value `permissive` assumes read and write on every scope, `id-token` included, which is also what the check does when the option is not set.
+**Configure.** When the caller has no `permissions:` block at the workflow level and none on the calling job, the token gets the default of the repository (Settings, Actions, General, "Workflow permissions"), which arbitre cannot read from a workflow file. It does not guess: it assumes the permissive default, so only a scope that even a read-write token lacks is reported, and the message says so. Set [`assume-default-permissions`](./config.md#permissions) to `restricted` when the repository uses the restricted token (only `contents: read` and `packages: read` are granted), and every other scope that the called workflow needs is reported. The value `permissive` assumes read and write on every scope, `id-token` included, which is also what the check does when the option is not set.
 
-**What is not reported.** A caller workflow that is itself a reusable workflow (`on.workflow_call`) without any `permissions:` block is skipped: it inherits the token permissions of its own caller, which jactionlint cannot see. Only a called workflow of the repository (`./` or `$/`) is compared. The permissions of a workflow of another repository are not compared, even with `--online`.
+**What is not reported.** A caller workflow that is itself a reusable workflow (`on.workflow_call`) without any `permissions:` block is skipped: it inherits the token permissions of its own caller, which arbitre cannot see. Only a called workflow of the repository (`./` or `$/`) is compared. The permissions of a workflow of another repository are not compared, even with `--online`.
 
 <a id="check-remote-reusable-workflows"></a>
 ### Reusable workflows of other repositories (online)
 
-With `--online`, jactionlint reads the reusable workflow of `owner/repo/.github/workflows/x.yml@ref` from GitHub, at that ref. It runs the checks of [inputs and secrets in a workflow call](#check-inputs-and-secrets-in-workflow-call) and of [the outputs of a workflow call in downstream jobs](#check-outputs-of-workflow-call-in-downstream-jobs) on it, the way they run on a workflow of the same repository:
+With `--online`, arbitre reads the reusable workflow of `owner/repo/.github/workflows/x.yml@ref` from GitHub, at that ref. It runs the checks of [inputs and secrets in a workflow call](#check-inputs-and-secrets-in-workflow-call) and of [the outputs of a workflow call in downstream jobs](#check-outputs-of-workflow-call-in-downstream-jobs) on it, the way they run on a workflow of the same repository:
 
 - `missing-workflow-input`, `unknown-workflow-input` and `workflow-input-type` for `with:`
 - `missing-workflow-secret` and `unknown-workflow-secret` for `secrets:`
@@ -5879,13 +5879,13 @@ test.yaml:26:23: property "reslt" is not defined in object type {result: string}
 
 <!-- Skip playground link -->
 
-`example/workflows` is a made-up repository: the output of the example comes from recorded answers of GitHub, and the first line `# requires --online` only marks the example for the tools that maintain this page. With a real reusable workflow, run `jactionlint --online` to get the same kind of findings.
+`example/workflows` is a made-up repository: the output of the example comes from recorded answers of GitHub, and the first line `# requires --online` only marks the example for the tools that maintain this page. With a real reusable workflow, run `arbitre --online` to get the same kind of findings.
 
-**What is read.** The workflow file is read once per run for each repository, path and ref, however many jobs and files call it. The cache, the allow and deny lists, the rate limit and `--online=cache` work as described in [the online checks](./online.md#online-checks), and a full commit SHA stays in the cache whatever its age. The ref decides what is read: `@main` is read as it is when jactionlint runs, not as it was when the workflow was written.
+**What is read.** The workflow file is read once per run for each repository, path and ref, however many jobs and files call it. The cache, the allow and deny lists, the rate limit and `--online=cache` work as described in [the online checks](./online.md#online-checks), and a full commit SHA stays in the cache whatever its age. The ref decides what is read: `@main` is read as it is when arbitre runs, not as it was when the workflow was written.
 
 **What is not reported.**
 
-- Nothing is reported when the workflow is not known: a private repository, a deny list, a rate limit, a timeout, a file that does not exist at that ref, a file without `on.workflow_call` and a file that jactionlint cannot read give no finding, exactly as without `--online`. The lookup is counted as skipped (`--online=strict` fails on it), except for the repositories that are left out on purpose.
+- Nothing is reported when the workflow is not known: a private repository, a deny list, a rate limit, a timeout, a file that does not exist at that ref, a file without `on.workflow_call` and a file that arbitre cannot read give no finding, exactly as without `--online`. The lookup is counted as skipped (`--online=strict` fails on it), except for the repositories that are left out on purpose.
 - A workflow of another repository that is not a reusable workflow is not reported as `invalid-local-workflow`, which is only about the repository being linted.
 - `secrets: inherit` passes every secret, so the secrets of the call are not compared with the ones that the workflow declares, as for a local workflow.
 - The permissions of the called jobs are not compared with the ones of the caller, see [caller/callee permissions](#check-caller-callee-permissions-in-workflow-call).
@@ -5940,7 +5940,7 @@ Output:
 
 The example is `.github/workflows/ci.yml`, and the called workflow is `.github/workflows/build.yml`.
 
-The output block shows the first line of the finding only. On the command line, jactionlint prints the quoted line of the group under it, as for every finding.
+The output block shows the first line of the finding only. On the command line, arbitre prints the quoted line of the group under it, as for every finding.
 
 **Why GitHub cancels the run.** A reusable workflow runs inside the run of the workflow that calls it, and the `github` context in it is the one of the caller: `github.workflow` is the name of the caller. So the group `${{ github.workflow }}-${{ github.sha }}` is the same string in both files. The caller holds the group while it waits for the called workflow, and the called workflow waits for the group. GitHub detects the deadlock, cancels the run and says `a deadlock for concurrency group ... was detected` ([actionlint issue 538](https://github.com/rhysd/actionlint/issues/538)).
 
@@ -5993,9 +5993,9 @@ test.yaml:7:7: warning: input "dry-run" of "workflow_dispatch" is never used: no
 
 <!-- Skip playground link -->
 
-The output lists only the findings of this rule. To get the same findings for a file of your own, run `jactionlint --select unused-workflow-input FILE`.
+The output lists only the findings of this rule. To get the same findings for a file of your own, run `arbitre --select unused-workflow-input FILE`.
 
-**Configure.** The rule is not in the `default` profile. Run `jactionlint --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`):
+**Configure.** The rule is not in the `default` profile. Run `arbitre --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`):
 
 ```yaml
 rules:
@@ -6008,7 +6008,7 @@ The rule is pedantic because an input can exist for someone else. GitHub refuses
 
 **What is not reported.** The inputs of `workflow_dispatch` when a script reads `$GITHUB_EVENT_PATH` or, in a script of `actions/github-script`, `context.payload.inputs`, because the script can read them from the payload. A workflow in which an expression does not parse is skipped.
 
-**Fix.** There is no automatic fix, because removing an input of `workflow_call` breaks the callers that still pass it. Remove the input, or silence one with `# jactionlint ignore=unused-workflow-input` above the input or at the end of its line, see [ignore comments](./ignore.md#ignore-some-errors).
+**Fix.** There is no automatic fix, because removing an input of `workflow_call` breaks the callers that still pass it. Remove the input, or silence one with `# arbitre ignore=unused-workflow-input` above the input or at the end of its line, see [ignore comments](./ignore.md#ignore-some-errors).
 
 <a id="check-unused-workflow-secret"></a>
 ## Unused workflow secrets (pedantic)
@@ -6051,13 +6051,13 @@ test.yaml:6:7: warning: secret "npm-token" of "workflow_call" is never used: no 
 
 <!-- Skip playground link -->
 
-The output lists only the findings of this rule. To get the same findings for a file of your own, run `jactionlint --select unused-workflow-secret FILE`.
+The output lists only the findings of this rule. To get the same findings for a file of your own, run `arbitre --select unused-workflow-secret FILE`.
 
-**Configure.** The rule is not in the `default` profile, for the same reason as the inputs: the secret may be passed for a reason that the file does not show. Run `jactionlint --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`); the example config of this section is such an entry.
+**Configure.** The rule is not in the `default` profile, for the same reason as the inputs: the secret may be passed for a reason that the file does not show. Run `arbitre --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`); the example config of this section is such an entry.
 
 **What is reported.** A secret is read as `secrets.<name>` (names are case-insensitive) or `secrets['<name>']`. A read of the whole context (`toJSON(secrets)`, `secrets[matrix.name]`) counts as a read of every secret, and so does a job that calls another workflow with `secrets: inherit`, which passes every secret on. A workflow in which an expression does not parse is skipped.
 
-**Fix.** There is no automatic fix, because removing a secret of `workflow_call` breaks the callers that still pass it. Remove the secret from the workflow and from the callers, or silence one with `# jactionlint ignore=unused-workflow-secret` above the secret or at the end of its line, see [ignore comments](./ignore.md#ignore-some-errors).
+**Fix.** There is no automatic fix, because removing a secret of `workflow_call` breaks the callers that still pass it. Remove the secret from the workflow and from the callers, or silence one with `# arbitre ignore=unused-workflow-secret` above the secret or at the end of its line, see [ignore comments](./ignore.md#ignore-some-errors).
 
 <a id="permissions"></a>
 <a id="check-permissions"></a>
@@ -6108,7 +6108,7 @@ test.yaml:15:15: "write" is invalid as permission of scope "models". available v
    |               ^~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpMjdENwyAMBf+Z4i3AAmwDxBK0BCMeVtevSJUqX5bu7LP2gGEszg2ZZyWrdgZ8Zl3i3EsTgwOWcO0JTOv0+8iS9WW+xe0u9QxcAMhF8vuu/VAlTRgwJR4xtRufekjjc5VLxj/k9+MAyUVRpDX9DgAfnji8)
+[Playground](https://arbitre.jdx.dev/#eNpMjdENwyAMBf+Z4i3AAmwDxBK0BCMeVtevSJUqX5bu7LP2gGEszg2ZZyWrdgZ8Zl3i3EsTgwOWcO0JTOv0+8iS9WW+xe0u9QxcAMhF8vuu/VAlTRgwJR4xtRufekjjc5VLxj/k9+MAyUVRpDX9DgAfnji8)
 
 The `permissions:` key sets the access of the `GITHUB_TOKEN` at the workflow level or on a job, see [`permissions`](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#permissions). Each scope has its own access levels, and [the reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) lists the available levels and the defaults. `invalid-permissions` checks the scope names and the levels: in the example `permissions: write` is not one of the values for a whole workflow, `check` is not a scope (`checks` is), `readable` is not an access level and the scope `models` has no `write` level. Each finding lists the valid values.
 
@@ -6127,14 +6127,14 @@ rules:
 
 #### Fixing missing permissions
 
-`jactionlint --fix` adds this to the workflow, right after the `on:` block:
+`arbitre --fix` adds this to the workflow, right after the `on:` block:
 
 ```yaml
 permissions:
   contents: read
 ```
 
-`contents: read` takes every other permission away from `GITHUB_TOKEN`, so it breaks a job that comments on a pull request, pushes a commit, publishes a package or a release and so on. jactionlint cannot see inside the actions and scripts that a job runs. So the fix is **safe** (applied by `--fix`) only when the workflow gives no sign that the token is needed:
+`contents: read` takes every other permission away from `GITHUB_TOKEN`, so it breaks a job that comments on a pull request, pushes a commit, publishes a package or a release and so on. arbitre cannot see inside the actions and scripts that a job runs. So the fix is **safe** (applied by `--fix`) only when the workflow gives no sign that the token is needed:
 
 - every action of the jobs that have no `permissions:` is a well-known one that only reads the repository (`actions/checkout`, `actions/setup-*`, `actions/cache`, `actions/upload-artifact`, `jdx/mise-action` and a few more)
 - the jobs do not call reusable workflows
@@ -6216,7 +6216,7 @@ test.yaml:27:18: "write-all" gives the GITHUB_TOKEN write access to every scope 
 
 <!-- Skip playground link -->
 
-The output lists only the findings of this rule. To get the same findings for a file of your own, run `jactionlint --select excessive-permissions FILE`.
+The output lists only the findings of this rule. To get the same findings for a file of your own, run `arbitre --select excessive-permissions FILE`.
 
 **Configure.** To set the level of the rule or to turn it off, use [the configuration file](./config.md#rules); the example config of this section is such an entry.
 
@@ -6240,7 +6240,7 @@ rules:
 
 **Related.** A job without `permissions:` in a workflow without `permissions:` is the business of [`missing-permissions`](#permissions), which reports the jobs that the default permissions of the repository apply to. For the differences from the audit of the same name in zizmor, see [zizmor parity](./zizmor-parity.md).
 
-To silence one finding, put `# jactionlint ignore=excessive-permissions` above the scope, or list the rule in `paths.*.ignore` of the configuration for the workflows that need it (a release workflow with a single job, for example). See [ignore comments](./ignore.md#ignore-some-errors).
+To silence one finding, put `# arbitre ignore=excessive-permissions` above the scope, or list the rule in `paths.*.ignore` of the configuration for the workflows that need it (a release workflow with a single job, for example). See [ignore comments](./ignore.md#ignore-some-errors).
 
 <a id="check-insufficient-permissions"></a>
 ## Insufficient permissions
@@ -6296,11 +6296,11 @@ test.yaml:20:15: actions/deploy-pages needs "id-token: write", but the permissio
    |               ^~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqckF1OwzAQhN99ir2AKf3hz0+9CXKTbbrg7gbvuhG3R3YDqoAKiaco4xnNNyscYCx6cG7EfCRVEtbgADphQzYNkDH2zr3IrunaRa5fgFxYfc2XXWErPkVDtfakhqOeXQAeiqIGGMgOZbfopMe35GNnJLwoY5LYe42Z9tvTeo4ATGSH8PUH0AzPe0pYgbQk05umOYAexyTvf0J9G9ikOFSyKZPhdfAzqi7OPb6FtqeNA0gyEP+nmHpv8op82f3j5teBJvWfUJ3wnoaS0Ve1y9gjG8U0E/5+zSwJvYmPquWIAWLmECcNFI8hLFfrzd39w+PT7XIVqnMefpGvVRkHanvVY1Tzy48BADQitM8=)
+[Playground](https://arbitre.jdx.dev/#eNqckF1OwzAQhN99ir2AKf3hz0+9CXKTbbrg7gbvuhG3R3YDqoAKiaco4xnNNyscYCx6cG7EfCRVEtbgADphQzYNkDH2zr3IrunaRa5fgFxYfc2XXWErPkVDtfakhqOeXQAeiqIGGMgOZbfopMe35GNnJLwoY5LYe42Z9tvTeo4ATGSH8PUH0AzPe0pYgbQk05umOYAexyTvf0J9G9ikOFSyKZPhdfAzqi7OPb6FtqeNA0gyEP+nmHpv8op82f3j5teBJvWfUJ3wnoaS0Ve1y9gjG8U0E/5+zSwJvYmPquWIAWLmECcNFI8hLFfrzd39w+PT7XIVqnMefpGvVRkHanvVY1Tzy48BADQitM8=)
 
 Once `permissions:` is set at the workflow level or on a job, every scope that is not listed is `none`, and the job of a workflow without `permissions:` of its own gets the permissions of the workflow, not the ones of the repository. A step whose action needs a scope that the job does not have then fails with "Resource not accessible by integration", or an OIDC login cannot get a token. This is the first failure of a workflow that has been locked down with `permissions:`, and the rule reports it before the run.
 
-**What is checked.** The rule checks the `permissions:` of the job, or of the workflow when the job has none, against a table of well-known actions and a few commands. A workflow where neither sets `permissions:` has the default of the repository, which jactionlint cannot know, so it is not checked (`workflow-call-permissions` cannot read it either, see [caller/callee permissions](#check-caller-callee-permissions-in-workflow-call)). `write-all` grants everything, and a value that is an expression is not judged.
+**What is checked.** The rule checks the `permissions:` of the job, or of the workflow when the job has none, against a table of well-known actions and a few commands. A workflow where neither sets `permissions:` has the default of the repository, which arbitre cannot know, so it is not checked (`workflow-call-permissions` cannot read it either, see [caller/callee permissions](#check-caller-callee-permissions-in-workflow-call)). `write-all` grants everything, and a value that is an expression is not judged.
 
 #### Actions whose permission needs are known
 
@@ -6330,7 +6330,7 @@ Two kinds of commands in a `run:` script are checked, when the token of the comm
 - `gh release create|upload|edit|delete` (`contents: write`), `gh pr create` (`pull-requests: write`), `gh issue create` (`issues: write`), `gh workflow run` and `gh run cancel|rerun` (`actions: write`) with `GH_TOKEN` or `GITHUB_TOKEN` set to `${{ github.token }}` or `${{ secrets.GITHUB_TOKEN }}` in the `env:` of the step, job or workflow. A command with `--repo`, a token written in front of it, a `GH_TOKEN=` in the script, or one that is allowed to fail (`|| true`, a condition) is skipped.
 - `git push` (`contents: write`) after an `actions/checkout` step of the job that keeps the credentials (no `token`, `ssh-key`, `repository`, `path`, and no `persist-credentials: false`). A push to a URL or to a remote other than `origin`, a `--dry-run`, a script that changes the directory, and a job that sets up the remote or the credentials of git (`git remote set-url`, `credential.helper`, `insteadOf`, SSH keys) are skipped. `stefanzweifel/git-auto-commit-action` is judged the same way.
 
-**Configure.** The step of `actions/checkout` needs `contents: read` in a private repository only. In a public one the repository can be cloned without the scope. jactionlint does not know which it is, so that check is in the option `pedantic` (on under the `pedantic` profile):
+**Configure.** The step of `actions/checkout` needs `contents: read` in a private repository only. In a public one the repository can be cloned without the scope. arbitre does not know which it is, so that check is in the option `pedantic` (on under the `pedantic` profile):
 
 ```yaml
 rules:
@@ -6341,7 +6341,7 @@ rules:
 
 **Related.** The fix of [`missing-permissions`](#permissions) uses the same table: when a job without `permissions:` runs an action whose entry says that the listed scopes are all it needs, the fix writes a `permissions:` block with them on the job, next to the `contents: read` of the workflow.
 
-To silence one finding, put `# jactionlint ignore=insufficient-permissions` above the step, see [ignore comments](./ignore.md#ignore-some-errors).
+To silence one finding, put `# arbitre ignore=insufficient-permissions` above the step, see [ignore comments](./ignore.md#ignore-some-errors).
 
 <a id="check-undocumented-permissions"></a>
 ## Undocumented permissions (pedantic)
@@ -6391,11 +6391,11 @@ test.yaml:14:7: permission "id-token: write" has no comment explaining why it is
 
 <!-- Skip playground link -->
 
-The example runs the rule at the level `error`, so a finding has no level prefix. With the default level, `jactionlint --select undocumented-permissions FILE` prints the same findings, each starting with `info:`.
+The example runs the rule at the level `error`, so a finding has no level prefix. With the default level, `arbitre --select undocumented-permissions FILE` prints the same findings, each starting with `info:`.
 
-**Configure.** The rule is not in the `default` profile. Run `jactionlint --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`); the example config of this section is such an entry.
+**Configure.** The rule is not in the `default` profile. Run `arbitre --profile pedantic`, or list the rule under `rules` in [the configuration file](./config.md#rules) to enable it at the level you choose (`error`, `warn` or `info`); the example config of this section is such an entry.
 
-**What is reported.** A scope counts as documented when a comment is at the end of its line (`issues: write # close stale issues`) or when comment lines are directly above it, with no blank line in between. The comment above `permissions:` does not document the scopes below it. Comments that only configure a tool, such as `# jactionlint ignore=...`, do not explain anything. The rule reports one finding for each scope without a comment, in the `permissions:` of the workflow and of a job.
+**What is reported.** A scope counts as documented when a comment is at the end of its line (`issues: write # close stale issues`) or when comment lines are directly above it, with no blank line in between. The comment above `permissions:` does not document the scopes below it. Comments that only configure a tool, such as `# arbitre ignore=...`, do not explain anything. The rule reports one finding for each scope without a comment, in the `permissions:` of the workflow and of a job.
 
 **What is not reported.** `write-all` and `read-all`, which are the business of [`excessive-permissions`](#check-excessive-permissions), and a scope granted with `none`, because it grants nothing.
 
@@ -6408,7 +6408,7 @@ rules:
     include-read: true
 ```
 
-**Related.** jactionlint reports one finding for each scope without a comment. For the differences from the audit of the same name in zizmor, see [zizmor parity](./zizmor-parity.md).
+**Related.** arbitre reports one finding for each scope without a comment. For the differences from the audit of the same name in zizmor, see [zizmor parity](./zizmor-parity.md).
 
 <a id="check-github-app"></a>
 ## GitHub App tokens
@@ -6458,7 +6458,7 @@ test.yaml:19:30: "skip-token-revoke: true" keeps the GitHub App token valid afte
 
 <!-- Skip playground link -->
 
-The output lists only the findings of this rule. To get the same findings for a file of your own, run `jactionlint --select github-app FILE`.
+The output lists only the findings of this rule. To get the same findings for a file of your own, run `arbitre --select github-app FILE`.
 
 **Configure.** To set the level of the rule or to turn it off, use [the configuration file](./config.md#rules):
 
@@ -6524,7 +6524,7 @@ test.yaml:17:21: "password" section in "redis" service should be specified via s
    |                     ^~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp0kLFuxSAMRff3Fd6Y0rfzNzxy1VCBjWxo+vkVNKVLOmGd48tFCHuq3Y7Hh7zMP4garI2TSDvbNnx/dW59y2G4qaJwC4mhP5tEqYR3eHL4CqVmvEUpTzkZ+pzGXWtRsYNbCtl+k0TdoBwK/JwWrsHsFN39nCY26GeKWFnFnuzvousRky54W/lv6X1tQ13hbfyLJ8RDyB3IWdz3AFJLXcM=)
+[Playground](https://arbitre.jdx.dev/#eNp0kLFuxSAMRff3Fd6Y0rfzNzxy1VCBjWxo+vkVNKVLOmGd48tFCHuq3Y7Hh7zMP4garI2TSDvbNnx/dW59y2G4qaJwC4mhP5tEqYR3eHL4CqVmvEUpTzkZ+pzGXWtRsYNbCtl+k0TdoBwK/JwWrsHsFN39nCY26GeKWFnFnuzvousRky54W/lv6X1tQ13hbfyLJ8RDyB3IWdz3AFJLXcM=)
 
 A job logs in to a registry with the [`credentials:` of `container:` and of a service](https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#jobsjob_idcontainercredentials). The password belongs in a secret that the workflow expands with `${{ }}`. The rule reports a `password:` that is not an expression. The `username:` is not checked.
 
@@ -6557,7 +6557,7 @@ test.yaml:8:11: actions/checkout is given secret "DEPLOY_SSH_KEY" as "ssh-key". 
   |           ^~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8yjGLwkAUxPE+n2KKa/euuWqrKy4gKCikShWS9cHGhN2QeU+RkO8uUbGb4f/LyWMyxuKSO/oC6Kwfz9sAZkt0G7DOkpobWxXqM1Fl4ksBDkahRxu0z4k/IUoYsunf9fctgFuv0X8eQEY3yN3ja1lACbMov//L0+FYN1W1a/ZljXV9DADQlS9a)
+[Playground](https://arbitre.jdx.dev/#eNo8yjGLwkAUxPE+n2KKa/euuWqrKy4gKCikShWS9cHGhN2QeU+RkO8uUbGb4f/LyWMyxuKSO/oC6Kwfz9sAZkt0G7DOkpobWxXqM1Fl4ksBDkahRxu0z4k/IUoYsunf9fctgFuv0X8eQEY3yN3ja1lACbMov//L0+FYN1W1a/ZljXV9DADQlS9a)
 
 The default `GITHUB_TOKEN` lasts as long as the job and is limited to the repository, and the token of a GitHub App lasts an hour at most. An SSH key or a personal access token stays valid until somebody rotates it, usually reaches more than the job needs, and `actions/checkout` writes it to the git config of the workspace unless `persist-credentials: false` is set, where every later step can read it.
 
@@ -6572,7 +6572,7 @@ rules:
     allow: [DEPLOY_KEY]
 ```
 
-Turn the rule off with `checkout-static-credentials: off` under `rules`, or ignore one finding with an [ignore comment](ignore.md#ignore-some-errors) (`# jactionlint ignore=checkout-static-credentials`).
+Turn the rule off with `checkout-static-credentials: off` under `rules`, or ignore one finding with an [ignore comment](ignore.md#ignore-some-errors) (`# arbitre ignore=checkout-static-credentials`).
 
 **Related.** How this rule compares with zizmor is on the [zizmor parity page](zizmor-parity.md).
 
@@ -6620,13 +6620,13 @@ test.yaml:8:15: actions/checkout leaves the GITHUB_TOKEN in the git config of th
 
 The checkout action stores the `GITHUB_TOKEN` in the git config of the workspace so that later `git` commands can push. Any later step can read it, and a step that copies the workspace, such as `actions/upload-artifact` with `path: .`, publishes it in the artifact (the [ArtiPACKED](https://unit42.paloaltonetworks.com/github-repo-artifacts-leak-tokens/) attack).
 
-**Configure.** The output shows only the findings of this rule; run `jactionlint --select=artipacked` to get the same on your own files. The level of the rule is set under `rules` in the [configuration file](config.md#rules); `error` is the default and `off` turns the rule off; the example config of this section is such an entry.
+**Configure.** The output shows only the findings of this rule; run `arbitre --select=artipacked` to get the same on your own files. The level of the rule is set under `rules` in the [configuration file](config.md#rules); `error` is the default and `off` turns the rule off; the example config of this section is such an entry.
 
 From `actions/checkout@v6` on the credential is kept in a separate file under `$RUNNER_TEMP`, which the git config only includes, so an upload of the workspace no longer publishes it. The rule does not report v6 and later (a commit pin is read from the version comment after it, `# v6`).
 
 **Fix.** Set `persist-credentials: false` unless a later step needs to push. An explicit `persist-credentials: true` says that the credential is needed, so it is not reported, and neither is a value given by an expression.
 
-`jactionlint --fix` adds `persist-credentials: false` under `with:` of the step, and creates `with:` when the step has none. The fix is safe, and applied by `--fix`, only when no later step of the job looks like it needs the credential. It is unsafe, and needs `--fix=unsafe`, when:
+`arbitre --fix` adds `persist-credentials: false` under `with:` of the step, and creates `with:` when the step has none. The fix is safe, and applied by `--fix`, only when no later step of the job looks like it needs the credential. It is unsafe, and needs `--fix=unsafe`, when:
 
 - a later `run:` script has a `git` command that talks to a remote (`push`, `pull`, `fetch`, `clone`, `remote`, `submodule`, `lfs`, `ls-remote`, `commit` or `tag`);
 - a later step uses an action known to push (such as `stefanzweifel/git-auto-commit-action` or `peter-evans/create-pull-request`).
@@ -6664,7 +6664,7 @@ test.yaml:4:11: "secrets: inherit" passes every secret of this workflow to the r
   |           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNoky7ERgzAMBdCeKbRAcK8qqwBRsBLj75Pk49g+F9O95qEyte55+mB1nohe0gquv4i6izNhCzxgexowaUjzrpH7mk7Y911werrbfC1HeR6L1vFdNpNwJq1ZTOM3AOpyJd8=)
+[Playground](https://arbitre.jdx.dev/#eNoky7ERgzAMBdCeKbRAcK8qqwBRsBLj75Pk49g+F9O95qEyte55+mB1nohe0gquv4i6izNhCzxgexowaUjzrpH7mk7Y911werrbfC1HeR6L1vFdNpNwJq1ZTOM3AOpyJd8=)
 
 The called workflow receives every secret that the caller can see, so `secrets: inherit` breaks the principle of least privilege and makes it impossible to tell from the caller which secrets the called workflow gets.
 
@@ -6678,9 +6678,9 @@ jobs:
       deploy-token: ${{ secrets.DEPLOY_TOKEN }}
 ```
 
-There is no automatic fix, because jactionlint cannot know which secrets the called workflow uses.
+There is no automatic fix, because arbitre cannot know which secrets the called workflow uses.
 
-**Configure.** To accept the inheritance for a trusted workflow of your own organization, ignore the finding with `# jactionlint ignore=secrets-inherit` (see [ignore a finding](ignore.md#ignore-some-errors)) or turn the rule off with `secrets-inherit: off` under `rules`.
+**Configure.** To accept the inheritance for a trusted workflow of your own organization, ignore the finding with `# arbitre ignore=secrets-inherit` (see [ignore a finding](ignore.md#ignore-some-errors)) or turn the rule off with `secrets-inherit: off` under `rules`.
 
 <a id="check-overprovisioned-secrets"></a>
 ## Overprovisioned secrets
@@ -6720,7 +6720,7 @@ test.yaml:8:31: warning: the whole "secrets" context is used, which exposes ever
 
 GitHub passes to the runner only the secrets that a job refers to by name. An expression like the one in the example makes it pass all of them, even if the step needs one.
 
-**Configure.** The example sets the level `warn` under `rules` in the [configuration file](config.md#rules), which is why the finding starts with `warning:`; the default level is `error`. To get only the findings of this rule on your own files, run `jactionlint --select=overprovisioned-secrets`.
+**Configure.** The example sets the level `warn` under `rules` in the [configuration file](config.md#rules), which is why the finding starts with `warning:`; the default level is `error`. To get only the findings of this rule on your own files, run `arbitre --select=overprovisioned-secrets`.
 
 **Fix.** Refer to each secret by its name instead:
 
@@ -6770,7 +6770,7 @@ test.yaml:8:25: warning: secret "CREDENTIALS" is parsed with fromJSON(), and the
 
 The runner redacts the exact value of each secret from the logs, but it does not know that a field of a JSON document is a secret too, so the extracted value can show up in the logs in clear.
 
-**Configure.** The example sets the level `warn` under `rules` in the [configuration file](config.md#rules), which is why the finding starts with `warning:`; the default level is `error`. To get only the findings of this rule on your own files, run `jactionlint --select=unredacted-secrets`.
+**Configure.** The example sets the level `warn` under `rules` in the [configuration file](config.md#rules), which is why the finding starts with `warning:`; the default level is `error`. To get only the findings of this rule on your own files, run `arbitre --select=unredacted-secrets`.
 
 **Fix.** Store each field in its own secret (`secrets.CREDENTIALS_PASSWORD`). Passing the whole parsed secret on (`fromJSON(secrets.X)` without a property access) is not reported. There is no automatic fix.
 
@@ -6875,7 +6875,7 @@ test.yaml:8:24: warning: secret "API_KEY" is used by a job which has no "environ
 
 Secrets of a repository or an organization are exposed to every job that asks for them. The secrets of an [environment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) are only available to jobs that meet its protection rules (required reviewers, branch restrictions), which limits the damage of a compromised workflow.
 
-**Fix.** Move the secret to an environment, remove it from the repository secrets, and set `environment:` at the job. jactionlint cannot see where a secret is stored, so it assumes that the secrets of a job with an `environment:` are environment secrets. There is no automatic fix. The line of a secret in a folded block scalar (`>-`) is the line where the block starts.
+**Fix.** Move the secret to an environment, remove it from the repository secrets, and set `environment:` at the job. arbitre cannot see where a secret is stored, so it assumes that the secrets of a job with an `environment:` are environment secrets. There is no automatic fix. The line of a secret in a folded block scalar (`>-`) is the line where the block starts.
 
 **Secrets passed to a reusable workflow.** A job that calls a reusable workflow cannot set `environment:`, so a secret it passes can come from the repository or organization. The rule reports the reference under the call's `secrets:` mapping. It skips a direct, same-name mapping (`token: ${{ secrets.TOKEN }}`) to a local workflow (`uses: ./...` or `uses: $/...`) when that workflow reads the secret and every read is in a job with `environment:`. GitHub resolves a secret passed by name even when it only exists in the job's environment. A matching environment secret [takes precedence](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#using-inputs-and-secrets-in-a-reusable-workflow) over a repository or organization secret of the same name.
 
@@ -7024,7 +7024,7 @@ test.yaml:22:31: object filter extracts potentially untrusted properties "github
    |                               ^~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMkUFrGzEQhe/+FY+lYKd0t8dShUIOLaUNJIHkFkKQ5YmlWqvZakYOJfi/F+0GY7eY9iRG8/S9x1OyPRnckeiMk8FQYnzM9LPUi9kPXoqZAUqi9QRySdJWYVmWpKWNtu7GlSgNMqmAFhP4JoekIxWvVGjQSK+yEWhAzjPmb15esA7qy7KjLSXtDsN04zPsdvO9QxESA+s0cJL3ojbSxfbjnvwc1Jv9BGQauFXeUDKoVkIuk0p3d3355Qq73YF0ZLVDbnsSsWsy+L9seLYCF1lodSLlxGjF5TDoxfbDybSTwsBxEo7URV4v/m7Ik109Ou77oJ0t6jl3tfda09kfP/GVFFVJSeVU+8rfb6+vFkcWb7slr36dHTU/ET8zhHtSH9J6zA/nyW3qJJswHJuEJ9yjqSaOk9qQZPGPPt9hfn97+e3mYV7NG3xCo7lQg4dzqKc05W6qVXOOp/B7AFEp4YU=)
+[Playground](https://arbitre.jdx.dev/#eNqMkUFrGzEQhe/+FY+lYKd0t8dShUIOLaUNJIHkFkKQ5YmlWqvZakYOJfi/F+0GY7eY9iRG8/S9x1OyPRnckeiMk8FQYnzM9LPUi9kPXoqZAUqi9QRySdJWYVmWpKWNtu7GlSgNMqmAFhP4JoekIxWvVGjQSK+yEWhAzjPmb15esA7qy7KjLSXtDsN04zPsdvO9QxESA+s0cJL3ojbSxfbjnvwc1Jv9BGQauFXeUDKoVkIuk0p3d3355Qq73YF0ZLVDbnsSsWsy+L9seLYCF1lodSLlxGjF5TDoxfbDybSTwsBxEo7URV4v/m7Ik109Ou77oJ0t6jl3tfda09kfP/GVFFVJSeVU+8rfb6+vFkcWb7slr36dHTU/ET8zhHtSH9J6zA/nyW3qJJswHJuEJ9yjqSaOk9qQZPGPPt9hfn97+e3mYV7NG3xCo7lQg4dzqKc05W6qVXOOp/B7AFEp4YU=)
 
 A `${{ }}` placeholder is evaluated and replaced by the GitHub Actions runtime before the script runs, so it needs care in an inline script at `run:`. Take this step:
 
@@ -7042,7 +7042,7 @@ An attacker can create an issue with the title `'; malicious_command ...`, and t
     TITLE: ${{github.event.issue.title}}
 ```
 
-**What is reported.** jactionlint recognizes the following inputs as potentially untrusted and checks your inline scripts at `run:`. When one of them is used directly in a script, jactionlint reports a finding.
+**What is reported.** arbitre recognizes the following inputs as potentially untrusted and checks your inline scripts at `run:`. When one of them is used directly in a script, arbitre reports a finding.
 
 - `github.event.issue.title`
 - `github.event.issue.body`
@@ -7080,7 +7080,7 @@ An attacker can create an issue with the title `'; malicious_command ...`, and t
 - `github.event.workflow_run.head_repository.owner.login`
 - `github.head_ref`
 
-jactionlint also detects those properties when a script reaches them indirectly through the [object filter syntax](https://docs.github.com/en/actions/learn-github-actions/expressions#object-filters). For example, `github.event.*.body` collects all `body` properties in the child objects of `github.event` as an array. Those properties include untrusted inputs such as `github.event.comment.body` and `github.event.pull_request.body`.
+arbitre also detects those properties when a script reaches them indirectly through the [object filter syntax](https://docs.github.com/en/actions/learn-github-actions/expressions#object-filters). For example, `github.event.*.body` collects all `body` properties in the child objects of `github.event` as an array. Those properties include untrusted inputs such as `github.event.comment.body` and `github.event.pull_request.body`.
 
 ```sh
 # Echo list of github.event.comment.body, github.event.pull_request.body, ...
@@ -7095,13 +7095,13 @@ Store the JSON string in an environment variable instead:
     BODIES: '${{ toJSON(github.event.*.body) }}'
 ```
 
-**What is not reported.** The following functions return a boolean value, so nothing can be injected through the result. jactionlint reports no finding when untrusted inputs are passed to them:
+**What is not reported.** The following functions return a boolean value, so nothing can be injected through the result. arbitre reports no finding when untrusted inputs are passed to them:
 
 - `contains()`
 - `startswith()`
 - `endswith()`
 
-The popular action [actions/github-script](https://github.com/actions/github-script) has the same issue in its `script` input, and jactionlint checks that input too.
+The popular action [actions/github-script](https://github.com/actions/github-script) has the same issue in its `script` input, and arbitre checks that input too.
 
 ### Untrusted inputs through objects, environment variables and action inputs
 
@@ -7186,7 +7186,7 @@ test.yaml:21:29: "github.head_ref" is potentially untrusted. avoid using it dire
    |                             ^~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpskL9Ow0AMh/c8hVVVKgw5BsRyEwsDCMFA9yh/XHKQ+FBsB1Ul746cRm2q5paT5e93n32RPARmxayMbYskSYLU+wRg+7x9ffKwPhzgM0ithcMeSdxIOwnSIAxDknzFgo0XZLEboFPi1B7WQkk0bXLrjS0W/OEjBZAa6QHLOsLGPEi9G7UwDJtL6G8q7ZwD02A15lXW4W4WW+SOC0yLuiJW+2vROSTx5eP97Waevb3glZE9UCi/013ApuK7DqXbP/b3pyF+g9T+VAGYO6dq0iyvMMMltBhVsjaQiskeFoZdrcc/W/0PAOmOiEM=)
+[Playground](https://arbitre.jdx.dev/#eNpskL9Ow0AMh/c8hVVVKgw5BsRyEwsDCMFA9yh/XHKQ+FBsB1Ul746cRm2q5paT5e93n32RPARmxayMbYskSYLU+wRg+7x9ffKwPhzgM0ithcMeSdxIOwnSIAxDknzFgo0XZLEboFPi1B7WQkk0bXLrjS0W/OEjBZAa6QHLOsLGPEi9G7UwDJtL6G8q7ZwD02A15lXW4W4WW+SOC0yLuiJW+2vROSTx5eP97Waevb3glZE9UCi/013ApuK7DqXbP/b3pyF+g9T+VAGYO6dq0iyvMMMltBhVsjaQiskeFoZdrcc/W/0PAOmOiEM=)
 
 **Automatic fix.** `--fix` fixes the findings in `run:` scripts of bash and sh when it can show that the fix does the same: the `${{ }}` is in double quotes or single quotes, and the script has no here-document, command substitution or comment around it. The expression is replaced with a shell variable: one of the `GITHUB_*` and `RUNNER_*` variables that the runner sets already, like `$GITHUB_HEAD_REF`, or a new one in the `env:` of the step:
 
@@ -7202,7 +7202,7 @@ An unquoted expression anywhere else is not fixed in any mode: an argument of a 
 
 A script that does not parse gets no fix for its unquoted expressions either. Scripts of other shells (PowerShell, cmd, Python) are not fixed.
 
-**Configure.** Set the level of the rule, or turn it off with `template-injection: off`, in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# jactionlint ignore=template-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
+**Configure.** Set the level of the rule, or turn it off with `template-injection: off`, in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# arbitre ignore=template-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
 
 **Related.** [Container options, Docker steps and AI agent inputs](#check-template-injection-sinks), [values that an outsider chooses](#check-template-injection-inputs) and [expansions in scripts](#check-template-injection-expansion) belong to the same rule. [command-injection](#check-command-injection) reports a value that a script parses again after it moved to an environment variable.
 
@@ -7256,7 +7256,7 @@ test.yaml:14:31: "github.event.issue.title" is potentially untrusted and is expa
    |                               ^~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNq0UDluxDAM7P2KwSKtnKNUlUfkA7JMrBXYpCCSm2Lhvwc+ki5ItZ3EucgRjiiqTtp1nzJo7ABrJV1pewHNWcNG8sHZPMzJSG2HsrClwtQOJlCWTQaWkeLbyzmUakVYI0JwpYan+x3XYpMPPd2Ird/Teys2E9Z1V6lR1R/XAFfSiMQ2Nakl63Oek48UsowUUt7832+vJx34KjbF3x9QmyzVIj72s3D5Z4PLg3JtoqNpsC/D302c6Lp+DwDREIHh)
+[Playground](https://arbitre.jdx.dev/#eNq0UDluxDAM7P2KwSKtnKNUlUfkA7JMrBXYpCCSm2Lhvwc+ki5ItZ3EucgRjiiqTtp1nzJo7ABrJV1pewHNWcNG8sHZPMzJSG2HsrClwtQOJlCWTQaWkeLbyzmUakVYI0JwpYan+x3XYpMPPd2Ird/Teys2E9Z1V6lR1R/XAFfSiMQ2Nakl63Oek48UsowUUt7832+vJx34KjbF3x9QmyzVIj72s3D5Z4PLg3JtoqNpsC/D302c6Lp+DwDREIHh)
 
 <a id="check-template-injection-inputs"></a>
 ## Inputs, payloads, release names and branch names
@@ -7310,7 +7310,7 @@ test.yaml:19:24: "github.ref_name" is a branch or tag name, which is not validat
    |                        ^~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqMkLFu8zAMhHc/xSH4V/sBtP9DgY7ZDclmYrUqKVBUAiPIuxd2nLYomqKbxDviPp6wa4Cz6OshybkfY8nehmkZApFztXJ7AxYt0f0D2JzJoZhGPm7DUedWK3/3BJFEnhtAKUuJJjp/SWpeJKwhRsVuu1q5tMIONVS22ia/aKtUjPIHUrs4HWiYBLt/l8tG3K2ouF53j3zHaFMNHZ2IrRtSJLY++zmJH7ugnofpD9tKh579269BG9DWzEPn/mn//P8uAcSnzxKBVXX44cD3AQAr74WJ)
+[Playground](https://arbitre.jdx.dev/#eNqMkLFu8zAMhHc/xSH4V/sBtP9DgY7ZDclmYrUqKVBUAiPIuxd2nLYomqKbxDviPp6wa4Cz6OshybkfY8nehmkZApFztXJ7AxYt0f0D2JzJoZhGPm7DUedWK3/3BJFEnhtAKUuJJjp/SWpeJKwhRsVuu1q5tMIONVS22ia/aKtUjPIHUrs4HWiYBLt/l8tG3K2ouF53j3zHaFMNHZ2IrRtSJLY++zmJH7ugnofpD9tKh579269BG9DWzEPn/mn//P8uAcSnzxKBVXX44cD3AQAr74WJ)
 
 **What is reported.**
 
@@ -7400,7 +7400,7 @@ rules:
     pedantic: true
 ```
 
-What is considered free text is a decision about the value, not the syntax. A boolean input, a matrix of literals and the `result` of a job cannot hold anything but a few words, and a `string` input can hold anything. When you know that a value is safe, set the option to `false` or ignore the line with `# jactionlint ignore=template-injection` (see [ignore findings](./ignore.md#ignore-some-errors)).
+What is considered free text is a decision about the value, not the syntax. A boolean input, a matrix of literals and the `result` of a job cannot hold anything but a few words, and a `string` input can hold anything. When you know that a value is safe, set the option to `false` or ignore the line with `# arbitre ignore=template-injection` (see [ignore findings](./ignore.md#ignore-some-errors)).
 
 <a id="check-github-env"></a>
 ## Dangerous writes to `GITHUB_ENV` and `GITHUB_PATH`
@@ -7436,7 +7436,7 @@ test.yaml:9:34: untrusted input from the variable TITLE (github.event.pull_reque
   |                                  ^~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp0z8FKw0AQBuB7n+In5KCH5AEW2oMQNCAVNPYiEpJ2aCPL7LozE5TSd5ckIB7saZj5v/8wgd0KiOZ9m+jTSLTVLh1JpzOg35HE4S1EYjq8rz5CL1PS2+APC0nGUgR2sN5YrfCdkugciVKURQHFJB1ofwrIdtXzS/20Xec3+04xUpIhcKlfepths0GW39fNw+tdW2132X/9pm4eq3U+j6sNgHh0vwswc4f8fMZx0JP1JY3EWv59v9RBPeFy+RkA2itTFQ==)
+[Playground](https://arbitre.jdx.dev/#eNp0z8FKw0AQBuB7n+In5KCH5AEW2oMQNCAVNPYiEpJ2aCPL7LozE5TSd5ckIB7saZj5v/8wgd0KiOZ9m+jTSLTVLh1JpzOg35HE4S1EYjq8rz5CL1PS2+APC0nGUgR2sN5YrfCdkugciVKURQHFJB1ofwrIdtXzS/20Xec3+04xUpIhcKlfepths0GW39fNw+tdW2132X/9pm4eq3U+j6sNgHh0vwswc4f8fMZx0JP1JY3EWv59v9RBPeFy+RkA2itTFQ==)
 
 What a step writes to the file `$GITHUB_ENV` becomes the environment of every later step of the job, and a directory written to `$GITHUB_PATH` is searched for executables first. If an attacker controls what is written, they can run code in the next steps: a value with a newline sets another variable, and `LD_PRELOAD` or `NODE_OPTIONS` load code of their choice, while a directory in front of the `PATH` can shadow a program such as `ssh`. See [Keeping your GitHub Actions and workflows secure: preventing pwn requests](https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/).
 
@@ -7462,7 +7462,7 @@ The check may sit at the top level of the script or inside the same `if` or `els
 
 **Fix.** Use `$GITHUB_OUTPUT` to pass state between steps (`echo "version=$(cat version.txt)" >> "$GITHUB_OUTPUT"` is not reported) and validate or avoid the value otherwise. `$GITHUB_OUTPUT` is not a safe place for every value either: a value that can hold a line break, such as the body of a comment, adds records of its own there, and a multi-line record with a constant delimiter is no better. [output-clobbering](#check-output-clobbering) reports that.
 
-**Configure.** To turn the rule off, put `github-env: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# jactionlint ignore=github-env` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
+**Configure.** To turn the rule off, put `github-env: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# arbitre ignore=github-env` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
 
 **Related.** [command-injection](#check-command-injection), [output-clobbering](#check-output-clobbering) and [argument-injection](#check-argument-injection) report other uses of the text of an outsider in a script. [Dangerous triggers](#check-dangerous-triggers) and [untrusted code in privileged workflows](#check-untrusted-checkout) report the workflows that run with secrets while an outsider controls part of the event.
 
@@ -7532,7 +7532,7 @@ A value without newlines is not enough for this rule, because `$(id)` has none. 
 
 **Why it is pedantic.** The rule has no measured false-positive rate yet. Each shape it reports has no harmless reading once the value is text that an outsider writes, so enable it when you want the stricter view.
 
-**Configure.** To turn the rule off, put `command-injection: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# jactionlint ignore=command-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
+**Configure.** To turn the rule off, put `command-injection: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# arbitre ignore=command-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
 
 <a id="check-output-clobbering"></a>
 ## Input of an outsider that adds records to `GITHUB_OUTPUT` (pedantic)
@@ -7615,7 +7615,7 @@ delimiter=$(uuidgen)
 
 The rule accepts a delimiter taken from `uuidgen`, `openssl rand`, `/dev/urandom`, `$RANDOM` or `mktemp`, a value that was validated before (`[[ "$BODY" =~ ^[0-9]+$ ]] || exit 1`), the first line (`head -n 1`), a value cut down to a set of characters (`tr -cd`, `${BODY//[^0-9]/}`, `sed 's/[^a-z0-9]/-/g'`), without line breaks (`tr -d '\n'`), or reduced to a number or a hash (`wc`, `sha256sum`, `grep -c`).
 
-**Configure.** To turn the rule off, put `output-clobbering: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# jactionlint ignore=output-clobbering` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
+**Configure.** To turn the rule off, put `output-clobbering: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# arbitre ignore=output-clobbering` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
 
 <a id="check-argument-injection"></a>
 ## Free text of an outsider in the program or the options of a command (pedantic)
@@ -7676,7 +7676,7 @@ The rule does not know who may comment: a command that only maintainers can star
 
 **Fix.** The only safe shape of a value for a program is letters, digits, `_` and `-`: `tr -cd 'a-z0-9-'`, `${BODY//[^a-z0-9]/}`, `sed 's/[^a-z0-9-]//g'` or a check with an anchored pattern before the use. A dot and a slash are enough to break a sed program. Keep the value out of the program text: read it from the environment in `awk` (`ENVIRON["BODY"]`) or `perl` (`$ENV{BODY}`).
 
-**Configure.** To turn the rule off, put `argument-injection: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# jactionlint ignore=argument-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
+**Configure.** To turn the rule off, put `argument-injection: off` in `rules` of the [configuration file](./config.md#rules). To ignore one finding, put `# arbitre ignore=argument-injection` on the line before it or at the end of the line: see [ignore findings](./ignore.md#ignore-some-errors).
 
 <a id="check-agentic-actions"></a>
 ## AI agent actions
@@ -7736,7 +7736,7 @@ test.yaml:23:15: run-gemini-cli does not check who started it, and this workflow
    |               ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNqcks1q4zAQx+9+iiEsBJZVvAt70ikU+gTtrRQjy1NbraQxmhmHNuTdi+0klEIuvRjG+un/MYiyrQACs2LjKSXMMv8AkPcR2cKTL+gEu+eqGrGkwBwo84x4yoJZ2MKhBMGLynWuXqldQMcc+KxaNLOhbEFbzaImOkGW5YgFR14pAAPKs5TzMvvVfkD/Rir76f+ZADgEGex1Aij4YucP16PGWP86HqEPMmi7wwmz7JZ4u6ypxQKnUz2g677bZRkKjcFz7aPTDo2nDs2aYj/9u+ntYqQDdk2m3Cz1G2UsbGH7e/sFW0UbV3q2YMz51iNRZNjcOR7+3HdBNhUAa0quhA/82d56oj6iWfubyxaLZtNjCjkYH8N++nuzz1gojWLh4RIDZEDoAntdXsDnAGWMshM=)
+[Playground](https://arbitre.jdx.dev/#eNqcks1q4zAQx+9+iiEsBJZVvAt70ikU+gTtrRQjy1NbraQxmhmHNuTdi+0klEIuvRjG+un/MYiyrQACs2LjKSXMMv8AkPcR2cKTL+gEu+eqGrGkwBwo84x4yoJZ2MKhBMGLynWuXqldQMcc+KxaNLOhbEFbzaImOkGW5YgFR14pAAPKs5TzMvvVfkD/Rir76f+ZADgEGex1Aij4YucP16PGWP86HqEPMmi7wwmz7JZ4u6ypxQKnUz2g677bZRkKjcFz7aPTDo2nDs2aYj/9u+ntYqQDdk2m3Cz1G2UsbGH7e/sFW0UbV3q2YMz51iNRZNjcOR7+3HdBNhUAa0quhA/82d56oj6iWfubyxaLZtNjCjkYH8N++nuzz1gojWLh4RIDZEDoAntdXsDnAGWMshM=)
 
 **Which workflows are checked.** The rule looks at the steps that run a known agent action (the table of known actions lists them) in a workflow that outsiders can reach, that is, one with an `issues`, `issue_comment`, `pull_request_target`, `pull_request_review`, `pull_request_review_comment`, `discussion` or `discussion_comment` trigger. `pull_request` is not on the list: a workflow that a pull request from a fork starts has a read-only token and no secrets. `workflow_run` is not either, because it is as safe as the workflow it follows, which the rule cannot see. A `workflow_run` workflow is checked only for an open gate and for a checkout of the code that the upstream run built.
 
@@ -7777,7 +7777,7 @@ test.yaml:23:15: run-gemini-cli does not check who started it, and this workflow
 
 **Fix.** Allow the exact commands the agent needs (`--allowedTools "Bash(gh issue view:*)"`), give the job `permissions:` with the least access (`permissions: {}` plus the one scope), keep the key of the agent the only secret in the job, and gate the job with an `if:` on `github.event.comment.author_association`.
 
-**Configure.** To turn the rule off for a step, ignore the line (`# jactionlint ignore=agentic-actions`, see [ignore findings](./ignore.md#ignore-some-errors)) or set `rules: {agentic-actions: off}` in the [configuration file](./config.md#rules). `rules: {agentic-actions: {any-trigger: true}}` also reports the unsafe settings in workflows that outsiders cannot trigger.
+**Configure.** To turn the rule off for a step, ignore the line (`# arbitre ignore=agentic-actions`, see [ignore findings](./ignore.md#ignore-some-errors)) or set `rules: {agentic-actions: off}` in the [configuration file](./config.md#rules). `rules: {agentic-actions: {any-trigger: true}}` also reports the unsafe settings in workflows that outsiders cannot trigger.
 
 **Related.** [Container options, Docker steps and AI agent inputs](#check-template-injection-sinks) describes the prompt, the arguments and the settings of these actions as places where `template-injection` reports an expression.
 
@@ -7842,7 +7842,7 @@ Since a workflow like that is not the pwn request which the trigger is known for
 
 Another platform default reduces the risk without removing it: a run of an untrusted trigger (`pull_request_target`, `issue_comment`) gets a [read-only Actions cache](https://github.blog/changelog/2026-06-26-read-only-actions-cache-for-untrusted-triggers), which blocks writing to the cache.
 
-**Configure.** The rule otherwise only looks at the trigger, so a workflow that uses one of them safely is reported as well. Ignore it with `# jactionlint ignore=dangerous-triggers` on the line before the trigger or at the end of the line, and say why in a comment: see [ignore findings](./ignore.md#ignore-some-errors) and [zizmor ignore comments](./ignore.md#zizmor-ignore-comments). For the differences from zizmor, see [zizmor parity](./zizmor-parity.md).
+**Configure.** The rule otherwise only looks at the trigger, so a workflow that uses one of them safely is reported as well. Ignore it with `# arbitre ignore=dangerous-triggers` on the line before the trigger or at the end of the line, and say why in a comment: see [ignore findings](./ignore.md#ignore-some-errors) and [zizmor ignore comments](./ignore.md#zizmor-ignore-comments). For the differences from zizmor, see [zizmor parity](./zizmor-parity.md).
 
 **Related.** [Untrusted code in privileged workflows](#check-untrusted-checkout), [untrusted artifacts in workflow_run workflows](#check-untrusted-artifact) and [comment triggers without a check of the user](#check-comment-trigger-authorization) report what a workflow of these triggers does with the event.
 
@@ -7937,7 +7937,7 @@ test.yaml:8:16: this step checks out code from a pull request (github.event.pull
   |                ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpMj8FOwzAMhu97il8C7dawtFtLc+JNpiT1lkJJS2yPw7R3Rx1o4mRb/yfr/+bssOg0HQt9KbEcxZczyeZ9Duw2gBDLOoGimasV16BZtJr8mt0jFlr4lwIqKBM7+CjjnPklJoofs8qbtWHobL+zIdAh2LbZRSLfNUPdHfquafex96f2tcETLntTm/rvIfA9SnKPCyh0cni+XnEeJWkwdKEs5r+GSeQHw8njdnv0Kpod8vKJOGK7vW+rws8AsOBOKw==)
+[Playground](https://arbitre.jdx.dev/#eNpMj8FOwzAMhu97il8C7dawtFtLc+JNpiT1lkJJS2yPw7R3Rx1o4mRb/yfr/+bssOg0HQt9KbEcxZczyeZ9Duw2gBDLOoGimasV16BZtJr8mt0jFlr4lwIqKBM7+CjjnPklJoofs8qbtWHobL+zIdAh2LbZRSLfNUPdHfquafex96f2tcETLntTm/rvIfA9SnKPCyh0cni+XnEeJWkwdKEs5r+GSeQHw8njdnv0Kpod8vKJOGK7vW+rws8AsOBOKw==)
 
 These events run in the context of the base repository, with a token that can write and with the secrets, while the code is what the author of the pull request wrote. A build script, a test, a `package.json` hook or a local action is enough to take over the token.
 
@@ -8258,7 +8258,7 @@ Whoever can write a GitHub Actions cache entry can make a later workflow restore
 
 **Fix.** Remove the step that restores the cache, set the switch of the action that turns the restore off (`lookup-only: true` for `actions/cache` and `Swatinem/rust-cache`, see the table for the others), or set `cache-mode: none` on the job or the workflow, which switches the cache off for the runner.
 
-**Configure.** The output shows only the findings of this rule; run `jactionlint --select=cache-poisoning` to get the same on your own files. The level of the rule is set under `rules` in the [configuration file](config.md#rules); `error` is the default and `off` turns the rule off:
+**Configure.** The output shows only the findings of this rule; run `arbitre --select=cache-poisoning` to get the same on your own files. The level of the rule is set under `rules` in the [configuration file](config.md#rules); `error` is the default and `off` turns the rule off:
 
 ```yaml
 rules:
@@ -8443,7 +8443,7 @@ test.yaml:7:13: contains() with the string literal "refs/heads/main refs/heads/d
   |             ^~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpMy8GuAiEMheH9PMXZzb2JM7PnbUCKYLAQ2pr49gbHhbs2/3caO3STvNxbELcAkXptr3kBw1i2KSwYq23VK4l+kih1ORWwTemwH+d4l/wNQEkO18bqC8vfOijJkclHOR6+MH7+SE+qra8X3IpmC/ug9P8eABuBMf8=)
+[Playground](https://arbitre.jdx.dev/#eNpMy8GuAiEMheH9PMXZzb2JM7PnbUCKYLAQ2pr49gbHhbs2/3caO3STvNxbELcAkXptr3kBw1i2KSwYq23VK4l+kih1ORWwTemwH+d4l/wNQEkO18bqC8vfOijJkclHOR6+MH7+SE+qra8X3IpmC/ug9P8eABuBMf8=)
 
 People write it to test that a value is one of a list of words, but `contains()` on strings tests for a substring, so `contains('refs/heads/main refs/heads/develop', github.ref)` is also true for a branch named `mai` or `heads/dev`. When the condition guards a deployment or a privileged step, that is a bypass.
 
@@ -8487,7 +8487,7 @@ test.yaml:7:13: startsWith(github.actor, "jdx") is also true for an account whos
   |             ^~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNosyjGuwjAQRdE+q3hd/pdI6L0RysghQ+zIssPMG4nlIwPVLe5pNeD0UhaVp4txYdRdOBxttTAAFGMvoF5t6txXr/SpxP4+yyinfRUwdRkwX6lulG229DtAfgQYo9Jumelvz0y+zvHOpheMx/Ya/98DAIFtLiE=)
+[Playground](https://arbitre.jdx.dev/#eNosyjGuwjAQRdE+q3hd/pdI6L0RysghQ+zIssPMG4nlIwPVLe5pNeD0UhaVp4txYdRdOBxttTAAFGMvoF5t6txXr/SpxP4+yyinfRUwdRkwX6lulG229DtAfgQYo9Jumelvz0y+zvHOpheMx/Ya/98DAIFtLiE=)
 
 Names are chosen by whoever registers them, so `startsWith(github.actor, 'jdx')` is also true for `jdx-evil`, and `endsWith(github.repository, '/mise')` is true for the fork of `mise` by every owner. When the condition decides whether a privileged step runs, this is a bypass of the check.
 
@@ -8616,7 +8616,7 @@ test.yaml:7:36: invisible character U+202E RIGHT-TO-LEFT OVERRIDE in a comment: 
   |                                    ^
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNo8zDsOwjAQhOE+pxiF2qKhcsVVnGUl85DXyuxSp+cuHConQQaJaorv11jL6ME63WxhngBX+lhgjcY0PJZoHulRhn2Jrp2/CkgIKjOK+NUaj1JV7ha+b6/z8/SP1mgZKtUwjx+iF1IvMw7YtzdDRMnPAKsALro=)
+[Playground](https://arbitre.jdx.dev/#eNo8zDsOwjAQhOE+pxiF2qKhcsVVnGUl85DXyuxSp+cuHConQQaJaorv11jL6ME63WxhngBX+lhgjcY0PJZoHulRhn2Jrp2/CkgIKjOK+NUaj1JV7ha+b6/z8/SP1mgZKtUwjx+iF1IvMw7YtzdDRMnPAKsALro=)
 
 The example has a zero width space in the `uses:` reference and a right-to-left override in the comment. Neither is visible in an editor, and GitHub does not show them in the diff view of a pull request either, so a change that adds one looks harmless. They can make a value differ from what a reviewer reads (an action, a branch, a condition) or reorder the text so that code reads differently from how it runs ([Trojan Source](https://trojansource.codes/)).
 
@@ -8633,7 +8633,7 @@ One finding is reported for a run of adjacent characters. The message says where
 
 **Files in UTF-16 or UTF-32.** A file saved as UTF-16 or UTF-32 (it starts with the byte order mark of one of them) has a NUL byte next to every character. It gets one finding at its first line, without a fix, that names the encoding, instead of one for every NUL. Save the file as UTF-8 without a byte order mark.
 
-**Fix.** `--fix` removes the characters of the finding. This is a safe fix: what is left is what the reader of the file already saw. Private use characters such as Nerd Font and Powerline icons can be drawn by some fonts, so the fix deletes a glyph the reader may have seen: replace an intentional one with an escape before you apply the fix. If the character is meant to be in a string, write it as an escape in a double-quoted YAML string (`"\u200b"`, or `"\ue0a0"`; `\U` for characters beyond `U+FFFF`) or in the shell (`$'\u200b'`), where it is visible in the source. To silence a finding, put `# jactionlint ignore=invisible-characters` on the line before it (see [ignore a finding](ignore.md#ignore-some-errors)), or turn the rule off with `rules: invisible-characters: off`.
+**Fix.** `--fix` removes the characters of the finding. This is a safe fix: what is left is what the reader of the file already saw. Private use characters such as Nerd Font and Powerline icons can be drawn by some fonts, so the fix deletes a glyph the reader may have seen: replace an intentional one with an escape before you apply the fix. If the character is meant to be in a string, write it as an escape in a double-quoted YAML string (`"\u200b"`, or `"\ue0a0"`; `\U` for characters beyond `U+FFFF`) or in the shell (`$'\u200b'`), where it is visible in the source. To silence a finding, put `# arbitre ignore=invisible-characters` on the line before it (see [ignore a finding](ignore.md#ignore-some-errors)), or turn the rule off with `rules: invisible-characters: off`.
 
 **Related.** How this rule compares with zizmor is on the [zizmor parity page](zizmor-parity.md).
 
@@ -8685,9 +8685,9 @@ test.yaml:11:16: image "postgres:16" of service "db" is pinned by a tag, which c
 
 <!-- Skip playground link -->
 
-The output keeps only the findings of this rule: `jactionlint --select unpinned-images test.yaml` prints the same for a copy of the example. In [the config file](./config.md#rule-levels-and-options) the rule is set like this, at its default level; the example config of this section is such an entry.
+The output keeps only the findings of this rule: `arbitre --select unpinned-images test.yaml` prints the same for a copy of the example. In [the config file](./config.md#rule-levels-and-options) the rule is set like this, at its default level; the example config of this section is such an entry.
 
-**Fix.** Pin the image with its content digest: `postgres:16@sha256:{64 hex digits}`. Keep the tag next to the digest, so that Dependabot and Renovate can update both. `docker inspect postgres:16 --format='{{index .RepoDigests 0}}'` prints the digest of an image you have pulled. With `--online --fix=unsafe` jactionlint writes the digest for you, see [how the online fix finds a digest](#how-the-online-fix-of-unpinned-images-finds-a-digest).
+**Fix.** Pin the image with its content digest: `postgres:16@sha256:{64 hex digits}`. Keep the tag next to the digest, so that Dependabot and Renovate can update both. `docker inspect postgres:16 --format='{{index .RepoDigests 0}}'` prints the digest of an image you have pulled. With `--online --fix=unsafe` arbitre writes the digest for you, see [how the online fix finds a digest](#how-the-online-fix-of-unpinned-images-finds-a-digest).
 
 **Configure.** An image without a tag and an image with the tag `latest` are reported with a stronger message. To report only those two and accept tags, turn off the option `require-digest`:
 
@@ -8716,7 +8716,7 @@ steps:
 
 The command line is read as far as its options are known. These images are not reported:
 
-- an image of a command with an option that jactionlint does not know, because the option could take the image as its value;
+- an image of a command with an option that arbitre does not know, because the option could take the image as its value;
 - an image that is a variable, an expression or a command substitution, an image id, and `scratch`;
 - an image that a step of the same job builds: the name of a `docker build -t` or `--tag`, the target of a `docker tag` or `docker commit`, a `tags:` of `docker/build-push-action` or of a drop-in replacement with the same inputs (`useblacksmith/build-push-action`, `depot/build-push-action`, `warpbuilds/build-push-action`), and a name which another command of the repository gets as an argument (`./build.sh app:ci`, `docker push app:ci`);
 - every image of a job that loads archives (`docker load`) or uses `docker compose`, `docker/bake-action`, buildah or kaniko;
@@ -8753,11 +8753,11 @@ So `node` beats `docker.io/library/*`, `docker.io/library/*` beats `docker.io/*`
 
 #### How the online fix of unpinned-images finds a digest
 
-With `--online --fix=unsafe` jactionlint writes the digest for you: `postgres:16` becomes `postgres:16@sha256:...` (the format Renovate keeps up to date), and an image without a tag becomes `image:latest@sha256:...`, because that is what Docker pulls. The fix covers `container:`, `services:`, the values a matrix writes, `uses: docker://` and the `runs.image: docker://` of an action. [Pin container images to digests](./online.md#pin-container-images-to-digests-with-online-fix-unsafe) shows it on a workflow.
+With `--online --fix=unsafe` arbitre writes the digest for you: `postgres:16` becomes `postgres:16@sha256:...` (the format Renovate keeps up to date), and an image without a tag becomes `image:latest@sha256:...`, because that is what Docker pulls. The fix covers `container:`, `services:`, the values a matrix writes, `uses: docker://` and the `runs.image: docker://` of an action. [Pin container images to digests](./online.md#pin-container-images-to-digests-with-online-fix-unsafe) shows it on a workflow.
 
 The fix is **unsafe** (`--fix=unsafe`): the image behind a tag moves, and the digest is the image of this moment, so look at what you are pinning. It never updates a pin to a newer image.
 
-The digest is asked of the registry (the v2 API, a HEAD request of the manifest) and is the one `docker pull image:tag` resolves today: for a multi-platform image, the digest of its index. Only Docker Hub (`docker.io`, `ubuntu`, `owner/image`) and ghcr.io are asked, and an image of another registry gets the reason in the finding instead of a request. Both give an anonymous token for a public image. For a private image on ghcr.io, jactionlint sends the token of GitHub (`GITHUB_TOKEN`) to ghcr.io as its password when the anonymous request is refused, and to no other host.
+The digest is asked of the registry (the v2 API, a HEAD request of the manifest) and is the one `docker pull image:tag` resolves today: for a multi-platform image, the digest of its index. Only Docker Hub (`docker.io`, `ubuntu`, `owner/image`) and ghcr.io are asked, and an image of another registry gets the reason in the finding instead of a request. Both give an anonymous token for a public image. For a private image on ghcr.io, arbitre sends the token of GitHub (`GITHUB_TOKEN`) to ghcr.io as its password when the anonymous request is refused, and to no other host.
 
 `--online-allow` and `--online-deny` apply to images as `owner/image` (`library/ubuntu` for an official image of Docker Hub), whichever registry the image is on. `--online=cache` does not look images up, because a digest is not kept in the cache: a tag moves. The finding then says that the fix needs `--online`, and the missing lookup does not count as skipped for `strict`. A tag that does not exist, a private image and a registry that fails leave the finding without a fix, with the reason.
 
@@ -8796,7 +8796,7 @@ test.yaml:6:15: action "aquasecurity/setup-trivy@e6c2c5e321ed9123bda567646e2f965
   |               ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNokyjGugzAMgOGdU1h6c3glEFdk6lWc4KpUVUhjG4nbV7TTP3z/ViJUk0f33JLEDkAylbMAzYq40y1ZUXMvUhb9kihX+V0ADkxYItDbSDhbW/X4F1arTtu6HzfG7HPg0Q+8zIMf00IBrzgh+/uMAQOPEyUe4A/2S+/76TMAq3QtNQ==)
+[Playground](https://arbitre.jdx.dev/#eNokyjGugzAMgOGdU1h6c3glEFdk6lWc4KpUVUhjG4nbV7TTP3z/ViJUk0f33JLEDkAylbMAzYq40y1ZUXMvUhb9kihX+V0ADkxYItDbSDhbW/X4F1arTtu6HzfG7HPg0Q+8zIMf00IBrzgh+/uMAQOPEyUe4A/2S+/76TMAq3QtNQ==)
 
 **What is reported.** A step that uses `aquasecurity/setup-trivy`, `1password/load-secrets-action`, `extractions/setup-just` or `extractions/setup-crate` and does not set the input that selects the version, or sets it to `latest` (`*` for the last two). A value that is an expression is not judged.
 
@@ -8885,7 +8885,7 @@ test.yaml:7:14: command "gem install" installs a package outside of a lock file:
   |              ^~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpUyjEOAjEMRNF+TzEXyGpbUnGVrGRBwDhRxr4/MhSI6hf/DauYwfv2GCfrBrjQs8AKY8kfZ5hH0Zbvs+gy+VVASVlh84Vu9KYKoXbz62U/9uNf3eSnVnvKewDexCcZ)
+[Playground](https://arbitre.jdx.dev/#eNpUyjEOAjEMRNF+TzEXyGpbUnGVrGRBwDhRxr4/MhSI6hf/DauYwfv2GCfrBrjQs8AKY8kfZ5hH0Zbvs+gy+VVASVlh84Vu9KYKoXbz62U/9uNf3eSnVnvKewDexCcZ)
 
 **Fix.** Add the package to a manifest that produces a lock file (`package.json`, a `Gemfile`), commit the lock file and install with a command that follows it: `npm ci`, `yarn install --immutable`, `pnpm install --frozen-lockfile`, `bun ci`, `aube ci` or `bundle install`. There is no automatic fix.
 
@@ -8922,7 +8922,7 @@ test.yaml:6:14: "cargo install" without --locked builds with the newest dependen
   |              ^~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNoky90JwCAMxPF3p7gFsoDbaJF+IFG8BDp+SX0K4fe/oRnTeaVnVOYEWKPFBZYrJdyrq7n0EvYTrU3uCpAoM46yzoFbaaX3/Ym2NzbfAESiIIE=)
+[Playground](https://arbitre.jdx.dev/#eNoky90JwCAMxPF3p7gFsoDbaJF+IFG8BDp+SX0K4fe/oRnTeaVnVOYEWKPFBZYrJdyrq7n0EvYTrU3uCpAoM46yzoFbaaX3/Ym2NzbfAESiIIE=)
 
 **What is reported.** `cargo install` without `--locked` (or `--frozen`): the crate was published with a `Cargo.lock`, and `--locked` builds with it.
 
@@ -8932,7 +8932,7 @@ Installs from a manifest that ignore the lock file of the repository are reporte
 - `yarn` and `yarn install` without `--immutable` (`--frozen-lockfile` in Yarn 1), and `pnpm install --no-frozen-lockfile`. pnpm freezes the lock file in CI by default, so plain `pnpm install` is not reported. Yarn 2 and later does so too, so for Yarn the flag makes it explicit;
 - `aube install` with `--no-frozen-lockfile`, `--prefer-frozen-lockfile` or `--fix-lockfile`. Like pnpm, aube freezes the lock file by default when the environment variable `CI` is set, which GitHub does on its runners, so plain `aube install` is not reported, and `aube ci` always freezes. A `preferFrozenLockfile: false` in `aube-workspace.yaml` or `.npmrc`, or `AUBE_PREFER_FROZEN_LOCKFILE=false`, also turns the default off and is not read.
 
-**Fix.** For `cargo install`, `jactionlint --fix=unsafe` inserts `--locked`. The fix is **unsafe** because the build can fail where it succeeded, for example when the lock file of the crate is out of date. It is only offered when the position of `install` in the file is known for sure. The other findings of the rule have no automatic fix.
+**Fix.** For `cargo install`, `arbitre --fix=unsafe` inserts `--locked`. The fix is **unsafe** because the build can fail where it succeeded, for example when the lock file of the crate is out of date. It is only offered when the position of `install` in the file is known for sure. The other findings of the rule have no automatic fix.
 
 **With the option `pedantic`** (on under the `pedantic` profile) the rule also reports:
 
@@ -9083,7 +9083,7 @@ test.yaml:9:11: the file "tool" downloaded from "https://example.com/dl/tool" is
   |           ^~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpsjDEOgzAMRXdO8fcqZM8ZuvUEAVKFysQRtisGDl8BFUJVN8v/vccloJrk5sWdhAaQpFa3A5itiNsA66yoOYqaRPdJNFU5KMBBciIK6KLk72+3A3qbCe4pjzuyapXgfVriVCm1PU9+LKKRqJWMFafrDnc9U7h0GMpMf2sD+W27anniAbcFP/92B+HcO80ycvkMAGLeTWk=)
+[Playground](https://arbitre.jdx.dev/#eNpsjDEOgzAMRXdO8fcqZM8ZuvUEAVKFysQRtisGDl8BFUJVN8v/vccloJrk5sWdhAaQpFa3A5itiNsA66yoOYqaRPdJNFU5KMBBciIK6KLk72+3A3qbCe4pjzuyapXgfVriVCm1PU9+LKKRqJWMFafrDnc9U7h0GMpMf2sD+W27anniAbcFP/92B+HcO80ycvkMAGLeTWk=)
 
 **What is reported.**
 
@@ -9102,7 +9102,7 @@ test.yaml:9:11: the file "tool" downloaded from "https://example.com/dl/tool" is
 
 **Fix.** If the download installs a tool, install the tool with [mise](https://mise.jdx.dev) instead: use `jdx/mise-action` pinned by SHA, or `mise use` with a committed `mise.lock`, which records the version and the checksum of each tool. Otherwise download the installer to a file, check its checksum or signature and run the file, or use the package of the vendor. There is no automatic fix, because whether a download is acceptable is a decision of its author.
 
-**Configure.** To accept a download, list the host or a URL prefix in `allow` (an entry with `://` is a prefix of the URL, anything else is a host name), or [ignore one finding](./ignore.md#ignore-some-errors) with `# jactionlint ignore=unverified-download`:
+**Configure.** To accept a download, list the host or a URL prefix in `allow` (an entry with `://` is a prefix of the URL, anything else is a host name), or [ignore one finding](./ignore.md#ignore-some-errors) with `# arbitre ignore=unverified-download`:
 
 ```yaml
 rules:
@@ -9144,7 +9144,7 @@ test.yaml:9:19: the input "mirror" is "http://mirror.example.com/downloads", whi
   |                   ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNpUjUGOgzAMRfec4l8gRLP1ag4wuzlBAFeAQhzFdunxK0qL1J2f/pOfFEJ1nbtVBqUOUDavxwE0LxoOwQcv5iEnY7XXpMZVTwsIh0kYvWWEm/7/YTarFCM/0lYz96NscUqW+lWlIAguuD64shJkNImNq/zef94TsC8200XAtrQmjT6RE/uvluwlS5r0OQDNkEUr)
+[Playground](https://arbitre.jdx.dev/#eNpUjUGOgzAMRfec4l8gRLP1ag4wuzlBAFeAQhzFdunxK0qL1J2f/pOfFEJ1nbtVBqUOUDavxwE0LxoOwQcv5iEnY7XXpMZVTwsIh0kYvWWEm/7/YTarFCM/0lYz96NscUqW+lWlIAguuD64shJkNImNq/zef94TsC8200XAtrQmjT6RE/uvluwlS5r0OQDNkEUr)
 
 **What is reported.**
 
@@ -9159,7 +9159,7 @@ test.yaml:9:19: the input "mirror" is "http://mirror.example.com/downloads", whi
 - a host that is a variable or an expression, proxies (`curl -x`), headers, request data and text printed by `echo`;
 - an input whose name contains `timestamp` (`timestamp-rfc3161`): the address of an RFC 3161 timestamp authority is `http` by design, because what it returns is signed.
 
-**Configure.** Turn the rule off with `insecure-url-scheme: off` in `rules`, or [ignore one finding](./ignore.md#ignore-some-errors) with `# jactionlint ignore=insecure-url-scheme`.
+**Configure.** Turn the rule off with `insecure-url-scheme: off` in `rules`, or [ignore one finding](./ignore.md#ignore-some-errors) with `# arbitre ignore=insecure-url-scheme`.
 
 **Related.** zizmor has an audit with the same name that checks the `repo:` URLs of pre-commit configurations, which this rule does not cover; see [zizmor parity](./zizmor-parity.md).
 
@@ -9188,7 +9188,7 @@ test.yaml:6:14: "ssh-keyscan" writes the host key it receives to "~/.ssh/known_h
   |              ^~~~~~~~~~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNoszDEOwjAQRNE+p5gL2Old5CrICStZxNm1GK8gDWdHhnQjzdM3TWjOMj1sZZqAu7Rq51jA05VhCF9du4eau7D/LnZp/CsgDJlAlrDLyS3rlYnyzkerEjc7sCz4zJEs86720lsxdn4HAD7eKjU=)
+[Playground](https://arbitre.jdx.dev/#eNoszDEOwjAQRNE+p5gL2Old5CrICStZxNm1GK8gDWdHhnQjzdM3TWjOMj1sZZqAu7Rq51jA05VhCF9du4eau7D/LnZp/CsgDJlAlrDLyS3rlYnyzkerEjc7sCz4zJEs86720lsxdn4HAD7eKjU=)
 
 **Fix.** Keep the verified host key in a repository variable or secret and write that to the file instead:
 
@@ -9200,7 +9200,7 @@ Under the `pedantic` profile, [`template-injection`](#untrusted-inputs) also rep
 
 **What is not reported.** A script that shows the fingerprints with `ssh-keygen -l`, to compare them with known ones. The rule does not look at `ssh -o StrictHostKeyChecking=no`.
 
-**Configure.** Turn the rule off with `insecure-ssh-keyscan: off` in `rules`, or [ignore one finding](./ignore.md#ignore-some-errors) with `# jactionlint ignore=insecure-ssh-keyscan`.
+**Configure.** Turn the rule off with `insecure-ssh-keyscan: off` in `rules`, or [ignore one finding](./ignore.md#ignore-some-errors) with `# arbitre ignore=insecure-ssh-keyscan`.
 
 **Related.** zizmor has no audit for this rule; see [zizmor parity](./zizmor-parity.md).
 
@@ -9240,7 +9240,7 @@ test.yaml:13:21: action "pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe1
    |                     ^~~
 ```
 
-[Playground](https://jactionlint.jdx.dev/#eNp8jsFKw0AQQO/9igE9CduaNK1xTwr2UIQ22EIRkbKbTMxK2F0ysw2h9N8lNgRP3mbmPZjnrJwANFijIuxHAO48koQPH3RtqMLic/LtNPVwOF29JlgSzkoIOlgOolaMxL+IGD1dLQDRmxK4NRYh+NqpAgpDPLsbBAC0JzkuAPvDerM6Zs+73WH79iLh9nwGwrxBpmn2nq2P++3ragOXy/ghUJ/sO69mX5VQORtnhe+8EUPy08OyXMQ6T9MknkflMtaP6n6eoC4xitMkWmitlC7KHG7gFE2jeJqMQa3h6m+eV0Sta4p/wn4GAGw+ZHU=)
+[Playground](https://arbitre.jdx.dev/#eNp8jsFKw0AQQO/9igE9CduaNK1xTwr2UIQ22EIRkbKbTMxK2F0ysw2h9N8lNgRP3mbmPZjnrJwANFijIuxHAO48koQPH3RtqMLic/LtNPVwOF29JlgSzkoIOlgOolaMxL+IGD1dLQDRmxK4NRYh+NqpAgpDPLsbBAC0JzkuAPvDerM6Zs+73WH79iLh9nwGwrxBpmn2nq2P++3ragOXy/ghUJ/sO69mX5VQORtnhe+8EUPy08OyXMQ6T9MknkflMtaP6n6eoC4xitMkWmitlC7KHG7gFE2jeJqMQa3h6m+eV0Sta4p/wn4GAGw+ZHU=)
 
 **What is reported.**
 
@@ -9372,7 +9372,7 @@ rules:
     allow: [acttons/setup-node]
 ```
 
-There is no automatic fix, because jactionlint cannot be sure which name was meant.
+There is no automatic fix, because arbitre cannot be sure which name was meant.
 
 <a id="check-forbidden-uses"></a>
 ## Forbidden actions (opt-in)
@@ -9491,7 +9491,7 @@ test.yaml:10:15: info: action "actions/checkout@2f547d07f23dec7f4a96fc091165260d
 
 **Fix.** Pin a commit of the action's own history, preferably the one of a release tag. The commit of the example is also reported by [`stale-action-refs`](#check-stale-action-refs), because no tag points to it.
 
-**Configure.** To accept a finding, ignore it by rule ID (`jactionlint --ignore impostor-commit`) or lower its level in [the config file](./config.md#rule-levels-and-options).
+**Configure.** To accept a finding, ignore it by rule ID (`arbitre --ignore impostor-commit`) or lower its level in [the config file](./config.md#rule-levels-and-options).
 
 **Related.** The audit of the same name in zizmor is [`impostor-commit`](https://docs.zizmor.sh/audits/#impostor-commit); [zizmor parity](./zizmor-parity.md) compares the two.
 
@@ -9500,7 +9500,7 @@ test.yaml:10:15: info: action "actions/checkout@2f547d07f23dec7f4a96fc091165260d
 
 The rule `known-vulnerable-actions` reports an action or reusable workflow whose version is covered by a GitHub security advisory, such as the leak of secrets through `tj-actions/changed-files`. It reads the advisories of the GitHub Actions ecosystem, works out which version the workflow runs, and reports it when an advisory covers that version. It is an online rule: it runs only with `--online`, see [online checks](./online.md#online-checks).
 
-**Where the advisories come from.** The rule reads the list of all advisories of the actions ecosystem with one request for the whole run, which also names no repository of yours to GitHub. If that list cannot be read (the endpoint answers an error, or the list is longer than the pages jactionlint reads), the rule asks about each action instead, and the findings are the same. The data is always live (or the cache of the last live answer, see [online checks](./online.md#online-checks)), never a copy shipped with jactionlint.
+**Where the advisories come from.** The rule reads the list of all advisories of the actions ecosystem with one request for the whole run, which also names no repository of yours to GitHub. If that list cannot be read (the endpoint answers an error, or the list is longer than the pages arbitre reads), the rule asks about each action instead, and the findings are the same. The data is always live (or the cache of the last live answer, see [online checks](./online.md#online-checks)), never a copy shipped with arbitre.
 
 **Which version is checked.** The version comes from the ref: a version tag such as `v45.0.2` is the version. For `v45`, or a commit SHA, the rule takes the most specific version tag on the same commit. A branch has no version and is never reported. The finding names the first patched version when there is one.
 
@@ -9618,7 +9618,7 @@ The example uses recorded answers of the GitHub API, in which no tag points to t
 
 **Fix.** Pin the commit of a tagged release instead.
 
-**What is not reported.** When the repository has more tags than jactionlint reads (1000), the rule reports nothing for a commit it did not find.
+**What is not reported.** When the repository has more tags than arbitre reads (1000), the rule reports nothing for a commit it did not find.
 
 **Related.** The audit of the same name in zizmor is [`stale-action-refs`](https://docs.zizmor.sh/audits/#stale-action-refs); [zizmor parity](./zizmor-parity.md) compares the two.
 
@@ -9979,7 +9979,7 @@ test.yaml:13:14: script in "run:" has 4 lines but at most 3 lines are allowed be
 
 <!-- Skip playground link -->
 
-The output keeps only these two rules. To reproduce it, save the example as `.github/workflows/test.yaml`, use the configuration of this section and run `jactionlint --select=require-shell,max-run-lines`.
+The output keeps only these two rules. To reproduce it, save the example as `.github/workflows/test.yaml`, use the configuration of this section and run `arbitre --select=require-shell,max-run-lines`.
 
 **`require-shell`.** The rule accepts `shell:` of the step, `defaults.run.shell` of the job and `defaults.run.shell` of the workflow. When the shell is omitted, GitHub Actions runs `bash -e {0}`, while `shell: bash` runs `bash --noprofile --norc -eo pipefail {0}`, so the behavior differs (for example, a failure in the middle of a pipe is not detected). Composite actions always need `shell:`, so the rule does not affect them.
 
@@ -10023,19 +10023,19 @@ test.yaml:3:3: warning: job "build" has no "name:", so the Actions UI shows only
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=anonymous-definition`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=anonymous-definition`, which also runs rules that the profile does not enable. To keep the rule on, set its level in the [configuration file](./config.md#rule-levels-and-options); the example config of this section is such an entry.
 
 **What is not reported.** Jobs that call a reusable workflow, since GitHub shows them as `caller / called job`. The workflow `.github/workflows/copilot-setup-steps.yml`, which GitHub runs when the Copilot coding agent starts, is not reported either.
 
-**Fix.** The rule is fixable. `jactionlint --fix` adds `name: <file name without the extension>` to the workflow and `name: <job ID>` to a job, which shows the job exactly as it was shown before. Both fixes are safe.
+**Fix.** The rule is fixable. `arbitre --fix` adds `name: <file name without the extension>` to the workflow and `name: <job ID>` to a job, which shows the job exactly as it was shown before. Both fixes are safe.
 
-**Configure.** To turn the rule off for a project, set `anonymous-definition: off` in `rules`. To ignore single findings, use `# jactionlint ignore=anonymous-definition` (see [ignore comments](./ignore.md#ignore-some-errors)).
+**Configure.** To turn the rule off for a project, set `anonymous-definition: off` in `rules`. To ignore single findings, use `# arbitre ignore=anonymous-definition` (see [ignore comments](./ignore.md#ignore-some-errors)).
 
 <a id="ignore-comments-that-suppress-nothing-pedantic"></a>
 <a id="check-unused-ignore"></a>
 ## Ignore comments that suppress nothing
 
-The rule `unused-ignore` (in the `pedantic` profile, level `error`) reports an ignore that did not suppress a finding: a `# jactionlint ignore=...` comment or an entry of `ignores` in the [configuration file](./config.md#durable-ignores). An ignore outlives the code it was written for: the finding was fixed, the line moved, or the rule ID was mistyped. What remains hides nothing and misleads the reader, and it would hide a new finding at the same place. To enable the rule alone, set it in the configuration file:
+The rule `unused-ignore` (in the `pedantic` profile, level `error`) reports an ignore that did not suppress a finding: a `# arbitre ignore=...` comment or an entry of `ignores` in the [configuration file](./config.md#durable-ignores). An ignore outlives the code it was written for: the finding was fixed, the line moved, or the rule ID was mistyped. What remains hides nothing and misleads the reader, and it would hide a new finding at the same place. To enable the rule alone, set it in the configuration file:
 
 Example input:
 
@@ -10046,9 +10046,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # jactionlint ignore=shellcheck
+      # arbitre ignore=shellcheck
       - run: echo hello
-      # jactionlint ignore=no-such-rule
+      # arbitre ignore=no-such-rule
       - run: echo bye
 ```
 
@@ -10062,42 +10062,42 @@ rules:
 Output:
 
 ```
-test.yaml:7:28: ignore pattern "shellcheck" did not suppress any error. remove it [unused-ignore]
+test.yaml:7:24: ignore pattern "shellcheck" did not suppress any error. remove it [unused-ignore]
   |
-7 |       # jactionlint ignore=shellcheck
-  |                            ^~~~~~~~~~
-test.yaml:9:28: ignore pattern "no-such-rule" did not suppress any error. remove it [unused-ignore]
+7 |       # arbitre ignore=shellcheck
+  |                        ^~~~~~~~~~
+test.yaml:9:24: ignore pattern "no-such-rule" did not suppress any error. remove it [unused-ignore]
   |
-9 |       # jactionlint ignore=no-such-rule
-  |                            ^~~~~~~~~~~~
+9 |       # arbitre ignore=no-such-rule
+  |                        ^~~~~~~~~~~~
 ```
 
 <!-- Skip playground link -->
 
-The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `jactionlint --select=shellcheck,unused-ignore`: a pattern is judged only when the rule it names runs, so `--select` has to name the rule of each pattern next to `unused-ignore`.
+The output keeps only this rule. To reproduce it, save the example as `.github/workflows/test.yaml` and run `arbitre --select=shellcheck,unused-ignore`: a pattern is judged only when the rule it names runs, so `--select` has to name the rule of each pattern next to `unused-ignore`.
 
 **What is not reported.** A pattern for a rule that is off, for an online rule while the online checks are off, or for a rule that could not run (its external command is missing). Such a rule could not have reported anything.
 
-**Fix.** The finding of an ignore comment has a safe fix: `jactionlint --fix` removes the pattern, or the whole comment when no other pattern is left, and keeps the patterns of the comment that were used. An unused pattern of an entry in `ignores` has no fix: remove it from the configuration file yourself.
+**Fix.** The finding of an ignore comment has a safe fix: `arbitre --fix` removes the pattern, or the whole comment when no other pattern is left, and keeps the patterns of the comment that were used. An unused pattern of an entry in `ignores` has no fix: remove it from the configuration file yourself.
 
-**Configure.** The option `zizmor` (`rules: {unused-ignore: {zizmor: true}}`) also reports `# zizmor: ignore[...]` comments that suppressed nothing, only for an audit that maps onto a rule of jactionlint that is on. It is meant for the clean-up after a move from zizmor; see [zizmor ignore comments](./ignore.md#zizmor-ignore-comments).
+**Configure.** The option `zizmor` (`rules: {unused-ignore: {zizmor: true}}`) also reports `# zizmor: ignore[...]` comments that suppressed nothing, only for an audit that maps onto a rule of arbitre that is on. It is meant for the clean-up after a move from zizmor; see [zizmor ignore comments](./ignore.md#zizmor-ignore-comments).
 
 **Related.** Two findings about ignores are always on, from the `correctness` profile: `invalid-ignore-comment` (the comment cannot be parsed) and `expired-ignore` (the `expires` date of an entry in `ignores` has passed, which is reported at the level of the rule, `error` by default, or passes within 14 days, which is reported at the level `info`).
 
 <a id="check-dependabot-syntax"></a>
 ## Dependabot configuration syntax
 
-The rule `dependabot-syntax` reports a Dependabot configuration that does not follow [version 2 of the options reference](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference). jactionlint checks the Dependabot configuration file `.github/dependabot.yml` (or `.github/dependabot.yaml`) of the repository together with the workflows.
+The rule `dependabot-syntax` reports a Dependabot configuration that does not follow [version 2 of the options reference](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference). arbitre checks the Dependabot configuration file `.github/dependabot.yml` (or `.github/dependabot.yaml`) of the repository together with the workflows.
 
-**When the file is checked.** The file is checked when the repository is linted without file arguments, and when it is given explicitly (`jactionlint .github/dependabot.yml`) or with `--stdin-filename .github/dependabot.yml`. The file is recognized by its path only. The rules for workflows are not applied to it, and `.github/workflows/dependabot.yml` is still a workflow.
+**When the file is checked.** The file is checked when the repository is linted without file arguments, and when it is given explicitly (`arbitre .github/dependabot.yml`) or with `--stdin-filename .github/dependabot.yml`. The file is recognized by its path only. The rules for workflows are not applied to it, and `.github/workflows/dependabot.yml` is still a workflow.
 
-**What is reported.** Like for workflows, jactionlint reports unknown keys, missing required keys, values of the wrong type and values that are not one of the accepted ones (package ecosystems, schedule intervals and days, update types, registry types, and so on). It also reports:
+**What is reported.** Like for workflows, arbitre reports unknown keys, missing required keys, values of the wrong type and values that are not one of the accepted ones (package ecosystems, schedule intervals and days, update types, registry types, and so on). It also reports:
 
 - a name in `registries` or `multi-ecosystem-group` that is not defined
 - an update that sets `multi-ecosystem-group` without `patterns`
 - `updates` items for the same package ecosystem, directory, target branch and multi-ecosystem group. An update in a group takes only the dependencies matching its `patterns`, so it does not duplicate the regular update for the same ecosystem and directory. The two entries are distinct for this check, but both can cover a dependency that matches the `patterns` of the group. Add an `ignore` rule for it to the regular update to avoid a separate pull request from each.
 
-Registries accept more keys than the common ones (`url`, `username`, `password`, `key`, `token`, `replaces-base`) depending on their types, and new ones are added over time (for example for OIDC). jactionlint accepts any scalar value for them.
+Registries accept more keys than the common ones (`url`, `username`, `password`, `key`, `token`, `replaces-base`) depending on their types, and new ones are added over time (for example for OIDC). arbitre accepts any scalar value for them.
 
 **Configure.** Turn the rule off with `dependabot-syntax: off` under `rules:` in [the config file](./config.md#rules), ignore the findings of the file with `paths:` in [the config file](./config.md#configuration-file), or use an [ignore comment](./ignore.md#ignore-some-errors), like for the other rules.
 
@@ -10157,14 +10157,14 @@ Output:
 
 <!-- Skip playground link -->
 
-The output also holds two `dependabot-cooldown` findings, for the two updates without a cooldown; the [Dependabot cooldown](#check-dependabot-cooldown) check reports them. `jactionlint --select dependabot-syntax` reports only the findings of this rule.
+The output also holds two `dependabot-cooldown` findings, for the two updates without a cooldown; the [Dependabot cooldown](#check-dependabot-cooldown) check reports them. `arbitre --select dependabot-syntax` reports only the findings of this rule.
 
 <a id="check-dependabot-cooldown"></a>
 ## Dependabot cooldown
 
 The rule `dependabot-cooldown` reports an update of `dependabot.yml` whose `cooldown.default-days`, or whose period for one kind of update (`semver-major-days`, `semver-minor-days`, `semver-patch-days`), is less than the minimum, which is 7 days. A cooldown makes Dependabot wait until a new version is some days old before it proposes the update. That limits the damage of a compromised release, which is usually taken down within days, and of releases that turn out to be broken. Without `cooldown.default-days` Dependabot applies an implicit cooldown of 3 days, which is less than the minimum.
 
-The rule is in the `default` profile. zizmor reports the same with its `dependabot-cooldown` audit ([jactionlint and zizmor](./zizmor-parity.md)).
+The rule is in the `default` profile. zizmor reports the same with its `dependabot-cooldown` audit ([arbitre and zizmor](./zizmor-parity.md)).
 
 Example input:
 
@@ -10244,14 +10244,14 @@ rules:
     default-days: 14
 ```
 
-jactionlint never makes up the number of days, which is why the fix needs the `default-days` option. With it, `--fix` adds a `cooldown` section, adds `default-days` to a `cooldown` section without it, or raises a smaller value of `default-days` or of a `semver-*-days` period. The fix is offered only when the number is between `days` and 90, the largest number that Dependabot accepts, and not when the update is written in flow style (`{...}`). To turn the check off, set `dependabot-cooldown: off`.
+arbitre never makes up the number of days, which is why the fix needs the `default-days` option. With it, `--fix` adds a `cooldown` section, adds `default-days` to a `cooldown` section without it, or raises a smaller value of `default-days` or of a `semver-*-days` period. The fix is offered only when the number is between `days` and 90, the largest number that Dependabot accepts, and not when the update is written in flow style (`{...}`). To turn the check off, set `dependabot-cooldown: off`.
 
 <a id="check-dependabot-execution"></a>
 ## Dependabot insecure code execution
 
 The rule `dependabot-execution` reports an update of `dependabot.yml` that sets `insecure-external-code-execution: allow`. Some package managers run code of the dependencies (build scripts, `setup.py`, plugins) while they resolve versions. Dependabot does not run it unless an update allows it. In an automated job the code runs without a human looking at it first, and it may find the credentials that Dependabot has for private registries.
 
-The rule is in the `default` profile. zizmor reports the same with its `dependabot-execution` audit ([jactionlint and zizmor](./zizmor-parity.md)).
+The rule is in the `default` profile. zizmor reports the same with its `dependabot-execution` audit ([arbitre and zizmor](./zizmor-parity.md)).
 
 Example input:
 
@@ -10338,7 +10338,7 @@ Output:
 
 **What is not reported.** A value that has an expression (`${{ ... }}`) is read as a reference, so `${{secrets.NAME}}` is not reported. User names and the other settings, such as the OIDC settings (`tenant-id`, `client-id` and so on), are not credentials and are not reported. A user name in the user information of the `url` (`https://token@host/`) is not reported either.
 
-**Fix.** Store the credential as a Dependabot secret and write `${{secrets.NAME}}` instead, and rotate the credential, because it is in the history of the repository. There is no automatic fix, because jactionlint cannot know the name of the secret, and a credential that was committed has to be rotated anyway.
+**Fix.** Store the credential as a Dependabot secret and write `${{secrets.NAME}}` instead, and rotate the credential, because it is in the history of the repository. There is no automatic fix, because arbitre cannot know the name of the secret, and a credential that was committed has to be rotated anyway.
 
 **Configure.** To turn the rule off, set `hardcoded-registry-credentials: off` in `rules` of [the configuration file](config.md#rules).
 
@@ -10347,7 +10347,7 @@ Output:
 
 The rule `dependabot-missing-actions-update` reports a `dependabot.yml` that has no update with `package-ecosystem: github-actions` while `.github/workflows` has a workflow that uses an action or a reusable workflow (not a local path or a `docker://` image). A repository that uses Dependabot for its dependencies often forgets that the actions in its workflows are dependencies too: they are never updated, or updated by hand when someone notices. The rule also reports the local composite actions that no `github-actions` update covers.
 
-The rule is in the `pedantic` profile, at the level `warn`. It is a policy of jactionlint; zizmor has no such audit ([jactionlint and zizmor](./zizmor-parity.md)).
+The rule is in the `pedantic` profile, at the level `warn`. It is a policy of arbitre; zizmor has no such audit ([arbitre and zizmor](./zizmor-parity.md)).
 
 Example input:
 
@@ -10391,7 +10391,7 @@ The output is that of a repository with a workflow that uses `actions/checkout` 
 
 **What is not reported.**
 
-- A repository with a Renovate configuration, because another tool may update the actions. jactionlint looks for `renovate.json`, `renovate.json5`, `.renovaterc`, `.renovaterc.json`, `.renovaterc.json5`, `.github/renovate.json`, `.github/renovate.json5`, `.gitlab/renovate.json`, `.gitlab/renovate.json5` and the `renovate` key of `package.json`.
+- A repository with a Renovate configuration, because another tool may update the actions. arbitre looks for `renovate.json`, `renovate.json5`, `.renovaterc`, `.renovaterc.json`, `.renovaterc.json5`, `.github/renovate.json`, `.github/renovate.json5`, `.gitlab/renovate.json`, `.gitlab/renovate.json5` and the `renovate` key of `package.json`.
 - A repository without `dependabot.yml`: there is no file to report.
 
 **Fix.** A missing update has no automatic fix, because the update needs a schedule that only you can choose. The local composite actions that an update does not cover have an unsafe fix, see **Local composite actions** in this section.
@@ -10419,9 +10419,9 @@ updates:
 <a id="check-composite-actions"></a>
 ## Composite actions
 
-jactionlint lints the metadata file of an action (`action.yml` or `action.yaml`) together with the workflows. The `steps` of a composite action (`runs.using: composite`) get the same rules as the steps of a workflow job, with the same rule IDs. Output formats, [ignore comments](./ignore.md#ignore-some-errors), `paths:` in [the config file](./config.md#configuration-file), SARIF and `--fix` work for actions like for workflows.
+arbitre lints the metadata file of an action (`action.yml` or `action.yaml`) together with the workflows. The `steps` of a composite action (`runs.using: composite`) get the same rules as the steps of a workflow job, with the same rule IDs. Output formats, [ignore comments](./ignore.md#ignore-some-errors), `paths:` in [the config file](./config.md#configuration-file), SARIF and `--fix` work for actions like for workflows.
 
-**Which files are linted.** When the repository is linted without file arguments, jactionlint checks the action in the root of the repository, every action under `.github/actions`, and every directory that a local `uses: ./path` of a workflow or of another action refers to. An action is also checked when its file is given explicitly (`jactionlint .github/actions/setup/action.yml`) or with `--stdin-filename`. The file is recognized by its name: `action.yml` and `action.yaml` are actions anywhere except directly in `.github/workflows`, where they are workflows.
+**Which files are linted.** When the repository is linted without file arguments, arbitre checks the action in the root of the repository, every action under `.github/actions`, and every directory that a local `uses: ./path` of a workflow or of another action refers to. An action is also checked when its file is given explicitly (`arbitre .github/actions/setup/action.yml`) or with `--stdin-filename`. The file is recognized by its name: `action.yml` and `action.yaml` are actions anywhere except directly in `.github/workflows`, where they are workflows.
 
 Actions that run JavaScript (`node20`, `node24`, ...) or a container (`docker`) have no steps, so only their metadata is checked: the syntax, the `docker://` image of a Docker action by `unpinned-images`, and a removed runtime such as `node20` by the pedantic [`deprecated-node-runtime`](#check-deprecated-node-runtime).
 
@@ -10431,14 +10431,14 @@ Actions that run JavaScript (`node20`, `node24`, ...) or a container (`docker`) 
 - The `inputs` context has the inputs declared in the `inputs:` section (all of them are strings), and `outputs.<id>.value` can read the `steps` context. The `secrets` context is not available: [secrets must be passed as an input](https://docs.github.com/en/actions/learn-github-actions/contexts).
 - There is no `on:`, `permissions:`, `runs-on:`, `needs:`, `timeout-minutes:` or `concurrency:`: they belong to the workflow that calls the action, so the rules about them are not applied to actions.
 
-**Caller-aware rules.** Some findings depend on how the action is run, which only the calling workflow knows. For every action, jactionlint finds the local workflows that call it with `uses: ./path`, also through other local actions and reusable workflows (`uses: ./.github/workflows/build.yml`; a reusable workflow runs in the context of the workflow that calls it). Cycles, like an action that calls itself, are followed once. The context of an action is the most dangerous one among its callers: an action called from a `pull_request` workflow and from a `pull_request_target` workflow is judged as if it only ran in the second one. The message names the workflow, for example `.github/workflows/release.yml runs on the release event and calls this action`.
+**Caller-aware rules.** Some findings depend on how the action is run, which only the calling workflow knows. For every action, arbitre finds the local workflows that call it with `uses: ./path`, also through other local actions and reusable workflows (`uses: ./.github/workflows/build.yml`; a reusable workflow runs in the context of the workflow that calls it). Cycles, like an action that calls itself, are followed once. The context of an action is the most dangerous one among its callers: an action called from a `pull_request` workflow and from a `pull_request_target` workflow is judged as if it only ran in the second one. The message names the workflow, for example `.github/workflows/release.yml runs on the release event and calls this action`.
 
 - `cache-poisoning` reports a restored cache when a calling workflow runs on `release` or on pushed tags.
 - `bot-conditions` offers its fix (which needs a pull request event) only when every caller runs on a pull request event.
 - `github-env`, `untrusted-checkout`, `untrusted-artifact` and `agentic-actions` look at the events of the callers like they look at the events of a workflow: `github-env` and `untrusted-checkout` need a caller that runs on `pull_request_target` (or `workflow_run`), `untrusted-artifact` one that runs on `workflow_run`, and `agentic-actions` one that outsiders can steer.
 - `template-injection` adds the calling workflow to the message when it runs on a trigger that an outsider controls (`pull_request_target`, `workflow_run`, `issue_comment`, `issues`, comments and reviews).
 
-When no local workflow calls the action (it is published for other repositories, or used by a workflow that is not in the repository), the rules do not assume a trigger and judge the action by its own steps: the findings of the caller-aware rules are not reported, and `bot-conditions` has no fix. Findings about the inputs (for example that `inputs.title` is expanded into a script) are reported either way, because any caller can pass text that an outsider controls. jactionlint does not look at what the callers pass in `with:`.
+When no local workflow calls the action (it is published for other repositories, or used by a workflow that is not in the repository), the rules do not assume a trigger and judge the action by its own steps: the findings of the caller-aware rules are not reported, and `bot-conditions` has no fix. Findings about the inputs (for example that `inputs.title` is expanded into a script) are reported either way, because any caller can pass text that an outsider controls. arbitre does not look at what the callers pass in `with:`.
 
 **How the rules treat actions.** Every rule ID is in one of these three lists.
 
@@ -10494,7 +10494,7 @@ The runner does not pass the `needs` and `vars` contexts to a composite action e
 
 The rule `action-syntax` reports an action file (`action.yml` or `action.yaml`) that does not follow [the syntax of the action metadata](https://docs.github.com/en/actions/creating-actions/metadata-syntax-for-github-actions).
 
-**What is reported.** jactionlint checks the syntax of the file like the syntax of workflows:
+**What is reported.** arbitre checks the syntax of the file like the syntax of workflows:
 
 - unknown keys (with a suggestion) and duplicate keys
 - a missing `runs.using`, `runs.main` of a JavaScript action, `runs.image` of a Docker action or `runs.steps` of a composite action
@@ -10564,4 +10564,4 @@ Output:
 
 <!-- Skip playground link -->
 
-The `template-injection` finding in the output is not a syntax finding: `inputs.who` is expanded into a script, where a caller can fill it with text that an outsider controls. The [composite actions](#check-composite-actions) check explains which other rules apply to action files. `jactionlint --select action-syntax` reports only the findings of this rule.
+The `template-injection` finding in the output is not a syntax finding: `inputs.who` is expanded into a script, where a caller can fill it with text that an outsider controls. The [composite actions](#check-composite-actions) check explains which other rules apply to action files. `arbitre --select action-syntax` reports only the findings of this rule.

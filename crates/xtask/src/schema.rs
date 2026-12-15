@@ -1,4 +1,4 @@
-//! `cargo xtask schema [--check] [DIR]`: writes the JSON Schemas of jactionlint to schema/ (or DIR), as
+//! `cargo xtask schema [--check] [DIR]`: writes the JSON Schemas of arbitre to schema/ (or DIR), as
 //! scripts/generate-config-schema did in v2, or checks that they are current.
 
 use std::path::Path;
@@ -14,9 +14,9 @@ pub fn main(args: &[String]) -> crate::Result {
         }
     }
     let files = [
-        ("jactionlint-config.json", jactionlint_config::schema::config_schema()),
-        ("jactionlint-output.json", jactionlint_config::schema::output_schema()),
-        ("jactionlint-facts.json", jactionlint_data::facts::FACTS_SCHEMA.to_string()),
+        ("arbitre-config.json", arbitre_config::schema::config_schema()),
+        ("arbitre-output.json", arbitre_config::schema::output_schema()),
+        ("arbitre-facts.json", arbitre_data::facts::FACTS_SCHEMA.to_string()),
     ];
     let mut stale = false;
     for (name, data) in files {

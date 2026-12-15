@@ -37,27 +37,27 @@ jobs:
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
       # The action downloads releases, and the options it passes only exist from v2 on, so it runs the executable
       # built from this commit
-      - name: Build jactionlint
+      - name: Build arbitre
         shell: bash
         run: |
-          cargo build --locked --package jactionlint
+          cargo build --locked --package arbitre
           exe=""
           if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
-          cp "target/debug/jactionlint${exe}" "${RUNNER_TEMP}/jactionlint-test"
+          cp "target/debug/arbitre${exe}" "${RUNNER_TEMP}/arbitre-test"
       - name: Check the workflows of this repository
         id: clean
         uses: $/
         with:
-          executable: ${{ runner.temp }}/jactionlint-test
+          executable: ${{ runner.temp }}/arbitre-test
       - name: The executable output is set
         shell: bash
-        run: test "${EXECUTABLE}" = "${RUNNER_TEMP}/jactionlint-test"
+        run: test "${EXECUTABLE}" = "${RUNNER_TEMP}/arbitre-test"
         env:
           EXECUTABLE: ${{ steps.clean.outputs.executable }}
       - name: Check given files with options
         uses: $/
         with:
-          executable: ${{ runner.temp }}/jactionlint-test
+          executable: ${{ runner.temp }}/arbitre-test
           files: .github/workflows/ci.yaml .github/workflows/action.yaml
           profile: correctness
           min-severity: error
@@ -67,7 +67,7 @@ jobs:
         id: broken
         uses: $/
         with:
-          executable: ${{ runner.temp }}/jactionlint-test
+          executable: ${{ runner.temp }}/arbitre-test
           files: testdata/err/assign_expression.yaml
           annotations: "false"
         continue-on-error: true
@@ -80,7 +80,7 @@ jobs:
         id: sarif
         uses: $/
         with:
-          executable: ${{ runner.temp }}/jactionlint-test
+          executable: ${{ runner.temp }}/arbitre-test
           files: testdata/err/assign_expression.yaml
           advanced-security: "true"
         # Nothing to upload to from a fork, and the permission is not granted here anyway

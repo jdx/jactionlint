@@ -1,15 +1,15 @@
 // Generates llms.txt (an index of the pages) and llms-full.txt (all pages concatenated) so that
 // LLM tools can read the docs. Called from the VitePress `buildEnd` hook; the files land in the
-// build output and are served at https://jactionlint.jdx.dev/llms.txt and /llms-full.txt.
+// build output and are served at https://arbitre.jdx.dev/llms.txt and /llms-full.txt.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { sidebar, type SidebarItem } from "./sidebar.ts";
 
-const siteUrl = "https://jactionlint.jdx.dev";
-const title = "jactionlint";
+const siteUrl = "https://arbitre.jdx.dev";
+const title = "arbitre";
 const summary =
-  "A linter and a local runner for GitHub Actions workflows: syntax, type-checked expressions, action inputs, reusable workflows, shellcheck and security checks, automatic fixes, `jactionlint run` to run the jobs on your machine in a sandbox, and `jactionlint update` to update the actions.";
+  "A linter and a local runner for GitHub Actions workflows: syntax, type-checked expressions, action inputs, reusable workflows, shellcheck and security checks, automatic fixes, `arbitre run` to run the jobs on your machine in a sandbox, and `arbitre update` to update the actions.";
 const maxDescription = 200;
 
 interface Entry {

@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     permissions:
-      # jactionlint ignore=excessive-permissions
+      # arbitre ignore=excessive-permissions
       id-token: write
       attestations: write
       # one comment

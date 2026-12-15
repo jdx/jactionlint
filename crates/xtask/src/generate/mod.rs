@@ -1,5 +1,5 @@
 //! The generators of the data tables, which `go generate` ran in v2: each fetches its data from GitHub and writes a
-//! table of `jactionlint-data` or `jactionlint-expr`.
+//! table of `arbitre-data` or `arbitre-expr`.
 
 pub mod availability;
 pub mod event_payloads;

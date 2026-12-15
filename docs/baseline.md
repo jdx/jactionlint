@@ -2,11 +2,11 @@
 <a id="adopt-a-stricter-configuration-with-a-baseline"></a>
 # Adopt new checks with a baseline
 
-A baseline records today's findings so that jactionlint fails only on new ones: use it to adopt a stricter profile before everything is fixed. This page covers writing, applying and shrinking a baseline, its file format and how a finding matches an entry.
+A baseline records today's findings so that arbitre fails only on new ones: use it to adopt a stricter profile before everything is fixed. This page covers writing, applying and shrinking a baseline, its file format and how a finding matches an entry.
 
 ## Before you start
 
-- [Install jactionlint](./install.md#choose-a-method) and run the commands in the repository, the directory that holds `.git` or `.jj`.
+- [Install arbitre](./install.md#choose-a-method) and run the commands in the repository, the directory that holds `.git` or `.jj`.
 - Decide where the baseline will be read: your CI, your hooks and your machine. A finding that the writing run cannot produce is not recorded, so CI would report it as new. Write the baseline with the config file, the profile and the options of that run: the same `--online` setting, and `shellcheck` and `pyflakes` installed if CI has them.
 
 ## When to use a baseline
@@ -20,7 +20,7 @@ A baseline suits debt that you intend to pay down over time while new findings s
 | You want only the checks of actionlint | `--profile correctness` (see [profiles](./config.md#profiles)) |
 | Many findings that you will fix over time, and no new ones | A baseline |
 
-When a text run of the default profile reports many findings, jactionlint prints a hint that names `--baseline-write`: see [the first run](./usage.md#the-first-run).
+When a text run of the default profile reports many findings, arbitre prints a hint that names `--baseline-write`: see [the first run](./usage.md#the-first-run).
 
 ## Write and apply the baseline
 
@@ -60,7 +60,7 @@ jobs:
 1. **See what you face.** `--format summary` prints the number of findings per rule and per file instead of the findings. The run exits with status 1, like a plain run.
 
    ```sh
-   jactionlint --format summary
+   arbitre --format summary
    ```
 
    ```
@@ -80,15 +80,15 @@ jobs:
    .github/workflows/release.yaml         5
    ```
 
-2. **Write the baseline.** The command lints the whole repository like a run without arguments, writes `.github/jactionlint-baseline.json` and exits with status 0, although it recorded findings.
+2. **Write the baseline.** The command lints the whole repository like a run without arguments, writes `.github/arbitre-baseline.json` and exits with status 0, although it recorded findings.
 
    ```sh
-   jactionlint --baseline-write
+   arbitre --baseline-write
    ```
 
    ```
-   Wrote 16 entries for 2 files in .github/jactionlint-baseline.json
-   A plain run does not use the baseline yet. Pass --baseline, or put this line in .github/jactionlint.yaml so that every run and hook does:
+   Wrote 16 entries for 2 files in .github/arbitre-baseline.json
+   A plain run does not use the baseline yet. Pass --baseline, or put this line in .github/arbitre.yaml so that every run and hook does:
 
      baseline: auto
    ```
@@ -98,14 +98,14 @@ jobs:
 3. **Apply it.** A baseline is used only when you ask for it. Put the line that step 2 printed in the config file so that every run and hook uses the baseline, or pass `--baseline` to a single run.
 
    ```yaml
-   # .github/jactionlint.yaml
+   # .github/arbitre.yaml
    baseline: auto
    ```
 
    With the baseline applied, a plain run hides the recorded findings, so it exits with status 0 while no new finding exists. The text formats print a note on stderr with the number of hidden findings.
 
    ```sh
-   jactionlint
+   arbitre
    ```
 
    ```
@@ -136,7 +136,7 @@ The switches that apply or skip a baseline:
 
 | Where | Setting | Effect |
 | --- | --- | --- |
-| Config file | `baseline: auto` (or `true`) | Applies `.github/jactionlint-baseline.json` when the file exists. |
+| Config file | `baseline: auto` (or `true`) | Applies `.github/arbitre-baseline.json` when the file exists. |
 | Config file | `baseline: path/to/file.json` | Applies that file, with a path relative to the repository root. The file must exist. |
 | Config file | `baseline: false`, or no key | Applies no baseline. |
 | Command line | `--baseline` | Applies the default file, which must exist. It overrides the config file. |
@@ -152,7 +152,7 @@ The baseline is debt: fix findings, then remove the entries of the fixed ones. T
 1. **Fix findings.** `--fix` also fixes the findings that the baseline hides (see [Fix findings automatically](./fix.md#fix-errors-automatically)). This command fixes the `artipacked` finding of `release.yaml`:
 
    ```sh
-   jactionlint --fix --fix-rules artipacked .github/workflows/release.yaml
+   arbitre --fix --fix-rules artipacked .github/workflows/release.yaml
    ```
 
    ```
@@ -166,11 +166,11 @@ The baseline is debt: fix findings, then remove the entries of the fixed ones. T
 2. **List the entries that are unused.** `--baseline-check` reports each of them as an [`unused-baseline-entry`](./rules.md#unused-baseline-entry) finding, located in the baseline file at the line of the entry. `--baseline-check` implies `--baseline`.
 
    ```sh
-   jactionlint --baseline-check
+   arbitre --baseline-check
    ```
 
    ```
-   .github/jactionlint-baseline.json:124:1: info: baseline entry for rule "artipacked" in ".github/workflows/release.yaml" matches no finding any more: it was fixed, changed or moved. run jactionlint --baseline-write to remove it [unused-baseline-entry]
+   .github/arbitre-baseline.json:124:1: info: baseline entry for rule "artipacked" in ".github/workflows/release.yaml" matches no finding any more: it was fixed, changed or moved. run arbitre --baseline-write to remove it [unused-baseline-entry]
        |
    124 |     {
        | ^
@@ -187,20 +187,20 @@ The baseline is debt: fix findings, then remove the entries of the fixed ones. T
 3. **Remove the entries.** `--baseline-write` writes the file again without them.
 
    ```sh
-   jactionlint --baseline-write
+   arbitre --baseline-write
    ```
 
    ```
-   Wrote 15 entries for 2 files in .github/jactionlint-baseline.json
+   Wrote 15 entries for 2 files in .github/arbitre-baseline.json
    ```
 
-`--baseline-write` lints with the baseline switched off, records every finding it sees and exits with status 0. A new finding that is present when you write is therefore accepted without a message. Run `jactionlint --baseline` first, fix what it reports, and write the baseline only when that run reports nothing.
+`--baseline-write` lints with the baseline switched off, records every finding it sees and exits with status 0. A new finding that is present when you write is therefore accepted without a message. Run `arbitre --baseline` first, fix what it reports, and write the baseline only when that run reports nothing.
 
-To make CI enforce a baseline that matches the code, run `jactionlint --baseline-check` with `unused-baseline-entry: error`. It fails on new findings and on stale entries, so a pull request that fixes a finding has to update the file, and the update shows in review. Review an added entry as an accepted finding.
+To make CI enforce a baseline that matches the code, run `arbitre --baseline-check` with `unused-baseline-entry: error`. It fails on new findings and on stale entries, so a pull request that fixes a finding has to update the file, and the update shows in review. Review an added entry as an accepted finding.
 
 ## The baseline file
 
-`jactionlint --baseline-write` writes `.github/jactionlint-baseline.json`. Commit the file, and write it again instead of editing it by hand. It is JSON:
+`arbitre --baseline-write` writes `.github/arbitre-baseline.json`. Commit the file, and write it again instead of editing it by hand. It is JSON:
 
 ```json
 {
@@ -232,7 +232,7 @@ The entries are sorted by file, and those of one file follow the order of the fi
 
 ## How a finding matches
 
-jactionlint compares the findings of a file with the entries of the same file in two steps. An entry first matches a finding of the same rule with the same fingerprint and the same occurrence. Each finding that is left then matches a left-over entry of the same rule and the same context. An entry accepts one finding.
+arbitre compares the findings of a file with the entries of the same file in two steps. An entry first matches a finding of the same rule with the same fingerprint and the same occurrence. Each finding that is left then matches a left-over entry of the same rule and the same context. An entry accepts one finding.
 
 For some rules, such as `missing-action-input` and `known-vulnerable-actions`, the message says which input or advisory the finding is about, while the context holds only the line that calls the action. These rules match by fingerprint only: a new missing input or a new advisory for the same action is a new finding, not a reworded one.
 
@@ -253,10 +253,10 @@ For some rules, such as `missing-action-input` and `known-vulnerable-actions`, t
 Entries are keyed by the path relative to the repository root, so a renamed or moved file loses them: its findings are reported as new and the old entries are unused. Write the entries of the new path only:
 
 ```sh
-jactionlint --baseline-write .github/workflows/build.yaml
+arbitre --baseline-write .github/workflows/build.yaml
 ```
 
-With file arguments, `--baseline-write` lints only those files, replaces their entries and keeps the entries of the other files that still exist. The entries of the old path go, because that file does not exist any more. When the baseline file does not exist yet, it holds only the files that you named. The command still records every finding of the named files, new ones included, so run `jactionlint --baseline` first.
+With file arguments, `--baseline-write` lints only those files, replaces their entries and keeps the entries of the other files that still exist. The entries of the old path go, because that file does not exist any more. When the baseline file does not exist yet, it holds only the files that you named. The command still records every finding of the named files, new ones included, so run `arbitre --baseline` first.
 
 ### Checkouts at another path
 
@@ -281,7 +281,7 @@ The entries of files that the run did not lint, such as a run on one file, are n
 | `text`, `oneline` | Hidden. A note on stderr gives the number of hidden findings and of unused entries (`--baseline-check` lists them). |
 | `summary` | Counted: the tables have `new`, `baselined` and `total` columns, and a line gives the number of entries that match nothing. |
 | `json`, `jsonl`, `gcc`, `github` | Hidden, without a note. |
-| `sarif` | Results with a `suppressions` entry of kind `external` and the justification `accepted by the jactionlint baseline`. |
+| `sarif` | Results with a `suppressions` entry of kind `external` and the justification `accepted by the arbitre baseline`. |
 
 `--sarif-hide-baselined` leaves the baselined findings out of the SARIF log, for tools that do not read suppressions, such as [hk](./hooks.md#hk). [Format error messages](./output.md#format-error-messages) describes the formats and their fields.
 
@@ -292,7 +292,7 @@ Only findings that are not in the baseline decide the exit status. The levels of
 | Situation | Result |
 | --- | --- |
 | `--baseline-write` | Exit 0, whatever it records. |
-| `--baseline=FILE`, or `baseline: path` in the config file, and the file does not exist | Exit 3. The message ends with `does not exist. create it with jactionlint --baseline-write`. |
+| `--baseline=FILE`, or `baseline: path` in the config file, and the file does not exist | Exit 3. The message ends with `does not exist. create it with arbitre --baseline-write`. |
 | `--baseline` or `--baseline-check` and the default file does not exist | Exit 3, with the same message. |
 | `baseline: auto` and the default file does not exist | The run goes on without a baseline. |
 | The file is not JSON or has another version | Exit 3. For another version the message says to regenerate the file with `--baseline-write`. |
@@ -302,6 +302,6 @@ Only findings that are not in the baseline decide the exit status. The levels of
 
 - [Fix findings automatically](./fix.md#fix-errors-automatically): `--fix` also repairs the findings that the baseline hides.
 - [Ignore findings](./ignore.md#ignore-some-errors): hide a finding for good, with a reason.
-- [Run jactionlint in CI](./ci.md#the-action): use the same command on pull requests.
-- [Run jactionlint as a hook](./hooks.md#hk): lint the changed files before a commit.
+- [Run arbitre in CI](./ci.md#the-action): use the same command on pull requests.
+- [Run arbitre as a hook](./hooks.md#hk): lint the changed files before a commit.
 - [The config file](./config.md#baseline-and-fixes): the `baseline` key and the levels of rules.

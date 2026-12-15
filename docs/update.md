@@ -1,12 +1,12 @@
 # Update actions
 
-`jactionlint update` checks the external actions and reusable workflows that your workflows and composite actions use, finds the latest release that your policy allows, and shows, previews or writes the new references. It pins them to a commit SHA with a matching version comment when you ask. It is separate from `--fix`: `--fix` repairs findings, `update` changes dependencies, so a lint run never moves a version.
+`arbitre update` checks the external actions and reusable workflows that your workflows and composite actions use, finds the latest release that your policy allows, and shows, previews or writes the new references. It pins them to a commit SHA with a matching version comment when you ask. It is separate from `--fix`: `--fix` repairs findings, `update` changes dependencies, so a lint run never moves a version.
 
 ```sh
-jactionlint update              # list the available updates, change nothing
-jactionlint update --check      # exit 1 when a reference has an update or breaks the policy
-jactionlint update --diff       # the changes as a unified diff, change nothing
-jactionlint update --apply      # write the changes
+arbitre update              # list the available updates, change nothing
+arbitre update --check      # exit 1 when a reference has an update or breaks the policy
+arbitre update --diff       # the changes as a unified diff, change nothing
+arbitre update --apply      # write the changes
 ```
 
 `update` reads releases from GitHub, so it always uses the [online options](./online.md#online-checks): the same token, cache, GitHub Enterprise Server settings and github.com fallback as `--online`. It writes nothing unless you pass `--apply`. Dependabot and Renovate stay the choice when you want pull requests; `update` is for a local run, a hook or a CI check.
@@ -56,7 +56,7 @@ A workflow that the [Actions lock file](./checks.md#check-actions-lock) lists is
 
 ## The Actions lock file
 
-When `.github/workflows/actions.lock` exists, `--apply` ends by running `gh actions-lock --relock` from the repository root, so the lock file follows the workflows. It runs even when no reference changed, which refreshes mutable references. The [gh-actions-lock](https://github.com/github/gh-actions-lock) extension writes the file; `jactionlint` does not, except that `jactionlint --fix` removes the entries nothing uses (see [the rule `actions-lock`](./checks.md#check-actions-lock)). Without `--apply` (the listing, `--check` and `--diff`) nothing runs. If `gh` or the extension is missing, or the relock fails, `update` prints the error and exits `3`; the workflow edits are already written.
+When `.github/workflows/actions.lock` exists, `--apply` ends by running `gh actions-lock --relock` from the repository root, so the lock file follows the workflows. It runs even when no reference changed, which refreshes mutable references. The [gh-actions-lock](https://github.com/github/gh-actions-lock) extension writes the file; `arbitre` does not, except that `arbitre --fix` removes the entries nothing uses (see [the rule `actions-lock`](./checks.md#check-actions-lock)). Without `--apply` (the listing, `--check` and `--diff`) nothing runs. If `gh` or the extension is missing, or the relock fails, `update` prints the error and exits `3`; the workflow edits are already written.
 
 ## Options
 
@@ -78,7 +78,7 @@ When `.github/workflows/actions.lock` exists, `--apply` ends by running `gh acti
 A command-line option wins over the config file. The other options are those of the linter: `--format` (with `sarif`, `json` and the others), `--changed-since`, `--config-file`, `--color`, `--online=cache`, `--online=strict`, `--online-api-url`, `--online-token-env`, `--online-github-com-fallback` and so on.
 
 ```yaml
-# .github/jactionlint.yaml
+# .github/arbitre.yaml
 update:
   cooldown-days: 7
   freeze: true

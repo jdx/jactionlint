@@ -1,24 +1,24 @@
 # Git hooks and editors
 
-Run jactionlint from Git hooks with hk or pre-commit, and connect an editor or another tool through the stdin and output contract of jactionlint. A hook checks the changed files before each commit.
+Run arbitre from Git hooks with hk or pre-commit, and connect an editor or another tool through the stdin and output contract of arbitre. A hook checks the changed files before each commit.
 
 ## hk
 
-[hk](https://hk.jdx.dev/) runs linters and fixers as Git hooks and from the command line. jactionlint prints a SARIF log, which carries the rule ID and the fixes of each finding. hk reads the findings from the log and can apply the fixes as a patch.
+[hk](https://hk.jdx.dev/) runs linters and fixers as Git hooks and from the command line. arbitre prints a SARIF log, which carries the rule ID and the fixes of each finding. hk reads the findings from the log and can apply the fixes as a patch.
 
 ### Add the step
 
-Add the step to the `hk.pkl` of your repository, below the `amends` line that `hk init` writes, and list it in the hooks that run it. The step needs an hk release that has the command `hk util sarif-diff`: `hk util sarif-diff --help` shows whether yours has it. This is the shape of the `hk.pkl` of the [jactionlint repository](https://github.com/jdx/jactionlint/blob/main/hk.pkl), with the `jactionlint` executable in place of `cargo run --quiet --package jactionlint --`:
+Add the step to the `hk.pkl` of your repository, below the `amends` line that `hk init` writes, and list it in the hooks that run it. The step needs an hk release that has the command `hk util sarif-diff`: `hk util sarif-diff --help` shows whether yours has it. This is the shape of the `hk.pkl` of the [arbitre repository](https://github.com/jdx/arbitre/blob/main/hk.pkl), with the `arbitre` executable in place of `cargo run --quiet --package arbitre --`:
 
 ```pkl
 local linters = new Mapping<String, Step> {
-    ["jactionlint"] {
+    ["arbitre"] {
         glob = List(".github/workflows/*.yaml", ".github/workflows/*.yml", ".github/dependabot.y*ml")
         batch = true
         diagnostic_format = "sarif"
-        check = "jactionlint --format sarif {{files}}"
-        check_diff = "hk util sarif-diff -- jactionlint --format sarif {{files}}"
-        fix = "jactionlint --fix {{files}}"
+        check = "arbitre --format sarif {{files}}"
+        check_diff = "hk util sarif-diff -- arbitre --format sarif {{files}}"
+        fix = "arbitre --fix {{files}}"
     }
 }
 
@@ -40,7 +40,7 @@ hooks {
 
 - `diagnostic_format = "sarif"` tells hk that the command prints a SARIF log. hk reads the rule ID and the fixes of each finding from it, and `hk check --sarif FILE` writes the findings of a run to a SARIF file.
 - `check_diff` runs the command through `hk util sarif-diff`, which turns the fixes in the SARIF log into a patch.
-- `fix` is the command that hk runs for a finding that has no fix in the log, see [What hk gets from jactionlint](#what-hk-gets-from-jactionlint).
+- `fix` is the command that hk runs for a finding that has no fix in the log, see [What hk gets from arbitre](#what-hk-gets-from-arbitre).
 
 `hk install` sets up the Git hooks. `hk check` and `hk fix` run the step from the command line, and `--all` selects every file of the repository:
 
@@ -54,18 +54,18 @@ hk fix --all
 
 ### Choose the files
 
-The `glob` list decides which files hk passes to jactionlint. Each entry adds one kind of file:
+The `glob` list decides which files hk passes to arbitre. Each entry adds one kind of file:
 
 | Glob entry | Files |
 | --- | --- |
-| `.github/workflows/*.yaml`, `.github/workflows/*.yml` | The workflow files. In hk, `*` also matches `/`, so a file in a subdirectory of `.github/workflows` is passed too. jactionlint checks every file that it gets as an argument, although GitHub loads only the files directly in `.github/workflows`. |
+| `.github/workflows/*.yaml`, `.github/workflows/*.yml` | The workflow files. In hk, `*` also matches `/`, so a file in a subdirectory of `.github/workflows` is passed too. arbitre checks every file that it gets as an argument, although GitHub loads only the files directly in `.github/workflows`. |
 | `.github/dependabot.y*ml` | The Dependabot configuration, `dependabot.yml` or `dependabot.yaml`. |
 | `**/action.y*ml` | The `action.yml` and `action.yaml` of composite actions, in the root and in any directory. The step above does not have this entry: add it to check them. |
 
-### What hk gets from jactionlint
+### What hk gets from arbitre
 
-- The SARIF log holds the fixes that are safe, valid and do not conflict with each other. A finding with an unsafe or conflicting fix is in the log without a fix. hk prints no patch when a result has no fix, so it runs `jactionlint --fix`, which applies the safe fixes and reports the finding that remains.
-- The paths in the log are relative to the directory where jactionlint ran, and the log counts columns in Unicode code points.
+- The SARIF log holds the fixes that are safe, valid and do not conflict with each other. A finding with an unsafe or conflicting fix is in the log without a fix. hk prints no patch when a result has no fix, so it runs `arbitre --fix`, which applies the safe fixes and reports the finding that remains.
+- The paths in the log are relative to the directory where arbitre ran, and the log counts columns in Unicode code points.
 - stdout holds the SARIF log and nothing else. stderr stays empty unless you pass `--verbose` or `--debug`, because hk parses both streams together. The warnings and notes of the run go into the log instead, see [Streams and color](./output.md#streams-and-color).
 - The exit status follows [Exit status](./cli.md#exit-status): 0 when no finding counts and 1 when one does. Statuses 2 and 3 are failures.
 
@@ -74,25 +74,25 @@ The `glob` list decides which files hk passes to jactionlint. Each entry adds on
 A repository that has findings fails the first `hk check`: the rule `missing-timeout` is in the default profile, so every job without `timeout-minutes` is a finding. Record the findings once as a [baseline](./baseline.md#baseline):
 
 ```sh
-jactionlint --baseline-write
+arbitre --baseline-write
 ```
 
 hk parses the SARIF log and does not know suppressions, so apply the baseline in the commands and leave the baselined findings out of the log:
 
 ```pkl
-check = "jactionlint --baseline --sarif-hide-baselined --format sarif {{files}}"
-check_diff = "hk util sarif-diff -- jactionlint --baseline --sarif-hide-baselined --format sarif {{files}}"
+check = "arbitre --baseline --sarif-hide-baselined --format sarif {{files}}"
+check_diff = "hk util sarif-diff -- arbitre --baseline --sarif-hide-baselined --format sarif {{files}}"
 ```
 
-Alternatively, set `baseline: auto` in the config file and pass only `--sarif-hide-baselined`. Refresh the baseline with `jactionlint --baseline-write` outside hk when you pay findings down.
+Alternatively, set `baseline: auto` in the config file and pass only `--sarif-hide-baselined`. Refresh the baseline with `arbitre --baseline-write` outside hk when you pay findings down.
 
-To follow another profile, set `profile: correctness` or `profile: pedantic` in `.github/jactionlint.yaml`, or pass `--profile NAME` in the hk commands. [Profiles](./config.md#profiles) defines all three.
+To follow another profile, set `profile: correctness` or `profile: pedantic` in `.github/arbitre.yaml`, or pass `--profile NAME` in the hk commands. [Profiles](./config.md#profiles) defines all three.
 
 ### What hk fix changes
 
 `hk fix` applies the fixes that are in the SARIF log, which are the safe ones. The fix of `missing-timeout` exists only when `rules.missing-timeout.default-minutes` is set, because the rule has no built-in number. With that option the fix is safe, so `hk fix` adds the timeouts. The fix of `missing-permissions` is in the log only when it is safe.
 
-For a finding that has no fix in the log, hk runs the `fix` command of the step. `jactionlint --fix` leaves an unsafe fix alone and still reports the finding. To let hk apply the unsafe fixes too, set `fix = "jactionlint --fix=unsafe {{files}}"` in the step and read the changes before you commit them. [Safe and unsafe fixes](./fix.md#safe-and-unsafe-fixes) explains the difference.
+For a finding that has no fix in the log, hk runs the `fix` command of the step. `arbitre --fix` leaves an unsafe fix alone and still reports the finding. To let hk apply the unsafe fixes too, set `fix = "arbitre --fix=unsafe {{files}}"` in the step and read the changes before you commit them. [Safe and unsafe fixes](./fix.md#safe-and-unsafe-fixes) explains the difference.
 
 ### Add the online checks
 
@@ -100,13 +100,13 @@ The [online checks](./online.md#online-checks) need the network and, for many re
 
 ```pkl
 local online = new Mapping<String, Step> {
-    ["jactionlint-online"] {
+    ["arbitre-online"] {
         glob = List(".github/workflows/*.yaml", ".github/workflows/*.yml", ".github/dependabot.y*ml")
         batch = true
         diagnostic_format = "sarif"
-        check = "jactionlint --online --format sarif {{files}}"
-        check_diff = "hk util sarif-diff -- jactionlint --online --format sarif {{files}}"
-        fix = "jactionlint --online --fix {{files}}"
+        check = "arbitre --online --format sarif {{files}}"
+        check_diff = "hk util sarif-diff -- arbitre --online --format sarif {{files}}"
+        fix = "arbitre --online --fix {{files}}"
     }
 }
 ```
@@ -128,35 +128,35 @@ The `pre-commit` and `fix` hooks still run `linters` only. hk runs the batches i
 
 <a id="existing-published-hooks"></a>
 <a id="choose-a-hook"></a>
-The jactionlint repository publishes no [pre-commit](https://pre-commit.com) hooks since v3: it has no `.pre-commit-hooks.yaml`, so an entry with `repo: https://github.com/jdx/jactionlint` fails once its `rev` names a v3 release. An entry pinned to a v2 `rev` keeps using the hooks of that revision. Use the [hk integration](#hk), or keep pre-commit with a [repository-local hook](https://pre-commit.com/#repository-local-hooks) that runs a jactionlint you install yourself:
+The arbitre repository publishes no [pre-commit](https://pre-commit.com) hooks since v3: it has no `.pre-commit-hooks.yaml`, so an entry with `repo: https://github.com/jdx/arbitre` fails once its `rev` names a v3 release. An entry pinned to a v2 `rev` keeps using the hooks of that revision. Use the [hk integration](#hk), or keep pre-commit with a [repository-local hook](https://pre-commit.com/#repository-local-hooks) that runs an arbitre you install yourself:
 
 ```yaml
 repos:
   - repo: local
     hooks:
-      - id: jactionlint
+      - id: arbitre
         name: Lint GitHub Actions files
-        entry: jactionlint
+        entry: arbitre
         language: unsupported
         types: [yaml]
         files: '^(\.github/workflows/|\.github/dependabot\.ya?ml$|(.*/)?action\.ya?ml$)'
 ```
 
-Install and pin a jactionlint release separately, for example with [mise](./install.md#mise), and ensure it is on `PATH` when Git runs the hook. The local hook does not install a binary, run Docker, or bundle shellcheck; install the [companion tools](./install.md#companion-programs) you need. Use `language: unsupported` with pre-commit 4.4 and later, or `language: system` with older versions. Run `pre-commit run jactionlint --all-files` to check it.
+Install and pin an arbitre release separately, for example with [mise](./install.md#mise), and ensure it is on `PATH` when Git runs the hook. The local hook does not install a binary, run Docker, or bundle shellcheck; install the [companion tools](./install.md#companion-programs) you need. Use `language: unsupported` with pre-commit 4.4 and later, or `language: system` with older versions. Run `pre-commit run arbitre --all-files` to check it.
 
 <a id="pass-options"></a>
-pre-commit puts `args` before the file names, so the hook accepts every option of `jactionlint`, such as `args: [--profile=correctness]`. With `args: [--fix]`, the hook applies the safe fixes. pre-commit reports the hook as failed with the message `files were modified by this hook`. Stage the changes and commit again. A finding that has no safe fix fails the hook until you fix it.
+pre-commit puts `args` before the file names, so the hook accepts every option of `arbitre`, such as `args: [--profile=correctness]`. With `args: [--fix]`, the hook applies the safe fixes. pre-commit reports the hook as failed with the message `files were modified by this hook`. Stage the changes and commit again. A finding that has no safe fix fails the hook until you fix it.
 
 <a id="files-that-run-the-hooks"></a>
-The `files` pattern runs the hook for what jactionlint lints:
+The `files` pattern runs the hook for what arbitre lints:
 
-- Any YAML file below `.github/workflows/`, in any depth. A run on a repository skips the files in subdirectories, because GitHub does not load them, but jactionlint checks every file that it gets as an argument, and pre-commit passes the files as arguments.
+- Any YAML file below `.github/workflows/`, in any depth. A run on a repository skips the files in subdirectories, because GitHub does not load them, but arbitre checks every file that it gets as an argument, and pre-commit passes the files as arguments.
 - `.github/dependabot.yml` and `.github/dependabot.yaml`.
 - `action.yml` and `action.yaml` in any directory.
 
 ### Move from pre-commit to hk
 
-To switch to hk instead, remove the jactionlint entry from your pre-commit config, and run `pre-commit uninstall` only if you are retiring pre-commit entirely in that clone. [Configure hk](#hk) to run jactionlint in its place, and carry over what the pre-commit hook did:
+To switch to hk instead, remove the arbitre entry from your pre-commit config, and run `pre-commit uninstall` only if you are retiring pre-commit entirely in that clone. [Configure hk](#hk) to run arbitre in its place, and carry over what the pre-commit hook did:
 
 - **Action files.** Add the `action.yml` and `action.yaml` entries of the [glob table](#choose-the-files) to the step, as two exact globs, `**/action.yml` and `**/action.yaml`, so that `action.yml` and `action.yaml` files stay linted without matching other names.
 - **Options.** Copy the `args` of the hook that choose what is reported, such as `--profile=pedantic`, into the `check`, `check_diff` and `fix` commands, because hk does not read them from your pre-commit config. Keep `--fix` out of `check` and `check_diff`: only the `fix` command applies fixes.
@@ -177,9 +177,9 @@ To switch to hk instead, remove the jactionlint entry from your pre-commit confi
 <a id="trunk"></a>
 ## Editors and other tools
 
-An editor plugin, a wrapper or any other tool can run jactionlint as a command, write the document to stdin and read the findings from stdout. This section lists what such a tool can rely on.
+An editor plugin, a wrapper or any other tool can run arbitre as a command, write the document to stdin and read the findings from stdout. This section lists what such a tool can rely on.
 
-Run jactionlint with the document on stdin and the path of the file as its name. This `buffer.yaml` has an unknown event:
+Run arbitre with the document on stdin and the path of the file as its name. This `buffer.yaml` has an unknown event:
 
 ```yaml
 on: pushh
@@ -191,10 +191,10 @@ jobs:
 ```
 
 ```sh
-jactionlint --profile correctness --stdin-filename .github/workflows/ci.yaml --format oneline --no-color - < buffer.yaml
+arbitre --profile correctness --stdin-filename .github/workflows/ci.yaml --format oneline --no-color - < buffer.yaml
 ```
 
-The `correctness` profile keeps the output to one finding, and jactionlint exits with status 1:
+The `correctness` profile keeps the output to one finding, and arbitre exits with status 1:
 
 ```
 .github/workflows/ci.yaml:1:5: unknown Webhook event "pushh". see https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#webhook-events for list of all Webhook event names [unknown-event]
@@ -207,11 +207,11 @@ The `correctness` profile keeps the output to one finding, and jactionlint exits
 | Input | A lone `-` reads the document from stdin and checks it as one file. A document that is not valid YAML is a finding of the rule `yaml-syntax`, not a failure. |
 | Name | `--stdin-filename=NAME` is the file name in the output. Without it the name is `<stdin>`. |
 | File type | The name decides what the document is. `action.yml` or `action.yaml` outside `.github/workflows` is a composite action. `dependabot.yml` or `dependabot.yaml` without a directory or in a `.github` directory is the Dependabot configuration. `.github/workflows/actions.lock` is the Actions lock file. Any other name is a workflow file. |
-| Configuration | When the file in `NAME` exists, jactionlint finds the repository and its config file from that path, searching upwards from its directory. For a name without a file behind it, and without a name, it does not read the config file of a repository, but the user-global config file still applies. `--config-file=FILE` names the config file yourself. |
+| Configuration | When the file in `NAME` exists, arbitre finds the repository and its config file from that path, searching upwards from its directory. For a name without a file behind it, and without a name, it does not read the config file of a repository, but the user-global config file still applies. `--config-file=FILE` names the config file yourself. |
 | Formats | `oneline`, `gcc`, `json`, `jsonl` and `sarif` are made for tools, see [Output formats](#output-formats). |
 | Exit status | 0 or 1 for a run that completed (1: a finding counts), 2 or 3 for a failure, such as an invalid command line or a file that cannot be read. [Exit status](./cli.md#exit-status) lists every cause. |
 | Color | The output has no color when stdout is not a terminal. `--no-color` states it. |
-| Options | Long options have two dashes, as in `--format`. jactionlint rejects the single-dash spellings of actionlint 1 with status 2. |
+| Options | Long options have two dashes, as in `--format`. arbitre rejects the single-dash spellings of actionlint 1 with status 2. |
 | Writing | `--fix` and `--baseline-write` exit with status 2 on stdin, because the document has no file to write. |
 
 ### Output formats
@@ -226,17 +226,17 @@ The `correctness` profile keeps the output to one finding, and jactionlint exits
 | `jsonl` | An object on one line | Nothing |
 | `sarif` | A result in a SARIF log | A log with no results |
 
-[Fields of a finding](./output.md#fields-of-a-finding) lists the keys of the `json` and `jsonl` objects, and [Lines and columns](./output.md#lines-and-columns) explains the positions. `jactionlint --print-output-schema` prints the JSON Schema of both formats.
+[Fields of a finding](./output.md#fields-of-a-finding) lists the keys of the `json` and `jsonl` objects, and [Lines and columns](./output.md#lines-and-columns) explains the positions. `arbitre --print-output-schema` prints the JSON Schema of both formats.
 
 ### Tools written for actionlint
 
-Tools that were written for the original actionlint call the `actionlint` executable, and this project does not test them with jactionlint. Among them are the reviewdog action, super-linter, MegaLinter, trunk and the extensions for VS Code, Emacs, Vim and Neovim, Pulsar and Nova. A plugin that passes the single-dash options of actionlint 1 (nvim-lint, ALE, flymake-actionlint) fails with status 2 even when you name the jactionlint executable, because jactionlint rejects those options.
+Tools that were written for the original actionlint call the `actionlint` executable, and this project does not test them with arbitre. Among them are the reviewdog action, super-linter, MegaLinter, trunk and the extensions for VS Code, Emacs, Vim and Neovim, Pulsar and Nova. A plugin that passes the single-dash options of actionlint 1 (nvim-lint, ALE, flymake-actionlint) fails with status 2 even when you name the arbitre executable, because arbitre rejects those options.
 
 If a tool lets you set the executable and every argument, give it the command of this section. [Migrating to v2](./v2-migration.md#command-line-options) lists the options that changed. For annotations on GitHub, use the [action or a problem matcher](./ci.md#annotations-and-code-scanning).
 
 ## Next steps
 
-- [Run jactionlint in CI](./ci.md#the-action) with the action, mise or Docker.
+- [Run arbitre in CI](./ci.md#the-action) with the action, mise or Docker.
 - [Record a baseline](./baseline.md#baseline) to adopt the checks on a repository that has findings.
 - [Fix findings automatically](./fix.md#fix-errors-automatically) and learn which fixes are safe.
 - [Read the output formats](./output.md#format-error-messages) that an editor or a tool can consume.

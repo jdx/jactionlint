@@ -2,7 +2,7 @@
 
 Upgrade from jactionlint v2 to v3: what changes, how to install it, and how to rewrite a `--format` template.
 
-jactionlint v3 is a rewrite of v2 in Rust. It checks the same files with the same rules, and prints the same findings: the rule IDs, the messages, the positions, the profiles, the config file, the ignore comments, the baseline and the command line options are those of v2, and the output formats print the same bytes. The tests of v3 are the golden files that v2 wrote. Most repositories upgrade by changing the version and nothing else. Three things need work: a `--format` template, a `go install` of jactionlint, and a Go program that imports the library.
+arbitre v3 is a rewrite of v2 in Rust. It checks the same files with the same rules, and prints the same findings: the rule IDs, the messages, the positions, the profiles, the config file, the ignore comments, the baseline and the command line options are those of v2, and the output formats print the same bytes. The tests of v3 are the golden files that v2 wrote. Most repositories upgrade by changing the version and nothing else. Three things need work: a `--format` template, a `go install` of arbitre, and a Go program that imports the library.
 
 ## What changes
 
@@ -21,10 +21,10 @@ Each row is a change that a user of v2 can notice. The last column links to the 
 
 1. Install v3 with the method you use for v2. The archives, the image, the cask, the PyPI project and the action keep their names, so a version bump is enough ([Installation](#installation)).
 2. Look for `--format` values with `{{` in your scripts, CI workflows, hk steps and mise tasks, and rewrite them in Tera ([Templates](#format-templates-use-tera)).
-3. Run jactionlint as before. A repository that passed v2 passes v3.
+3. Run arbitre as before. A repository that passed v2 passes v3.
 
    ```sh
-   jactionlint
+   arbitre
    ```
 
 4. If a Go program imports `github.com/jdx/jactionlint/v2`, make it run the command instead, or keep it on v2 ([The Go library](#the-go-library)).
@@ -35,22 +35,22 @@ v3 is released under the same names as v2, so each method of [Installation](./in
 
 | Method | What to change |
 | --- | --- |
-| mise | Nothing for `mise use jactionlint@latest` or `mise upgrade jactionlint`. A pin such as `jactionlint = "2"` in `mise.toml` stays on v2 until you change it to `3`. |
-| Homebrew cask | Nothing: `brew upgrade --cask jactionlint` installs v3. |
-| PyPI | Nothing: `pip install --upgrade jactionlint`, `pipx upgrade jactionlint` or `uv tool upgrade jactionlint` installs v3. A pin such as `jactionlint<3` stays on v2. |
-| Release archives | The archives keep their names (`jactionlint_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), their platforms and their checksums file. |
+| mise | Nothing for `mise use arbitre@latest` or `mise upgrade arbitre`. A pin such as `arbitre = "2"` in `mise.toml` stays on v2 until you change it to `3`. |
+| Homebrew cask | Nothing: `brew upgrade --cask arbitre` installs v3. |
+| PyPI | Nothing: `pip install --upgrade arbitre`, `pipx upgrade arbitre` or `uv tool upgrade arbitre` installs v3. A pin such as `arbitre<3` stays on v2. |
+| Release archives | The archives keep their names (`arbitre_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), their platforms and their checksums file. |
 | Download script | Pass a v3 version, or none for the newest release. |
-| The action `jdx/jactionlint` | Move the ref of `uses:` to a v3 release: its `version` input defaults to the release of the action. A `version` input that you set yourself takes a v3 version as `X.Y.Z`. |
-| Docker | `ghcr.io/jdx/jactionlint:3.x.y` and `latest`. The image has the same contents: shellcheck, pyflakes, the user `guest` and the entrypoint `jactionlint`. |
-| pre-commit | The repository publishes no pre-commit hooks in v3: an entry with `repo: https://github.com/jdx/jactionlint` fails once its `rev` names v3. Replace it with a repository-local hook that runs a jactionlint you install, or move to hk, as [pre-commit](./hooks.md#pre-commit) describes. A `rev` of v2 keeps working. |
-| `go install` | Use `cargo install --locked jactionlint` instead, or another method. `go install` keeps installing the last v2 release. |
+| The action `jdx/arbitre` | Move the ref of `uses:` to a v3 release: its `version` input defaults to the release of the action. A `version` input that you set yourself takes a v3 version as `X.Y.Z`. |
+| Docker | `ghcr.io/jdx/arbitre:3.x.y` and `latest`. The image has the same contents: shellcheck, pyflakes, the user `guest` and the entrypoint `arbitre`. |
+| pre-commit | The repository publishes no pre-commit hooks in v3: an entry with `repo: https://github.com/jdx/arbitre` fails once its `rev` names v3. Replace it with a repository-local hook that runs an arbitre you install, or move to hk, as [pre-commit](./hooks.md#pre-commit) describes. A `rev` of v2 keeps working. |
+| `go install` | Use `cargo install --locked arbitre` instead, or another method. `go install` keeps installing the last v2 release. |
 
 Building from source needs Rust instead of Go: [Build from source](./install.md#build-from-source) has the commands.
 
 <a id="templates"></a>
 ## `--format` templates use Tera
 
-v2 read a `--format` value with `{{ }}` as a Go `text/template`. v3 reads it as a [Tera](https://keats.github.io/tera/docs/) template, the template language of mise and hk. A Go template does not work in v3: jactionlint recognizes one before it parses it, and exits with status 2 and this message (shortened):
+v2 read a `--format` value with `{{ }}` as a Go `text/template`. v3 reads it as a [Tera](https://keats.github.io/tera/docs/) template, the template language of mise and hk. A Go template does not work in v3: arbitre recognizes one before it parses it, and exits with status 2 and this message (shortened):
 
 ```
 template "{{range $err := .}}{{$err.Message}}{{end}}" is a Go template of jactionlint v2, which v3 does not read: a Go template names a variable with $. v3 writes templates in Tera: ...
@@ -84,7 +84,7 @@ The fields keep their meaning, and take the names of the JSON keys:
 | A rule of `allRules`: `ID`, `Name`, `Description`, `Group`, `DefaultLevel`, `Profile`, `URL` | A rule of `allRules()`: `id`, `name`, `description`, `group`, `default_level`, `profile`, `url` |
 | A kind of `allKinds`: `Name`, `Description` | A kind of `allKinds()`: `name`, `description` |
 
-What stays the same: the template runs once on the list of all findings, jactionlint turns `\n`, `\t`, `\\` and the other escapes of the format string into their characters before it parses the template, a template that does not parse exits with status 2, and one that fails while it runs exits with status 3. A finding without a fix has `fix` set to none, and reading `f.fix.description` of such a finding fails the run, so test `{% if f.fix %}` first, as the templates below do.
+What stays the same: the template runs once on the list of all findings, arbitre turns `\n`, `\t`, `\\` and the other escapes of the format string into their characters before it parses the template, a template that does not parse exits with status 2, and one that fails while it runs exits with status 3. A finding without a fix has `fix` set to none, and reading `f.fix.description` of such a finding fails the run, so test `{% if f.fix %}` first, as the templates below do.
 
 ### The templates of the v2 documentation
 
@@ -156,7 +156,7 @@ v3: line is {{ findings[0].line }}, message is {{ findings[0].message | json }}
 The `json` filter ends its output with a line feed, as `json` did in v2, so the v3 version needs no `\n`. Pass a template in single quotes in a shell, as in v2:
 
 ```sh
-jactionlint --format '{% for f in findings %}{{ f.filepath }}:{{ f.line }} {{ f.id }}{% if f.fix %} (fixable){% endif %}\n{% endfor %}'
+arbitre --format '{% for f in findings %}{{ f.filepath }}:{{ f.line }} {{ f.id }}{% if f.fix %} (fixable){% endif %}\n{% endfor %}'
 ```
 
 [Custom templates](./output.md#custom-templates) describes the syntax, the filters and the functions.
@@ -166,7 +166,7 @@ jactionlint --format '{% for f in findings %}{{ f.filepath }}:{{ f.line }} {{ f.
 
 v3 has no Go library. The module `github.com/jdx/jactionlint/v2` stays at the last v2 release and gets no v3. A program that imports it has two ways forward:
 
-- Run the `jactionlint` command and read `--format json`, `--format jsonl` or `--format sarif`, whose fields are the same in v2 and v3 and are described by a [JSON Schema](./output.md#json-schema-of-the-output). `--export-facts` gives the model of the repository. The exit status says whether the run passed.
+- Run the `arbitre` command and read `--format json`, `--format jsonl` or `--format sarif`, whose fields are the same in v2 and v3 and are described by a [JSON Schema](./output.md#json-schema-of-the-output). `--export-facts` gives the model of the repository. The exit status says whether the run passed.
 - Keep the library of v2 (`go get github.com/jdx/jactionlint/v2@v2.7.2`). It works, but it gets none of the fixes and rules of v3.
 
 The Rust crates that v3 is built from are published to crates.io for `cargo install`, but they are internals with no stability promise. [Go API](./api.md) has the details.
@@ -178,25 +178,25 @@ v3 parses its command line with [usage](https://usage.jdx.dev), the framework of
 - **Error messages.** An error of the command line spans several lines, quotes the argument and suggests a similar option. It still exits with status 2. The errors that are not about parsing, such as an invalid `--format` template or `--online` with `--no-online`, keep their text.
 
   ```text
-  $ jactionlint --form json
+  $ arbitre --form json
   error: unexpected argument '--form' found
 
     tip: a similar argument exists: '--format'
 
-  Usage: jactionlint [FLAGS] [FILES]… [SUBCOMMAND]
+  Usage: arbitre [FLAGS] [FILES]… [SUBCOMMAND]
 
   For more information, try '--help'.
   ```
 
   <!-- legacy-options:start -->
-  v2 printed `jactionlint: unknown option --form (try --help)`. `jactionlint -format json` now says `tip: jactionlint spells long options with two dashes: '--format'`, and `jactionlint run`, `jactionlint cache` and `jactionlint update` print the same kind of error.
+  v2 printed `jactionlint: unknown option --form (try --help)`. `arbitre -format json` now says `tip: arbitre spells long options with two dashes: '--format'`, and `arbitre run`, `arbitre cache` and `arbitre update` print the same kind of error.
   <!-- legacy-options:end -->
-- **Help.** `--help` starts with the description, lists the subcommands and wraps to 80 columns, and the groups of options keep their names and order. `-h` prints a shorter page than `--help`. `--help` is read in order, so `jactionlint --help --nope` prints the help where v2 reported `--nope`. A bare `jactionlint cache` prints its help to stderr. [The command reference](./cli-reference.md) has every page.
+- **Help.** `--help` starts with the description, lists the subcommands and wraps to 80 columns, and the groups of options keep their names and order. `-h` prints a shorter page than `--help`. `--help` is read in order, so `arbitre --help --nope` prints the help where v2 reported `--nope`. A bare `arbitre cache` prints its help to stderr. [The command reference](./cli-reference.md) has every page.
 - **Switches** accept `=true` and `=false` only: `--oneline=1`, `--oneline=t` and `-v=false`, which pflag read as booleans, are invalid. `--online-github-com-fallback` and `update --freeze` keep their optional value, `[=BOOL]`, which also accepts `1`, `0`, `t` and `f`.
-- **Subcommands come first.** `jactionlint -v update` is an invalid command line; write `jactionlint update -v`. v2 checked a file named `update`. `jactionlint ci.yaml update` still checks two files.
-- **Options that a command does not use are unknown to it.** `jactionlint update --fix` is an unknown option, where v2 said that `--fix` belongs to the linter, and `jactionlint cache ls extra` is an error where v2 ignored `extra`.
-- **Completion.** `--completion` also writes scripts for `elvish` and `nu`. A script asks `jactionlint` for the candidates on each Tab, so it no longer goes stale after an upgrade, but the script of v2 must be replaced once: see [Shell completion](./usage.md#shell-completion).
-- **Words the parser answers.** `jactionlint __usage_spec__` prints the [usage spec](https://usage.jdx.dev) of the command line, and `jactionlint __complete_word__` answers the completion scripts. To check a file with one of these names, write it as `./__usage_spec__`.
+- **Subcommands come first.** `arbitre -v update` is an invalid command line; write `arbitre update -v`. v2 checked a file named `update`. `arbitre ci.yaml update` still checks two files.
+- **Options that a command does not use are unknown to it.** `arbitre update --fix` is an unknown option, where v2 said that `--fix` belongs to the linter, and `arbitre cache ls extra` is an error where v2 ignored `extra`.
+- **Completion.** `--completion` also writes scripts for `elvish` and `nu`. A script asks `arbitre` for the candidates on each Tab, so it no longer goes stale after an upgrade, but the script of v2 must be replaced once: see [Shell completion](./usage.md#shell-completion).
+- **Words the parser answers.** `arbitre __usage_spec__` prints the [usage spec](https://usage.jdx.dev) of the command line, and `arbitre __complete_word__` answers the completion scripts. To check a file with one of these names, write it as `./__usage_spec__`.
 
 ## Other differences
 
@@ -228,20 +228,20 @@ v3 behaves like v2 on every workflow of the tests and on a corpus of 1,503 real 
 - An alias (`*a`) in `actions.lock` is read as the node it names. v2 reported that the entry had the wrong shape. `gh actions-lock` writes no aliases.
 - The cron schedules of `on.schedule` are computed in the local time zone, as in v2, from the zone files of the system. A zone that only Go's bundled database has is accepted but computed in UTC.
 - On Windows, a program is looked up on `PATH` with the extensions of `PATHEXT` only, and the `^~~~` indicator under a character of ambiguous width can be shorter than in v2 on a CJK console.
-- `jactionlint run`: where v2 printed or wrote the keys of a map in a random order (the inputs of a dispatch, the outputs of a job, the env file of a container), v3 uses the order of the file or sorts them. The cache shim stores its archives without compressing them, so the sizes in its messages differ; an archive saved by either version restores with the other. A step name cut at 77 bytes shows a split letter as `�`.
+- `arbitre run`: where v2 printed or wrote the keys of a map in a random order (the inputs of a dispatch, the outputs of a job, the env file of a container), v3 uses the order of the file or sorts them. The cache shim stores its archives without compressing them, so the sizes in its messages differ; an archive saved by either version restores with the other. A step name cut at 77 bytes shows a split letter as `�`.
 
 ## What does not change
 
 - The rule IDs, their groups, levels and profiles, and the default profile.
-- The config file `.github/jactionlint.yaml`, its keys and its JSON Schema.
+- The config file `.github/arbitre.yaml`, its keys and its JSON Schema.
 - Ignore comments, the ignores of the config file and the baseline file.
 - Every command line option and its short letter, environment variable and exit status. [The command line](#the-command-line) lists what changes in the parsing around them.
 - The output of `text`, `oneline`, `gcc`, `github`, `summary`, `json`, `jsonl` and `sarif`, byte for byte, and the fingerprints of SARIF, so code scanning keeps its alerts.
-- The fixes of `--fix` and `--diff`, `jactionlint update`, the online checks and their cache, and `jactionlint run`.
+- The fixes of `--fix` and `--diff`, `arbitre update`, the online checks and their cache, and `arbitre run`.
 
 ## Next steps
 
 - [Installation](./install.md) for every method and how to check the installed version.
 - [Custom templates](./output.md#custom-templates) for the Tera syntax of `--format`.
-- [Go API](./api.md) for programs that use jactionlint.
+- [Go API](./api.md) for programs that use arbitre.
 - [Migrating to v2](./v2-migration.md) if you come from jactionlint 1.x: upgrade to v2 first.

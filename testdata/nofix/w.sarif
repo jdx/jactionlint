@@ -5,9 +5,9 @@
     {
       "tool": {
         "driver": {
-          "name": "jactionlint",
+          "name": "arbitre",
           "version": "(devel)",
-          "informationUri": "https://github.com/jdx/jactionlint",
+          "informationUri": "https://github.com/jdx/arbitre",
           "rules": [
             {
               "id": "concurrency-limits",
@@ -15,7 +15,7 @@
               "shortDescription": {
                 "text": "A workflow does not cancel superseded runs with concurrency:."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#concurrency-limits",
+              "helpUri": "https://arbitre.jdx.dev/rules#concurrency-limits",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -32,7 +32,7 @@
               "shortDescription": {
                 "text": "ACTIONS_ALLOW_UNSECURE_COMMANDS enables the deprecated set-env and add-path commands."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#insecure-commands",
+              "helpUri": "https://arbitre.jdx.dev/rules#insecure-commands",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -49,7 +49,7 @@
               "shortDescription": {
                 "text": "Neither the workflow nor the job sets permissions:."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#missing-permissions",
+              "helpUri": "https://arbitre.jdx.dev/rules#missing-permissions",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -66,7 +66,7 @@
               "shortDescription": {
                 "text": "A job does not set timeout-minutes."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#missing-timeout",
+              "helpUri": "https://arbitre.jdx.dev/rules#missing-timeout",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -83,7 +83,7 @@
               "shortDescription": {
                 "text": "A potentially untrusted input is expanded in a script, a container option or the prompt of an AI agent. With the option pedantic, so is any other expression."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#template-injection",
+              "helpUri": "https://arbitre.jdx.dev/rules#template-injection",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -100,7 +100,7 @@
               "shortDescription": {
                 "text": "An action, reusable workflow or Docker image is not pinned to a commit SHA or digest."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#unpinned-uses",
+              "helpUri": "https://arbitre.jdx.dev/rules#unpinned-uses",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -148,7 +148,7 @@
             }
           ],
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "28735841a4a4eea1:1"
+            "arbitre/contextHash/v1": "28735841a4a4eea1:1"
           }
         },
         {
@@ -179,7 +179,7 @@
             "noFixReason": "a fix exists (Remove ACTIONS_ALLOW_UNSECURE_COMMANDS) but it may change the behavior of the workflow, so it is not offered here: review it and apply it with --fix=unsafe"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "c0396432f10c2be1:1"
+            "arbitre/contextHash/v1": "c0396432f10c2be1:1"
           }
         },
         {
@@ -209,10 +209,10 @@
             "kind": "timeout-check",
             "noFixCode": "option-required",
             "noFixOption": "missing-timeout.default-minutes",
-            "noFixReason": "set the missing-timeout option default-minutes to enable the fix, jactionlint does not choose a timeout"
+            "noFixReason": "set the missing-timeout option default-minutes to enable the fix, arbitre does not choose a timeout"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "b69078b07f90fc50:1"
+            "arbitre/contextHash/v1": "b69078b07f90fc50:1"
           }
         },
         {
@@ -269,7 +269,7 @@
             "kind": "require-permissions"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "52b4750999256152:1"
+            "arbitre/contextHash/v1": "52b4750999256152:1"
           }
         },
         {
@@ -301,7 +301,7 @@
             "noFixReason": "pinning needs GitHub to resolve the tag, run with --online to enable the fix"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "9ed8c288d1f8ddd3:1"
+            "arbitre/contextHash/v1": "9ed8c288d1f8ddd3:1"
           }
         },
         {
@@ -333,7 +333,7 @@
             "noFixReason": "the expression is an unquoted argument of the script, so quoting it would change word splitting and globbing when the value is meant to expand to several words. quote it by hand, or pass it through an environment variable and expand it the way the script needs"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "0f6b45ebff707eaa:1"
+            "arbitre/contextHash/v1": "0f6b45ebff707eaa:1"
           }
         }
       ]

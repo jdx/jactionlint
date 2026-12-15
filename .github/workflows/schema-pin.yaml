@@ -1,5 +1,5 @@
 name: Schema pin
-# Bumps the commit of actions/runner whose workflow schemas crates/jactionlint/tests/schema_conformance.rs compares the
+# Bumps the commit of actions/runner whose workflow schemas crates/arbitre/tests/schema_conformance.rs compares the
 # parser with
 # (testdata/schema/runner). Run this workflow on demand to open a pull request showing the
 # conformance test result against refreshed schemas. See scripts/update-schema-pin.bash.
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   bump:
-    if: ${{ github.repository == 'jdx/jactionlint' }}
+    if: ${{ github.repository == 'jdx/arbitre' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -37,11 +37,11 @@ jobs:
           git diff --stat
           # The test is allowed to fail: its output is what the pull request is about
           # Rust comes from the runner, without mbx
-          cargo test --locked -p jactionlint --test schema_conformance 2>&1 | head -n 200 | cut -c1-400 > "$RUNNER_TEMP/test.txt" || true
+          cargo test --locked -p arbitre --test schema_conformance 2>&1 | head -n 200 | cut -c1-400 > "$RUNNER_TEMP/test.txt" || true
           {
             echo 'This PR moves the pinned commit of actions/runner (testdata/schema/runner) to the latest.'
             echo
-            echo 'The test schema_conformance (crates/jactionlint/tests/schema_conformance.rs) compares the parser with the workflow schemas of that commit. If it fails, GitHub changed its syntax: make the parser follow, or explain the difference in its list of allowed differences with the reason. Output of the test on this commit:'
+            echo 'The test schema_conformance (crates/arbitre/tests/schema_conformance.rs) compares the parser with the workflow schemas of that commit. If it fails, GitHub changed its syntax: make the parser follow, or explain the difference in its list of allowed differences with the reason. Output of the test on this commit:'
             echo
             echo '```'
             cat "$RUNNER_TEMP/test.txt"
