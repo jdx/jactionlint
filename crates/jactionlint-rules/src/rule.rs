@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use jactionlint_config::Config;
 use jactionlint_config::registry::rule_factory_order;
-use jactionlint_core::Error;
+use jactionlint_core::{Error, Fix, NoFix};
 use jactionlint_workflow::ast::Pos;
 use jactionlint_workflow::graph::CallGraph;
 
@@ -52,6 +52,34 @@ impl RuleBase {
         e.end_line = end.line;
         e.end_column = end.col;
         self.errs.push(e);
+    }
+
+    /// `errorIDAt` (rule_run_context.go): a finding whose kind is its ID instead of the name of the rule. It returns
+    /// the finding so that the caller can set its end (`end_line` and `end_column`, Go's `endAt`) or a fix.
+    pub fn error_id_at(&mut self, id: &str, pos: Pos, msg: impl Into<String>) -> &mut Error {
+        self.errs.push(Error::new(id, id, pos.line, pos.col, msg));
+        self.errs.last_mut().expect("a finding was just added")
+    }
+
+    /// `reportWithFix` (rule_batch_a_util.go): [`RuleBase::report_id`] with an automatic fix.
+    pub fn report_with_fix(&mut self, id: &str, pos: Pos, msg: impl Into<String>, fix: Option<Fix>) {
+        self.report_id(id, pos, msg);
+        self.errs.last_mut().expect("a finding was just added").fix = fix;
+    }
+
+    /// `noFixLast` (rule_batch_a_util.go): why the rule has no fix for the finding it reported last, so that a
+    /// finding whose fix is unavailable can be told from advice only. It is for the findings of a rule which can fix
+    /// others.
+    pub fn no_fix_last(&mut self, why: NoFix) {
+        if let Some(e) = self.errs.last_mut() {
+            e.no_fix = Some(why);
+        }
+    }
+
+    /// `pedantic` (audit_pedantic.go): whether the pedantic checks of the audit with the ID run, with the
+    /// configuration of the file. False without a configuration.
+    pub fn pedantic(&self, id: &str) -> bool {
+        self.config().is_some_and(|c| c.audit_pedantic(id))
     }
 
     /// Adds a finding which the rule built itself (with a fix, for example). Its kind is set to the name of the rule.

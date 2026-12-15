@@ -228,9 +228,9 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules`, `finishRequiredChecksRun` and the shared findings of reusable workflows with their rules in step 8; `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables with the expression rules of step 8, which are their only users |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`); the rules are left |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules`, `finishRequiredChecksRun` and the shared findings of reusable workflows with their rules in step 8; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` done |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
@@ -370,7 +370,8 @@ depend on each other are written in parallel and stacked after.
 | Generated data | `rust/s03-data` | 6 |
 | Shell parser | `rust/s04-shell-parser` | the `syntax` part of 9 |
 | Linter and command line | `rust/s05-linter` | 7 |
-| Rules | `rust/s06-rules-*` | 8, one pull request per family |
+| Shared support of the rules | `rust/s06a-rule-infra` | 8a: `jactionlint_rules::support`, `jactionlint_workflow::uses` and `scalar_map`, the plan of the families |
+| Rules | `rust/s06-rules-*` | 8, one pull request per family, each based on `rust/s06a-rule-infra` |
 | Shell and taint analysis | `rust/s07-shell` | the rest of 9 |
 | Dependabot, action metadata, actions.lock | `rust/s08-dependabot` | 10 |
 | Fixes and `update` | `rust/s09-fix` | 11 |
@@ -393,6 +394,82 @@ While v2 is still released from Go, a change to the Go code lands on main first 
   differently.
 - When a golden line cannot match for a good reason, do not change the golden file from the Rust side. Fix the
   port, or change the Go behavior first in its own pull request.
+
+## The families of rules
+
+Step 8a (`rust/s06a-rule-infra`) ported the support code which two or more families use, and split the rule files
+into families of similar size by what they share, so that the families can be ported in parallel without touching
+the same code. The sizes are the Go lines of the rule files and of the support the family owns.
+
+| Family | Branch | Rule files | Support the family owns | Waits for a later step |
+| --- | --- | --- | --- | --- |
+| expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `jactionlint_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12; offline they are absent, as in v2 without `JACTIONLINT_ONLINE`); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
+| actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12) |
+| scripts (6,738) | `rust/s06-rules-scripts` | `rule_pipeline_without_pipefail`(`_status`), `rule_shell_syntax`, `rule_shell_name`, `rule_multiline_plain_run`, `rule_macos_gnu_flags`, `rule_environment_file_redirect`, `rule_deprecated_commands`, `rule_insecure_commands`, `rule_run_policy`, `rule_gh_without_token`, `rule_insecure_url_scheme`, `rule_insecure_ssh_keyscan`, `rule_unverified_download`, `rule_download_util`, `rule_unlocked_install`(`_cooldown`, `_scripts`), `rule_unpinned_tools`, `rule_adhoc_packages` | `macos_script_aware.go`, `repo_files.go` | the fix of environment-file-redirect (11) |
+| taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go` | nothing |
+| untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | the environment gates (12: offline there are none); `LocalActionsCache.siblings` (below) |
+| triggers (5,363) | `rust/s06-rules-triggers` | `rule_concurrency_cancels_prs`, `rule_concurrency_cancels_release`, `rule_concurrency_deadlock`, `rule_concurrency_limits`, `rule_release_commands`, `rule_gate_job_skipped_on_failure`, `rule_unused_job_output`, `rule_unused_needs`, `rule_unused_workflow_input`, `rule_unused_workflow_secret`, `rule_duplicate_triggers`, `rule_event_name_never_received`, `rule_cache_poisoning`(`_credentials`), `rule_checkout_static_credentials`, `rule_github_app`, `rule_bot_conditions`, `rule_unsound_contains`, `rule_unsound_prefix_match` | the scenarios of `cache_gate.go` (the evaluator is `support::gate`); the `calleeGroups` of `Workflow` (a TODO in `ast.rs`) | the fix of concurrency-limits (`srcDoc`, 11) |
+| workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | `glob.go`, `required_checks.go`; `checkSourceRules` and `finishRequiredChecksRun` of the linter (the `TODO(step 8)` comments) | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
+| permissions (3,028) | `rust/s06-rules-permissions` | `rule_permissions`, `rule_require_permissions`, `rule_insufficient_permissions`, `rule_excessive_permissions`, `rule_undocumented_permissions`, `rule_workflow_call`, `rule_secrets_inherit`, `rule_secrets_outside_env`, `rule_workflow_secret_scope`, `rule_overprovisioned_secrets` | `action_permissions.go`; `reusable_workflow.go` (below) | the fix of require-permissions and `fix_permissions_table.go` (11); the remote workflows of `rule_workflow_call` (12) |
+
+The rules which report nothing without machinery of a later step are ported with it:
+
+- step 9 (`process.go`, the external commands): `rule_shellcheck`, `rule_pyflakes`, `rule_github_script_syntax`.
+  `sanitizeExpressionsInScript` of `rule_shellcheck.go` is already in `support::helpers`, for macos-gnu-flags.
+- step 10: `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
+  update, registry credentials).
+- step 12, online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
+  `rule_ref_confusion`, `rule_repojacking`, `rule_stale_action_refs`, `rule_unpinnable_action`,
+  `rule_action_release_cooldown`, `rule_ref_version_mismatch`, and the helpers of `rule_online.go` (its
+  `commentVersion` is in `support::popular`).
+
+**The shared support**, in `jactionlint_rules::support` unless said otherwise, each module naming its Go file:
+
+- `jactionlint_workflow::uses` (uses.go): `UsesRef` and its kinds, `canon_local_uses_spec`, `self_repository_problem`,
+  `UsesRef::is_repo_action`. jactionlint-config re-exports it; `uses_pattern.go` stays there for the actions family.
+- `jactionlint_workflow::scalar_map` (scalar_map.go): every `Str` the parser makes has `src`, so `Str::value_at`,
+  `value_byte_at` and `end_pos` give the exact place of a byte of the value. `Workflow::comments` is the
+  `CommentIndex` of the file.
+- `exprs` (expr_cache.go, expr_literal.go, expr_scan.go): `placeholders`, `cond_expr`, `template_exprs`,
+  `constant_node`, `literal_string`, `literal_true`, `scan_exprs` with `ExprSpan`, `value_pos`, `parse_whole_expr`.
+  Go caches the parsed expressions on the string; the port parses again (the results are the same).
+- `source` (source_offsets.go and the offsets of expr_scan.go): `SourceIndex` with `offset`, `value_offset`,
+  `value_position`, `self_repository_edit`. Its `sites()` (`yamlSiteIndex`) comes with the fixes.
+- `run_context` (rule_run_context.go, run_script.go, script_cache.go): `RunContext`, `analyze_run`,
+  `AnalyzedRun::pos` and `command_range`, `template_errexit`. A pass gets a node for one call only, so the rule calls
+  `enter_workflow`, `enter_job` and `leave_job` from its `visit_*` methods, and the context keeps copies of what it
+  reads. `errorIDAt` is `RuleBase::error_id_at`, `Error.endAt` setting `end_line` and `end_column` on its result.
+- `refs` (rule_batch_h_helpers.go): `ExprRef`, `chain_of`, `collect_expr_refs`, `condition_exprs`, `RefSet`,
+  `workflow_refs`, `job_refs`, `Scenario` and `CondTruth`, `calls_status_function`, `job_ids_in_order`,
+  `webhook_events`, `has_event`. `ExprRef::parent` keeps what the rules read of the parent: a comparison and its other
+  operand. `walk` is `walkStrings`, with the fields of the syntax tree listed by hand: add a field there when the
+  syntax tree gets one.
+- `sites` (rule_batch_a_util.go): `workflow_expr_sites`, `workflow_exprs`, `scan_expressions`, `ExprOccurrence::pos_of`,
+  `secret_name_of`, `is_context_variable`, `src_line_*`, `expr_text_offset`. `reportWithFix` and `noFixLast` are
+  methods of `RuleBase`.
+- `posture` (rule_posture_helpers.go), `gate` (the evaluator of cache_gate.go), `matrix` (matrix_survival.go and the
+  YAML core number expressions), `popular` (popular_resolve.go and online_comment_version.go), `helpers` (the small
+  helpers which one family defines and another uses: `quote`, `set_option`, `chain_root`, `git_command`,
+  `first_key_line`, `larger_runner_compat`, `untrusted_string`, `SECRET_REF_RE`, ...). `RuleBase::pedantic` is
+  audit_pedantic.go.
+
+**Not ported in 8a:** the metadata caches of the linter, `LocalActionsCache` (action_metadata.go: rule_action,
+action-input-dependencies, the expression rule, ubuntu-slim-limits, and `siblings` for untrusted-checkout,
+untrusted-artifact and workflow-run) and `LocalReusableWorkflowCache` (reusable_workflow.go: the expression rule,
+workflow-call, permissions, secrets-outside-env). Both decode YAML with the `construct` emulation of yaml.v4 in
+jactionlint-config and are created by the linter for each project. The actions family ports `LocalActionsCache`
+and the permissions family `LocalReusableWorkflowCache`, each into `RuleEnv` (`localActions`,
+`localReusableWorkflows`) in a first commit of its own; the families that use a cache port the checks which need it
+after that commit lands, and the expression family comes after both.
+
+**For a family:**
+
+- Base the branch on `rust/s06a-rule-infra`. Add the rules to `rules/mod.rs` and `PORTED` in `rule.rs`: those
+  lines are the only ones two families both change, and they merge trivially.
+- Code which a second family turns out to need moves to `support` in a commit of its own, named in the pull request,
+  instead of being copied.
+- v2 visits the maps of the syntax tree in a random order; the port visits them in the order of the file. Where a
+  rule's findings depend on that order, the linter sorts them, as for v2.
 
 ## How to port a rule
 
@@ -431,8 +508,9 @@ as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
    factories in the order of v2 (`rule_factory_order`), creates the rules for each file, runs them, and drops,
    levels, ignores and baselines their findings by rule ID; nothing else is needed for a rule to run. The test of
    `rule.rs` checks that the IDs are in the registry.
-3. Port what the rule needs which is not ported yet into the crate below it that owns it (the expression helpers
-   of `expr_literal.go`, `expr_scan.go` and `expr_cache.go` into `jactionlint-expr`, a table into
+3. Use the shared support of `jactionlint_rules::support` (see [The families of rules](#the-families-of-rules)) and
+   port the support files the family owns next to its rules (`rules/<family>/` or one module per Go file). Port
+   what the rule needs which is not ported yet into the crate below it that owns it (a table into
    `jactionlint-data`), and the linter parts which v2 keeps in linter.go for the family (`checkSourceRules` for
    `invisible-characters`, `finishRequiredChecksRun` for `unreachable-required-check`, the shared findings of
    reusable workflows): the `TODO(step 8)` comments in `crates/jactionlint/src/linter` mark them.

@@ -4,12 +4,15 @@
 //! keyed by the lowercased name, like the Go maps. They are `IndexMap`s, which keep the order of the source.
 
 use std::fmt;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
 use jactionlint_core::gofmt::{go_equal_fold, go_quote};
 
+use crate::comments::CommentIndex;
 use crate::graph::{ActionCallers, WorkflowCallers, trigger_danger};
+use crate::scalar_map::ScalarSource;
 
 /// A position in the file (`Pos` in ast.go).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -40,8 +43,8 @@ impl fmt::Display for Pos {
 /// A string value of the YAML file with its position (`String` in ast.go). It is called `Str` so that it does not
 /// shadow `std::string::String`.
 ///
-/// The Go type also caches the parsed expressions (`exprs`), the analysis of the value as a script (`script`) and the
-/// source to map offsets of the value to positions (`src`). They will come with the rules which need them.
+/// The Go type also caches the parsed expressions (`exprs`) and the analysis of the value as a script (`script`). The
+/// port parses them again where a rule needs them (see `jactionlint_rules::support`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Str {
     /// The value, as the YAML parser decoded it.
@@ -54,6 +57,9 @@ pub struct Str {
     /// The number of spaces which the YAML parser stripped from each content line of a literal block. 0 when it is
     /// unknown or the string is not a literal block.
     pub indent: usize,
+    /// The text of the file the string was parsed from, which maps the offsets of the value to positions (see
+    /// [`Str::value_at`]). `None` for a string which the parser did not read from a file.
+    pub src: Option<Arc<ScalarSource>>,
 }
 
 impl Str {
@@ -86,7 +92,7 @@ pub fn is_expr_assigned(s: &str) -> bool {
 }
 
 /// The white space of `strings.TrimSpace` in Go (`unicode.IsSpace`).
-pub(crate) fn go_space(c: char) -> bool {
+pub fn go_space(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r' | ' ' | '\u{85}' | '\u{a0}')
         || (c > '\u{ff}' && c.is_whitespace())
 }
@@ -810,7 +816,8 @@ pub struct Workflow {
     pub concurrency: Option<Concurrency>,
     /// The jobs by their lowercased IDs. `None` when `jobs` is missing.
     pub jobs: Option<IndexMap<String, Job>>,
-    // TODO: `Comments` (comments.go), the comments of the source by line.
+    /// The YAML comments of the source file (`Comments`). Look a node up by the line of its position.
+    pub comments: CommentIndex,
     /// Set instead of `on` when the file is the metadata of an action (action.yml) parsed with `parse_action`. The
     /// workflow then has no events, permissions or other workflow-level configuration. The steps of a composite
     /// action are in `jobs` as one job with `composite` set.

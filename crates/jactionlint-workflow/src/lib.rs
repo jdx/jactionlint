@@ -11,6 +11,8 @@ pub mod git;
 mod gopath;
 pub mod graph;
 pub mod parse;
+pub mod scalar_map;
+pub mod uses;
 
 pub use action::{is_action_path, parse_action};
 pub use parse::parse;

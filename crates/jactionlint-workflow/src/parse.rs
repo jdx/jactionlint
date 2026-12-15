@@ -5,10 +5,13 @@
 //! could read.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
 use crate::ast::*;
+use crate::comments::CommentIndex;
+use crate::scalar_map::ScalarSource;
 use jactionlint_core::Error;
 use jactionlint_core::gofmt::{go_atoi, go_format_float, go_parse_float, go_quote, go_to_lower};
 use jactionlint_yaml::{self as yaml, Document, Kind, Node, NodeRef, Style};
@@ -29,8 +32,9 @@ pub fn parse(src: &str) -> (Option<Workflow>, Vec<Error>) {
             return (None, vec![Error::new(SYNTAX_CHECK_KIND, "yaml-syntax", e.line, e.column, m)]);
         }
     };
-    let mut p = Parser::new(yaml::source_lines(src), "workflow-syntax");
+    let mut p = Parser::new(src, yaml::source_lines(src), "workflow-syntax");
     let mut w = p.parse(&doc);
+    w.comments = CommentIndex::new(src);
     w.source = src.to_string();
     (Some(w), p.errors)
 }
@@ -77,11 +81,14 @@ pub(crate) struct Parser<'a> {
     /// The ID of the syntax errors: "workflow-syntax", or "action-syntax" for the metadata of an action (`syntaxID`
     /// in parse.go).
     syntax_id: &'static str,
+    /// Lets the strings map their offsets to positions (`scalars`).
+    scalars: Arc<ScalarSource>,
 }
 
 impl<'a> Parser<'a> {
-    pub(crate) fn new(lines: Vec<&'a str>, syntax_id: &'static str) -> Parser<'a> {
-        Parser { errors: Vec::new(), lines, syntax_id }
+    /// `newParser`: `src` is the source whose lines are `lines`.
+    pub(crate) fn new(src: &str, lines: Vec<&'a str>, syntax_id: &'static str) -> Parser<'a> {
+        Parser { errors: Vec::new(), lines, syntax_id, scalars: Arc::new(ScalarSource::new(src)) }
     }
 
     pub(crate) fn error(&mut self, n: &Node, m: impl Into<String>) {
@@ -104,6 +111,7 @@ impl<'a> Parser<'a> {
             pos: pos_at(n),
             literal,
             indent: if literal { self.literal_indent(n) } else { 0 },
+            src: Some(self.scalars.clone()),
         }
     }
 
