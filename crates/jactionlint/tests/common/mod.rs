@@ -99,12 +99,7 @@ fn matches(want: &str, have: &str) -> bool {
 pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
     // Like the Go test, a golden file that cannot be read stops the test: reading it as empty would let a fixture
     // without findings pass without any comparison
-    let expected: Vec<String> = std::fs::read_to_string(golden)
-        .unwrap_or_else(|e| panic!("could not read {}: {e}", golden.display()))
-        .lines()
-        .filter(|l| ported_line(l))
-        .map(str::to_string)
-        .collect();
+    let text = std::fs::read_to_string(golden).unwrap_or_else(|e| panic!("could not read {}: {e}", golden.display()));
     let mut errs: Vec<Error> = errs.iter().filter(|e| ported_finding(e)).cloned().collect();
     errs.sort_by(jactionlint::error::compare);
     // Only the path is made portable, as `filepath.ToSlash(errs[i].Filepath)` of the Go test: a message can quote a
@@ -113,6 +108,16 @@ pub fn compare(golden: &Path, errs: &[Error]) -> Option<String> {
         e.filepath = e.filepath.replace('\\', "/");
     }
     let actual: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+    // A regular expression which does not end with the kind (`/test\.yaml:5:14: label "macos-12" is unknown/`) is
+    // compared when it matches a finding of a ported rule; otherwise it is about a rule which is not ported
+    let expected: Vec<String> = text
+        .lines()
+        .filter(|l| {
+            ported_line(l)
+                || (kind_of(l).is_none() && l.len() > 1 && l.starts_with('/') && actual.iter().any(|h| matches(l, h)))
+        })
+        .map(str::to_string)
+        .collect();
     if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
         return None;
     }
