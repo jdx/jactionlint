@@ -279,6 +279,7 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 /// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
 /// when it is ported (docs/rust-port.md, "How to port a rule").
 static PORTED: &[&RuleFactory] = &[
+    &crate::rules::artipacked::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
     &crate::rules::checkout_static_credentials::FACTORY,
@@ -290,6 +291,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::duplicate_triggers::FACTORY,
     &crate::rules::env_var::FACTORY,
     &crate::rules::event_name_never_received::FACTORY,
+    &crate::rules::fail_fast_action_inputs::FACTORY,
     &crate::rules::forbidden_uses::FACTORY,
     &crate::rules::gate_job_skipped_on_failure::FACTORY,
     &crate::rules::github_app::FACTORY,
