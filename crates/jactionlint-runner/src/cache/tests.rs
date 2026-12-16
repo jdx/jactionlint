@@ -371,14 +371,17 @@ fn index_of_v2() {
     let (mut s, now) = new_store(&dir);
     s.ttl = Duration::ZERO;
     let e = s.lookup(&strings(&["refs/heads/main"]), "npm-", &strings(&["npm-"]), "ver").unwrap().unwrap();
-    assert_eq!(e.created, SystemTime::UNIX_EPOCH + Duration::new(1767268800, 123456789));
+    // a SystemTime of Windows counts in 100 ns
+    let nanos = if cfg!(windows) { 123456700 } else { 123456789 };
+    let frac = if cfg!(windows) { "1234567" } else { "123456789" };
+    assert_eq!(e.created, SystemTime::UNIX_EPOCH + Duration::new(1767268800, nanos));
     assert_eq!(e.last_used, *now.lock().unwrap());
     let p = s.reserve("refs/heads/main", "k", "ver").unwrap();
     assert_eq!(p.id, 3);
     s.abort(&p);
     let text = fs::read_to_string(dir.path().join("index.json")).unwrap();
     assert!(text.starts_with("{\n \"next_id\": 4,\n \"entries\": [\n  {\n   \"id\": 2,"), "{text}");
-    assert!(text.contains("\"created\": \"2026-01-01T12:00:00.123456789Z\""), "{text}");
+    assert!(text.contains(&format!("\"created\": \"2026-01-01T12:00:00.{frac}Z\"")), "{text}");
     s.remove("npm-*").unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("index.json")).unwrap(),

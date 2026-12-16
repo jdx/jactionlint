@@ -135,13 +135,17 @@ mod tests {
             ("1970-01-01T00:00:00Z", 0, 0),
             ("2026-01-01T12:00:00Z", 1767268800, 0),
             ("2026-01-01T12:00:00.5Z", 1767268800, 500_000_000),
-            ("2024-02-29T23:59:59.123456789Z", 1709251199, 123_456_789),
+            ("2024-02-29T23:59:59.1234567Z", 1709251199, 123_456_700),
             ("1969-12-31T23:59:59.9Z", -1, 900_000_000),
         ] {
             let t = from_parts(secs, nanos);
             assert_eq!(format_rfc3339(t), text);
             assert_eq!(parse_rfc3339(text), Some(t), "{text}");
         }
+        // a SystemTime of Windows counts in 100 ns, so the last two digits of a time of Go are lost there
+        let t = parse_rfc3339("2024-02-29T23:59:59.123456789Z").unwrap();
+        let want = if cfg!(windows) { "2024-02-29T23:59:59.1234567Z" } else { "2024-02-29T23:59:59.123456789Z" };
+        assert_eq!(format_rfc3339(t), want);
         // Go writes the local time zone of the machine
         assert_eq!(parse_rfc3339("2026-01-01T13:30:00.25+01:30"), parse_rfc3339("2026-01-01T12:00:00.25Z"));
         assert_eq!(parse_rfc3339("2026-01-01T04:00:00-08:00"), parse_rfc3339("2026-01-01T12:00:00Z"));

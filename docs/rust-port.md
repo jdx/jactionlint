@@ -316,8 +316,9 @@ Differences from v2, on purpose or unavoidable:
 - eval: an `eval::Value` is a value, not a Go `any`, so a filter (`a.*.b`) that ends an expression is a plain
   array; where v2 prints `null` for it (an empty filter of nothing, or one with a non-finite number), so does the
   port. `toUpper` of the few Greek letters that Go maps to one letter and Rust to two differs.
-- cache: the index writes its times in UTC (v2 writes the local zone; both read both). The service runs on
-  tiny_http instead of net/http: no header timeout, a request for several ranges gets the whole file, and there
+- cache: the index writes its times in UTC (v2 writes the local zone; both read both). On Windows a time keeps 100 ns
+  precision, the precision of a `SystemTime` there, so the last two digits of a time v2 wrote are dropped. The
+  service runs on tiny_http instead of net/http: no header timeout, a request for several ranges gets the whole file, and there
   are no conditional requests (`@actions/cache` uses none of them). JSON bodies do not escape `<`, `>` and `&`. The
   texts of I/O errors are Rust's, and the JSON part of the message about a damaged index is serde's.
 - cache: the URLs of blobs are signed with a key of their own, which no step sees. v2 signs them with the runtime
