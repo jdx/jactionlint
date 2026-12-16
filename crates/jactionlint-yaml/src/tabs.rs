@@ -12,11 +12,18 @@
 
 use crate::is_line_break;
 
+/// `isAlpha`: the characters of a directive's name and of a tag handle.
+fn is_alpha(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
 /// The tokens of libyaml which [`scan`] keeps apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Token {
     StreamStart,
     StreamEnd,
+    /// `%YAML` or `%TAG`
+    Directive,
     DocumentStart,
     DocumentEnd,
     BlockEntry,
@@ -109,8 +116,7 @@ pub(crate) struct Scan {
 /// Why the scan stopped before the end.
 enum Stop {
     Tab(&'static str),
-    /// Another error of libyaml's scanner, or something the scan does not follow (a directive). yaml.v4 does not get
-    /// to a tab after it.
+    /// Another error of libyaml's scanner. yaml.v4 does not get to a tab after it.
     Other,
 }
 
@@ -266,8 +272,10 @@ impl Scanner<'_> {
     fn insert(&mut self, at: usize, token: Token, line: usize, column: usize) {
         match token {
             Token::StreamStart | Token::StreamEnd => {}
+            // The directives of the next document end the first one, as `---` does
+            Token::Directive if !self.content && !self.document_started => {}
             Token::DocumentStart if !self.content && !self.document_started => self.document_started = true,
-            Token::DocumentStart | Token::DocumentEnd => {
+            Token::Directive | Token::DocumentStart | Token::DocumentEnd => {
                 if (self.content || self.document_started) && self.document_end.is_none() {
                     self.document_end = Some(at);
                 }
@@ -306,7 +314,14 @@ impl Scanner<'_> {
         }
         let c = self.at(0);
         if self.column == 1 && c == '%' {
-            return Err(Stop::Other);
+            // `fetchDirective`: the directive reads its line to the line break
+            self.unroll_indent(-1, (self.line, self.column));
+            self.remove_simple_key()?;
+            self.allowed = false;
+            let start = (self.line, self.column);
+            self.scan_directive()?;
+            self.push(Token::Directive, start.0, start.1);
+            return Ok(true);
         }
         if self.document_indicator() {
             self.unroll_indent(-1, (self.line, self.column));
@@ -595,21 +610,152 @@ impl Scanner<'_> {
         Ok(())
     }
 
+    /// `scanDirective`: `%YAML` and its version or `%TAG`, its handle and its prefix, then blanks, a comment and
+    /// the line break. Any other directive is an error, "found unknown directive name".
+    fn scan_directive(&mut self) -> Result {
+        self.bump();
+        let name = self.i;
+        while is_alpha(self.at(0)) {
+            self.bump();
+        }
+        let name: String = self.chars[name..self.i].iter().collect();
+        if name.is_empty() || !self.is_blankz(0) {
+            return Err(Stop::Other);
+        }
+        match name.as_str() {
+            "YAML" => {
+                self.skip_separating_blanks();
+                self.version_number()?;
+                if self.at(0) != '.' {
+                    return Err(Stop::Other);
+                }
+                self.bump();
+                self.version_number()?;
+            }
+            "TAG" => {
+                self.skip_separating_blanks();
+                // The handle: `!`, or `!`, alphanumerics, `_` and `-`, and `!`
+                if self.at(0) != '!' {
+                    return Err(Stop::Other);
+                }
+                self.bump();
+                let mut len = 0;
+                while is_alpha(self.at(0)) {
+                    self.bump();
+                    len += 1;
+                }
+                if self.at(0) == '!' {
+                    self.bump();
+                } else if len > 0 {
+                    return Err(Stop::Other);
+                }
+                if !self.is_blank(0) {
+                    return Err(Stop::Other);
+                }
+                self.skip_separating_blanks();
+                if self.tag_uri(true)? == 0 || !self.is_blankz(0) {
+                    return Err(Stop::Other);
+                }
+            }
+            _ => return Err(Stop::Other),
+        }
+        self.skip_separating_blanks();
+        if self.at(0) == '#' {
+            while !self.is_breakz(0) {
+                self.bump();
+            }
+        }
+        if !self.is_breakz(0) {
+            return Err(Stop::Other);
+        }
+        self.bump();
+        Ok(())
+    }
+
+    /// The blanks between the parts of a directive, which separate them.
+    fn skip_separating_blanks(&mut self) {
+        while self.is_blank(0) {
+            if self.at(0) == '\t' {
+                self.separation.push(self.i);
+            }
+            self.bump();
+        }
+    }
+
+    /// `scanVersionDirectiveNumber`: one or two digits.
+    fn version_number(&mut self) -> Result {
+        let mut len = 0;
+        while self.at(0).is_ascii_digit() {
+            len += 1;
+            if len > 2 {
+                return Err(Stop::Other);
+            }
+            self.bump();
+        }
+        if len == 0 {
+            return Err(Stop::Other);
+        }
+        Ok(())
+    }
+
+    /// `scanTagURI`: the URI characters, with `%` escapes, and in a verbatim tag or a directive also `,[]{}`. Returns
+    /// how many characters it read.
+    fn tag_uri(&mut self, verbatim: bool) -> Result<usize> {
+        let start = self.i;
+        loop {
+            let c = self.at(0);
+            if c == '%' {
+                self.uri_escapes()?;
+            } else if is_alpha(c)
+                || ";/?:@&=+$.!~*'()".contains(c)
+                || (verbatim && matches!(c, ',' | '[' | ']' | '{' | '}'))
+            {
+                self.bump();
+            } else {
+                return Ok(self.i - start);
+            }
+        }
+    }
+
+    /// `scanURIEscapes`: `%` and two hexadecimal digits for each octet of a character in UTF-8.
+    fn uri_escapes(&mut self) -> Result {
+        let mut width = None;
+        loop {
+            let (Some(hi), Some(lo)) = (self.at(1).to_digit(16), self.at(2).to_digit(16)) else {
+                return Err(Stop::Other);
+            };
+            if self.at(0) != '%' {
+                // "did not find URI escaped octet"
+                return Err(Stop::Other);
+            }
+            let octet = (hi << 4) | lo;
+            let left = match width {
+                None => match octet {
+                    0x00..=0x7F => 1,
+                    0xC0..=0xDF => 2,
+                    0xE0..=0xEF => 3,
+                    0xF0..=0xF7 => 4,
+                    _ => return Err(Stop::Other),
+                },
+                Some(_) if octet & 0xC0 != 0x80 => return Err(Stop::Other),
+                Some(left) => left,
+            };
+            for _ in 0..3 {
+                self.bump();
+            }
+            if left == 1 {
+                return Ok(());
+            }
+            width = Some(left - 1);
+        }
+    }
+
     /// `scanTag`: `!<uri>`, or a handle and a suffix of URI characters, then a blank or a line break.
     fn scan_tag(&mut self) -> Result {
-        let uri = |c: char, verbatim: bool| {
-            c.is_ascii_alphanumeric()
-                || "_-;/?:@&=+$.!~*'()".contains(c)
-                || (verbatim && matches!(c, ',' | '[' | ']' | '{' | '}'))
-        };
         if self.at(1) == '<' {
             self.bump();
             self.bump();
-            let mut len = 0;
-            while uri(self.at(0), true) {
-                self.bump();
-                len += 1;
-            }
+            let len = self.tag_uri(true)?;
             if len == 0 || self.at(0) != '>' {
                 return Err(Stop::Other);
             }
@@ -624,11 +770,7 @@ impl Scanner<'_> {
             if named {
                 self.bump();
             }
-            let mut suffix = 0;
-            while uri(self.at(0), false) {
-                self.bump();
-                suffix += 1;
-            }
+            let suffix = self.tag_uri(false)?;
             if named && suffix == 0 {
                 // `!!` or `!name!` without a suffix
                 return Err(Stop::Other);

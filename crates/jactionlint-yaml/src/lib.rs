@@ -1737,6 +1737,24 @@ d: e
             ("a:\n  - b\n [c, d, e] f\n\tx\n", Some(("found a tab character that violates indentation", 4, 1))),
             // The scanner reads past the `[` at which the parser stops while it may be a simple key
             ("a:\n  - b\n [c, d, e]\n \"x\"\n\ty\n", Some(("did not find expected key", 3, 2))),
+            // Directives, and `%` escapes in tags, which the scanner reads on past
+            ("%YAML 1.1\n---\n-\tx\n", Some(("found character that cannot start any token", 3, 2))),
+            ("%YAML 1.1 # c\n---\n-\tx\n", Some(("found character that cannot start any token", 3, 2))),
+            (
+                "%TAG !e! tag:example.com,2000:\n---\n-\tx\n",
+                Some(("found character that cannot start any token", 3, 2)),
+            ),
+            (
+                "%TAG !e! tag:x,2000:\n---\n- !e!a b\n-\tx\n",
+                Some(("found character that cannot start any token", 4, 2)),
+            ),
+            ("%YAML\t1.1\t# c\n---\n- x\n", None),
+            ("%TAG\t!e!\ttag:x,2000:\n---\n- !e!a b\n", None),
+            // After a directive no simple key may start, so the tab at the start of the next line separates tokens
+            ("%YAML 1.1\n\t---\n- x\n", Some(("did not find expected <document start>", 2, 2))),
+            ("- !%41 a\n-\tb\n", Some(("found character that cannot start any token", 2, 2))),
+            ("- !%C3%A9 a\n-\tb\n", Some(("found character that cannot start any token", 2, 2))),
+            ("- !<tag:%41> a\n-\tb\n", Some(("found character that cannot start any token", 2, 2))),
         ] {
             let got = load(src).err();
             assert_eq!(got.as_ref().map(|e| (e.message.as_str(), e.line, e.column)), want, "{src:?}");
