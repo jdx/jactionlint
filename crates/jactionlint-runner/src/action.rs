@@ -351,6 +351,24 @@ fn action_label(step: &Step, ra: &ResolvedAction) -> String {
     }
 }
 
+/// The paths that a step running the scripts of a JavaScript action may read in addition to its policy: the
+/// directory of a downloaded action, and with `probe` the package.json files above it that node looks for.
+///
+/// A local action gets none. Its directory is in the workspace copy, which every step can read already, and which
+/// every step can also change: the sandbox grants a path where its links lead, so a step that replaced the directory
+/// by a link (after the runner read action.yml, or before the post step) would open the link's target, such as the
+/// user's home. v2 grants the directory of a local action too.
+pub(crate) fn action_read_grants(ra: &ResolvedAction, probe: bool, writable: &[String]) -> Vec<String> {
+    if ra.local {
+        return Vec::new();
+    }
+    let mut out = vec![ra.dir.clone()];
+    if probe {
+        out.extend(probe_files(&[&ra.dir], writable));
+    }
+    out
+}
+
 /// `sandboxPathDirs`: the absolute directories of a PATH.
 pub(crate) fn sandbox_path_dirs(p: &str) -> Vec<String> {
     let sep = if cfg!(windows) { ';' } else { ':' };
@@ -600,8 +618,7 @@ impl JobRun {
                 if !in_dir(&ra.dir, &file) {
                     return (StepResult::of("failure", "script outside the action"), Effects::default());
                 }
-                let mut extra_read = vec![ra.dir.clone()];
-                extra_read.extend(probe_files(&[&ra.dir], &jr.step_writable()));
+                let extra_read = action_read_grants(ra, true, &jr.step_writable());
                 // no step: `cx` carries the deadline of the whole step already, which launch would start afresh
                 jr.launch(lab, None, &pr, vec![bin, file], &jr.work, &extra_read, em.clone(), cx)
             };
@@ -746,7 +763,7 @@ impl JobRun {
                                 &pr,
                                 vec![bin.to_string_lossy().into_owned(), join2(&p.ra.dir, &meta.post)],
                                 &self.work,
-                                std::slice::from_ref(&p.ra.dir),
+                                &action_read_grants(&p.ra, false, &[]),
                                 emit,
                                 &run_ctx,
                             );
@@ -866,4 +883,37 @@ impl JobRun {
 #[allow(dead_code)]
 pub(crate) fn action_dir_name(ra: &ResolvedAction) -> String {
     base(&ra.dir)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::{ResolvedAction, action_read_grants};
+
+    /// The directory of a local action is not granted, even when a step replaced it by a link to a directory outside
+    /// the workspace: the sandbox would open the link's target. A downloaded action's directory is granted.
+    #[test]
+    fn local_action_dirs_are_not_granted() {
+        let root = std::env::temp_dir().join(format!("jactionlint-grants-{}", crate::fetch::random_suffix()));
+        let (outside, work) = (root.join("home"), root.join("run/work"));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(work.join(".github/actions")).unwrap();
+        std::fs::write(outside.join("package.json"), "{}").unwrap();
+        let link = work.join(".github/actions/evil");
+        symlink(&outside, &link).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let writable = [s(&work)];
+
+        let local = ResolvedAction { dir: s(&link), local: true, ..Default::default() };
+        assert!(action_read_grants(&local, true, &writable).is_empty());
+        assert!(action_read_grants(&local, false, &[]).is_empty());
+
+        let cached = root.join("cache/actions/o/r/sha");
+        std::fs::create_dir_all(&cached).unwrap();
+        let remote = ResolvedAction { dir: s(&cached), local: false, ..Default::default() };
+        assert_eq!(action_read_grants(&remote, false, &[]), [s(&cached)]);
+        assert_eq!(action_read_grants(&remote, true, &writable)[0], s(&cached));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
