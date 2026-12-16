@@ -51,32 +51,6 @@ func rustDataHeader(b *strings.Builder, from string) {
 	b.WriteString("// `JACTIONLINT_UPDATE_RUST_DATA=1 go test -run TestRustData .` after a change of the Go table.\n\n")
 }
 
-// rustQuote returns a Rust string literal. Unlike strconv.Quote it writes Unicode as it is and escapes in the syntax
-// of Rust.
-func rustQuote(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\u{%x}`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
-}
-
 func rustStrs(ss []string) string {
 	q := make([]string, len(ss))
 	for i, s := range ss {
