@@ -704,3 +704,53 @@ fn secret_use() {
     let c = LocalReusableWorkflowCache::new(root.path(), "", None);
     assert_eq!(c.secret_use("octo/repo/.github/workflows/w.yaml@v1"), None, "a remote workflow should be unknown");
 }
+
+/// The value of a key written with `?` and no `:` is placed where the next key starts, so a key with an anchor after
+/// it starts no later than the content before it. It is still written in place, and is read as its value, not as the
+/// name of its anchor. The results are taken from v2.
+#[test]
+fn unmarshal_anchored_key_after_empty_value() {
+    let names = |v: Vec<(&String, &String)>| v.into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>();
+    let m = parse("on:\n  workflow_call:\n    inputs:\n      ? a\n      &x b:\n        type: string\n").unwrap();
+    assert_eq!(names(m.inputs.iter().map(|(k, v)| (k, &v.name)).collect()), ["a=a", "b=b"]);
+    let m = parse(
+        "on:\n  workflow_call:\n    secrets:\n      ? a\n      &x b: {}\n    outputs:\n      ? a\n      &y c: {}\n",
+    )
+    .unwrap();
+    assert_eq!(names(m.secrets.iter().map(|(k, v)| (k, &v.name)).collect()), ["a=a", "b=b"]);
+    assert_eq!(names(m.outputs.iter().map(|(k, v)| (k, &v.name)).collect()), ["a=a", "c=c"]);
+    let m = parse("on:\n  workflow_call:\n    inputs: {? a, &x b: {type: string}}\n").unwrap();
+    assert_eq!(names(m.inputs.iter().map(|(k, v)| (k, &v.name)).collect()), ["a=a", "b=b"]);
+    // the trigger
+    let m = parse("on:\n  ? push\n  &w workflow_call:\n    inputs:\n      i: {type: string}\n").unwrap();
+    assert_eq!(m.inputs.keys().collect::<Vec<_>>(), ["i"]);
+    // the job IDs and the permission scopes
+    let m = parse(
+        "on: workflow_call\npermissions:\n  ? actions\n  &p contents: write\njobs:\n  ? j0\n  &j j1:\n    permissions:\n      ? actions\n      &q contents: read\n  ? j2\n  &k j3: {runs-on: x}\n",
+    )
+    .unwrap();
+    let scopes = |v: &str| {
+        Some(ReusableWorkflowPermissions {
+            scopes: [("actions", ""), ("contents", v)].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        m.job_permissions.into_iter().collect::<Vec<_>>(),
+        [("j1".to_string(), scopes("read")), ("j3".to_string(), scopes("write"))]
+    );
+    // an alias after it is still the name of its anchor
+    let m =
+        parse("on:\n  workflow_call:\n    inputs:\n      ? a\n      &x b: {type: string}\n      *x : {type: string}\n")
+            .unwrap();
+    assert_eq!(names(m.inputs.iter().map(|(k, v)| (k, &v.name)).collect()), ["a=a", "b=b", "x=x"]);
+}
+
+/// An aliased job whose anchor is written after the anchor of its key starts after the key, and is still an alias,
+/// which v2 skips; so is an aliased `jobs:` under an aliased key. The results are taken from v2.
+#[test]
+fn unmarshal_aliased_job_after_its_key() {
+    let jobs = |src: &str| parse(src).unwrap().job_permissions.into_keys().collect::<Vec<_>>();
+    assert_eq!(jobs("x: &k j1\ny: &v {runs-on: x}\non: workflow_call\njobs:\n  *k : *v\n  j2: {runs-on: x}\n"), ["j2"]);
+    assert_eq!(jobs("x: &k jobs\ny: &v {j1: {runs-on: x}}\non: workflow_call\n*k : *v\n"), [""; 0]);
+}

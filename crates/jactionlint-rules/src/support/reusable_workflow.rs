@@ -7,7 +7,8 @@
 //! one for each file linted alone, and hands it to the factories of the rules in
 //! [`crate::RuleEnv::local_reusable_workflows`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -561,32 +562,47 @@ fn decode_metadata(c: &mut Ctor, n: &Node) -> ReusableWorkflowMetadata {
 
 /// The value of each node of the content of `parent` as v2 reads it from the nodes as they are written, where an
 /// alias is a node of its own whose value is the name of its anchor (the keys of a mapping are read so: the names of
-/// the triggers, jobs, permission scopes, inputs, secrets and outputs). [`jactionlint_yaml::load`] replaces an alias
-/// by the node of its anchor, which is written before the alias: a node with an anchor which starts before `parent`,
-/// or no later than a node of an earlier node of the content, is an alias. The first node of a block mapping starts
-/// where the mapping does.
+/// the triggers, jobs, permission scopes, inputs, secrets and outputs). See [`written_aliases`].
 fn written_values(parent: &Node) -> Vec<&str> {
+    parent
+        .content
+        .iter()
+        .zip(written_aliases(parent))
+        .map(|(n, alias)| match (n.kind, alias) {
+            // A recursive alias stays an alias node
+            (Kind::Alias, _) => n.alias.as_str(),
+            (_, true) => n.anchor.as_str(),
+            _ => n.value.as_str(),
+        })
+        .collect()
+}
+
+/// Whether each node of the content of `parent` is written as an alias. [`jactionlint_yaml::load`] replaces an alias
+/// by the node of its anchor, the same shared node, which is written before the alias: a node with an anchor is an
+/// alias when it starts before `parent`, so its anchor is outside of it, or when it is a node of an earlier node of
+/// the content, so its anchor is there. The first node of a block mapping starts where the mapping does. Positions do
+/// not tell an alias inside `parent` from a node written in place: the empty value of a key written with `?` and no
+/// `:` is placed where the next key starts, the anchor of that key included.
+fn written_aliases(parent: &Node) -> Vec<bool> {
     let start = (parent.line, parent.column);
-    let mut last = None;
+    let mut earlier: HashSet<*const Node> = HashSet::new();
     parent
         .content
         .iter()
         .map(|n| {
             if n.kind == Kind::Alias {
-                // A recursive alias stays an alias node
-                return n.alias.as_str();
+                return true;
             }
-            let pos = (n.line, n.column);
-            if !n.anchor.is_empty() && (pos < start || last.is_some_and(|l| pos <= l)) {
-                return n.anchor.as_str();
+            if !n.anchor.is_empty() && ((n.line, n.column) < start || earlier.contains(&Rc::as_ptr(n))) {
+                return true;
             }
-            // The nodes of an alias are all written before it, so only a node written in place moves `last`
-            let mut stack = vec![&**n];
+            // The nodes of an alias are all written before it, so only the nodes written in place are added
+            let mut stack = vec![n];
             while let Some(m) = stack.pop() {
-                last = last.max(Some((m.line, m.column)));
-                stack.extend(m.content.iter().map(|c| &**c));
+                earlier.insert(Rc::as_ptr(m));
+                stack.extend(m.content.iter());
             }
-            n.value.as_str()
+            false
         })
         .collect()
 }
@@ -608,11 +624,20 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     let (mut on, mut permissions, mut jobs): (Option<Node>, Option<Node>, Option<Node>) = (None, None, None);
     let mut c = Ctor::for_document(&doc.root);
     if let Some(root) = doc.root.content.first() {
+        let root_aliases = written_aliases(root);
+        // An entry of the root mapping is read from where it is written; an entry of a merged mapping is not in it
+        let is_alias_value =
+            |k: &Node, v: &Node| match root.content.chunks(2).position(|kv| {
+                kv.len() == 2 && std::ptr::eq(Rc::as_ptr(&kv[0]), k) && std::ptr::eq(Rc::as_ptr(&kv[1]), v)
+            }) {
+                Some(i) => root_aliases[i * 2 + 1],
+                None => is_alias_value(k, v),
+            };
         struct_entries(&mut c, root, "jactionlint.workflow", &mut |c, field, k, v| match field {
             "on" => on = Some(v.clone()),
             // A recursive alias is followed here: the constructor knows it by its address, which a copy does not have
             "permissions" => permissions = Some(c.alias_target(v).map_or_else(|| v.clone(), |t| (*t).clone())),
-            "jobs" => jobs = Some(v.clone()).filter(|v| !is_alias_value(k, v)),
+            "jobs" => jobs = (!is_alias_value(k, v)).then(|| v.clone()),
             _ => {}
         });
     }
@@ -659,11 +684,11 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     // The permissions of the workflow, and the effective ones of each job
     let wp = decode_permissions_node(&doc_ctor, permissions.as_ref());
     if let Some(jobs) = jobs.filter(|j| j.kind == Kind::Mapping && !j.content.is_empty()) {
-        let ids = written_values(&jobs);
+        let (ids, aliases) = (written_values(&jobs), written_aliases(&jobs));
         for (i, kv) in jobs.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
-            let (id, job) = (&kv[0], &kv[1]);
+            let job = &kv[1];
             // An aliased job is skipped as v2 skips its alias node
-            if job.kind != Kind::Mapping || is_alias_value(id, job) {
+            if job.kind != Kind::Mapping || aliases[i * 2 + 1] {
                 continue;
             }
             let keys = written_values(job);
