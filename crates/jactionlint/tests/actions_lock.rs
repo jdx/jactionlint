@@ -589,3 +589,40 @@ fn every_edge_back_of_a_nested_cycle() {
         ]
     );
 }
+
+/// A chain of dependencies as long as a lock file under its size limit allows: the checks of cycles and of the
+/// entries which no workflow reaches walk it without recursion, so that it cannot overflow the stack of a thread.
+#[test]
+fn long_dependency_chain() {
+    let root = temp_dir("lock-long-chain");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    write(
+        &root,
+        ".github/workflows/ci.yml",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: o/a0@v\n",
+    );
+    const N: usize = 8000;
+    let sha = "0".repeat(40);
+    let mut lock =
+        String::from("version: 'v0.0.3'\nworkflows:\n    '.github/workflows/ci.yml': ['o/a0@v']\ndependencies:\n");
+    for i in 0..N {
+        // the last one uses the first one back: one cycle, at the far end of the chain
+        let next = (i + 1) % N;
+        lock.push_str(&format!(
+            "    'o/a{i}@v': {{ref: v, commit: sha1-{sha}, owner_id: 1, repo_id: 2, uses: ['o/a{next}@v']}}\n"
+        ));
+    }
+    assert!(lock.len() < 1 << 20, "the lock file is {} bytes", lock.len());
+    write(&root, ".github/workflows/actions.lock", &lock);
+    let errs = lint_lock_repository(&root, fixture_config(&["actions-lock"]));
+    let cycles: Vec<&str> = errs.iter().filter(|e| e.message.contains("cycle")).map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        cycles,
+        [format!(
+            "dependency \"o/a{}@v\" uses \"o/a0@v\", which uses it back: the dependencies must not form a cycle",
+            N - 1
+        )]
+    );
+    // every entry is reached from the workflow through the chain
+    assert!(!errs.iter().any(|e| e.message.contains("no workflow")), "{errs:#?}");
+}

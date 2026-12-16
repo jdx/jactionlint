@@ -447,44 +447,55 @@ impl LockFileChecks<'_> {
         self.check_cycles();
     }
 
-    /// `checkCycles`: the first cycle of the dependencies, which the format does not allow.
+    /// `checkCycles`: the first cycle of the dependencies, which the format does not allow. v2's depth-first search is
+    /// recursive; here it keeps its own stack, so that a long chain of dependencies cannot overflow the stack of the
+    /// thread.
     fn check_cycles(&mut self) {
         #[derive(PartialEq, Clone, Copy)]
         enum State {
             Visiting,
             Done,
         }
-        fn visit(
-            lock: &ActionsLock,
-            d: &LockDependency,
-            state: &mut HashMap<String, State>,
-            found: &mut Vec<(usize, usize, String)>,
-        ) {
-            if !found.is_empty() || state.get(&d.pin.key) == Some(&State::Done) {
-                return;
-            }
-            state.insert(d.pin.key.clone(), State::Visiting);
-            for u in &d.uses {
-                let Some(next) = lock.dependency(&u.key) else { continue };
-                if state.get(&next.pin.key) == Some(&State::Visiting) {
-                    let m = format!(
-                        "dependency {} uses {}, which uses it back: the dependencies must not form a cycle",
-                        go_quote(&d.pin.raw),
-                        go_quote(&u.raw)
-                    );
-                    found.push((u.line, u.col, m));
-                    return;
-                }
-                visit(lock, next, state, found);
-            }
-            state.insert(d.pin.key.clone(), State::Done);
-        }
-        let mut state = HashMap::new();
+        let lock = &self.lock;
+        let mut state: HashMap<&str, State> = HashMap::new();
         // Like v2, a caller whose loop goes on after the cycle was found in a dependency it visited reports its own
         // edges back as well: only the entry to a visit checks that a cycle was reported.
         let mut found = Vec::new();
-        for d in &self.lock.dependencies {
-            visit(&self.lock, d, &mut state, &mut found);
+        for root in &lock.dependencies {
+            if !found.is_empty() || state.get(root.pin.key.as_str()) == Some(&State::Done) {
+                continue;
+            }
+            state.insert(&root.pin.key, State::Visiting);
+            // the dependencies being visited, with the index of the next of their uses
+            let mut stack: Vec<(&LockDependency, usize)> = vec![(root, 0)];
+            while let Some((d, i)) = stack.last_mut() {
+                let d: &LockDependency = d;
+                let Some(u) = d.uses.get(*i) else {
+                    state.insert(&d.pin.key, State::Done);
+                    stack.pop();
+                    continue;
+                };
+                *i += 1;
+                let Some(next) = lock.dependency(&u.key) else { continue };
+                match state.get(next.pin.key.as_str()) {
+                    Some(State::Visiting) => {
+                        let m = format!(
+                            "dependency {} uses {}, which uses it back: the dependencies must not form a cycle",
+                            go_quote(&d.pin.raw),
+                            go_quote(&u.raw)
+                        );
+                        found.push((u.line, u.col, m));
+                        // the visit returns without marking the dependency done
+                        stack.pop();
+                    }
+                    Some(State::Done) => {}
+                    None if !found.is_empty() => {}
+                    None => {
+                        state.insert(&next.pin.key, State::Visiting);
+                        stack.push((next, 0));
+                    }
+                }
+            }
         }
         for (line, col, m) in found {
             self.report(line, col, m);
@@ -595,13 +606,15 @@ impl LockFileChecks<'_> {
         let Some(root) = self.root else { return };
         let mut all_known = true;
         let mut reached: HashSet<String> = HashSet::new();
+        // with a work list rather than recursion, so that a long chain of dependencies cannot overflow the stack
         fn reach(lock: &ActionsLock, key: &str, reached: &mut HashSet<String>) {
-            if !reached.insert(key.to_string()) {
-                return;
-            }
-            if let Some(d) = lock.dependency(key) {
-                for u in &d.uses {
-                    reach(lock, &u.key, reached);
+            let mut todo = vec![key.to_string()];
+            while let Some(key) = todo.pop() {
+                if !reached.insert(key.clone()) {
+                    continue;
+                }
+                if let Some(d) = lock.dependency(&key) {
+                    todo.extend(d.uses.iter().map(|u| u.key.clone()));
                 }
             }
         }
