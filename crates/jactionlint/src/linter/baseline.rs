@@ -296,6 +296,25 @@ impl Linter {
     }
 }
 
+/// `os.CreateTemp`: a new file named `.jactionlint-fix-*` in the directory, which only its owner can read and write
+/// (0600 on Unix) until its permissions are set, so that nobody else reads the content written to it. The error has the
+/// name of the last file tried.
+fn create_temp(dir: &str) -> Result<(String, std::fs::File), (String, std::io::Error)> {
+    let mut n = 0u32;
+    loop {
+        let name = gopath::join(&[dir, &format!(".jactionlint-fix-{}{n}", std::process::id())]);
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        match o.open(&name) {
+            Ok(f) => return Ok((name, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10000 => n += 1,
+            Err(e) => return Err((name, e)),
+        }
+    }
+}
+
 /// `writeFileKeepingMode`: replaces the file through a temporary file in its directory, keeping its permissions, so
 /// that a failure in the middle leaves the file as it was.
 pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintError> {
@@ -305,21 +324,13 @@ pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintEr
     let dir = gopath::dir(&path);
     let wrap =
         |e: std::io::Error| LintError::new(format!("could not write {}: {}", go_quote(&path), gopath::errno_text(&e)));
-    let mut n = 0u32;
-    let (tmp, mut f) = loop {
-        let name = gopath::join(&[&dir, &format!(".jactionlint-fix-{}{n}", std::process::id())]);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
-            Ok(f) => break (name, f),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10000 => n += 1,
-            Err(e) => {
-                return Err(LintError::new(format!(
-                    "could not write {}: no temporary file can be made in its directory, so the file was left as it was: {}",
-                    go_quote(&path),
-                    gopath::path_error("open", &name, &e)
-                )));
-            }
-        }
-    };
+    let (tmp, mut f) = create_temp(&dir).map_err(|(name, e)| {
+        LintError::new(format!(
+            "could not write {}: no temporary file can be made in its directory, so the file was left as it was: {}",
+            go_quote(&path),
+            gopath::path_error("open", &name, &e)
+        ))
+    })?;
     let r = (|| {
         f.write_all(b).map_err(wrap)?;
         f.sync_all().map_err(wrap)?;
@@ -327,8 +338,9 @@ pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintEr
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let perm = mode.unwrap_or_else(|| std::fs::Permissions::from_mode(0o644));
-            std::fs::set_permissions(&tmp, perm).map_err(wrap)?;
+            // `Mode().Perm()`: the bits of the permissions, without setuid, setgid and sticky
+            let perm = mode.map_or(0o644, |m| m.mode() & 0o777);
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(perm)).map_err(wrap)?;
         }
         #[cfg(not(unix))]
         if let Some(perm) = mode {
@@ -346,4 +358,44 @@ pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintEr
         let _ = std::fs::remove_file(&tmp);
     }
     r
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn mode(p: &str) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn the_temporary_file_is_private_and_the_mode_is_kept() {
+        let d = std::env::temp_dir().join(format!("jactionlint-baseline-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.to_string_lossy().into_owned();
+
+        // The new content is never readable by others, whatever the umask: os.CreateTemp makes the file 0600
+        let (tmp, _f) = create_temp(&dir).unwrap();
+        assert_eq!(mode(&tmp), 0o600);
+        std::fs::remove_file(&tmp).unwrap();
+
+        // The file keeps the bits of its permissions (Mode().Perm()), without setuid
+        let file = gopath::join(&[&dir, "baseline.json"]);
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_file_keeping_mode(&file, b"new").unwrap();
+        assert_eq!((std::fs::read_to_string(&file).unwrap().as_str(), mode(&file)), ("new", 0o640));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o4700)).unwrap();
+        write_file_keeping_mode(&file, b"newer").unwrap();
+        assert_eq!(mode(&file), 0o700);
+
+        // A new file is 0644, as in v2
+        let new = gopath::join(&[&dir, "new.json"]);
+        write_file_keeping_mode(&new, b"x").unwrap();
+        assert_eq!(mode(&new), 0o644);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
