@@ -389,9 +389,16 @@ pub(crate) fn convert_ast_permissions(p: Option<&Permissions>) -> Option<Reusabl
     Some(ReusableWorkflowPermissions { scopes, ..Default::default() })
 }
 
-/// `decodePermissionsNode`: the permissions of a `permissions:` node, `None` when it is absent or null.
-fn decode_permissions_node(n: Option<&Node>) -> Option<ReusableWorkflowPermissions> {
-    let n = n?;
+/// `decodePermissionsNode`: the permissions of a `permissions:` node, `None` when it is absent or null. Like v2, a
+/// recursive alias is read as the node of its anchor, which the constructor of the document finds. The value of a
+/// scope which is a recursive alias is the empty value of that node, a mapping or a sequence, as in v2.
+fn decode_permissions_node(c: &Ctor, n: Option<&Node>) -> Option<ReusableWorkflowPermissions> {
+    let mut n = n?;
+    let target;
+    if n.kind == Kind::Alias {
+        target = c.alias_target(n)?;
+        n = &target;
+    }
     match n.kind {
         Kind::Scalar => {
             let v = go_to_lower(&n.value);
@@ -456,6 +463,10 @@ fn decode_input(c: &mut Ctor, name: &str, v: &Node) -> Option<ReusableWorkflowMe
 
 /// `ReusableWorkflowMetadataInputs.UnmarshalYAML`. `None` after an error, which is added to the constructor.
 fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWorkflowMetadataInput>> {
+    // yaml.v4 follows a recursive alias before it calls `UnmarshalYAML`
+    if n.kind == Kind::Alias {
+        return c.alias(n, decode_inputs).flatten();
+    }
     if n.is_null() {
         return Some(IndexMap::new());
     }
@@ -475,6 +486,9 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWork
 
 /// `ReusableWorkflowMetadataSecrets.UnmarshalYAML`.
 fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWorkflowMetadataSecret>> {
+    if n.kind == Kind::Alias {
+        return c.alias(n, decode_secrets).flatten();
+    }
     if n.is_null() {
         return Some(IndexMap::new());
     }
@@ -516,6 +530,9 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
 
 /// `ReusableWorkflowMetadataOutputs.UnmarshalYAML`.
 fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWorkflowMetadataOutput>> {
+    if n.kind == Kind::Alias {
+        return c.alias(n, decode_outputs).flatten();
+    }
     if n.is_null() {
         return Some(IndexMap::new());
     }
@@ -591,9 +608,10 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     let (mut on, mut permissions, mut jobs): (Option<Node>, Option<Node>, Option<Node>) = (None, None, None);
     let mut c = Ctor::for_document(&doc.root);
     if let Some(root) = doc.root.content.first() {
-        struct_entries(&mut c, root, "jactionlint.workflow", &mut |_, field, k, v| match field {
+        struct_entries(&mut c, root, "jactionlint.workflow", &mut |c, field, k, v| match field {
             "on" => on = Some(v.clone()),
-            "permissions" => permissions = Some(v.clone()),
+            // A recursive alias is followed here: the constructor knows it by its address, which a copy does not have
+            "permissions" => permissions = Some(c.alias_target(v).map_or_else(|| v.clone(), |t| (*t).clone())),
             "jobs" => jobs = Some(v.clone()).filter(|v| !is_alias_value(k, v)),
             _ => {}
         });
@@ -639,7 +657,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     };
 
     // The permissions of the workflow, and the effective ones of each job
-    let wp = decode_permissions_node(permissions.as_ref());
+    let wp = decode_permissions_node(&doc_ctor, permissions.as_ref());
     if let Some(jobs) = jobs.filter(|j| j.kind == Kind::Mapping && !j.content.is_empty()) {
         let ids = written_values(&jobs);
         for (i, kv) in jobs.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
@@ -650,7 +668,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
             }
             let keys = written_values(job);
             let jp = match (0..job.content.len() / 2).find(|j| go_to_lower(keys[j * 2]) == "permissions") {
-                Some(j) => decode_permissions_node(Some(&job.content[j * 2 + 1])),
+                Some(j) => decode_permissions_node(&doc_ctor, Some(&job.content[j * 2 + 1])),
                 None => wp.clone(),
             };
             m.job_permissions.insert(ids[i * 2].to_string(), jp);

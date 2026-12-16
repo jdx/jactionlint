@@ -346,6 +346,51 @@ fn unmarshal_recursive_aliases() {
     );
 }
 
+/// A recursive alias used as the inputs, secrets, outputs or permissions is followed to the node of its anchor, which
+/// contains it, as yaml.v4 and the permissions decoding of v2 do. The results are taken from v2.
+#[test]
+fn unmarshal_recursive_alias_sections() {
+    let names = |v: Vec<String>| v;
+    let m = parse("on:\n  workflow_call: &w\n    inputs: *w\n    secrets: {s: {required: true}}\n").unwrap();
+    assert_eq!(names(m.inputs.keys().cloned().collect()), ["inputs", "secrets"]);
+    assert!(m.inputs.values().all(|i| !i.required && i.ty == ExprType::Any));
+    let m = parse(
+        "on:\n  workflow_call: &w\n    inputs:\n      a: {type: string, required: true}\n    secrets: *w\n    outputs: *w\n",
+    )
+    .unwrap();
+    assert_eq!(names(m.inputs.keys().cloned().collect()), ["a"]);
+    assert!(m.inputs["a"].required);
+    assert_eq!(names(m.secrets.keys().cloned().collect()), ["inputs", "secrets", "outputs"]);
+    assert!(m.secrets.values().all(|s| !s.required));
+    assert_eq!(names(m.outputs.keys().cloned().collect()), ["inputs", "secrets", "outputs"]);
+    let m = parse("on: &o\n  workflow_call:\n    inputs: *o\n").unwrap();
+    assert_eq!(names(m.inputs.keys().cloned().collect()), ["workflow_call"]);
+    assert_eq!(
+        parse("on:\n  workflow_call: &w\n    inputs:\n      x:\n        type: *w\n").unwrap_err(),
+        "yaml: construct errors: line 2: cannot construct !!map into string"
+    );
+
+    let scopes = |kv: &[(&str, &str)]| {
+        Some(ReusableWorkflowPermissions {
+            scopes: kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        })
+    };
+    let perms = |src: &str| parse(src).unwrap().job_permissions.into_iter().collect::<Vec<_>>();
+    assert_eq!(
+        perms("&r\non: workflow_call\npermissions: *r\njobs:\n  j:\n    runs-on: x\n"),
+        [("j".to_string(), scopes(&[("on", "workflow_call"), ("permissions", ""), ("jobs", "")]))]
+    );
+    assert_eq!(
+        perms("on: workflow_call\njobs:\n  j: &j\n    runs-on: x\n    permissions: *j\n"),
+        [("j".to_string(), scopes(&[("runs-on", "x"), ("permissions", "")]))]
+    );
+    assert_eq!(
+        perms("on: workflow_call\npermissions: &p\n  contents: *p\n  *p : read\njobs:\n  j:\n    runs-on: x\n"),
+        [("j".to_string(), scopes(&[("contents", ""), ("p", "read")]))]
+    );
+}
+
 #[test]
 fn metadata_permissions() {
     let c = LocalReusableWorkflowCache::new(&testdir(), "", None);
