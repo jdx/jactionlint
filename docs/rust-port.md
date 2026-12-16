@@ -111,6 +111,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `${{ env.NAME }}` it does so only when the step's `env:` does not set `NAME`: a value of an `env:` cannot read the
   other variables of it, so the new variable would read the `NAME` of the job or the workflow. Then it makes no fix and
   says why (`needs-judgment`).
+- **The template-injection fix and an `env:` from an expression.** The expression reads `${{ env.NAME }}` without
+  case, the shell reads the variable as the runner exports it, so the fix reads the variable spelled as the `env:` key
+  that defines it. v2 looks only at the keys written in the `env:` of the step, the job and the workflow, so with
+  `Foo: ...` in the `env:` of the job and `env: ${{ fromJSON(vars.E) }}` on the step, its safe fix of
+  `X=${{ env.FOO }}` reads `${Foo}`, though the step's `env:` may define `FOO` and the expression reads that one. The
+  port makes no fix for `${{ env.NAME }}` when an `env:` of the step, the job or the workflow is an expression or
+  inserts keys with one, and says why (`needs-judgment`).
 - **The template-injection fix and aliases.** v2 edits a step's `env:` and script where they are written, also when
   an alias repeats them elsewhere: for a step with `env: &shared`, its safe fix adds `ISSUE_TITLE` to the mapping,
   and a later step with `env: *shared` and `echo "${ISSUE_TITLE:-keep}"` then prints the issue title. The same

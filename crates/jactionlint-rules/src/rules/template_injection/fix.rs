@@ -158,6 +158,12 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
                 // The variable exists already: the shell can read it directly.
                 // The expression is not case-sensitive, the shell is: the variable is the key as it is written in the
                 // env: which wins, and a fix which cannot be exact (another level spells it differently) is not made.
+                // An env: written as an expression or with inserted keys may define it in any spelling, at the level
+                // that wins or beside it. Not in v2, which reads the spelling of the plain keys only.
+                if env_levels(ctx).into_iter().flatten().any(Env::dynamic) {
+                    plan.why(c.span.start, NoFixCode::NeedsJudgment, "an env: of the step, the job or the workflow gets its variables from an expression, which may spell the variable of the env context differently, and the shell reads only the exact name. read the value into a variable whose name you know by hand");
+                    continue;
+                }
                 let name = env_key_spelling(ctx, &c.path[1]);
                 if name.is_empty() || !ENV_NAME_RE.is_match(&name) {
                     plan.why(c.span.start, NoFixCode::UnsupportedShape, "the variable of the env context is spelled differently at another level or is not a name the shell can read, so the fix cannot name it exactly");
@@ -269,13 +275,17 @@ fn step_env_may_set(env: Option<&Env>, path: &[String]) -> bool {
     }
 }
 
+/// The `env:` of the step, of its job and of the workflow, from the level that wins to the one that loses.
+fn env_levels<'a>(ctx: &TiContext<'a>) -> [Option<&'a Env>; 3] {
+    [ctx.step.and_then(|s| s.env.as_ref()), ctx.job.and_then(|j| j.env.as_ref()), ctx.wf.and_then(|w| w.env.as_ref())]
+}
+
 /// `envKeySpelling`: the key of the env: entry which defines the variable for the step, spelled as it is written, or
 /// "" when no entry defines it or the levels spell it differently (the shell variable is then not known for sure).
 fn env_key_spelling(ctx: &TiContext<'_>, name: &str) -> String {
     let name = go_to_lower(name);
     let mut spelling = String::new();
-    let step = ctx.step.and_then(|s| s.env.as_ref());
-    for e in [step, ctx.job.and_then(|j| j.env.as_ref()), ctx.wf.and_then(|w| w.env.as_ref())] {
+    for e in env_levels(ctx) {
         let Some(v) = e.and_then(|e| e.vars.as_ref()).and_then(|v| v.get(&name)) else { continue };
         if spelling.is_empty() {
             spelling = v.name.value.clone();

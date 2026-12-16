@@ -1023,6 +1023,48 @@ fn template_injection_fix_uses_the_spelling_of_the_env_key() {
         }
         assert!(out.contains(want), "{name}: want {want} in\n{out}");
     }
+    // An env: whose variables come from an expression may define the key in another spelling, at the level that wins
+    // or beside it: the fix does not guess, and says why. Not in v2.
+    let title = "${{ github.event.issue.title }}";
+    let dynamic = "${{ fromJSON(vars.E) }}";
+    let insert = format!("${{{{ insert }}}}: {dynamic}");
+    for (name, body) in [
+        (
+            "a dynamic env of the step",
+            format!(
+                "    env:\n      Foo: {title}\n    steps:\n      - run: X=${{{{ env.FOO }}}}\n        env: {dynamic}\n"
+            ),
+        ),
+        (
+            "a dynamic env of the job",
+            format!(
+                "    env: {dynamic}\n    steps:\n      - run: X=${{{{ env.FOO }}}}\n        env:\n          Foo: {title}\n"
+            ),
+        ),
+        (
+            "an insert in the env of the job",
+            format!("    env:\n      Foo: {title}\n      {insert}\n    steps:\n      - run: X=${{{{ env.FOO }}}}\n"),
+        ),
+        (
+            "a dynamic env of the workflow",
+            format!("    steps:\n      - run: X=${{{{ env.FOO }}}}\n        env:\n          Foo: {title}\n"),
+        ),
+    ] {
+        let src = if name.contains("workflow") {
+            format!("on: issues\nenv: {dynamic}\njobs:\n  j:\n    runs-on: ubuntu-latest\n{body}")
+        } else {
+            format!("{head}{body}")
+        };
+        let errs: Vec<Error> =
+            lint_path(cfg.clone(), "test.yaml", &src).into_iter().filter(|e| e.id == "template-injection").collect();
+        assert!(!errs.is_empty(), "{name}: the finding is still expected");
+        for e in &errs {
+            assert!(
+                e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::NeedsJudgment),
+                "{name}: the expression has a fix or no reason: {e:?}"
+            );
+        }
+    }
 }
 
 /// `TestTemplateInjectionFixIsNotOfferedForDynamicEnv` (whole_value_expressions_test.go): the fix of
