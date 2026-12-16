@@ -68,14 +68,16 @@ pub struct CallContext {
 }
 
 /// `calleeKey`: the key of the file in the call index, "" when it is neither a workflow nor an action of the project.
-/// Paths are made absolute with the working directory of the linter, `cwd`.
+/// Paths are made absolute with the working directory of the linter, `cwd`, which is itself made absolute with the
+/// working directory of the process when it is relative.
 pub fn callee_key(root: Option<&str>, file: &str, cwd: &str) -> String {
     let Some(root) = root else { return String::new() };
     if file.is_empty() {
         return String::new();
     }
+    let cwd = if cwd.is_empty() { String::new() } else { gopath::abs(cwd) };
     let abs_of = |p: &str| {
-        if gopath::is_abs(p) || cwd.is_empty() { gopath::abs(p) } else { gopath::join(&[cwd, p]) }
+        if gopath::is_abs(p) || cwd.is_empty() { gopath::abs(p) } else { gopath::join(&[&cwd, p]) }
     };
     let root = abs_of(root);
     let mut abs = abs_of(file);
@@ -552,5 +554,18 @@ mod tests {
         assert_eq!(key(&[".github", "workflows", "ci.yml"]), "w:.github/workflows/ci.yml");
         assert_eq!(key(&[".github", "actions", "a", "action.yml"]), "a:.github/actions/a");
         assert_eq!(key(&["..", "other", ".github", "workflows", "ci.yml"]), "");
+    }
+
+    #[test]
+    fn callee_keys_with_relative_working_directory() {
+        // A relative working directory is made absolute: the root and the file are then both absolute. Before, a
+        // file found under the relative directory stayed relative and had no key. Tests run in the crate directory.
+        let root = env!("CARGO_MANIFEST_DIR");
+        let file = gopath::join(&["rules", "untrusted_checkout", "callers.rs"]);
+        assert_eq!(callee_key(Some(root), &file, "src"), "w:src/rules/untrusted_checkout/callers.rs");
+        // a relative root is made absolute with the working directory too
+        let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let abs = gopath::join(&[&cwd, "src", "rules", "mod.rs"]);
+        assert_eq!(callee_key(Some("."), &abs, "src"), "w:rules/mod.rs");
     }
 }
