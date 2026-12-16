@@ -341,6 +341,9 @@ Differences from v2, on purpose or unavoidable:
   with a missing block leaves a part of the archive, or truncates a complete one, for the commit to save.
 - cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
   lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
+- cache: a v1 chunk or commit (`PATCH` and `POST` of `caches/<id>`) is refused, as an unknown upload, when the
+  upload is of another scope than the one the service saves to. v2 finds the upload by its ID alone, so with two
+  services that share a store, the token of one could change or commit what the other is saving.
 - sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
   JSON errors in a policy are serde's. `Io` takes `Arc<Mutex<dyn Write>>` writers; the same `Arc` for stdout and
   stderr shares one pipe, as the same `io.Writer` does in Go.

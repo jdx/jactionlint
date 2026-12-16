@@ -734,6 +734,27 @@ fn read_only_service() {
     );
 }
 
+/// The token of a service cannot change an upload of another service that shares the store and saves to another
+/// scope, through the v1 API that finds an upload by its ID.
+#[test]
+fn v1_upload_of_another_scope() {
+    let (main, st, _dir) = new_service(false);
+    let feature = Service::new(st.clone(), strings(&["refs/heads/feature", "refs/heads/main"])).unwrap();
+    let p = st.reserve("refs/heads/main", "k", "v").unwrap();
+    fs::write(&p.path, "main").unwrap();
+    let url = format!("{}/_apis/artifactcache/caches/{}", feature.origin(), p.id);
+    let hdr = [("Content-Type", "application/octet-stream"), ("Content-Range", "bytes 0-3/*")];
+    let (c, b, _) = http("PATCH", &url, feature.token(), b"evil", &hdr);
+    assert_eq!(c, 404, "PATCH of another scope's upload: {}", String::from_utf8_lossy(&b));
+    assert_eq!(http("POST", &url, feature.token(), br#"{"size":4}"#, &[]).0, 404, "commit of another scope's upload");
+    assert_eq!(fs::read(&p.path).unwrap(), b"main");
+    assert!(st.pending(p.id).is_some(), "the upload is still pending");
+    // its own service still can
+    let url = format!("{}/_apis/artifactcache/caches/{}", main.origin(), p.id);
+    assert_eq!(http("PATCH", &url, main.token(), b"main", &hdr).0, 204);
+    assert_eq!(http("POST", &url, main.token(), br#"{"size":4}"#, &[]).0, 204);
+}
+
 /// The directories of the store are 0755 whatever the umask lets through, as v2 makes them, so that other users
 /// cannot replace the index or an archive.
 #[cfg(unix)]

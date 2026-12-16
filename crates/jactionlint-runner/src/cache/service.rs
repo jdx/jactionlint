@@ -536,7 +536,9 @@ impl Inner {
             }
             (res, Method::Patch | Method::Post) if res.starts_with("caches/") => {
                 let id = go_parse_int(&res["caches/".len()..]);
-                let Some(p) = id.and_then(|id| self.store.pending(id)) else {
+                // An upload of another scope is not this service's: another service may share the store, and the
+                // token of this one must not change what that one saves. v2 finds the upload by its ID alone.
+                let Some(p) = id.and_then(|id| self.store.pending(id)).filter(|p| p.scope == self.scopes[0]) else {
                     return twirp_error(404, "not_found", "no such upload");
                 };
                 if r.method == Method::Patch {
