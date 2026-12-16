@@ -83,13 +83,24 @@ fn de_entries<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Entry>, D::Error> {
     Ok(Option::<Vec<Entry>>::deserialize(d)?.unwrap_or_default())
 }
 
-/// The file index.json of the store.
+/// The file index.json of the store, and what changes with it once it is saved.
 #[derive(Debug, Serialize, Deserialize)]
 struct Index {
     #[serde(default)]
     next_id: i64,
     #[serde(default, serialize_with = "ser_entries", deserialize_with = "de_entries")]
     entries: Vec<Entry>,
+    /// The archives of the entries that were dropped, which are deleted once the index without them is saved: until
+    /// then, the index on disk refers to them.
+    #[serde(skip)]
+    doomed: Vec<String>,
+    /// The upload that was reserved, which becomes pending once the index with its ID is saved.
+    #[serde(skip)]
+    reserved: Option<Pending>,
+    /// The upload that was moved to the entries (from, to), which goes back when the index is not saved, so that the
+    /// commit can be tried again.
+    #[serde(skip)]
+    moved: Option<(PathBuf, PathBuf)>,
 }
 
 /// A cache that is being uploaded (`Pending`).
@@ -101,6 +112,12 @@ pub struct Pending {
     pub scope: String,
     /// Where the service writes the upload.
     pub path: PathBuf,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the index fails to be saved on this thread, as on a full disk.
+    pub(super) static FAIL_SAVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What tells the store the time (`Now`).
@@ -177,14 +194,17 @@ impl Store {
     }
 
     /// `withIndex`: runs `f` with the index loaded under the lock of the process and of the directory, and saves the
-    /// index when `f` returns true.
+    /// index when `f` returns true. Only once the index is saved are the archives of the entries that `f` dropped
+    /// deleted and the upload that it reserved pending; when the index cannot be saved, the upload that it moved goes
+    /// back. v2 deletes the archives and reserves first, so an index that cannot be written loses entries it keeps,
+    /// and the key of a failed reservation.
     fn with_index<T>(
         &self,
-        f: impl FnOnce(&mut Index, &mut BTreeMap<i64, Pending>) -> Result<(bool, T), CacheError>,
+        f: impl FnOnce(&mut Index, &BTreeMap<i64, Pending>) -> Result<(bool, T), CacheError>,
     ) -> Result<T, CacheError> {
         let mut pending = self.lock_pending();
         let _lock = lock_dir(&self.dir)?;
-        let mut ix = Index { next_id: 1, entries: Vec::new() };
+        let mut ix = Index { next_id: 1, entries: Vec::new(), doomed: Vec::new(), reserved: None, moved: None };
         match fs::read(self.index_path()) {
             Ok(b) => {
                 ix = serde_json::from_slice(&b).map_err(|e| {
@@ -197,9 +217,39 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
-        let (save, out) = f(&mut ix, &mut pending)?;
+        let (save, out) = match f(&mut ix, &pending) {
+            Ok(r) => r,
+            Err(e) => {
+                ix.undo_move();
+                return Err(e);
+            }
+        };
         if !save {
             return Ok(out);
+        }
+        if let Err(e) = self.save_index(&ix) {
+            ix.undo_move();
+            return Err(e);
+        }
+        if let Some(p) = ix.reserved.take() {
+            pending.insert(p.id, p);
+        }
+        // an archive that an entry of the new index still names stays (v2 named the archive of an entry by a hash
+        // that two entries could share)
+        let live: HashSet<&str> = ix.entries.iter().map(|e| e.file.as_str()).collect();
+        for f in &ix.doomed {
+            if !live.contains(f.as_str()) {
+                remove(&self.dir.join("entries").join(f));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Writes the index to a new file and replaces index.json with it.
+    fn save_index(&self, ix: &Index) -> Result<(), CacheError> {
+        #[cfg(test)]
+        if FAIL_SAVE.with(std::cell::Cell::get) {
+            return Err(CacheError::Io(io::Error::other("no space left on device")));
         }
         let mut b = Vec::new();
         let mut ser =
@@ -215,8 +265,11 @@ impl Store {
             remove(&tmp);
             return Err(e.into());
         }
-        fs::rename(&tmp, self.index_path())?;
-        Ok(out)
+        if let Err(e) = fs::rename(&tmp, self.index_path()) {
+            remove(&tmp);
+            return Err(e.into());
+        }
+        Ok(())
     }
 
     fn expired(&self, e: &Entry) -> bool {
@@ -295,7 +348,7 @@ impl Store {
                 scope: scope.to_string(),
                 path: self.dir.join("pending").join(id.to_string()),
             };
-            pending.insert(id, p.clone());
+            ix.reserved = Some(p.clone());
             Ok((true, p))
         })
     }
@@ -326,8 +379,16 @@ impl Store {
         if size >= 0 && len != size {
             return Err(CacheError::Other(format!("the upload of {} has {len} bytes, the client said {size}", p.key)));
         }
-        let sum = Sha256::digest(format!("{}\0{}\0{}", p.scope, p.key, p.version).as_bytes());
-        let name = format!("{}.bin", hex(&sum[..16]));
+        // v2 saves the archive and then evicts the least recently used entries until the cache fits, the new one
+        // last: an archive larger than the cache was dropped at once, and the save reported as a success
+        if self.max_bytes > 0 && len > self.max_bytes {
+            return Err(CacheError::Other(format!(
+                "the upload of {} has {len} bytes, more than the {} bytes of the cache",
+                p.key, self.max_bytes
+            )));
+        }
+        let name = archive_name(p);
+        let dest = self.dir.join("entries").join(&name);
         let out = self.with_index(|ix, _| {
             let mut live = Vec::with_capacity(ix.entries.len());
             for e in std::mem::take(&mut ix.entries) {
@@ -335,13 +396,14 @@ impl Store {
                     if !self.expired(&e) {
                         return Err(CacheError::Exists);
                     }
-                    remove(&self.path(&e));
+                    ix.doomed.push(e.file);
                     continue;
                 }
                 live.push(e);
             }
             ix.entries = live;
-            fs::rename(&p.path, self.dir.join("entries").join(&name))?;
+            fs::rename(&p.path, &dest)?;
+            ix.moved = Some((p.path.clone(), dest.clone()));
             let now = (self.now)();
             let out = Entry {
                 id: p.id,
@@ -369,7 +431,7 @@ impl Store {
         let mut keep = Vec::with_capacity(ix.entries.len());
         for e in std::mem::take(&mut ix.entries) {
             if self.expired(&e) {
-                remove(&self.path(&e));
+                ix.doomed.push(e.file);
                 removed += 1;
                 continue;
             }
@@ -396,7 +458,7 @@ impl Store {
         let mut keep = Vec::with_capacity(ix.entries.len());
         for (i, e) in std::mem::take(&mut ix.entries).into_iter().enumerate() {
             if drop.contains(&i) {
-                remove(&self.path(&e));
+                ix.doomed.push(e.file);
                 removed += 1;
                 continue;
             }
@@ -425,7 +487,7 @@ impl Store {
                     None => e.key == pattern,
                 };
                 if matched {
-                    remove(&self.path(&e));
+                    ix.doomed.push(e.file);
                     n += 1;
                     continue;
                 }
@@ -442,7 +504,9 @@ impl Store {
     pub fn prune(&self) -> Result<usize, CacheError> {
         self.with_index(|ix, _| {
             let mut removed = self.evict(ix);
-            let known: HashSet<&str> = ix.entries.iter().map(|e| e.file.as_str()).collect();
+            // what evict dropped is deleted once the index is saved
+            let known: HashSet<&str> =
+                ix.entries.iter().map(|e| e.file.as_str()).chain(ix.doomed.iter().map(String::as_str)).collect();
             if let Ok(rd) = fs::read_dir(self.dir.join("entries")) {
                 for f in rd.flatten() {
                     if !known.contains(f.file_name().to_string_lossy().as_ref()) {
@@ -470,6 +534,28 @@ impl Store {
     pub fn total_size(&self) -> Result<i64, CacheError> {
         Ok(self.list()?.iter().map(|e| e.size).sum())
     }
+}
+
+impl Index {
+    /// Puts the upload that was moved to the entries back where it was uploaded.
+    fn undo_move(&mut self) {
+        if let Some((from, to)) = self.moved.take() {
+            let _ = fs::rename(to, from);
+        }
+    }
+}
+
+/// The name of the archive of an upload: a hash of its scope, key and version, each with its length, and of its ID.
+/// v2 hashes the three joined by NUL, so two entries whose fields contain NUL can share an archive, and the archive
+/// of an expired entry is replaced in place by the next save of its key.
+fn archive_name(p: &Pending) -> String {
+    let mut h = Sha256::new();
+    for f in [&p.scope, &p.key, &p.version] {
+        h.update((f.len() as u64).to_be_bytes());
+        h.update(f.as_bytes());
+    }
+    h.update(p.id.to_be_bytes());
+    format!("{}.bin", hex(&h.finalize()[..16]))
 }
 
 /// The directory of the blocks of an upload.

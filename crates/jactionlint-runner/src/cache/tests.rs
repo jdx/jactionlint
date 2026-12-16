@@ -200,6 +200,132 @@ fn store_survives_reopen() {
     assert!(err.to_string().contains("is damaged (remove it to start over)"), "{err}");
 }
 
+/// Runs `f` with every save of the index failing, as on a full disk.
+fn failing_saves<T>(f: impl FnOnce() -> T) -> T {
+    store::FAIL_SAVE.with(|c| c.set(true));
+    let out = f();
+    store::FAIL_SAVE.with(|c| c.set(false));
+    out
+}
+
+fn archives(s: &Store) -> usize {
+    fs::read_dir(s.dir().join("entries")).unwrap().count()
+}
+
+/// A commit whose index cannot be saved keeps the entries that its eviction dropped, and leaves the upload where it
+/// was, so that the commit can be tried again.
+#[test]
+fn failed_commit_keeps_entries_and_upload() {
+    let dir = TempDir::new();
+    let (mut s, now) = new_store(&dir);
+    s.max_bytes = 10;
+    let main = strings(&["main"]);
+    save(&s, "main", "old", "v", "oooooo");
+    advance(&now, Duration::from_secs(60));
+    let p = s.reserve("main", "new", "v").unwrap();
+    fs::write(&p.path, "nnnnnn").unwrap();
+    assert!(failing_saves(|| s.commit(&p, 6)).is_err());
+    let old = s.lookup(&main, "old", &[], "v").unwrap().expect("the old entry");
+    assert_eq!(fs::read_to_string(s.path(&old)).unwrap(), "oooooo", "the archive of the old entry is gone");
+    assert_eq!(fs::read_to_string(&p.path).unwrap(), "nnnnnn", "the upload is gone");
+    assert!(s.lookup(&main, "new", &[], "v").unwrap().is_none());
+    assert_eq!(archives(&s), 1);
+    // the retry evicts the old entry, and only now deletes its archive
+    let e = s.commit(&p, 6).unwrap();
+    assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), "nnnnnn");
+    assert!(s.lookup(&main, "old", &[], "v").unwrap().is_none());
+    assert_eq!(archives(&s), 1);
+}
+
+/// A removal or a prune whose index cannot be saved deletes no archive that the index on disk still names.
+#[test]
+fn failed_remove_and_prune_keep_archives() {
+    let dir = TempDir::new();
+    let (mut s, now) = new_store(&dir);
+    let main = strings(&["main"]);
+    save(&s, "main", "k", "v", "data");
+    assert!(failing_saves(|| s.remove("k")).is_err());
+    let e = s.lookup(&main, "k", &[], "v").unwrap().expect("the entry");
+    assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), "data");
+    s.ttl = DAY;
+    advance(&now, 2 * DAY);
+    assert!(failing_saves(|| s.prune()).is_err());
+    assert_eq!(archives(&s), 1, "prune deleted the archive of an entry of the index on disk");
+    assert_eq!(s.prune().unwrap(), 1);
+    assert_eq!(archives(&s), 0);
+}
+
+/// A reservation whose index cannot be saved is not pending: a retry gets an upload.
+#[test]
+fn failed_reservation_is_not_pending() {
+    let dir = TempDir::new();
+    let (s, _) = new_store(&dir);
+    assert!(failing_saves(|| s.reserve("main", "k", "v")).is_err());
+    assert!(s.find_pending("main", "k", "v").is_none());
+    let p = s.reserve("main", "k", "v").expect("the retry of a failed reservation");
+    assert!(matches!(s.reserve("main", "k", "v"), Err(CacheError::Exists)), "a reservation must still block");
+    s.abort(&p);
+}
+
+/// Entries whose keys and versions join to the same text have archives of their own. Two entries that share an
+/// archive, as v2 could name them, keep it until neither names it.
+#[test]
+fn distinct_entries_have_distinct_archives() {
+    let dir = TempDir::new();
+    let (s, _) = new_store(&dir);
+    let sc = strings(&["s"]);
+    let first = save(&s, "s", "a", "b\0c", "first");
+    let second = save(&s, "s", "a\0b", "c", "second");
+    assert_ne!(first.file, second.file);
+    for (key, version, want) in [("a", "b\0c", "first"), ("a\0b", "c", "second")] {
+        let e = s.lookup(&sc, key, &[], version).unwrap().expect(want);
+        assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), want);
+    }
+    assert_eq!(s.remove("a").unwrap(), 1);
+    let e = s.lookup(&sc, "a\0b", &[], "c").unwrap().expect("the other entry");
+    assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), "second");
+
+    // an index of v2 with two entries of one archive
+    let shared = TempDir::new();
+    fs::create_dir_all(shared.path().join("entries")).unwrap();
+    let entry = |id: i64, key: &str| {
+        json!({"id": id, "key": key, "version": "v", "scope": "s", "size": 4, "file": "same.bin",
+            "created": "2026-01-01T12:00:00Z", "last_used": "2026-01-01T12:00:00Z"})
+    };
+    let ix = json!({"next_id": 3, "entries": [entry(1, "x"), entry(2, "y")]});
+    fs::write(shared.path().join("index.json"), ix.to_string()).unwrap();
+    fs::write(shared.path().join("entries").join("same.bin"), "data").unwrap();
+    let (mut s, _) = new_store(&shared);
+    s.ttl = Duration::ZERO;
+    assert_eq!(s.remove("x").unwrap(), 1);
+    let e = s.lookup(&sc, "y", &[], "v").unwrap().expect("y");
+    assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), "data", "the removal of x deleted the archive of y");
+    assert_eq!(s.remove("y").unwrap(), 1);
+    assert_eq!(archives(&s), 0);
+}
+
+/// An archive larger than the whole cache is refused before anything is evicted: v2 saved it, evicted everything
+/// with it, and reported a success.
+#[test]
+fn archive_larger_than_the_cache_is_refused() {
+    let dir = TempDir::new();
+    let (mut s, _) = new_store(&dir);
+    s.max_bytes = 10;
+    save(&s, "main", "small", "v", "aaaa");
+    let p = s.reserve("main", "big", "v").unwrap();
+    fs::write(&p.path, "bbbbbbbbbbb").unwrap();
+    let err = s.commit(&p, 11).unwrap_err();
+    assert_eq!(err.to_string(), "the upload of big has 11 bytes, more than the 10 bytes of the cache");
+    let e = s.lookup(&strings(&["main"]), "small", &[], "v").unwrap().expect("the small entry was evicted");
+    assert_eq!(fs::read_to_string(s.path(&e)).unwrap(), "aaaa");
+    // one that fits by itself still evicts the others
+    let p = s.reserve("main", "fits", "v").unwrap();
+    fs::write(&p.path, "cccccccccc").unwrap();
+    s.commit(&p, 10).unwrap();
+    let keys: Vec<String> = s.list().unwrap().into_iter().map(|e| e.key).collect();
+    assert_eq!(keys, ["fits"]);
+}
+
 /// The lock of a directory excludes a second lock of it, from another handle of the file, until it is dropped: on
 /// Windows too, where v2 takes no lock.
 #[test]

@@ -322,6 +322,17 @@ Differences from v2, on purpose or unavoidable:
   texts of I/O errors are Rust's, and the JSON part of the message about a damaged index is serde's.
 - cache: the URLs of blobs are signed with a key of their own, which no step sees. v2 signs them with the runtime
   token that every step has, so a step can sign the download of any entry, also of a branch that a lookup skips.
+- cache: the store deletes the archives of the entries that a save, a removal or a prune drops only once the index
+  without them is written, makes an upload pending only once the index with its ID is written, and puts a
+  committed upload back when its index cannot be written. v2 does these first, so an index that cannot be written
+  (a full disk) loses archives that it still names, blocks the key of the failed reservation until the run ends,
+  and loses the upload that the client would commit again.
+- cache: the archive of an entry is named by a hash of its scope, key and version, each with its length, and of its
+  ID. v2 hashes the three joined by NUL, so two keys and versions that contain NUL (`a`, `b\0c` and `a\0b`, `c`)
+  share an archive, and a restore of the first gets the second. An archive that two entries of an index of v2 name
+  is deleted only with the last of them.
+- cache: an archive larger than the whole cache (`max_bytes`) is refused before anything is evicted. v2 saves it,
+  evicts every entry with it, and reports the save as a success.
 - cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
   lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
 - sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
