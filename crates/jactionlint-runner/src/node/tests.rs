@@ -114,6 +114,13 @@ fn node_install_checksum() {
         assert!(said.first().is_some_and(|s| s.contains("downloading")), "no note about the download: {said:?}");
         assert_eq!(latest_node(&ctx, 20).unwrap(), ver);
         assert_eq!(latest_node(&ctx, 19).unwrap_err(), "no Node.js release with the major version 19");
+        // a release that is installed already (by another job or run) is kept: a job may be running it
+        let dest = bin.parent().unwrap().parent().unwrap();
+        fs::write(dest.join("in-use"), "").unwrap();
+        assert_eq!(install_node(&ctx, &tools.0, ver, &host.node_os(), &host.node_arch()).unwrap(), bin);
+        assert!(dest.join("in-use").exists(), "the second download replaced the installed release");
+        let left: Vec<_> = fs::read_dir(dest.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.iter().all(|n| n == ".lock" || n == host.node_arch().as_str()), "left behind: {left:?}");
         bin
     };
     assert_eq!(bin, tools.0.join("node").join(ver).join(host.node_arch()).join("bin/node"));

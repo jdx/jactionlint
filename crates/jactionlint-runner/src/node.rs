@@ -247,9 +247,9 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
     }
     let marker = stage.0.join(".jactionlint-complete");
     fs::write(&marker, b"").map_err(|e| path_error("open", &marker, &e))?;
-    let _ = fs::remove_dir_all(&dest);
-    fs::rename(&stage.0, &dest)
-        .map_err(|e| format!("rename {} {}: {}", stage.0.display(), dest.display(), os_text(&e)))?;
+    // The tool cache is shared between jobs and runs: a release that another one installed meanwhile is kept, since
+    // a job may be running it, and this download is dropped.
+    crate::fetch::publish(&stage.0, &dest, &parent)?;
     Ok(dest.join("bin").join("node"))
 }
 

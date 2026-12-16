@@ -837,6 +837,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   unfinished directory is replaced, under a lock on the `actions` directory of the cache (on Unix). v2 removes the
   directory before it moves its own download there, so it could delete the files of an action that a parallel job
   was running.
+- The same goes for a Node.js release that the runner downloads into the tool cache, under a lock on the directory
+  of the release: one that another job or run installed meanwhile is kept, and the second download is dropped.
 - The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
   between two checkouts.
 - The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the
