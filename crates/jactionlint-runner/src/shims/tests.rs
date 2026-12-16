@@ -46,16 +46,18 @@ fn common_dir_of_files() {
 #[test]
 fn artifact_names_are_reserved() {
     let t = TempDir::new();
-    let dest = join2(&join2(&real(&t), "artifacts"), "dist");
+    let base = real(&t);
+    let dest = join2(&join2(&base, "artifacts"), "dist");
     let l = std::sync::Mutex::new(());
-    reserve_artifact(&l, &dest, "dist", false).unwrap();
+    reserve_artifact(&l, &base, &dest, "dist", false).unwrap();
     assert!(std::fs::metadata(&dest).unwrap().is_dir());
     assert_eq!(
-        reserve_artifact(&l, &dest, "dist", false).unwrap_err(),
+        reserve_artifact(&l, &base, &dest, "dist", false).unwrap_err(),
         "an artifact named \"dist\" already exists (pass overwrite: true to replace it)"
     );
     write(&dest, "a.txt", "first");
-    reserve_artifact(&l, &dest, "dist", true).unwrap();
+    write(&dest, "sub/b.txt", "first");
+    reserve_artifact(&l, &base, &dest, "dist", true).unwrap();
     assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0, "overwrite kept the files of the first upload");
 }
 
@@ -339,7 +341,7 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
     // the directory was checked, then became a link out
     std::fs::rename(join2(&w, "data"), join2(&w, "old")).unwrap();
     std::os::unix::fs::symlink(&private, join2(&w, "data")).unwrap();
-    let err = copy_upload(&w, &src, &join2(&art, "a")).unwrap_err();
+    let err = copy_upload(&w, &src, &root, &join2(&art, "a")).unwrap_err();
     assert!(err.ends_with("data in its path is a symbolic link"), "{err}");
     assert!(
         std::fs::metadata(join2(&art, "a")).is_err(),
@@ -350,15 +352,61 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
     std::fs::rename(join2(&w, "old"), join2(&w, "data")).unwrap();
     std::fs::remove_file(&src).unwrap();
     std::os::unix::fs::symlink(join2(&private, "id_rsa"), &src).unwrap();
-    assert!(copy_upload(&w, &src, &join2(&art, "b")).is_err());
+    assert!(copy_upload(&w, &src, &root, &join2(&art, "b")).is_err());
     assert!(std::fs::metadata(join2(&art, "b")).is_err(), "the upload read through a link in the place of its file");
     // a regular file is copied with its permissions, and its size is returned
     std::fs::remove_file(&src).unwrap();
     write(&w, "data/id_rsa", "public");
     std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o750)).unwrap();
-    assert_eq!(copy_upload(&w, &src, &join2(&art, "c/d")).unwrap(), 6);
+    assert_eq!(copy_upload(&w, &src, &root, &join2(&art, "c/d")).unwrap(), 6);
     assert_eq!(std::fs::read_to_string(join2(&art, "c/d")).unwrap(), "public");
     assert_eq!(std::fs::metadata(join2(&art, "c/d")).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+/// With `--in-place` a step can write the run directory, so the directory of the artifacts, or one of an artifact,
+/// may be a link out of it when the upload starts: the artifact is neither removed, made nor written through it.
+#[cfg(unix)]
+#[test]
+fn upload_does_not_write_through_a_link_in_the_run_directory() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, private, run) = (join2(&root, "w"), join2(&root, "private"), join2(&root, "run"));
+    write(&w, "data/f", "public");
+    write(&private, "dist/keep", "precious");
+    std::fs::create_dir_all(&run).unwrap();
+    let src = resolve_inside(&w, "data/f").unwrap();
+    let l = std::sync::Mutex::new(());
+    let art = join2(&run, "artifacts");
+    let dest = join2(&art, "dist");
+    // the directory of the artifacts is a link to a private directory
+    std::os::unix::fs::symlink(&private, &art).unwrap();
+    let err = reserve_artifact(&l, &root, &dest, "dist", true).unwrap_err();
+    assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
+    assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "overwrite removed it");
+    let err = copy_upload(&w, &src, &root, &join2(&dest, "new")).unwrap_err();
+    assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
+    assert!(std::fs::metadata(join2(&private, "dist/new")).is_err(), "the upload wrote through the link");
+    // an artifact, or a directory or file of one, that became a link after the directory was taken
+    std::fs::remove_file(&art).unwrap();
+    reserve_artifact(&l, &root, &dest, "dist", false).unwrap();
+    std::fs::remove_dir(&dest).unwrap();
+    std::os::unix::fs::symlink(join2(&private, "dist"), &dest).unwrap();
+    assert!(copy_upload(&w, &src, &root, &join2(&dest, "keep")).is_err());
+    std::fs::remove_file(&dest).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::os::unix::fs::symlink(join2(&private, "dist"), join2(&dest, "sub")).unwrap();
+    assert!(copy_upload(&w, &src, &root, &join2(&dest, "sub/keep")).is_err());
+    std::os::unix::fs::symlink(join2(&private, "dist/keep"), join2(&dest, "f")).unwrap();
+    assert!(copy_upload(&w, &src, &root, &join2(&dest, "f")).is_err());
+    assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "an upload overwrote it");
+    // overwrite removes the links of the artifact, not what they lead to
+    reserve_artifact(&l, &root, &dest, "dist", true).unwrap();
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+    std::fs::remove_dir(&dest).unwrap();
+    std::os::unix::fs::symlink(join2(&private, "dist"), &dest).unwrap();
+    reserve_artifact(&l, &root, &dest, "dist", true).unwrap();
+    assert!(std::fs::symlink_metadata(&dest).unwrap().is_dir());
+    assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "overwrite followed a link");
 }
 
 /// The same for a cache restore: the directory of an entry was checked, then became a link out of the workspace.

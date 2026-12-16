@@ -261,6 +261,103 @@ impl BeneathDir {
         }
     }
 
+    /// `os.Mkdir` of the name in the directory, with the mode 0o755 (less the umask); it must not exist.
+    pub(crate) fn make_dir(&self, name: &str) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        check_name(name)?;
+        let c = c_name(name)?;
+        // SAFETY: a valid descriptor and C string; the result is checked
+        if unsafe { libc::mkdirat(self.0.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Whether the directory holds `name`, of any type; a link is not followed.
+    pub(crate) fn exists(&self, name: &str) -> std::io::Result<bool> {
+        use std::os::fd::AsRawFd;
+        check_name(name)?;
+        let c = c_name(name)?;
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: a valid descriptor, C string and buffer; the result is checked
+        if unsafe { libc::fstatat(self.0.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } == 0 {
+            return Ok(true);
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() == std::io::ErrorKind::NotFound { Ok(false) } else { Err(e) }
+    }
+
+    /// `os.RemoveAll` of the name in the directory: a link is removed, not what it leads to, and a directory is
+    /// emptied through handles opened without following a link. A name that does not exist is not an error.
+    pub(crate) fn remove_all(&self, name: &str) -> std::io::Result<()> {
+        check_name(name)?;
+        self.remove_all_c(&c_name(name)?)
+    }
+
+    fn remove_all_c(&self, c: &std::ffi::CStr) -> std::io::Result<()> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let fd = self.0.as_raw_fd();
+        // SAFETY: a valid descriptor and C string; the result is checked
+        if unsafe { libc::unlinkat(fd, c.as_ptr(), 0) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::ENOENT) => return Ok(()),
+            // a directory: EISDIR on Linux, EPERM on macOS
+            Some(libc::EISDIR | libc::EPERM) => {}
+            _ => return Err(e),
+        }
+        // SAFETY: as above
+        let sub = unsafe {
+            libc::openat(fd, c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        };
+        if sub < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: sub was just opened and is owned by nothing else
+        let sub = BeneathDir(unsafe { OwnedFd::from_raw_fd(sub) });
+        let mut names = Vec::new();
+        {
+            // SAFETY: dup of a valid descriptor; fdopendir takes the copy, which closedir closes
+            let d = unsafe { libc::dup(sub.0.as_raw_fd()) };
+            if d < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let dp = unsafe { libc::fdopendir(d) };
+            if dp.is_null() {
+                let e = std::io::Error::last_os_error();
+                unsafe { libc::close(d) };
+                return Err(e);
+            }
+            loop {
+                // SAFETY: dp is an open directory stream; the entry is read before the next call
+                let ent = unsafe { libc::readdir(dp) };
+                if ent.is_null() {
+                    break;
+                }
+                let n = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
+                if n.to_bytes() != b"." && n.to_bytes() != b".." {
+                    names.push(n.to_owned());
+                }
+            }
+            // SAFETY: dp is open and not used after
+            unsafe { libc::closedir(dp) };
+        }
+        for n in &names {
+            sub.remove_all_c(n)?;
+        }
+        drop(sub);
+        // SAFETY: a valid descriptor and C string; the result is checked
+        if unsafe { libc::unlinkat(fd, c.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     /// Makes the link `name` in the directory, which leads to `target`.
     pub(crate) fn symlink(&self, target: &str, name: &str) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;

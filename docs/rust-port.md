@@ -885,6 +885,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
   workspace without following a link: a link that a step put in the place of a file or of one of its directories
   after the check makes the step fail. v2 opens the checked path by name, so a `background: true` step could swap a
   directory for a link to, say, `~/.ssh` and have the runner copy a private file of this machine into the artifact.
+- The upload-artifact shim also looks for, removes (`overwrite: true`), makes and writes the artifact one name at a
+  time from the checkout without following a link, so a link in the run directory makes the step fail. With
+  `--in-place` a step can write the run directory, which lies in the checkout, and v2 works there by name, so a step
+  that made the directory of the artifacts a link to the user's home had the runner write files there, or delete a
+  directory of it named like the artifact.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
 - The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is

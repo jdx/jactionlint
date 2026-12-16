@@ -304,7 +304,10 @@ fn shim_upload_artifact(
     }
     let dest = join2(&e.artifacts_dir(), name);
     let overwrite = equal_fold(input(inputs, "overwrite"), "true");
-    if let Err(note) = reserve_artifact(&e.shared.artifacts, &dest, name, overwrite) {
+    // With --in-place the steps can write the run directory, which lies in the checkout: the artifact is written
+    // under the checkout one name at a time, without following a link.
+    let base = &e.cfg.root;
+    if let Err(note) = reserve_artifact(&e.shared.artifacts, base, &dest, name, overwrite) {
         return Some((StepResult::of("failure", note), Some(eff)));
     }
     // The paths are relative to the least common directory of the files, like the real action.
@@ -323,7 +326,7 @@ fn shim_upload_artifact(
             }
         };
         let r = filepath_rel(&common, f).unwrap_or_else(|| f.clone());
-        match copy_upload(&real_root, &src, &join2(&dest, &r)) {
+        match copy_upload(&real_root, &src, base, &join2(&dest, &r)) {
             Ok(n) => total += n,
             Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
         }
@@ -339,26 +342,37 @@ fn shim_upload_artifact(
     Some((StepResult::of("success", ""), Some(eff)))
 }
 
-/// Copies a file of an upload, `src` under `real_root` as [`resolve_inside`] resolved it, to `dst` with its
-/// permissions, and returns its size. The file is opened one name at a time from `real_root` without following a link
-/// (on Unix), so a link that a step, such as a `background: true` one, put in the place of the file or of one of its
-/// directories after the check makes the upload fail instead of copying a file of this machine into the artifact.
-/// v2 opens `src` by name, through such a link.
-fn copy_upload(real_root: &str, src: &str, dst: &str) -> Result<u64, String> {
+/// Copies a file of an upload, `src` under `real_root` as [`resolve_inside`] resolved it, to `dst` under `base`
+/// with its permissions, and returns its size. The file is opened one name at a time from `real_root` without
+/// following a link (on Unix), so a link that a step, such as a `background: true` one, put in the place of the file
+/// or of one of its directories after the check makes the upload fail instead of copying a file of this machine into
+/// the artifact. `dst` and its directories are made and opened from `base` the same way, so a link that a step put in
+/// the run directory (which it can write with `--in-place`) makes the upload fail instead of writing a file of this
+/// machine. v2 opens both by name, through such links.
+fn copy_upload(real_root: &str, src: &str, base: &str, dst: &str) -> Result<u64, String> {
     let r = jactionlint_config::gopath::rel(real_root, src)
         .filter(|r| !r.starts_with(".."))
         .ok_or_else(|| format!("{src} is not under {real_root}"))?;
     let mut input = cache::open_beneath(real_root, &r).map_err(|e| format!("cannot upload {src}: {e}"))?;
     let st = input.metadata().map_err(|e| path_error("stat", src, &e))?;
-    crate::util::create_dir_all(dir(dst)).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        o.mode(st.permissions().mode() & 0o777);
-    }
-    let mut out = o.open(dst).map_err(|e| path_error("open", dst, &e))?;
+    let mut out = {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(r) = filepath_rel(base, dst).filter(|r| !r.starts_with("..")) else {
+            return Err(format!("{dst} is not under {base}"));
+        };
+        let d = crate::util::BeneathDir::open(base, &dir(&r), true).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
+        d.create_file(&crate::util::base(&r), st.permissions().mode() & 0o777, false)
+            .map_err(|e| path_error("open", dst, &e))?
+    };
+    #[cfg(not(unix))]
+    let mut out = {
+        let _ = base;
+        crate::util::create_dir_all(dir(dst)).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        o.open(dst).map_err(|e| path_error("open", dst, &e))?
+    };
     std::io::copy(&mut input, &mut out).map_err(|e| format!("copy {src}: {}", os_text(&e)))?;
     Ok(st.len())
 }
@@ -366,20 +380,46 @@ fn copy_upload(real_root: &str, src: &str, dst: &str) -> Result<u64, String> {
 /// Takes the directory of an artifact for an upload: an artifact of the same name is refused, or removed with
 /// `overwrite`, and the directory is made before the lock of the run is released, so that a parallel job that
 /// uploads the same name sees it at once. v2 makes it only when it copies the first file, so two parallel uploads
-/// could both pass the check and merge their files.
-fn reserve_artifact(l: &std::sync::Mutex<()>, dest: &str, name: &str, overwrite: bool) -> Result<(), String> {
+/// could both pass the check and merge their files. On Unix the directory of the artifacts is opened from `base`
+/// one name at a time without following a link, and the artifact is looked for, removed and made in it, so that a
+/// link a step put in the run directory (with `--in-place`) does not make the runner delete or create a directory
+/// of this machine. v2 removes and makes it by name, through such a link.
+fn reserve_artifact(
+    l: &std::sync::Mutex<()>,
+    base: &str,
+    dest: &str,
+    name: &str,
+    overwrite: bool,
+) -> Result<(), String> {
     let _g = lock(l);
-    if std::fs::metadata(dest).is_ok() {
-        if !overwrite {
-            return Err(format!(
-                "an artifact named {} already exists (pass overwrite: true to replace it)",
-                go_quote(name)
-            ));
+    let exists =
+        || Err(format!("an artifact named {} already exists (pass overwrite: true to replace it)", go_quote(name)));
+    #[cfg(unix)]
+    {
+        let Some(r) = filepath_rel(base, &dir(dest)).filter(|r| !r.starts_with("..")) else {
+            return Err(format!("{dest} is not under {base}"));
+        };
+        let d = crate::util::BeneathDir::open(base, &r, true).map_err(|e| path_error("mkdir", &dir(dest), &e))?;
+        if d.exists(name).map_err(|e| path_error("lstat", dest, &e))? {
+            if !overwrite {
+                return exists();
+            }
+            d.remove_all(name).map_err(|e| path_error("unlinkat", dest, &e))?;
         }
-        let _ = std::fs::remove_dir_all(dest);
+        d.make_dir(name).map_err(|e| path_error("mkdir", dest, &e))
     }
-    crate::util::create_dir_all(dir(dest)).map_err(|e| path_error("mkdir", &dir(dest), &e))?;
-    std::fs::create_dir(dest).map_err(|e| path_error("mkdir", dest, &e))
+    #[cfg(not(unix))]
+    {
+        let _ = base;
+        if std::fs::metadata(dest).is_ok() {
+            if !overwrite {
+                return exists();
+            }
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        crate::util::create_dir_all(dir(dest)).map_err(|e| path_error("mkdir", &dir(dest), &e))?;
+        std::fs::create_dir(dest).map_err(|e| path_error("mkdir", dest, &e))
+    }
 }
 
 /// `commonDir`: the deepest directory (slash separated) that holds all the files; "" for the root.
