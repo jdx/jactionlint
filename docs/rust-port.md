@@ -839,6 +839,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
   was running.
 - The same goes for a Node.js release that the runner downloads into the tool cache, under a lock on the directory
   of the release: one that another job or run installed meanwhile is kept, and the second download is dropped.
+- The links of a downloaded action must stay inside its directory on disk, not only as text: a link whose path or
+  target goes through another link that leads out (`x/up -> ..`, then `y -> x/up/..`) is dropped. The marker of a
+  finished download, of an action or of a Node.js release, is created as a new file, after whatever the archive put
+  at its name is removed. v2 checks the text of a link only and writes the marker through a link, so a repository
+  could make the runner truncate a file outside the download, such as a file of another cached commit.
 - The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
   between two checkouts.
 - The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the

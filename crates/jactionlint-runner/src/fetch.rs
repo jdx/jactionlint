@@ -223,8 +223,7 @@ fn fetch_repo_with(
     let tmp = RemoveOnDrop(mkdir_temp(parent, ".incoming-")?);
     let body = CtxReader { ctx, r: resp.take(MAX_ARCHIVE_BYTES + 1) };
     extract_tar_gz(body, &tmp.0).map_err(|e| format!("cannot unpack {owner}/{repo}@{sha}: {e}"))?;
-    let marker = tmp.0.join(".jactionlint-complete");
-    fs::write(&marker, b"").map_err(|e| path_error("open", &marker, &e))?;
+    write_marker(&tmp.0)?;
     let cached = publish(&tmp.0, &dir, &state_dir.join("actions"))?;
     Ok((dir, cached))
 }
@@ -277,6 +276,16 @@ fn get_following(ctx: &Context, url: &str, token: &str) -> Result<Response, Stri
         url = next.to_string();
         auth = false;
     }
+}
+
+/// Writes the marker of a finished download into `dir`, as a new file: whatever the archive put at that name, a
+/// link to a file of another cached commit say, is removed first and never written through. v2 writes through it.
+pub(crate) fn write_marker(dir: &Path) -> Result<(), String> {
+    let marker = dir.join(".jactionlint-complete");
+    // remove_file removes a link, not what it points at; a directory stays, and the create below fails on it
+    let _ = fs::remove_file(&marker);
+    fs::OpenOptions::new().write(true).create_new(true).open(&marker).map_err(|e| path_error("open", &marker, &e))?;
+    Ok(())
 }
 
 /// Whether the marker of a finished download is there (`os.Stat` and not a directory).
@@ -486,15 +495,91 @@ pub fn extract_tar_gz(r: impl Read, dst: &Path) -> Result<(), String> {
         }
     }
     // Symlinks last, and only when they stay inside the directory.
+    let mut made = Vec::new();
     for (name, link) in links {
         let target = clean_path(&root.join(&name));
         if is_abs_link(&link) || !link_inside(&root, &target, &link) {
             continue; // dropped: a link out of the repository is never needed to run an action
         }
+        // The text of the link is checked as text; the place of the link must stay inside on disk too, where an
+        // earlier link in its path can lead out.
+        if !target.parent().is_some_and(|d| resolves_inside(&root, d)) {
+            continue;
+        }
         make_parent(&target)?;
         symlink(&link, &target)?;
+        made.push(target);
     }
-    Ok(())
+    // A link whose text goes through another link can lead out on disk (x/up -> .., then y -> x/up/..), whatever
+    // the order of the entries: those are dropped once all are made, until none is left. v2 checks the text only.
+    loop {
+        let (out, kept): (Vec<PathBuf>, Vec<PathBuf>) = made.into_iter().partition(|t| !resolves_inside(&root, t));
+        if out.is_empty() {
+            return Ok(());
+        }
+        for t in &out {
+            fs::remove_file(t).map_err(|e| path_error("remove", t, &e))?;
+        }
+        made = kept;
+    }
+}
+
+/// Whether `p`, a path inside `root` as text, stays inside `root` on disk: the links on its way are followed, as
+/// the system would follow them, and what does not exist is taken as text. A link that is absolute, or a chain of
+/// more than 40 links, counts as leading out.
+pub(crate) fn resolves_inside(root: &Path, p: &Path) -> bool {
+    let Ok(rel) = p.strip_prefix(root) else {
+        return false;
+    };
+    let mut todo: std::collections::VecDeque<std::ffi::OsString> = std::collections::VecDeque::new();
+    let push_front = |todo: &mut std::collections::VecDeque<std::ffi::OsString>, p: &Path| -> bool {
+        let mut parts = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::Normal(n) => parts.push(n.to_os_string()),
+                Component::ParentDir => parts.push("..".into()),
+                Component::CurDir => {}
+                Component::RootDir | Component::Prefix(_) => return false,
+            }
+        }
+        for c in parts.into_iter().rev() {
+            todo.push_front(c);
+        }
+        true
+    };
+    if !push_front(&mut todo, rel) {
+        return false;
+    }
+    let mut cur = root.to_path_buf();
+    let mut depth = 0usize;
+    let mut hops = 0;
+    while let Some(c) = todo.pop_front() {
+        if c == ".." {
+            if depth == 0 {
+                return false;
+            }
+            cur.pop();
+            depth -= 1;
+            continue;
+        }
+        let next = cur.join(&c);
+        match fs::symlink_metadata(&next) {
+            Ok(m) if m.file_type().is_symlink() => {
+                hops += 1;
+                let Ok(link) = fs::read_link(&next) else {
+                    return false;
+                };
+                if hops > 40 || is_abs_link(&link.to_string_lossy()) || !push_front(&mut todo, &link) {
+                    return false;
+                }
+            }
+            _ => {
+                cur = next;
+                depth += 1;
+            }
+        }
+    }
+    true
 }
 
 /// Whether a link at `target` to `link` resolves inside `root`, lexically.

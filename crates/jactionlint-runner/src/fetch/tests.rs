@@ -334,6 +334,98 @@ fn extract_refuses_escapes() {
     }
 }
 
+/// A link whose text stays inside the tree but that goes through another link can lead out of it on disk: such a
+/// link is dropped, and nothing is created through it. A link through another one that stays inside is kept.
+#[cfg(unix)]
+#[test]
+fn extract_drops_links_that_escape_through_links() {
+    let h = |typeflag, name: &str, linkname: &str, size| Header {
+        typeflag,
+        name: name.into(),
+        linkname: linkname.into(),
+        size,
+        mode: 0o644,
+        ..Header::default()
+    };
+    let z = tar_gz_of(&[
+        (h(archive::TYPE_REG, "top/a.txt", "", 1), b"a"),
+        (h(archive::TYPE_DIR, "top/x/", "", 0), b""),
+        // x/up is the top of the tree, so x/up/.. is the directory above it
+        (h(archive::TYPE_SYMLINK, "top/x/up", "..", 0), b""),
+        (h(archive::TYPE_SYMLINK, "top/esc", "x/up/..", 0), b""),
+        (h(archive::TYPE_SYMLINK, "top/esc/evil", "a.txt", 0), b""),
+        (h(archive::TYPE_SYMLINK, "top/later", "esc2/..", 0), b""),
+        (h(archive::TYPE_SYMLINK, "top/esc2", "x/up", 0), b""),
+        (h(archive::TYPE_SYMLINK, "top/in", "x/up/a.txt", 0), b""),
+    ]);
+    let parent = TempDir::new();
+    let dst = parent.0.join("dst");
+    fs::create_dir(&dst).unwrap();
+    extract_tar_gz(&z[..], &dst).unwrap();
+    assert!(fs::symlink_metadata(parent.0.join("evil")).is_err(), "a link was created out of the tree");
+    for n in ["esc", "esc/evil", "later"] {
+        assert!(fs::symlink_metadata(dst.join(n)).is_err(), "the link {n} was kept");
+    }
+    for n in ["x/up", "esc2"] {
+        assert!(fs::symlink_metadata(dst.join(n)).is_ok_and(|m| m.file_type().is_symlink()), "{n} was dropped");
+    }
+    assert_eq!(fs::read_to_string(dst.join("in")).unwrap(), "a");
+}
+
+/// The marker of a finished download is a file of its own: a downloaded repository that has an entry of that name,
+/// a link to a file of another cached commit say, does not make the runner write through it.
+#[cfg(unix)]
+#[test]
+fn download_marker_is_not_written_through_a_link() {
+    let (sha, other) = ("a".repeat(40), "b".repeat(40));
+    let h = |typeflag, name: String, linkname: String, size| Header {
+        typeflag,
+        name,
+        linkname,
+        size,
+        mode: 0o644,
+        ..Header::default()
+    };
+    let top = "owner-repo-aaaaaaa";
+    let tarball = tar_gz_of(&[
+        (h(archive::TYPE_REG, format!("{top}/action.yml"), String::new(), 1), b"x"),
+        (h(archive::TYPE_DIR, format!("{top}/x/"), String::new(), 0), b""),
+        (h(archive::TYPE_SYMLINK, format!("{top}/x/up"), "..".into(), 0), b""),
+        (
+            h(archive::TYPE_SYMLINK, format!("{top}/.jactionlint-complete"), format!("x/up/../{other}/action.yml"), 0),
+            b"",
+        ),
+    ]);
+    let (sha2, tb) = (sha.clone(), tarball.clone());
+    let srv = TestServer::new(move |r| match r.path.as_str() {
+        p if p == format!("/owner/repo/tar.gz/{sha2}") => (200, vec![], tb.clone()),
+        _ => (404, vec![], Vec::new()),
+    });
+    let _b = Bases::set(&srv.url);
+    let state = TempDir::new();
+    let victim = state.0.join("actions/owner/repo").join(&other);
+    fs::create_dir_all(&victim).unwrap();
+    fs::write(victim.join("action.yml"), "runs:\n  using: composite\n").unwrap();
+    fs::write(victim.join(".jactionlint-complete"), "").unwrap();
+    let (dir, _) = fetch_repo_with(&Context::background(), &state.0, "owner", "repo", &sha, "").unwrap();
+    assert_eq!(fs::read_to_string(victim.join("action.yml")).unwrap(), "runs:\n  using: composite\n");
+    let m = fs::symlink_metadata(dir.join(".jactionlint-complete")).unwrap();
+    assert!(m.is_file(), "the marker is not a plain file");
+
+    // a marker that the archive brings as a plain file is replaced, not an error
+    let d = TempDir::new();
+    fs::write(d.0.join(".jactionlint-complete"), "x").unwrap();
+    write_marker(&d.0).unwrap();
+    assert_eq!(fs::read_to_string(d.0.join(".jactionlint-complete")).unwrap(), "");
+    // and one that is a link inside the download is not written through
+    fs::write(d.0.join("action.yml"), "x").unwrap();
+    fs::remove_file(d.0.join(".jactionlint-complete")).unwrap();
+    std::os::unix::fs::symlink("action.yml", d.0.join(".jactionlint-complete")).unwrap();
+    write_marker(&d.0).unwrap();
+    assert_eq!(fs::read_to_string(d.0.join("action.yml")).unwrap(), "x");
+    assert!(fs::symlink_metadata(d.0.join(".jactionlint-complete")).unwrap().is_file());
+}
+
 /// The limits on the number of entries and their size.
 #[test]
 fn extract_limits() {

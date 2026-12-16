@@ -245,8 +245,7 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
     if fs::metadata(stage.0.join("bin").join("node")).is_err() {
         return Err("the Node.js archive has no bin/node".to_string());
     }
-    let marker = stage.0.join(".jactionlint-complete");
-    fs::write(&marker, b"").map_err(|e| path_error("open", &marker, &e))?;
+    crate::fetch::write_marker(&stage.0)?;
     // The tool cache is shared between jobs and runs: a release that another one installed meanwhile is kept, since
     // a job may be running it, and this download is dropped.
     crate::fetch::publish(&stage.0, &dest, &parent)?;
