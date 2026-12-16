@@ -166,7 +166,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later
   use only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the
   `if:` of the download or of the use) and stops the job when it fails (no `continue-on-error`), and the use is not
-  one that runs after a failure (`always()`, `failure()`, `cancelled()` in its `if:`). A check in a `parallel:` group
+  one that may run after a failure (`always()`, `failure()` or `cancelled()` in its `if:`, or `success()` that is
+  negated, compared or beside `||`, like `!success()`). A check in a `parallel:` group
   runs beside the other steps of the group, so it holds back only the steps after the group. A check whose script
   handles the failure of every check it makes (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then ...; fi`) and
   has no `exit`, `return` or `false` that fails the step does not stop the job either. A download step that

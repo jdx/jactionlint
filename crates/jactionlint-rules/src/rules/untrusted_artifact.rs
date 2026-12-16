@@ -1,7 +1,8 @@
 //! The port of rule_untrusted_artifact.go: `workflow_run` workflows that use an artifact of the triggering run
 //! without validating it.
 
-use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use jactionlint_core::gofmt::{go_equal_fold, go_quote, go_to_lower};
+use jactionlint_expr::{ExprNode, LogicalOpKind};
 use jactionlint_shell::runscript::Command;
 use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, contains_expression};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
@@ -153,8 +154,8 @@ use super::untrusted::code::{script_validates, validation_failure_stops};
 /// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
 /// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used`; it stops
 /// the job when it fails unless `continue-on-error` is set or its script swallows the failure of its checks (see
-/// [`validation_failure_stops`]); and `used` is skipped after a failure unless its condition calls `always()`,
-/// `failure()` or `cancelled()`. v2 takes any step that validates for a check.
+/// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). v2 takes any
+/// step that validates for a check.
 fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
     if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
         return false;
@@ -162,11 +163,8 @@ fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
     if !validation_failure_stops(check) {
         return false;
     }
-    if let Some(u) = &used.if_ {
-        let (exprs, ok) = condition_exprs(Some(u));
-        if ok && calls_status_function(&exprs, false) {
-            return false;
-        }
+    if used.if_.as_ref().is_some_and(runs_after_failure) {
+        return false;
     }
     let Some(cond) = &check.if_ else { return true };
     let norm = |s: &Str| {
@@ -177,6 +175,37 @@ fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
     let c = norm(cond);
     matches!(c.as_str(), "success()" | "always()" | "!cancelled()")
         || [dl, used].iter().any(|s| s.if_.as_ref().is_some_and(|i| norm(i) == c))
+}
+
+/// The condition of a step may let it run after an earlier step failed. Without a status function GitHub adds
+/// `success()` to it, so the step is skipped. With one, the step is skipped only when the condition is a single
+/// expression that requires a bare `success()`: the whole expression or one operand of its top-level `&&`. Any other
+/// call of a status function may be true after the failure: `always()`, `failure()`, `cancelled()`, and `success()`
+/// that is negated, compared or one side of `||` (`!success()`, `success() == false`, `success() || x`). A condition
+/// that cannot be parsed may run too.
+fn runs_after_failure(cond: &Str) -> bool {
+    let (exprs, ok) = condition_exprs(Some(cond));
+    if !ok {
+        return true; // unknown
+    }
+    if !calls_status_function(&exprs, true) {
+        return false;
+    }
+    if exprs.len() != 1 || (cond.contains_expression() && !cond.is_expression_assigned()) {
+        return true;
+    }
+    !requires_success(&exprs[0])
+}
+
+/// The expression is false whenever `success()` is: it is `success()` or a `&&` with such an operand.
+fn requires_success(e: &ExprNode) -> bool {
+    match e {
+        ExprNode::FuncCall { callee, args, .. } => args.is_empty() && go_equal_fold(callee, "success"),
+        ExprNode::LogicalOp { kind: LogicalOpKind::And, left, right } => {
+            requires_success(left) || requires_success(right)
+        }
+        _ => false,
+    }
 }
 
 /// `downloadOf`: the download of artifacts from another run that the step makes.
@@ -471,3 +500,38 @@ pub static FACTORY: RuleFactory = RuleFactory {
         vec![Box::new(r)]
     },
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_runs_after_failure() {
+        let runs = |c: &str| runs_after_failure(&Str { value: c.to_string(), ..Str::default() });
+        for c in [
+            "github.ref == 'refs/heads/main'",
+            "success()",
+            "${{ success() }}",
+            "Success() && github.ref == 'refs/heads/main'",
+            "github.ref == 'refs/heads/main' && (success() && always())",
+        ] {
+            assert!(!runs(c), "{c}");
+        }
+        for c in [
+            "always()",
+            "failure()",
+            "!cancelled()",
+            "!success()",
+            "${{ !success() }}",
+            "success() == false",
+            "false == success()",
+            "success() != true",
+            "!(success() && github.ref == 'refs/heads/main')",
+            "success() || github.ref == 'refs/heads/main'",
+            "${{ success() }} && ${{ github.ref == 'refs/heads/main' }}",
+            "success(",
+        ] {
+            assert!(runs(c), "{c}");
+        }
+    }
+}

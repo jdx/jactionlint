@@ -200,6 +200,12 @@ fn a_check_of_an_artifact_must_run() {
     assert_eq!(lint("        if: matrix.os == 'linux'\n", ""), ["9"]);
     assert_eq!(lint("        continue-on-error: true\n", ""), ["9"]);
     assert_eq!(lint("", "        if: always()\n"), ["9"]);
+    // success() that is negated or compared is true after the failure of the check
+    assert_eq!(lint("", "        if: success()\n"), [""; 0]);
+    assert_eq!(lint("", "        if: ${{ success() && github.ref == 'refs/heads/main' }}\n"), [""; 0]);
+    assert_eq!(lint("", "        if: ${{ !success() }}\n"), ["9"]);
+    assert_eq!(lint("", "        if: success() == false\n"), ["9"]);
+    assert_eq!(lint("", "        if: success() || github.ref == 'refs/heads/main'\n"), ["9"]);
 }
 
 /// A `github-script` that checks the permission of the user is a gate when it throws, fails or exits with a status
