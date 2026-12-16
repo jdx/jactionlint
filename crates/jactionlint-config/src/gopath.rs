@@ -94,6 +94,13 @@ pub fn slash_clean(p: &str) -> String {
     imp::clean(p, false)
 }
 
+/// `filepath.IsLocal`: the path is relative, not empty, and stays below the directory it is evaluated in. On Windows
+/// `\` separates too, a path rooted in the drive or with a colon is not local, and neither is a reserved device name
+/// (`NUL`, `COM1`, ...).
+pub fn is_local(p: &str) -> bool {
+    imp::is_local(p, WINDOWS)
+}
+
 /// The functions of `internal/filepathlite` and `path/filepath`, for Unix (`win` false) or Windows (`win` true).
 mod imp {
     use jactionlint_core::gofmt::go_equal_fold;
@@ -435,6 +442,54 @@ mod imp {
         rel(base, target, win).map(|r| to_slash(&r, win))
     }
 
+    /// `IsLocal`.
+    pub(super) fn is_local(path: &str, win: bool) -> bool {
+        if path.is_empty() || is_sep(path.as_bytes()[0], win) {
+            return false;
+        }
+        // Windows: colons are only valid when marking a drive letter ("C:foo"), which is not local either
+        if win && path.contains(':') {
+            return false;
+        }
+        let mut has_dots = false;
+        for part in path.split(|c: char| c.is_ascii() && is_sep(c as u8, win)) {
+            if part == "." || part == ".." {
+                has_dots = true;
+            }
+            if win && is_reserved_name(part) {
+                return false;
+            }
+        }
+        let path = if has_dots { clean(path, win) } else { path.to_string() };
+        let up = if win { "..\\" } else { "../" };
+        !(path == ".." || path.starts_with(up))
+    }
+
+    /// `isReservedName`: a Windows device name, with any extension. Go asks Windows whether a reserved name with an
+    /// extension (`CON.txt`) is still reserved, which it no longer is since Windows 11; such a name is taken as
+    /// reserved here, which only makes fewer paths local.
+    fn is_reserved_name(name: &str) -> bool {
+        let base = match name.find([':', '.']) {
+            Some(i) => &name[..i],
+            None => name,
+        };
+        is_reserved_base_name(base.trim_end_matches(' '))
+    }
+
+    /// `isReservedBaseName`.
+    fn is_reserved_base_name(name: &str) -> bool {
+        let b = name.as_bytes();
+        let upper3 = || b[..3].to_ascii_uppercase();
+        if b.len() == 3 && matches!(upper3().as_slice(), b"CON" | b"PRN" | b"AUX" | b"NUL") {
+            return true;
+        }
+        if b.len() >= 4 && matches!(upper3().as_slice(), b"COM" | b"LPT") {
+            return (b.len() == 4 && b[3].is_ascii_digit() && b[3] != b'0')
+                || matches!(&name[3..], "\u{b2}" | "\u{b3}" | "\u{b9}");
+        }
+        name.eq_ignore_ascii_case("CONIN$") || name.eq_ignore_ascii_case("CONOUT$")
+    }
+
     /// [`rel_slash`] when the target is not outside the base.
     pub(super) fn rel_slash_inside(base: &str, target: &str, win: bool) -> Option<String> {
         rel_slash(base, target, win).filter(|r| r != ".." && !r.starts_with("../"))
@@ -608,6 +663,66 @@ mod tests {
         assert_eq!(slash_dir(".github/actions/a/action.yml"), ".github/actions/a");
         assert_eq!(slash_dir("action.yml"), ".");
         assert_eq!(slash_clean("./a//b/../c/"), "a/c");
+    }
+
+    #[test]
+    fn is_local_like_go() {
+        // islocaltests of path/filepath, on every platform
+        for (p, want) in [
+            ("", false),
+            (".", true),
+            ("..", false),
+            ("../a", false),
+            ("/", false),
+            ("/a", false),
+            ("/a/../..", false),
+            ("a", true),
+            ("a/../a", true),
+            ("a/", true),
+            ("a/.", true),
+            ("a/./b/./c", true),
+            ("a/../b:/../../c", false),
+        ] {
+            assert_eq!(imp::is_local(p, false), want, "unix {p:?}");
+            assert_eq!(imp::is_local(p, true), want, "windows {p:?}");
+        }
+        // winislocaltests: local on Unix, where `\`, `:` and device names are characters of names
+        for (p, want) in [
+            ("NUL", false),
+            ("nul", false),
+            ("nul ", false),
+            ("nul.", false),
+            ("a/nul:", false),
+            ("a/nul : a", false),
+            ("com0", true),
+            ("com1", false),
+            ("com9", false),
+            ("com\u{b9}", false),
+            ("com\u{b2}", false),
+            ("com\u{b3}", false),
+            ("com\u{b9} : a", false),
+            ("cOm1", false),
+            ("lpt1", false),
+            ("LPT1", false),
+            ("lpt\u{b3}", false),
+            ("./nul", false),
+            (r"\", false),
+            (r"\a", false),
+            ("C:", false),
+            (r"C:\a", false),
+            (r"..\a", false),
+            ("a/../c:", false),
+            ("CONIN$", false),
+            ("conin$", false),
+            ("CONOUT$", false),
+            ("conout$", false),
+            ("dollar$", true),
+        ] {
+            assert_eq!(imp::is_local(p, true), want, "windows {p:?}");
+            assert!(imp::is_local(p, false), "unix {p:?}");
+        }
+        assert!(!imp::is_local(r"a\..\..\b", true));
+        assert!(imp::is_local(r"a\..\b", true));
     }
 
     #[test]
