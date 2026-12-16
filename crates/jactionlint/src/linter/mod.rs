@@ -35,7 +35,7 @@ use context::FindingContext;
 use ignores::IgnoreRun;
 
 use crate::diagnostic::{fill_region, source_lines};
-use crate::format::{FileResult, Printer, PrinterOptions, RunInfo};
+use crate::format::{FileResult, PrintError, Printer, PrinterOptions, RunInfo};
 use crate::output::Output;
 use crate::project::{Project, Projects, is_actions_lock_path, is_dependabot_path};
 
@@ -141,6 +141,14 @@ impl std::error::Error for LintError {}
 impl From<String> for LintError {
     fn from(message: String) -> LintError {
         LintError::new(message)
+    }
+}
+
+/// A Go template of v2 in `--format` which Tera parses but cannot run is a wrong option (status 2), as one which Tera
+/// does not parse is; any other failure to print stops the run (status 3), as in v2.
+impl From<PrintError> for LintError {
+    fn from(e: PrintError) -> LintError {
+        if e.go_template() { LintError::usage(e.0) } else { LintError::new(e.0) }
     }
 }
 
@@ -718,7 +726,7 @@ impl Linter {
     /// Prints the results with the notes which follow them on the log.
     fn print(&self, results: &[FileResult]) -> Result<(), LintError> {
         let mut out = self.out.clone();
-        self.printer.print(&mut out, results, &self.run_info()).map_err(|e| LintError::new(e.0))?;
+        self.printer.print(&mut out, results, &self.run_info()).map_err(LintError::from)?;
         self.report_baseline_note(results);
         self.report_run_hint(results);
         Ok(())
@@ -1377,6 +1385,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn go_template_which_fails_while_it_runs_is_a_usage_error() {
+        // `{{ getVersion | json }}` parses as Tera, so Linter::new takes it; the run fails while printing and the
+        // command exits with status 2, as it does for a v2 template which Tera does not parse
+        let lint = |format: &str| {
+            let opts = LinterOptions { format: format.into(), config: Some(Config::default()), ..Default::default() };
+            let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+            l.lint(
+                "test.yaml",
+                b"on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+                None,
+            )
+            .unwrap_err()
+        };
+        let e = lint("{{ getVersion | json }}");
+        assert!(e.usage, "{e}");
+        assert!(e.message.contains("may be a Go template of jactionlint v2"), "{e}");
+        // A Tera template which fails while it runs and does not look like v2 stops the run with status 3
+        let e = lint("{{ nope }}");
+        assert!(!e.usage, "{e}");
     }
 
     #[test]
