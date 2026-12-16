@@ -187,6 +187,72 @@ fn shares_after_a_slow_check() {
     }
 }
 
+/// Concurrent lookups can finish out of order: a check that found the repository public but was slow to answer does
+/// not replace what a newer request found. The file waits for a check that is held back at the server; meanwhile the
+/// repository turns private and a newer request (the repository endpoint, a 404 or a 403) sees it so. The older check
+/// then answers "public": nothing gets shared, and the run still knows the repository is private.
+#[test]
+fn an_older_check_does_not_replace_a_newer_one() {
+    for newer in ["private", "404", "403"] {
+        let f = FakeGitHub::new();
+        let (sent_tx, sent_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let sent_tx = Mutex::new(sent_tx);
+        let release_rx = Mutex::new(release_rx);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        f.handle("/repos/o/r", move |_| {
+            if c2.fetch_add(1, Ordering::SeqCst) == 0 {
+                // The server saw the repository public, then the answer took its time
+                sent_tx.lock().unwrap().send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+                return Resp::ok(r#"{"private":false,"visibility":"public","default_branch":"main"}"#);
+            }
+            match newer {
+                "private" => Resp::ok(r#"{"private":true,"visibility":"private","default_branch":"main"}"#),
+                "404" => Resp::not_found(),
+                _ => Resp::with(403, r#"{"message":"Resource not accessible"}"#),
+            }
+        });
+        f.json("/repos/o/r/contents/action.yml", &super::files::contents_json("name: secret\n"));
+        let dir = f.tempdir();
+        let t0 = SystemTime::now();
+        let now = Arc::new(Mutex::new(t0));
+        let mut a = f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: "a".into(), ..o() });
+        let n2 = now.clone();
+        a.now = Arc::new(move || *n2.lock().unwrap());
+
+        std::thread::scope(|s| {
+            let slow = s.spawn(|| a.file_content(&Ctx::new(), "o", "r", "v1", "action.yml"));
+            sent_rx.recv().unwrap(); // the check of the file is out
+            *now.lock().unwrap() = t0 + MINUTE;
+            let _ = a.repository(&Ctx::new(), "o", "r"); // newer, and it lands first
+            release_tx.send(()).unwrap();
+            slow.join().unwrap().unwrap();
+        });
+        // A 403 is asked once more without the token
+        assert!(calls.load(Ordering::SeqCst) >= 2, "{newer}");
+
+        let later = t0 + MINUTE + Duration::from_secs(1);
+        for tok in ["", "b"] {
+            let c = at(
+                f.client(HttpGitHubOptions {
+                    cache_dir: dir.clone(),
+                    ttl: HOUR,
+                    token: tok.into(),
+                    offline: true,
+                    ..o()
+                }),
+                later,
+            );
+            let r = c.file_content(&Ctx::new(), "o", "r", "v1", "action.yml");
+            assert!(not_cached(r), "{newer}, token {tok:?}: an older check let the file be shared");
+            let r = c.repository(&Ctx::new(), "o", "r");
+            assert!(not_cached(r), "{newer}, token {tok:?}: an older check let the repository be shared");
+        }
+    }
+}
+
 const SCAN_BODY: &str = r#"{"data":{"repository":{"refs":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"name":"b","compare":{"status":"DIVERGED"}}]}}}}"#;
 
 /// The GraphQL scan follows the same wait and stale policy as the REST requests when the limit is used up.

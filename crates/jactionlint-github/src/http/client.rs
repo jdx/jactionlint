@@ -236,6 +236,9 @@ pub struct HttpGitHubClient {
     pub(crate) sleep: Sleep,
     pub(crate) jitter: Jitter,
     state: Mutex<State>,
+    /// Held while a shared copy is written or removed after a look at the visibility, so that a denial which lands
+    /// in between cannot be undone by a copy decided before it.
+    sharing: Mutex<()>,
 }
 
 /// `parseAPIURL` as a [`Url`].
@@ -486,6 +489,7 @@ impl HttpGitHubClient {
             sleep: Arc::new(sleep_context),
             jitter: Arc::new(jitter_backoff),
             state: Mutex::new(State { token: o.token.clone(), ..State::default() }),
+            sharing: Mutex::new(()),
         };
         if !o.token.is_empty() && !token_is_safe_to_send(&c.base) {
             c.state.get_mut().unwrap().token.clear();
@@ -737,6 +741,7 @@ impl HttpGitHubClient {
         }
         if denied && is_self {
             // Not visible to this token any more: whatever was shared about it goes
+            let _sharing = self.sharing.lock().unwrap();
             self.set_visibility(&format!("{owner}/{repo}").to_lowercase(), false, Some(self.now()));
             self.cache_remove(&cache_key(&self.shared_scope(), u));
         }
@@ -804,6 +809,7 @@ impl HttpGitHubClient {
                 }
             }
         }
+        let _sharing = self.sharing.lock().unwrap();
         match self.visibility_of(&id) {
             Some(f) if f.public && self.visibility_current(&id) && (is_self || self.confirms(&id, e.fetched)) => {
                 let mut shared = e.clone();
@@ -832,8 +838,18 @@ impl HttpGitHubClient {
         age < dur_nanos(SHARED_VISIBILITY_TTL) && age > -MINUTE
     }
 
+    /// Records what the server said about the visibility of a repository at `at`, unless an observation already
+    /// recorded is newer. Concurrent lookups finish in any order: a check that saw the repository public and was slow
+    /// to answer must not replace what a newer check or denial saw. On a tie "private" stays, the cautious choice.
+    /// v2 replaces the fact whatever its age.
     fn set_visibility(&self, id: &str, public: bool, at: Option<SystemTime>) {
-        self.state.lock().unwrap().visibility.insert(id.to_string(), VisibilityFact { public, at });
+        let mut st = self.state.lock().unwrap();
+        if let Some(old) = st.visibility.get(id)
+            && (old.at > at || (old.at == at && !old.public))
+        {
+            return;
+        }
+        st.visibility.insert(id.to_string(), VisibilityFact { public, at });
     }
 
     /// `waitOutRateLimit`: a limit which ends within the maximum wait is waited for (`Ok(None)`); one which ends later
