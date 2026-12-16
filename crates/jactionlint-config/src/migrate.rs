@@ -191,25 +191,21 @@ fn flow_mapping_last_entry_end(lines: &[&str], line: usize, column: usize) -> Op
     None
 }
 
-/// The lines of the source as the YAML parser numbers them, each with the line break which ends it: `\r\n`, `\r` or
-/// `\n`. The last line ends with an empty break.
+/// The lines of the source as the YAML parser numbers them, each with the line break which ends it: `\r\n`, `\r`,
+/// `\n`, or one of NEL, LS and PS, which libyaml counts as line breaks too (`is_break`). The last line ends with an
+/// empty break.
 fn split_lines(src: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut start = 0;
-    let b = src.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let len = match b[i] {
-            b'\r' if b.get(i + 1) == Some(&b'\n') => 2,
-            b'\r' | b'\n' => 1,
-            _ => {
-                i += 1;
-                continue;
-            }
+    let mut it = src.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let len = match c {
+            '\r' if it.next_if(|&(_, c)| c == '\n').is_some() => 2,
+            '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}' => c.len_utf8(),
+            _ => continue,
         };
         out.push((&src[start..i], &src[i..i + len]));
-        i += len;
-        start = i;
+        start = i + len;
     }
     out.push((&src[start..], ""));
     out
@@ -343,8 +339,8 @@ pub fn migrate_config(input: &str) -> Result<(String, Vec<String>), String> {
         return Err("could not migrate the config: its lines do not match its YAML".to_string());
     }
     let ls = Lines { text: lines.clone(), in_scalar };
-    // The line break of the lines the migration writes: the first one of the file
-    let nl = split.iter().map(|(_, b)| *b).find(|b| !b.is_empty()).unwrap_or("\n");
+    // The line break of the lines the migration writes: the first `\n`, `\r\n` or `\r` of the file
+    let nl = split.iter().map(|(_, b)| *b).find(|b| matches!(*b, "\n" | "\r\n" | "\r")).unwrap_or("\n");
     // The line numbers of the parser must index the lines
     let in_range = |n: &Node| n.line >= 1 && lines.get(n.line - 1).is_some_and(|l| l.chars().count() >= n.column);
     if !pairs.iter().all(|(k, _)| in_range(k)) {
@@ -815,6 +811,11 @@ paths:
                 "require-shell: true\nconfig-variables: [\n  A\n]\n",
                 "rules:\n  require-shell: error\nconfig-variables: [\n  A\n]\n",
             ),
+            ("rules: {\n}\nrequire-shell: true\n", "rules:\n  require-shell: error\n"),
+            (
+                "rules:\n  unpinned-uses: {\n    level: warn\n}\nrequire-shell: true\n",
+                "rules:\n  unpinned-uses: {\n    level: warn\n}\n  require-shell: error\n",
+            ),
         ] {
             let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
             assert_eq!(out, want, "{src:?}");
@@ -839,6 +840,24 @@ paths:
             let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
             assert_eq!(out, want, "{src:?}");
         }
+    }
+
+    /// NEL, LS and PS are line breaks for libyaml, also in a quoted scalar, which keeps them as they are written
+    #[test]
+    fn unicode_line_breaks() {
+        for lb in ["\u{85}", "\u{2028}", "\u{2029}"] {
+            let src = format!("self-hosted-runner:\n  labels: [\"x{lb}  y\"]\nrequire-shell: true\n");
+            let (out, migrated) = migrate_config(&src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(migrated, ["require-shell"], "{src:?}");
+            assert_eq!(
+                out,
+                format!("self-hosted-runner:\n  labels: [\"x{lb}  y\"]\nrules:\n  require-shell: error\n"),
+                "{src:?}"
+            );
+        }
+        // The lines the migration writes end with `\n`, as in v2
+        let (out, _) = migrate_config("# a\u{85}require-shell: true\u{85}").unwrap();
+        assert_eq!(out, "# a\nrules:\n  require-shell: error\n");
     }
 
     #[test]
