@@ -101,11 +101,14 @@ pub(crate) fn rel(basepath: &str, targ: &str) -> Option<String> {
 /// `inDir`: whether `p` is `root` or inside it, lexically. filepath.Rel of the platform, as in v2: on Windows `\`
 /// separates too and the volumes are compared without regard to case.
 pub(crate) fn in_dir(root: &str, p: &str) -> bool {
-    use jactionlint_config::gopath;
-    match gopath::rel(root, p) {
-        Some(r) => r != ".." && !r.starts_with(&format!("..{}", gopath::SEPARATOR)),
-        None => false,
-    }
+    jactionlint_config::gopath::rel(root, p).is_some_and(|r| !leaves_dir(&r))
+}
+
+/// Whether a relative path, as [`rel`] or `filepath.Rel` make it, leaves the directory it is relative to: its first
+/// component is `..`. A name that only starts with two dots, such as `..foo`, is in the directory.
+pub(crate) fn leaves_dir(r: &str) -> bool {
+    let sep = jactionlint_config::gopath::SEPARATOR;
+    r == ".." || r.starts_with("../") || r.strip_prefix("..").is_some_and(|rest| rest.starts_with(sep))
 }
 
 /// `filepath.EvalSymlinks` of a path that exists: the real path (not a verbatim one on Windows).

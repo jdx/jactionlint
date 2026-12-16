@@ -71,6 +71,11 @@ fn rel_to_the_workspace() {
     assert_eq!(rel(w, &format!("{w}{sep}dist{sep}a")), "dist/a");
     assert_eq!(rel(w, other), other);
     assert_eq!(rel(w, "dist/**"), "dist/**");
+    // a name that starts with two dots is in the workspace (v2 kept the absolute path, which matches nothing)
+    assert_eq!(rel(w, &format!("{w}{sep}..foo")), "..foo");
+    assert_eq!(rel(w, &format!("{w}{sep}..cache{sep}f")), "..cache/f");
+    let up = format!("{w}{sep}..{sep}x");
+    assert_eq!(rel(w, &up), up);
 }
 
 #[cfg(unix)]
@@ -362,6 +367,31 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
     assert_eq!(copy_upload(&w, &src, &root, &join2(&art, "c/d")).unwrap(), 6);
     assert_eq!(std::fs::read_to_string(join2(&art, "c/d")).unwrap(), "public");
     assert_eq!(std::fs::metadata(join2(&art, "c/d")).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+/// A name at the root of the workspace that starts with two dots (`..foo`, a hidden file to upload with
+/// `include-hidden-files`) is a name in it, not its parent: it is uploaded. A path that does leave it is refused.
+#[cfg(unix)]
+#[test]
+fn upload_of_a_name_that_starts_with_two_dots() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, art) = (join2(&root, "w"), join2(&root, "art"));
+    write(&w, "..foo", "foo");
+    write(&w, "..cache/file", "cached");
+    write(&root, "x", "outside");
+    for (f, n) in [("..foo", 3), ("..cache/file", 6)] {
+        let src = resolve_inside(&w, f).unwrap();
+        assert_eq!(copy_upload(&w, &src, &root, &join2(&art, f)), Ok(n), "{f}");
+        assert_eq!(std::fs::read(join2(&art, f)).unwrap().len() as u64, n, "{f}");
+    }
+    let err = copy_upload(&w, &join2(&root, "x"), &root, &join2(&art, "x")).unwrap_err();
+    assert_eq!(err, format!("{root}/x is not under {w}"));
+    assert!(copy_upload(&w, &join2(&w, "..foo"), &root, &join2(&root, "../out")).is_err(), "wrote out of the base");
+    assert!(std::fs::metadata(join2(&art, "x")).is_err());
+    // the whole upload, as the step makes it
+    let (files, _) = upload_files(&w, &["..foo", "..cache/"], true);
+    assert_eq!(files, s(&["..cache/file", "..foo"]));
 }
 
 /// With `--in-place` a step can write the run directory, so the directory of the artifacts, or one of an artifact,

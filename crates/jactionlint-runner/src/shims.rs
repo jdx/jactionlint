@@ -18,7 +18,9 @@ use crate::hashfiles::glob_match;
 use crate::job::{JobRun, StepResult};
 use crate::printer::Label;
 use crate::step::{Effects, Emit, github_str};
-use crate::util::{dir, equal_fold, in_dir, join2, lower, os_text, path_error, rel as filepath_rel, trim_space};
+use crate::util::{
+    dir, equal_fold, in_dir, join2, leaves_dir, lower, os_text, path_error, rel as filepath_rel, trim_space,
+};
 
 /// `shim`: runs a step in place of an action. None (Go's `handled == false`) when it cannot do what the inputs ask,
 /// and then the real action runs.
@@ -144,13 +146,14 @@ pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
 }
 
 /// `rel`: a path of a pattern relative to the workspace, when it is an absolute path inside it, with `/` (filepath.Rel
-/// and filepath.ToSlash of the platform: on Windows an absolute path has a volume, and `\` separates too).
+/// and filepath.ToSlash of the platform: on Windows an absolute path has a volume, and `\` separates too). A name
+/// that starts with two dots (`..foo`) is in the workspace; v2 kept such a path absolute, and it matched nothing.
 fn rel(work: &str, p: &str) -> String {
     use jactionlint_config::gopath;
     let p = p.strip_prefix("./").unwrap_or(p);
     if gopath::is_abs(p)
         && let Some(r) = gopath::rel(work, p)
-        && !r.starts_with("..")
+        && !leaves_dir(&r)
     {
         return gopath::to_slash(&r);
     }
@@ -351,14 +354,14 @@ fn shim_upload_artifact(
 /// machine. v2 opens both by name, through such links.
 fn copy_upload(real_root: &str, src: &str, base: &str, dst: &str) -> Result<u64, String> {
     let r = jactionlint_config::gopath::rel(real_root, src)
-        .filter(|r| !r.starts_with(".."))
+        .filter(|r| !leaves_dir(r))
         .ok_or_else(|| format!("{src} is not under {real_root}"))?;
     let mut input = cache::open_beneath(real_root, &r).map_err(|e| format!("cannot upload {src}: {e}"))?;
     let st = input.metadata().map_err(|e| path_error("stat", src, &e))?;
     #[cfg(unix)]
     let mut out = {
         use std::os::unix::fs::PermissionsExt;
-        let Some(r) = filepath_rel(base, dst).filter(|r| !r.starts_with("..")) else {
+        let Some(r) = filepath_rel(base, dst).filter(|r| !leaves_dir(r)) else {
             return Err(format!("{dst} is not under {base}"));
         };
         let d = crate::util::BeneathDir::open(base, &dir(&r), true).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
@@ -396,7 +399,7 @@ fn reserve_artifact(
         || Err(format!("an artifact named {} already exists (pass overwrite: true to replace it)", go_quote(name)));
     #[cfg(unix)]
     {
-        let Some(r) = filepath_rel(base, &dir(dest)).filter(|r| !r.starts_with("..")) else {
+        let Some(r) = filepath_rel(base, &dir(dest)).filter(|r| !leaves_dir(r)) else {
             return Err(format!("{dest} is not under {base}"));
         };
         let d = crate::util::BeneathDir::open(base, &r, true).map_err(|e| path_error("mkdir", &dir(dest), &e))?;
@@ -516,7 +519,7 @@ fn shim_download_artifact(
 /// artifact makes the download fail instead of reading a directory of this machine.
 #[cfg(unix)]
 fn open_artifacts(base: &str, root: &str, rel: &str) -> std::io::Result<crate::util::BeneathDir> {
-    let Some(r) = filepath_rel(base, root).filter(|r| !r.starts_with("..")) else {
+    let Some(r) = filepath_rel(base, root).filter(|r| !leaves_dir(r)) else {
         return Err(std::io::Error::other(format!("{root} is not under {base}")));
     };
     crate::util::BeneathDir::open(base, &join2(&r, rel), false)
