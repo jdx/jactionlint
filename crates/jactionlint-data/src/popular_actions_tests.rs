@@ -49,7 +49,9 @@ fn lookups() {
     assert_eq!(junit.deprecation_message, "Use \"files\" option instead.");
 
     assert!(is_outdated_popular_action("actions/checkout@v2"));
+    // Membership only: actions/checkout@v4 is not in the set, yet the runtime it declares was removed, as its doc says
     assert!(!is_outdated_popular_action("actions/checkout@v4"));
+    assert_eq!(popular_action_runtime("actions/checkout@v4"), Some("node20"));
     assert!(known_popular_action("actions/checkout@v2"));
     assert!(known_popular_action("actions/checkout@v4"));
     assert!(!known_popular_action("example/unknown@v1"));

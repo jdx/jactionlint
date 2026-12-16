@@ -65,8 +65,13 @@ pub fn popular_actions() -> &'static [(&'static str, PopularAction)] {
     POPULAR_ACTIONS
 }
 
-/// Whether the action of the spec is outdated: the runtime it declares, such as node12 or node16, is no longer
-/// available (`OutdatedPopularActionSpecs`). Case sensitive.
+/// Whether the spec is in the set of outdated popular actions (`OutdatedPopularActionSpecs`): the actions whose
+/// runner, such as node12 or node16, is no longer available, as the rule outdated-action-runner reports. Case
+/// sensitive.
+///
+/// It checks membership in that set only. `false` does not mean that the runtime the action declares is still
+/// available: `actions/checkout@v4` is not in the set, yet it declares node20, which GitHub removed (see
+/// [`popular_action_runtime`] and the rule deprecated-node-runtime).
 pub fn is_outdated_popular_action(spec: &str) -> bool {
     OUTDATED_POPULAR_ACTION_SPECS.binary_search(&spec).is_ok()
 }
