@@ -312,4 +312,56 @@ fn leaving_the_artifact_directory() {
     assert_eq!(lint("cd pr\n          ls\n          cd ..\n          find . -exec sh {} \\;"), ["9"]);
     assert_eq!(lint("cd pr\n          ./run.sh"), ["9"]);
     assert_eq!(lint(r#"awk 'BEGIN { system("cd pr && ./run.sh") }'"#), ["9"]);
+    // a write to the environment reads the artifact only from a command that may run in the directory
+    let env = "echo \"X=$(cat README)\" >> \"$GITHUB_ENV\"";
+    assert_eq!(lint(&format!("cd pr\n          ls\n          cd ..\n          {env}")), [""; 0]);
+    assert_eq!(lint(&format!("cd pr\n          {env}")), ["9"]);
+    assert_eq!(lint(&format!("cd pr\n          ls\n          cd .. || true\n          {env}")), ["9"]);
+    let read = "read -r X < README\n          echo \"X=$X\" >> \"$GITHUB_ENV\"";
+    assert_eq!(lint(&format!("cd pr\n          ls\n          cd ..\n          {read}")), [""; 0]);
+    assert_eq!(lint(&format!("cd pr\n          {read}")), ["9"]);
+}
+
+/// A path is read from where the command runs too: after `cd base` or with `working-directory: base`, `../pr/run.sh`
+/// is a file of `pr/`. v2 reads a path from the root of the workspace only (see "v3 differs from v2" in
+/// docs/rust-port.md).
+#[test]
+fn a_path_from_the_directory_of_the_command() {
+    let found = |cfg: &str, src: String| -> Vec<String> {
+        let case = serde_json::json!({"config": cfg, "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_006, &case)
+            .into_iter()
+            .filter(|f| !f.contains("[workflow-run-names]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    let checkout = |wd: &str, run: &str| {
+        found(
+            "rules:\n  untrusted-checkout: error\n",
+            format!(
+                "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n          path: pr\n      - run: |\n          {run}\n{wd}"
+            ),
+        )
+    };
+    let wd = "        working-directory: base\n";
+    assert_eq!(checkout("", "cd base\n          bash ../pr/run.sh"), ["8"]);
+    assert_eq!(checkout(wd, "bash ../pr/run.sh"), ["8"]);
+    assert_eq!(checkout(wd, "python3 ../pr/check.py"), ["8"]);
+    assert_eq!(checkout(wd, "python3 check.py ../pr"), [""; 0]); // a script of base/ reads pr/
+    assert_eq!(checkout(wd, "bash ../base2/run.sh"), [""; 0]);
+    assert_eq!(checkout("", "bash ../pr/run.sh"), [""; 0]); // out of the workspace
+
+    let artifact = |wd: &str, run: &str| {
+        found(
+            "rules:\n  untrusted-artifact: error\n",
+            format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: |\n          {run}\n{wd}"
+            ),
+        )
+    };
+    assert_eq!(artifact("", "cd base\n          bash ../pr/run.sh"), ["9"]);
+    assert_eq!(artifact(wd, "unzip ../pr/x.zip"), ["9"]);
+    assert_eq!(artifact(wd, "echo \"X=$(cat ../pr/id)\" >> \"$GITHUB_ENV\""), ["9"]);
+    assert_eq!(artifact(wd, "read -r X < ../pr/id\n          echo \"X=$X\" >> \"$GITHUB_ENV\""), ["9"]);
+    assert_eq!(artifact(wd, "unzip ../base2/x.zip"), [""; 0]);
 }

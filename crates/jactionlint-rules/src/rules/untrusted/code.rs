@@ -43,8 +43,9 @@ fn package_installer(name: &str) -> bool {
 }
 
 /// `runsFromOtherDir`: the command is an interpreter that runs a script from outside the directory, so the directory
-/// is only data in its arguments: `python3 base/check.py pr-head`.
-pub fn runs_from_other_dir(c: &Command, dir: &str) -> bool {
+/// is only data in its arguments: `python3 base/check.py pr-head`. `cwd` is where the command may run, see
+/// [`word_is_under_from`].
+pub fn runs_from_other_dir(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
     if dir.is_empty() || !c.wrappers.is_empty() {
         return false;
     }
@@ -59,7 +60,7 @@ pub fn runs_from_other_dir(c: &Command, dir: &str) -> bool {
         return false;
     }
     let script = normalize_dir(&p.value);
-    !script.is_empty() && !script.starts_with('-') && !word_is_under(Some(p), dir)
+    !script.is_empty() && !script.starts_with('-') && !word_is_under_from(p, dir, cwd)
 }
 
 /// `commandRunsCode`: the command may run code that is in the workspace: a script, a program, an interpreter, a build
@@ -162,9 +163,9 @@ pub fn names_code_of(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
     }
     if let Some(f) = workspace_file_of(c) {
         // the file of the option is what runs: data of the checkout in the arguments is not
-        return word_is_under(Some(&f), dir);
+        return word_is_under_from(&f, dir, cwd);
     }
-    (command_touches(c, dir) && !runs_from_other_dir(c, dir)) || inline_runs_code_from(c, dir, cwd)
+    (command_touches(c, dir, cwd) && !runs_from_other_dir(c, dir, cwd)) || inline_runs_code_from(c, dir, cwd)
 }
 
 /// A command that an inline `awk` or `sed` program starts runs code of the directory `dir`, read like a command of
@@ -1056,9 +1057,18 @@ pub fn word_is_under(w: Option<&Word>, dir: &str) -> bool {
     v == dir || v.starts_with(&format!("{dir}/"))
 }
 
-/// `commandTouches`: the command or the directory it runs in refers to the directory.
-pub fn command_touches(c: &Command, dir: &str) -> bool {
-    c.words.iter().any(|w| word_is_under(Some(w), dir))
+/// The word names the directory `dir` or something below it, read from the root of the workspace as v2 reads it, or
+/// from one of the directories `cwd` that the command may run in (`cd base && bash ../pr/run.sh`, `bash ../pr/run.sh`
+/// with `working-directory: base`). v2 reads it from the root only.
+pub fn word_is_under_from(w: &Word, dir: &str, cwd: &ScriptDir) -> bool {
+    word_is_under(Some(w), dir)
+        || (!dir.is_empty() && cwd.dirs().iter().any(|d| dir_of_word(w, Some(d)).is_some_and(|p| under_dir(&p, dir))))
+}
+
+/// `commandTouches`: the command or the directory it runs in refers to the directory. `cwd` is where the command may
+/// run, see [`word_is_under_from`].
+pub fn command_touches(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
+    c.words.iter().any(|w| word_is_under_from(w, dir, cwd))
 }
 
 /// `stepWorkdir`: the working directory of a run step, normalized.
@@ -1259,8 +1269,9 @@ mod tests {
         assert!(!command_runs_code(&first(r#"awk -F'|' '/a|b/ && x || y { print $1 }' data"#)));
         assert!(!command_runs_code(&first(r#"awk '{ printf "%s|%s\n", $1, $2 }' data"#)));
         assert!(!command_runs_code(&first(r#"awk '{ systems += $1 } # system("x")' data"#)));
-        assert!(runs_from_other_dir(&first("python3 base/check.py pr"), "pr"));
-        assert!(!runs_from_other_dir(&first("python3 pr/check.py"), "pr"));
+        let root = ScriptDir::new("");
+        assert!(runs_from_other_dir(&first("python3 base/check.py pr"), "pr", &root));
+        assert!(!runs_from_other_dir(&first("python3 pr/check.py"), "pr", &root));
     }
 
     /// What a run step runs of a checkout in `dir`.

@@ -8,7 +8,7 @@ use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
 use super::untrusted::code::{
     DirWalk, ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
-    step_workdir, under_dir, word_is_under,
+    step_workdir, under_dir, word_is_under_from,
 };
 use super::untrusted::conditions::{condition_is_guard, flatten_steps_group, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
@@ -344,7 +344,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
     e.run.as_ref()?;
     let analyzed = analyze_run(Some(e))?;
     let script = &analyzed.script;
-    let under = |c: &Command| dl.prefixes.iter().any(|p| command_touches(c, p));
+    let under = |c: &Command, cwd: &ScriptDir| dl.prefixes.iter().any(|p| command_touches(c, p, cwd));
     let wd = step_workdir(s);
     // find runs what it finds below where it looks, so it need not name the directory, and an inline program names it
     // in the commands it starts
@@ -352,53 +352,55 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
         if c.name == "find" {
             dl.prefixes.iter().any(|p| find_runs_code_from(c, p, cwd))
         } else {
-            under(c) || dl.prefixes.iter().any(|p| inline_runs_code_from(c, p, cwd))
+            under(c, cwd) || dl.prefixes.iter().any(|p| inline_runs_code_from(c, p, cwd))
         }
     };
     let mut walk = DirWalk::new(dl.prefixes.iter().map(String::as_str).collect(), &wd);
-    // whether a command of the script may run in the directory, for the writes to the environment, which are not
-    // linked to a place in the script
-    let mut in_dir = walk.in_dir();
+    // where each command of the script may run, and whether it may run in the directory, for the writes to the
+    // environment
+    let mut at: Vec<(bool, ScriptDir)> = Vec::with_capacity(script.commands.len());
     for (i, c) in script.commands.iter().enumerate() {
         walk.follow(script, i);
+        let here = walk.in_dir();
+        at.push((here, walk.cwd.clone()));
         if c.name == "cd" || c.name == "pushd" {
             continue;
         }
-        let here = walk.in_dir();
-        in_dir |= here;
-        if is_extraction(c) && (dl.raw || under(c) || here) {
+        if is_extraction(c) && (dl.raw || under(c, &walk.cwd) || here) {
             return Some(format!("extracts it with {}", go_quote(&c.name)));
         }
         if command_runs_code(c) && (here || runs_from(c, &walk.cwd)) {
             return Some(format!("runs it with {}", go_quote(&c.name)));
         }
     }
+    // a command reads the artifact: it names it, or reads a relative file where it may run in the directory
+    let reads = |k: usize| {
+        let (here, cwd) = &at[k];
+        let c = &script.commands[k];
+        under(c, cwd) || (*here && reads_relative_file(c))
+    };
     for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
         let writes = || Some(format!("writes its content to ${}", w.var));
         for &p in &w.producers {
-            let p = &script.commands[p];
-            if under(p) || (in_dir && reads_relative_file(p)) {
+            if reads(p) || script.commands[p].words.iter().any(|word| word.subs.iter().any(|&sub| reads(sub))) {
                 return writes();
             }
-            for word in &p.words {
-                for &sub in &word.subs {
-                    let sub = &script.commands[sub];
-                    if under(sub) || (in_dir && reads_relative_file(sub)) {
-                        return writes();
-                    }
-                }
-            }
         }
-        // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV
+        // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV. The places of a redirect are those of its command, or of
+        // the commands of its group; one attached to neither may be anywhere in the script
         for r in &script.redirects {
             if r.op != "<" {
                 continue;
             }
             let Some(t) = &r.target else { continue };
-            if in_dir && !t.value.starts_with('/') && !t.value.starts_with('~') && !t.dynamic() {
-                return writes();
-            }
-            if dl.prefixes.iter().any(|p| word_is_under(Some(t), p)) {
+            let cmds: Vec<usize> = r.cmd.into_iter().chain(r.inner.iter().copied()).collect();
+            let places: Vec<&(bool, ScriptDir)> =
+                if cmds.is_empty() { at.iter().collect() } else { cmds.iter().map(|&k| &at[k]).collect() };
+            let relative = !t.value.starts_with('/') && !t.value.starts_with('~') && !t.dynamic();
+            if places
+                .iter()
+                .any(|(here, cwd)| (*here && relative) || dl.prefixes.iter().any(|p| word_is_under_from(t, p, cwd)))
+            {
                 return writes();
             }
         }

@@ -156,9 +156,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **A `cd` out of a checkout.** For `untrusted-checkout` and `untrusted-artifact`, the commands after a `cd` or
   `pushd` into the directory of a checkout or a download run in it while it is one of the places they may run in (see
   the previous item): a `cd ..` or a `popd` out of it ends that, and `cd pr` from `base/` goes to `base/pr`. After a
-  move to a directory that is not known (`cd "$DIR"`), the commands run in it once a move named it, as in v2. v2 keeps
-  every command after a `cd` that names the directory in it, so it reported a command that ran elsewhere after the
-  script had left the directory.
+  move to a directory that is not known (`cd "$DIR"`), the commands run in it once a move named it, as in v2. This
+  holds for the commands whose output `untrusted-artifact` sees written to `$GITHUB_ENV`, `$GITHUB_PATH` or
+  `$GITHUB_OUTPUT` too (`cat README` after `cd ..` reads no file of the artifact). A path is also read from the
+  directories the command may run in, besides the root of the workspace: after `cd base` or with `working-directory:
+  base`, `bash ../pr/run.sh` runs a file of `pr/`. v2 keeps every command after a `cd` that names the directory in
+  it, so it reported a command that ran elsewhere after the script had left the directory, and reads a path from the
+  root of the workspace only, so it missed `../pr/run.sh` run from `base/`.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later
   use only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the
   `if:` of the download or of the use) and stops the job when it fails (no `continue-on-error`), and the use is not
