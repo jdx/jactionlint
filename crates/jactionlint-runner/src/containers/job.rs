@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jactionlint_expr::eval::Value;
@@ -432,9 +433,15 @@ impl JobContainer {
     }
 
     /// `execPolicy`: turns the policy of a step into the engine command that runs it in the job container.
+    /// The env file of each call has a name of its own: the steps of a job can run at the same time (`parallel`, a
+    /// background step), and two calls within one tick of the clock would otherwise share one, so that a step could
+    /// start with the environment of the other or without its file. v2 names it from the clock only.
     pub fn exec_policy(&self, pol: &Policy, dir: &str) -> Result<Policy, String> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let (env_list, client_env) = env_args(&self.files, &format!("exec-{}.env", base36(nanos)), &pol.env)?;
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let name = format!("exec-{}-{}.env", base36(nanos), base36(u128::from(seq)));
+        let (env_list, client_env) = env_args(&self.files, &name, &pol.env)?;
         let mut argv: Vec<String> = [self.eng.bin.as_str(), "exec", "-i", "-w", dir].map(String::from).into();
         argv.extend(env_list);
         argv.push(self.name.clone());

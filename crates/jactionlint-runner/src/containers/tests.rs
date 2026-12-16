@@ -278,6 +278,31 @@ fn exec_policy() {
     std::fs::remove_file(&file).unwrap();
 }
 
+/// Steps of one job that start at the same time (`parallel`, a background step) each get an env file of their own,
+/// with their own environment, even within one tick of the clock.
+#[test]
+fn exec_policy_env_files_are_per_call() {
+    let jc = Arc::new(container(Vec::new()));
+    let handles: Vec<_> = (0..16)
+        .map(|i| {
+            let jc = Arc::clone(&jc);
+            std::thread::spawn(move || {
+                let pol = Policy { argv: vec!["true".into()], env: vec![format!("STEP={i}")], ..Policy::default() };
+                (i, jc.exec_policy(&pol, "/w").unwrap().argv[6].clone())
+            })
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for h in handles {
+        let (i, file) = h.join().unwrap();
+        assert!(seen.insert(file.clone()), "two calls share {file}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("STEP={i}\n"), "{file}");
+    }
+    for file in seen {
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
 #[test]
 fn engine_detection() {
     assert_eq!(
