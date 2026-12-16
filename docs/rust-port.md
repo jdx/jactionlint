@@ -79,6 +79,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   with entries or a rule ID written as an alias in a block "rules" rather than write the entries in the wrong place.
   It also refuses a top-level key written as an alias (`*k : true`), whose lines it cannot tell, and a file whose
   bytes after the first document do not decode, which it would keep as they are; v2 writes the first document alone.
+  A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
+  editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
+  and the new entries of "rules" would differ, as in v2 nothing else changes.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).

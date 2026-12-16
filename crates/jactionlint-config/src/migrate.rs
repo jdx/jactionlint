@@ -6,7 +6,7 @@
 //! keys it migrates, the entries it writes and their order are those of v2 (see docs/rust-port.md).
 
 use jactionlint_core::gofmt::go_quote;
-use jactionlint_yaml::{Kind, Node, Style};
+use jactionlint_yaml::{Kind, Node, NodeRef, Style};
 
 use crate::config::{OptionValue, RuleConfig, parse_config_inner, yaml_error_message};
 use crate::construct::Ctor;
@@ -56,14 +56,36 @@ fn format_float_f(f: f64) -> String {
     if s.contains(['e', 'E']) { format!("{f:.0}") } else { s }
 }
 
-/// The 0-based index of the first of the comment lines right above the line (no blank line between), which yaml.v4
-/// takes as the head comment of the key on the line.
-fn head_comment_start(lines: &[&str], i: usize) -> usize {
-    let mut s = i;
-    while s > 0 && is_comment_or_blank(lines[s - 1]).0 {
-        s -= 1;
+/// The lines of the source with what the migration needs to know about each.
+struct Lines<'a> {
+    text: Vec<&'a str>,
+    /// Whether a scalar which starts on an earlier line goes on on the line (see
+    /// [`jactionlint_yaml::scalar_continuation_lines`]): such a line is never a comment or a blank line between two
+    /// entries, even when it looks like one (`# text` in a block scalar).
+    in_scalar: Vec<bool>,
+}
+
+impl Lines<'_> {
+    /// Whether the 0-based line is a comment line.
+    fn is_comment(&self, i: usize) -> bool {
+        !self.in_scalar.get(i).copied().unwrap_or(false) && is_comment_or_blank(self.text[i]).0
     }
-    s
+
+    /// Whether the 0-based line is a comment line or a blank line.
+    fn is_comment_or_blank(&self, i: usize) -> bool {
+        let (c, b) = is_comment_or_blank(self.text[i]);
+        !self.in_scalar.get(i).copied().unwrap_or(false) && (c || b)
+    }
+
+    /// The 0-based index of the first of the comment lines right above the line (no blank line between), which
+    /// yaml.v4 takes as the head comment of the key on the line.
+    fn head_comment_start(&self, i: usize) -> usize {
+        let mut s = i;
+        while s > 0 && self.is_comment(s - 1) {
+            s -= 1;
+        }
+        s
+    }
 }
 
 /// The text of the scalar node which starts at the 0-based line and column (in characters), after its tag and
@@ -202,19 +224,17 @@ fn is_document_marker(line: &str) -> bool {
 /// what nests in it, up to the key of the next entry. Comments and blank lines at its end are not in it; they go
 /// with the next key. Unlike the indentation of the lines, this also takes the end of a flow collection or a quoted
 /// scalar which goes back to the column of the key (`timeout-minutes: {` and `}`).
-fn pair_end(lines: &[&str], pairs: &[(&Node, &Node)], idx: usize) -> usize {
+fn pair_end(lines: &Lines, pairs: &[(&Node, &Node)], idx: usize) -> usize {
     let start = pairs[idx].0.line - 1;
     let limit = match pairs.get(idx + 1) {
         // A key which starts before this one is an alias of an earlier anchor (see `profile_value`)
         Some((k, _)) if k.line - 1 > start => k.line - 1,
-        Some(_) => return ignore_target_end(lines, start),
-        None => (start + 1..lines.len()).find(|&j| is_document_marker(lines[j])).unwrap_or(lines.len()),
+        Some(_) => return ignore_target_end(&lines.text, start),
+        None => (start + 1..lines.text.len()).find(|&j| is_document_marker(lines.text[j])).unwrap_or(lines.text.len()),
     };
-    let mut end = limit.min(lines.len());
-    while end > start + 1 && {
-        let (c, b) = is_comment_or_blank(lines[end - 1]);
-        c || b
-    } {
+    let mut end = limit.min(lines.text.len());
+    // A line of a scalar which looks like a comment (`# text` in a block scalar) is the end of the entry
+    while end > start + 1 && lines.is_comment_or_blank(end - 1) {
         end -= 1;
     }
     end
@@ -316,6 +336,11 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
 
     let split = split_lines(src);
     let lines: Vec<&str> = split.iter().map(|(l, _)| *l).collect();
+    let in_scalar = jactionlint_yaml::scalar_continuation_lines(src);
+    if in_scalar.len() != lines.len() {
+        return Err("could not migrate the config: its lines do not match its YAML".to_string());
+    }
+    let ls = Lines { text: lines.clone(), in_scalar };
     // The line break of the lines the migration writes: the first one of the file
     let nl = split.iter().map(|(_, b)| *b).find(|b| !b.is_empty()).unwrap_or("\n");
     // The line numbers of the parser must index the lines
@@ -351,7 +376,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             continue;
         }
         let l = k.line - 1;
-        let hc = head_comment_start(&lines, l);
+        let hc = ls.head_comment_start(l);
         if insert_at.is_none() {
             insert_at = Some(hc);
         }
@@ -359,7 +384,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             comment.push(c.trim_start().to_string());
             out[i] = None;
         }
-        for o in out.iter_mut().take(pair_end(&lines, &pairs, idx)).skip(l) {
+        for o in out.iter_mut().take(pair_end(&ls, &pairs, idx)).skip(l) {
             *o = None;
         }
         migrated.push(k.value.clone());
@@ -407,8 +432,8 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                     .first()
                     .filter(|f| v.kind == Kind::Mapping && v.style != Style::Flow && !alias && f.line > k.line);
                 let (at, indent) = match first {
-                    Some(f) => (head_comment_start(&lines, f.line - 1), " ".repeat(f.column - 1)),
-                    None => (head_comment_start(&lines, kl), top_indent.clone()),
+                    Some(f) => (ls.head_comment_start(f.line - 1), " ".repeat(f.column - 1)),
+                    None => (ls.head_comment_start(kl), top_indent.clone()),
                 };
                 if !comment.is_empty() {
                     inserts.push((at, comment.iter().map(|c| format!("{indent}{c}")).collect()));
@@ -426,7 +451,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                 let sep = if line[..at].ends_with(',') { " " } else { ", " };
                 out[l] = Some(format!("{}{sep}{}{}", &line[..at], new_entries.join(", "), &line[at..]));
                 if !comment.is_empty() {
-                    inserts.push((head_comment_start(&lines, kl), comment.clone()));
+                    inserts.push((ls.head_comment_start(kl), comment.clone()));
                 }
             } else if empty {
                 // "rules:", "rules: {}" or another value which is not a mapping: it becomes a block mapping
@@ -447,8 +472,9 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                     Some(c) => format!("{}: {c}", &line[..colon]),
                     None => format!("{}:", &line[..colon]),
                 });
-                for o in out.iter_mut().take(pair_end(&lines, &pairs, rules_idx.unwrap_or_default())).skip(kl + 1) {
-                    if o.as_deref().is_some_and(|l| !is_comment_or_blank(l).0 && !is_comment_or_blank(l).1) {
+                let end = pair_end(&ls, &pairs, rules_idx.unwrap_or_default());
+                for (i, o) in out.iter_mut().enumerate().take(end).skip(kl + 1) {
+                    if !ls.is_comment_or_blank(i) {
                         *o = None;
                     }
                 }
@@ -466,14 +492,11 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                         .to_string());
                 }
                 let indent = " ".repeat(first.column - 1);
-                let end = pair_end(&lines, &pairs, rules_idx.unwrap_or_default());
+                let end = pair_end(&ls, &pairs, rules_idx.unwrap_or_default());
                 inserts.push((end, new_entries.iter().map(|e| format!("{indent}{e}")).collect()));
                 if !comment.is_empty() {
                     let fl = first.line - 1;
-                    inserts.push((
-                        head_comment_start(&lines, fl),
-                        comment.iter().map(|c| format!("{indent}{c}")).collect(),
-                    ));
+                    inserts.push((ls.head_comment_start(fl), comment.iter().map(|c| format!("{indent}{c}")).collect()));
                 }
             }
         }
@@ -525,7 +548,63 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
         }
     }
     parse_config_inner(text.as_bytes()).map_err(|e| format!("the migrated config is invalid: {e}"))?;
+    let after = jactionlint_yaml::load(&text)
+        .map_err(|e| format!("the migrated config is invalid: {}", yaml_error_message(&e).replace('\n', " ")))?;
+    keeps_the_rest(top, &after.root, profile_value.is_some())?;
     Ok((text, migrated))
+}
+
+/// Whether two nodes have the same content: kind, tag, value, anchors and children. Their positions and styles, and
+/// the comments around them, may differ.
+fn same_content(a: &Node, b: &Node) -> bool {
+    a.kind == b.kind
+        && a.tag == b.tag
+        && a.value == b.value
+        && a.anchor == b.anchor
+        && a.alias == b.alias
+        && a.content.len() == b.content.len()
+        && a.content.iter().zip(&b.content).all(|(x, y)| same_content(x, y))
+}
+
+/// Checks that the migrated document has what the migration does not change, as it was: the top-level entries other
+/// than the deprecated keys, "rules" and a migrated "profile", in their order, and the entries which "rules" had,
+/// before the new ones. The text is edited by lines, so this guards against a shape whose lines it misreads.
+fn keeps_the_rest(before: &Node, after: &Node, profile: bool) -> Result<(), String> {
+    let changed = |what: &str| {
+        Err(format!("could not migrate the config: editing its text would change {what}; migrate it by hand"))
+    };
+    let Some(after) = after.content.first().filter(|n| n.kind == Kind::Mapping) else {
+        return changed("its top-level mapping");
+    };
+    let pairs = |n: &Node| -> Vec<(NodeRef, NodeRef)> {
+        n.content.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].clone(), p[1].clone())).collect()
+    };
+    let (b, a) = (pairs(before), pairs(after));
+    let kept = |p: &&(NodeRef, NodeRef)| {
+        let k = p.0.value.as_str();
+        !LEGACY_CONFIG_KEYS.contains(&k) && k != "rules" && !(profile && k == "profile")
+    };
+    let (kb, ka): (Vec<_>, Vec<_>) = (b.iter().filter(kept).collect(), a.iter().filter(kept).collect());
+    if kb.len() != ka.len() {
+        return changed("its top-level keys");
+    }
+    for (x, y) in kb.iter().zip(&ka) {
+        if !same_content(&x.0, &y.0) || !same_content(&x.1, &y.1) {
+            return changed(&format!("the value of {}", go_quote(&x.0.value)));
+        }
+    }
+    let rules = |ps: &[(NodeRef, NodeRef)]| ps.iter().find(|(k, _)| k.value == "rules").map(|(_, v)| v.clone());
+    if let Some(rb) = rules(&b) {
+        let ra = rules(&a);
+        let (eb, ea) = (pairs(&rb), ra.as_deref().map(pairs).unwrap_or_default());
+        if rb.kind == Kind::Mapping
+            && (ea.len() < eb.len()
+                || !eb.iter().zip(&ea).all(|(x, y)| same_content(&x.0, &y.0) && same_content(&x.1, &y.1)))
+        {
+            return changed("the entries of \"rules\"");
+        }
+    }
+    Ok(())
 }
 
 /// `MigrateConfigFile`: migrates the config file in place. The file is not written when nothing was migrated.
@@ -915,6 +994,89 @@ paths:
             assert_eq!(migrated.len(), 1, "{src:?}");
             assert_eq!(out, want, "{src:?}");
         }
+    }
+
+    /// The values of the scalars of the document which span lines, in order
+    fn multiline_scalars(src: &str) -> Vec<String> {
+        fn walk(n: &Node, out: &mut Vec<String>) {
+            if n.kind == Kind::Scalar && n.value.contains('\n') {
+                out.push(n.value.clone());
+            }
+            for c in &n.content {
+                walk(c, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&jactionlint_yaml::load(src).unwrap().root, &mut out);
+        out
+    }
+
+    /// A line of a scalar which looks like a comment stays in its scalar: it is neither the head comment of the next
+    /// key nor a line after the end of an entry
+    #[test]
+    fn scalar_lines_which_look_like_comments() {
+        let ignore = "paths:\n  a.yml:\n    ignore:\n      - |-\n        first line\n        # second line\n";
+        let rules = "rules:\n  checkout-static-credentials:\n    level: warn\n    allow:\n";
+        for (src, want) in [
+            (
+                format!("{ignore}require-shell: true\n"),
+                format!("{ignore}rules:\n  require-shell: error\n"),
+            ),
+            (
+                format!("{ignore}# shell\nrequire-shell: true\nrules:\n  unpinned-uses: warn\n"),
+                format!("{ignore}rules:\n  # shell\n  unpinned-uses: warn\n  require-shell: error\n"),
+            ),
+            (
+                "paths:\n  a.yml:\n    ignore:\n      - \"first\n        # second\"\n# shell\nrequire-shell: true\n".to_string(),
+                "paths:\n  a.yml:\n    ignore:\n      - \"first\n        # second\"\n# shell\nrules:\n  require-shell: error\n"
+                    .to_string(),
+            ),
+            (
+                format!("{rules}      - |-\n        A\n        # B\nrequire-shell: true\n"),
+                format!("{rules}      - |-\n        A\n        # B\n  require-shell: error\n"),
+            ),
+            (
+                format!("{rules}      - 'A\n\n        # B'\n\nrequire-shell: true\n"),
+                format!("{rules}      - 'A\n\n        # B'\n  require-shell: error\n\n"),
+            ),
+            // The blank lines which a block scalar keeps are in it too
+            (
+                format!("{rules}      - |+\n        A\n\nrequire-shell: true\n"),
+                format!("{rules}      - |+\n        A\n\n  require-shell: error\n"),
+            ),
+            (
+                format!("{rules}      - |\n        A\n\nrequire-shell: true\n"),
+                format!("{rules}      - |\n        A\n  require-shell: error\n\n"),
+            ),
+        ] {
+            let (out, migrated) = migrate_config(&src).unwrap();
+            assert_eq!(migrated, ["require-shell"], "{src}");
+            assert_eq!(out, want, "{src}");
+            assert_eq!(multiline_scalars(&out), multiline_scalars(&src), "{src}");
+        }
+    }
+
+    /// The guard which refuses a migration that would change what it does not migrate
+    #[test]
+    fn keeps_what_it_does_not_migrate() {
+        let load = |s: &str| jactionlint_yaml::load(s).unwrap().root;
+        let before = load("a: |-\n  x\n  # y\nrequire-shell: true\nprofile: strict\nrules: {u: warn}\n");
+        let top = &before.content[0];
+        let ok = "a: \"x\\n# y\"\nprofile: pedantic\nrules: {u: warn, require-shell: error}\n";
+        assert_eq!(keeps_the_rest(top, &load(ok), true), Ok(()));
+        let changed = |what: &str| {
+            Err(format!("could not migrate the config: editing its text would change {what}; migrate it by hand"))
+        };
+        for (after, want) in [
+            ("a: x\nprofile: pedantic\nrules: {u: warn, require-shell: error}\n", changed("the value of \"a\"")),
+            ("a: \"x\\n# y\"\nb: 1\nprofile: pedantic\nrules: {u: warn}\n", changed("its top-level keys")),
+            ("a: \"x\\n# y\"\nprofile: pedantic\nrules: {require-shell: error}\n", changed("the entries of \"rules\"")),
+            ("a: \"x\\n# y\"\nprofile: pedantic\n", changed("the entries of \"rules\"")),
+        ] {
+            assert_eq!(keeps_the_rest(top, &load(after), true), want, "{after}");
+        }
+        // "profile" is kept when it is not migrated
+        assert_eq!(keeps_the_rest(top, &load(ok), false), changed("the value of \"profile\""));
     }
 
     #[test]
