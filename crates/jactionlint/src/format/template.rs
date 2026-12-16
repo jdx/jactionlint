@@ -16,7 +16,8 @@
 //! | `{{range $r := allRules}}` | `{% for r in allRules() %}`, rules with `id`, `name`, `description`, `group`, `default_level`, `profile`, `url` |
 //! | `{{range $k := allKinds}}` | `{% for k in allKinds() %}`, kinds with `name` and `description` |
 //!
-//! A template of v2 does not work: [`go_template_hint`] recognizes one and the error says how to write it in Tera.
+//! A template of v2 does not work: [`go_template_hint`] recognizes one which Tera does not parse, or which fails while
+//! it runs, and the error says how to write it in Tera.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -216,7 +217,8 @@ fn is_ident(c: char) -> bool {
 }
 
 /// Why the format looks like a Go template of v2 (`{{range ...}}`, `{{.Field}}`, `{{json .}}`, `$x.Field`), if it
-/// does. Such a format is not tried as a Tera template.
+/// does. It is asked only about a format which Tera does not parse, or whose template fails while it runs, so that
+/// a valid Tera template which looks a little like Go (`{{ block.name }}`, `{% set end = 1 %}{{ end }}`) works.
 pub fn go_template_hint(format: &str) -> Option<String> {
     for tag in tags(format) {
         let t = tag.strip_prefix('-').unwrap_or(&tag);
@@ -249,7 +251,16 @@ pub fn go_template_hint(format: &str) -> Option<String> {
         }
         let first: String = t.chars().take_while(|&c| is_ident(c)).collect();
         let after = t[first.len()..].trim_start();
-        if GO_ACTIONS.contains(&first.as_str()) && !(first == "range" && after.starts_with('(')) {
+        // An action stands alone (`{{end}}`) or takes a pipeline after a space (`{{if $x}}`). A name followed by
+        // anything else is a Tera variable of that name (`{{ block.name }}`, `{{ range | length }}`).
+        let next: String = after.chars().take_while(|&c| is_ident(c)).collect();
+        let action_args = after.len() < t.len() - first.len()
+            && after.starts_with(|c: char| is_ident(c) || matches!(c, '"' | '\'' | '`' | '$' | '.' | '('))
+            && !TERA_WORDS.contains(&next.as_str());
+        if GO_ACTIONS.contains(&first.as_str())
+            && (after.is_empty() || action_args)
+            && !(first == "range" && after.starts_with('('))
+        {
             return Some(format!("{{{{{first}}}}} is an action of Go templates"));
         }
         if ["getVersion", "allRules", "allKinds"].contains(&first.as_str()) && !after.starts_with('(') {
@@ -285,6 +296,8 @@ type Kinds = Arc<Mutex<BTreeMap<String, String>>>;
 pub struct TemplateFormatter {
     tera: Tera,
     kinds: Kinds,
+    /// The message about a v2 template, for a template which looks like one but which Tera parses
+    go_hint: Option<String>,
 }
 
 impl std::fmt::Debug for TemplateFormatter {
@@ -303,16 +316,6 @@ impl TemplateFormatter {
             )));
         }
         let src = unescape_backslash(format);
-        if let Some(why) = go_template_hint(&src) {
-            return Err(FormatError::go_template(format!(
-                "template {} is a Go template of jactionlint v2, which v3 does not read: {why}. v3 writes templates in Tera: \
-                 `{{% for f in findings %}}{{{{ f.filepath }}}}:{{{{ f.line }}}}: {{{{ f.message }}}}\\n{{% endfor %}}` is the v2 \
-                 template `{{{{range $err := .}}}}{{{{$err.Filepath}}}}:{{{{$err.Line}}}}: {{{{$err.Message}}}}\\n{{{{end}}}}`, and \
-                 the fields of a finding have the names of --format json. The formats github, sarif, json and jsonl cover \
-                 what most templates were for. See {TEMPLATE_DOCS}",
-                go_quote(format)
-            )));
-        }
 
         let kinds: Kinds = Arc::new(Mutex::new(BTreeMap::from([(
             "syntax-check".to_string(),
@@ -340,13 +343,30 @@ impl TemplateFormatter {
                 })
                 .collect::<Vec<_>>()
         });
+        // A template of v2 is told apart only when Tera does not parse it: a valid Tera template is never refused
+        let go_hint = go_template_hint(&src);
         if let Err(e) = tera.add_raw_template(TEMPLATE_NAME, &src) {
+            if let Some(why) = go_hint {
+                return Err(FormatError::go_template(format!(
+                    "template {} is a Go template of jactionlint v2, which v3 does not read: {why}. {}",
+                    go_quote(format),
+                    go_template_help()
+                )));
+            }
             return Err(FormatError::usage(format!(
                 "template {} to format error messages could not be parsed: {e}",
                 go_quote(format)
             )));
         }
-        Ok(TemplateFormatter { tera, kinds })
+        // One which Tera parses but which fails while it runs (`{{ end }}`, `{{ getVersion | json }}`) may be one too
+        let go_hint = go_hint.map(|why| {
+            format!(
+                "template {} may be a Go template of jactionlint v2, which v3 does not read: {why}. {}",
+                go_quote(format),
+                go_template_help()
+            )
+        });
+        Ok(TemplateFormatter { tera, kinds, go_hint })
     }
 
     /// `RegisterRule`: adds the kind of a rule to the ones of `allKinds()`. A kind which is there already keeps its
@@ -360,8 +380,22 @@ impl TemplateFormatter {
     pub fn print(&self, fields: &[TemplateFields]) -> Result<String, PrintError> {
         let mut ctx = Context::new();
         ctx.insert_value("findings", Value::from(fields.iter().map(fields_value).collect::<Vec<_>>()));
-        self.tera.render(TEMPLATE_NAME, &ctx).map_err(|e| PrintError(format!("could not format error messages: {e}")))
+        self.tera.render(TEMPLATE_NAME, &ctx).map_err(|e| match &self.go_hint {
+            Some(hint) => PrintError(format!("could not format error messages: {e}. The {hint}")),
+            None => PrintError(format!("could not format error messages: {e}")),
+        })
     }
+}
+
+/// How v3 writes the templates of v2, for the message about one.
+fn go_template_help() -> String {
+    format!(
+        "v3 writes templates in Tera: \
+         `{{% for f in findings %}}{{{{ f.filepath }}}}:{{{{ f.line }}}}: {{{{ f.message }}}}\\n{{% endfor %}}` is the v2 \
+         template `{{{{range $err := .}}}}{{{{$err.Filepath}}}}:{{{{$err.Line}}}}: {{{{$err.Message}}}}\\n{{{{end}}}}`, and \
+         the fields of a finding have the names of --format json. The formats github, sarif, json and jsonl cover \
+         what most templates were for. See {TEMPLATE_DOCS}"
+    )
 }
 
 /// The rules for `allRules()`.
@@ -487,9 +521,10 @@ fn tera_to_json(v: &Value) -> tera::TeraResult<Json> {
         ValueKind::Undefined => return Err(tera::Error::message("the json filter got an undefined value")),
         ValueKind::None => Json::Null,
         ValueKind::Bool => Json::Bool(v.as_bool().unwrap_or_default()),
+        // An integer keeps its digits, as encoding/json writes an integer of any size. Tera computes in i128, so
+        // only a u128 above i128::MAX, which no template makes, is written as a float.
         ValueKind::U64 | ValueKind::I64 | ValueKind::U128 | ValueKind::I128 => match v.as_i128() {
-            Some(n) if i64::try_from(n).is_ok() => Json::Int(n as i64),
-            Some(n) => Json::Float(n as f64),
+            Some(n) => Json::Int(n),
             None => Json::Float(v.as_f64().unwrap_or_default()),
         },
         ValueKind::F64 => Json::Float(v.as_f64().unwrap_or_default()),

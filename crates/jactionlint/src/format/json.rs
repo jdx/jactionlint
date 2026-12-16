@@ -12,7 +12,7 @@ use std::fmt::Write;
 pub enum Json {
     Null,
     Bool(bool),
-    Int(i64),
+    Int(i128),
     Float(f64),
     Str(String),
     Array(Vec<Json>),
@@ -45,13 +45,13 @@ impl From<bool> for Json {
 
 impl From<i64> for Json {
     fn from(n: i64) -> Json {
-        Json::Int(n)
+        Json::Int(n.into())
     }
 }
 
 impl From<usize> for Json {
     fn from(n: usize) -> Json {
-        Json::Int(n as i64)
+        Json::Int(n as i128)
     }
 }
 

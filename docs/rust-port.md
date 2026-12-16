@@ -46,9 +46,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   pairs at once; the fields of `allRules()` are `id`, `name`, `description`, `group`, `default_level`, `profile`
   and `url`. A format with `{% %}` and no `{{ }}` is a template too, so the message of a wrong format says "a Tera
   template which has at least one {{ }} or {% %} placeholder". A v2 template (`{{range`, `{{.Field}}`, `{{json .}}`,
-  `$x`, a function with its arguments after a space) is refused before Tera parses it, with a message that shows the
-  Tera version of a v2 template. The unit tests of `jactionlint::format` list the templates of docs/output.md with
-  their Tera versions, which print the same bytes as v2.
+  `$x`, a function with its arguments after a space) which Tera does not parse is refused with a message that shows
+  the Tera version of a v2 template; a valid Tera template is never refused for looking like one (`{{ block.name }}`),
+  and when one which Tera parses fails while it runs (`{{ end }}`), its error carries the same message. The unit
+  tests of `jactionlint::format` list the templates of docs/output.md with their Tera versions, which print the same
+  bytes as v2.
 
 Two known differences are not on purpose, both about a file with more than one YAML document:
 

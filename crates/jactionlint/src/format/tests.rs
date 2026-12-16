@@ -218,14 +218,11 @@ fn go_templates_are_recognized() {
         "{{range $err := .}}{{replace $err.Filepath \"/\" \"\\\\\\\\\"}}|{{end}}\\n",
         "{{range $err := .}}{{$err.Filepath}}:{{$err.Line}} {{$err.ID}}{{if $err.Fix}} (fixable){{end}}\\n{{end}}",
         "{{range .}}{{.ID}}:{{.Severity}}:{{.EndLine}} {{end}}",
-        "{{ getVersion | json }}",
         "{{range $r := allRules}}{{$r.ID}} {{end}}",
         "{{toPascalCase \"foo\"}}",
         "{{/* a comment */}}",
         "{{- .Message -}}",
         "{{ printf \"%d\" 1 }}",
-        "{{ end }}",
-        "{{ allKinds }}",
         "{{ json \"x\" }}",
         "{% raw %}{{ x }}{% endraw %}{{.Message}}",
         "{# a comment #}{{.Message}}",
@@ -260,6 +257,58 @@ fn go_templates_are_recognized() {
         "{{ [...findings] | length }}{{ {...findings[0], \"a\": 1} | json }}",
     ] {
         assert!(Printer::new(t, &PrinterOptions::default()).is_ok(), "{t}");
+    }
+}
+
+#[test]
+fn tera_names_like_go_actions() {
+    // A Tera variable named like an action or a function of Go is not taken for one
+    let r = two_findings();
+    for (t, want) in [
+        ("{% for block in findings %}{{ block.line }}{% endfor %}", "13"),
+        ("{% set template = findings[0].line %}{{ template | json }}", "1\n"),
+        ("{% set range = findings %}{{ range | length }}", "2"),
+        ("{% set end = \"e\" %}{{ end }}", "e"),
+        ("{% set if = 1 %}{{ if + 1 }}", "2"),
+        ("{% set getVersion = \"v\" %}{{ getVersion | json }}", "\"v\"\n"),
+        ("{% set allKinds = [] %}{{ allKinds | length }}", "0"),
+    ] {
+        assert_eq!(template(t, &r).as_deref(), Ok(want), "{t}");
+    }
+    // A template which Tera does not parse is told apart from a v2 one by the hint
+    let e = Printer::new(
+        "{% for block in findings %}{{ block.line }}{{ findings[ }}{% endfor %}",
+        &PrinterOptions::default(),
+    )
+    .unwrap_err();
+    assert!(!e.go_template, "{e}");
+}
+
+#[test]
+fn go_templates_which_tera_parses() {
+    // These parse as Tera but name what is not there; the error of the run says they may be v2 templates
+    for t in ["{{ end }}", "{{ allKinds }}", "{{ getVersion | json }}", "{{if}}"] {
+        let e = template(t, &two_findings()).unwrap_err();
+        assert!(e.starts_with("could not format error messages: "), "{t}: {e}");
+        assert!(e.contains("may be a Go template of jactionlint v2"), "{t}: {e}");
+        assert!(e.contains("{% for f in findings %}"), "{t}: {e}");
+    }
+    // A template which fails while it runs and does not look like v2 has no hint
+    let e = template("{{ findings[0].nope }}", &two_findings()).unwrap_err();
+    assert!(!e.contains("Go template"), "{e}");
+}
+
+#[test]
+fn json_filter_integers() {
+    // encoding/json writes the digits of an integer of any size; Tera computes integers in i128
+    for (t, want) in [
+        ("{{ 9223372036854775807 | json }}", "9223372036854775807\n"),
+        ("{{ (9223372036854775807 + 1) | json }}", "9223372036854775808\n"),
+        ("{{ (9223372036854775807 * 4) | json }}", "36893488147419103228\n"),
+        ("{{ (-9223372036854775807 - 2) | json }}", "-9223372036854775809\n"),
+        ("{{ [1, 1.5] | json }}", "[1,1.5]\n"),
+    ] {
+        assert_eq!(template(t, &[]).as_deref(), Ok(want), "{t}");
     }
 }
 
