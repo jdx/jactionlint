@@ -108,8 +108,8 @@ impl Linter {
         }
         let root = self.baseline_root(project);
         let key = baseline_file_key(&root, &self.cwd, path);
-        let src = String::from_utf8_lossy(content);
-        let infos = compute_baseline_info(&key, &root, &src, errs);
+        // The bytes as they were read, as v2 hashes them: not UTF-8 in a UTF-16 file
+        let infos = compute_baseline_info(&key, &root, content, errs);
         if writing {
             let mut m = self.baseline.infos.lock().unwrap();
             for (e, info) in errs.iter().zip(&infos) {
