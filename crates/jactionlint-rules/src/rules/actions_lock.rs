@@ -545,12 +545,14 @@ impl LockFileChecks<'_> {
         if !errs.is_empty() {
             u.complete = false;
         }
-        let mut seen = HashSet::new();
-        self.scan(&w, &mut u, &mut seen);
+        self.scan(&w, &mut u);
         Some(u)
     }
 
-    fn scan(&self, w: &Workflow, u: &mut LockUsage, seen: &mut HashSet<String>) {
+    /// Adds to `u` the actions which the workflow uses, with the ones of each local action it reaches, read once. The
+    /// local actions are followed with a work list rather than recursion, so that a long chain of them cannot
+    /// overflow the stack. What is found is a set, so the order of the walk does not change it.
+    fn scan(&self, w: &Workflow, u: &mut LockUsage) {
         fn add(u: &mut LockUsage, r: &UsesRef) {
             let nwo = go_to_lower(&format!("{}/{}", r.owner, r.repo));
             u.keys.insert(format!("{nwo}@{}", r.reference));
@@ -558,45 +560,49 @@ impl LockFileChecks<'_> {
                 u.keys.insert(format!("{nwo}@{}", go_to_lower(&r.reference)));
             }
         }
-        for j in w.jobs.iter().flat_map(|m| m.values()) {
-            if let Some(uses) = j.workflow_call.as_ref().and_then(|c| c.uses.as_ref()) {
-                if uses.contains_expression() {
-                    u.complete = false;
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut todo = vec![w];
+        while let Some(w) = todo.pop() {
+            for j in w.jobs.iter().flat_map(|m| m.values()) {
+                if let Some(uses) = j.workflow_call.as_ref().and_then(|c| c.uses.as_ref()) {
+                    if uses.contains_expression() {
+                        u.complete = false;
+                    }
+                    let r = UsesRef::parse(&uses.value);
+                    if r.kind == UsesKind::ReusableWorkflow && !r.dynamic {
+                        add(u, &r);
+                    }
                 }
-                let r = UsesRef::parse(&uses.value);
-                if r.kind == UsesKind::ReusableWorkflow && !r.dynamic {
-                    add(u, &r);
-                }
-            }
-            let mut steps: Vec<&Step> = Vec::new();
-            walk_steps(j.steps.as_deref().unwrap_or_default(), &mut |s| steps.push(s));
-            for s in steps {
-                let Some(Exec::Action(e)) = &s.exec else { continue };
-                let Some(uses) = &e.uses else { continue };
-                if uses.contains_expression() {
-                    u.complete = false;
-                    continue;
-                }
-                if let Some(t) = local_target(&uses.value) {
-                    if t.kind != NodeKind::Action || !seen.insert(t.path.clone()) {
+                let mut steps: Vec<&Step> = Vec::new();
+                walk_steps(j.steps.as_deref().unwrap_or_default(), &mut |s| steps.push(s));
+                for s in steps {
+                    let Some(Exec::Action(e)) = &s.exec else { continue };
+                    let Some(uses) = &e.uses else { continue };
+                    if uses.contains_expression() {
+                        u.complete = false;
                         continue;
                     }
-                    match self.graph.and_then(|g| g.action(&t.path).map(|a| (g, a))) {
-                        Some((g, act)) => {
-                            if !action_reads_clean(g, &t.path) {
-                                u.complete = false;
-                            }
-                            self.scan(act, u, seen);
+                    if let Some(t) = local_target(&uses.value) {
+                        if t.kind != NodeKind::Action || !seen.insert(t.path.clone()) {
+                            continue;
                         }
-                        None => u.complete = false,
+                        match self.graph.and_then(|g| g.action(&t.path).map(|a| (g, a))) {
+                            Some((g, act)) => {
+                                if !action_reads_clean(g, &t.path) {
+                                    u.complete = false;
+                                }
+                                todo.push(act);
+                            }
+                            None => u.complete = false,
+                        }
+                        continue;
                     }
-                    continue;
+                    let r = UsesRef::parse(&uses.value);
+                    if r.kind != UsesKind::Action {
+                        continue;
+                    }
+                    add(u, &r);
                 }
-                let r = UsesRef::parse(&uses.value);
-                if r.kind != UsesKind::Action {
-                    continue;
-                }
-                add(u, &r);
             }
         }
     }
