@@ -292,6 +292,32 @@ fn a_check_of_an_artifact_must_stop_the_job_first() {
     );
 }
 
+/// A download step that validates the artifact itself is a check like a later step that validates: it holds back
+/// the uses after it only when its failure stops the job. v2 skips such a download step whatever its check does (see
+/// "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_download_step_that_checks_must_stop_the_job_too() {
+    let lint = |check: &str, extra: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          gh run download ${{{{ github.event.workflow_run.id }}}} -n pr -D pr\n          {check}\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n{extra}      - run: bash pr/run.sh\n"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_007, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    let check = "sha256sum -c pr/checksums";
+    assert_eq!(lint(check, ""), [""; 0]);
+    assert_eq!(lint(&format!("{check} || exit 1"), ""), [""; 0]);
+    // the check swallows its failure, or the step may fail without stopping the job
+    assert_eq!(lint(&format!("{check} || true"), ""), ["9"]);
+    assert_eq!(lint(check, "        continue-on-error: true\n"), ["9"]);
+    // a later check still holds the use back
+    assert_eq!(lint(&format!("{check} || true"), &format!("      - run: {check}\n")), [""; 0]);
+}
+
 /// A `cd` out of the download directory ends the commands that run in it: `find` after it reaches the directory only
 /// when it looks from above it. v2 counts every command after a `cd` into the directory.
 #[test]

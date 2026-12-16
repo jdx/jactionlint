@@ -107,10 +107,8 @@ impl Pass for RuleUntrustedArtifact {
                     );
                 }
             }
-            if script_validates(s) {
-                continue;
-            }
-            let mut checks = Vec::new();
+            // A download step that validates is a check for the steps after it, like a later step that validates
+            let mut checks = if script_validates(s) { vec![i] } else { Vec::new() };
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
                 if script_validates(later) {
                     checks.push(j);
