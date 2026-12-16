@@ -285,8 +285,10 @@ fn find_metadata_error() {
         ("./no_on.yaml", "error while parsing reusable workflow \"./no_on.yaml\": \"on:\" is not found".to_string()),
         (
             "./this-workflow-does-not-exist.yaml",
+            // The file is joined to the root with the separator of the platform (filepath.Join)
             format!(
-                "could not read reusable workflow file for \"./this-workflow-does-not-exist.yaml\": open {dir}/this-workflow-does-not-exist.yaml: no such file or directory"
+                "could not read reusable workflow file for \"./this-workflow-does-not-exist.yaml\": open {}: no such file or directory",
+                gopath::join(&[&dir, "this-workflow-does-not-exist.yaml"])
             ),
         ),
         (
