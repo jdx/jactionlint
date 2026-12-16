@@ -7,7 +7,7 @@ use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Workflow, contains_express
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
 use super::untrusted::code::{
-    command_runs_code, command_touches, normalize_dir, step_workdir, under_dir, word_is_under,
+    command_runs_code, command_touches, find_runs_code_from, normalize_dir, step_workdir, under_dir, word_is_under,
 };
 use super::untrusted::conditions::{condition_is_guard, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
@@ -306,6 +306,10 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
     let script = &analyzed.script;
     let under = |c: &Command| dl.prefixes.iter().any(|p| command_touches(c, p));
     let wd = step_workdir(s);
+    // find runs what it finds below where it looks, so it need not name the directory
+    let runs_from = |c: &Command| {
+        if c.name == "find" { dl.prefixes.iter().any(|p| find_runs_code_from(c, p, &wd)) } else { under(c) }
+    };
     let mut in_dir = dl.prefixes.iter().any(|p| under_dir(&wd, p));
     for c in &script.commands {
         if c.name == "cd" || c.name == "pushd" {
@@ -319,7 +323,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
         if is_extraction(c) && (dl.raw || under(c) || in_dir) {
             return Some(format!("extracts it with {}", go_quote(&c.name)));
         }
-        if command_runs_code(c) && (under(c) || in_dir) {
+        if command_runs_code(c) && (in_dir || runs_from(c)) {
             return Some(format!("runs it with {}", go_quote(&c.name)));
         }
     }

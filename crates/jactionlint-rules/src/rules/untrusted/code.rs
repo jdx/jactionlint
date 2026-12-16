@@ -84,28 +84,195 @@ pub fn command_runs_code(c: &Command) -> bool {
             }
         }
     }
-    if c.name == "find" && find_exec_runs_code(c) {
+    if c.name == "find" && find_programs(c, None).iter().any(|p| command_runs_code(&p.command)) {
         return true;
     }
     if non_executing_command(&c.name) {
-        return workspace_file_of(c).is_some();
+        return workspace_file_of(c).is_some() || awk_starts_commands(c);
     }
     true
 }
 
-/// `find -exec`, `-execdir`, `-ok` and `-okdir` start a program for each file found: `find pr -name '*.sh' -exec sh
-/// {} \;` runs the scripts. It runs code when the program may: one that is not known, a path, or a command that is
-/// not only reading files. v2 counts no `find`.
-fn find_exec_runs_code(c: &Command) -> bool {
+/// A program that `find` starts for the files it finds.
+struct FindProgram {
+    command: Command,
+    /// `-execdir` or `-okdir`: the program runs in the directory of the file.
+    in_file_dir: bool,
+}
+
+/// The programs that `find` starts with `-exec`, `-execdir`, `-ok` and `-okdir`: `find pr -name '*.sh' -exec sh {}
+/// \;` runs the scripts. The words of a program end at `;`, or at `+` after `{}`. `{}` is replaced by `found` when it
+/// is given, the path of a file the program is run on. v2 counts no `find` as running code.
+fn find_programs(c: &Command, found: Option<&str>) -> Vec<FindProgram> {
+    let mut out = Vec::new();
     let mut args = c.args.iter();
     while let Some(a) = args.next() {
         if a.dynamic() || !matches!(a.value.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
             continue;
         }
-        let Some(prog) = args.next() else { return false };
-        if prog.dynamic() || prog.value.contains('/') || !non_executing_command(&prog.value) {
-            return true;
+        let mut words = Vec::new();
+        let mut after_braces = false;
+        for w in args.by_ref() {
+            if !w.dynamic() && (w.value == ";" || (w.value == "+" && after_braces)) {
+                break;
+            }
+            after_braces = w.value == "{}";
+            match found {
+                Some(f) if w.value.contains("{}") => {
+                    let mut r = w.as_ref().clone();
+                    r.value = r.value.replace("{}", f);
+                    words.push(Arc::new(r));
+                }
+                _ => words.push(w.clone()),
+            }
         }
+        if !words.is_empty() {
+            let loc = words[0].loc;
+            out.push(FindProgram { command: Command::from_words(words, loc), in_file_dir: a.value.ends_with("dir") });
+        }
+    }
+    out
+}
+
+/// `find` runs code of the directory: a program it starts may run code, and is given files of the directory or names
+/// it. The files are of the directory when `find` looks in it or above it (`find . -exec sh {} \;` from the workspace
+/// reaches the scripts of `pr`). `wd` is the working directory of the step. Not in v2.
+pub fn find_runs_code_from(c: &Command, dir: &str, wd: &str) -> bool {
+    let reaches = find_reaches(c, dir, wd);
+    let found = reaches.then(|| format!("{dir}/{{}}"));
+    find_programs(c, found.as_deref()).iter().any(|p| {
+        if !command_runs_code(&p.command) {
+            return false;
+        }
+        if reaches && p.in_file_dir {
+            return true; // it runs in the directory
+        }
+        if let Some(f) = workspace_file_of(&p.command) {
+            return word_is_under(Some(&f), dir);
+        }
+        command_touches(&p.command, dir) && !runs_from_other_dir(&p.command, dir)
+    })
+}
+
+/// The starting points of `find` (the words before the expression, "." when there is none) are in the directory or
+/// above it, and `-maxdepth` lets it reach the files of the directory. A starting point that is not known, absolute or
+/// out of the workspace does not.
+fn find_reaches(c: &Command, dir: &str, wd: &str) -> bool {
+    let args = &c.args;
+    let mut i = 0;
+    // the options before the starting points: -H, -L, -P, -D debugopts and -Olevel
+    while let Some(w) = args.get(i) {
+        match w.value.as_str() {
+            _ if w.dynamic() => break,
+            "-H" | "-L" | "-P" => i += 1,
+            "-D" => i += 2,
+            v if v.starts_with("-O") => i += 1,
+            _ => break,
+        }
+    }
+    let mut starts = Vec::new();
+    while let Some(w) = args.get(i) {
+        if !w.dynamic() && (w.value.starts_with('-') || matches!(w.value.as_str(), "(" | "!" | ",")) {
+            break;
+        }
+        starts.push(w.clone());
+        i += 1;
+    }
+    let mut max_depth = None;
+    for (j, w) in args.iter().enumerate().skip(i) {
+        if !w.dynamic() && w.value == "-maxdepth" {
+            max_depth = args.get(j + 1).filter(|d| !d.dynamic()).and_then(|d| d.value.parse::<usize>().ok());
+        }
+    }
+    let start_dir = |w: &Word| -> Option<String> {
+        let v = w.value.replace('\\', "/");
+        let v = v.trim_end_matches('/');
+        if matches!(v, "$GITHUB_WORKSPACE" | "${GITHUB_WORKSPACE}" | "${{ github.workspace }}") {
+            return Some(String::new());
+        }
+        let in_workspace = ["$GITHUB_WORKSPACE/", "${{ github.workspace }}/"].iter().any(|p| v.starts_with(p));
+        if w.dynamic() && !in_workspace {
+            return None;
+        }
+        let rel = normalize_dir(v);
+        if rel.starts_with(['/', '~', '$']) || rel == ".." || rel.starts_with("../") || rel.contains("/../") {
+            return None;
+        }
+        Some(match (in_workspace || wd.is_empty(), rel.is_empty()) {
+            (true, _) => rel,
+            (false, true) => wd.to_string(),
+            (false, false) => format!("{wd}/{rel}"),
+        })
+    };
+    if starts.is_empty() {
+        let mut dot = Word::default();
+        dot.value = ".".to_string();
+        dot.raw = dot.value.clone();
+        starts.push(Arc::new(dot));
+    }
+    starts.iter().filter_map(|w| start_dir(w)).any(|s| {
+        if under_dir(&s, dir) {
+            return max_depth.is_none() || max_depth > Some(0) || s != dir;
+        }
+        // above the directory: its files are one level below it
+        let Some(rest) = (if s.is_empty() { Some(dir) } else { dir.strip_prefix(&format!("{s}/")) }) else {
+            return false;
+        };
+        max_depth.is_none_or(|m| m > rest.split('/').filter(|p| !p.is_empty()).count())
+    })
+}
+
+/// `awk` runs an inline program that starts commands: `system(...)`, `cmd | getline`, `print | cmd` or a coprocess
+/// (`|&`). The program is written in the workflow, but what it starts may be code of the workspace: `awk 'BEGIN {
+/// system("sh ./payload.sh") }'`. Strings and comments of the program are skipped. Not in v2.
+fn awk_starts_commands(c: &Command) -> bool {
+    matches!(c.name.as_str(), "awk" | "gawk" | "mawk" | "nawk")
+        && c.args.iter().any(|w| awk_program_starts_commands(&w.value))
+}
+
+fn awk_program_starts_commands(prog: &str) -> bool {
+    let b = prog.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let word_at = |i: usize, w: &str| {
+        b[i..].starts_with(w.as_bytes())
+            && (i == 0 || !ident(b[i - 1]))
+            && b.get(i + w.len()).is_none_or(|&c| !ident(c))
+    };
+    let skip_space = |mut i: usize| {
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+            i += 1;
+        }
+        i
+    };
+    let mut in_print = false; // in a print or printf statement
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b';' | b'{' | b'}' | b'\n' => in_print = false,
+            b'|' if b.get(i + 1) == Some(&b'|') => i += 1, // ||
+            b'|' => {
+                let j = skip_space(i + 1);
+                if b.get(i + 1) == Some(&b'&') || in_print || word_at(j, "getline") {
+                    return true;
+                }
+            }
+            _ if word_at(i, "system") && b.get(skip_space(i + 6)) == Some(&b'(') => return true,
+            _ if word_at(i, "print") || word_at(i, "printf") => in_print = true,
+            _ => {}
+        }
+        i += 1;
     }
     false
 }
@@ -380,7 +547,11 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
                     continue;
                 }
                 if !dir.is_empty() && !in_dir {
-                    if let Some(f) = workspace_file_of(c) {
+                    if c.name == "find" {
+                        if !find_runs_code_from(c, dir, &wd) {
+                            continue;
+                        }
+                    } else if let Some(f) = workspace_file_of(c) {
                         // the file of the option is what runs: data of the checkout in the arguments is not
                         if !word_is_under(Some(&f), dir) {
                             continue;
@@ -461,7 +632,60 @@ mod tests {
         assert!(command_runs_code(&first(r#"find pr -ok "$PROG" {} \;"#)));
         assert!(!command_runs_code(&first(r"find pr -name '*.sh' -exec chmod +x {} \;")));
         assert!(!command_runs_code(&first("find pr -name '*.sh'")));
+        // the program of find is resolved like a command of the script: wrappers, options that run a file
+        assert!(command_runs_code(&first(r"find pr -exec env sh {} \;")));
+        assert!(command_runs_code(&first(r"find pr -exec sudo -E ./run {} +")));
+        assert!(command_runs_code(&first(r"find pr -exec sed -f script.sed {} \;")));
+        assert!(command_runs_code(&first(r"find pr -name x -exec cat {} \; -exec {} \;")));
+        assert!(!command_runs_code(&first(r"find pr -exec env chmod +x {} \;")));
+        assert!(!command_runs_code(&first(r"find pr -exec sed -i -e s/a/b/ {} +")));
+        // an inline awk program that starts commands
+        assert!(command_runs_code(&first(r#"awk 'BEGIN { system("sh ./payload.sh") }'"#)));
+        assert!(command_runs_code(&first(r#"awk '{ "./tool " $1 | getline out; print out }' list"#)));
+        assert!(command_runs_code(&first(r#"gawk '{ print $0 | "sh" }' cmds"#)));
+        assert!(command_runs_code(&first(r#"gawk 'BEGIN { "./srv" |& getline x }'"#)));
+        assert!(!command_runs_code(&first(r#"awk -F'|' '/a|b/ && x || y { print $1 }' data"#)));
+        assert!(!command_runs_code(&first(r#"awk '{ printf "%s|%s\n", $1, $2 }' data"#)));
+        assert!(!command_runs_code(&first(r#"awk '{ systems += $1 } # system("x")' data"#)));
         assert!(runs_from_other_dir(&first("python3 base/check.py pr"), "pr"));
         assert!(!runs_from_other_dir(&first("python3 pr/check.py"), "pr"));
+    }
+
+    /// What a run step runs of a checkout in `dir`.
+    fn runs_from(run: &str, workdir: Option<&str>, dir: &str) -> Option<String> {
+        let wd = workdir.map(|w| format!("        working-directory: {w}\n")).unwrap_or_default();
+        let run = run.replace('\n', "\n          ");
+        let src = format!(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          {run}\n{wd}"
+        );
+        let w = jactionlint_workflow::parse(&src).0.expect("the workflow parses");
+        let job = w.jobs.as_ref().unwrap().values().next().unwrap();
+        step_runs_code(&job.steps.as_ref().unwrap()[0], dir, 0)
+    }
+
+    #[test]
+    fn find_from_above_a_checkout() {
+        // find looks in the directory or above it, and the program runs what it finds
+        assert!(runs_from(r"find . -name '*.sh' -exec sh {} \;", None, "pr").is_some());
+        assert!(runs_from(r"find -name '*.sh' -exec sh {} \;", None, "pr").is_some());
+        assert!(runs_from(r"find -L . -exec ./run {} +", None, "sub/pr").is_some());
+        assert!(runs_from(r#"find "$GITHUB_WORKSPACE" -exec sh {} \;"#, None, "pr").is_some());
+        assert!(runs_from(r"find pr/scripts -exec sh {} \;", None, "pr").is_some());
+        assert!(runs_from(r"find . -exec sh {} \;", Some("sub"), "sub/pr").is_some());
+        assert!(runs_from(r"find . -maxdepth 2 -exec sh {} \;", None, "pr").is_some());
+        assert!(runs_from(r"find . -execdir sh run.sh \;", None, "pr").is_some());
+        // the program names the directory
+        assert!(runs_from(r"find base -exec sh pr/run.sh {} \;", None, "pr").is_some());
+        assert!(runs_from(r"find base -exec sed -f pr/x.sed {} \;", None, "pr").is_some());
+        // it does not reach the directory, or what it finds is only data
+        assert!(runs_from(r"find base -exec sh {} \;", None, "pr").is_none());
+        assert!(runs_from(r"find . -maxdepth 1 -exec sh {} \;", None, "pr").is_none());
+        assert!(runs_from(r"find . -exec sh {} \;", Some("base"), "pr").is_none());
+        assert!(runs_from(r"find /tmp -exec sh {} \;", None, "pr").is_none());
+        assert!(runs_from(r"find . -name '*.sh' -exec chmod +x {} \;", None, "pr").is_none());
+        assert!(runs_from(r"find pr -exec python3 base/check.py {} \;", None, "pr").is_none());
+        assert!(runs_from(r"find pr -exec sed -f base/x.sed {} \;", None, "pr").is_none());
+        // a checkout at the root of the workspace
+        assert!(runs_from(r"find . -exec env sh {} \;", None, "").is_some());
     }
 }

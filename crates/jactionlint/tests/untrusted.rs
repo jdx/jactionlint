@@ -138,3 +138,35 @@ fn a_utf16_local_action_is_read() {
         errs.iter().filter(|e| e.id == "untrusted-checkout").map(|e| (e.line, e.column)).collect();
     assert_eq!(found, [(6, 15)], "{errs:?}");
 }
+
+/// `find` from above a checkout or a download in a subdirectory runs what it finds there, and an inline `awk` program
+/// that starts commands runs code. v2 counts neither (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn find_and_awk_run_code() {
+    let lint = |cfg: &str, src: &str| -> Vec<String> {
+        let case = serde_json::json!({"config": cfg, "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_000, &case).into_iter().filter(|f| !f.contains("[workflow-run-names]")).collect()
+    };
+    let checkout = |path: &str, run: &str| {
+        let src = format!(
+            "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n{path}      - run: {run}\n"
+        );
+        lint("rules:\n  untrusted-checkout: error\n", &src)
+    };
+    let found = |v: Vec<String>| v.iter().map(|f| f.split(':').next().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(found(checkout("          path: pr\n", r"find . -name '*.sh' -exec sh {} \;")), ["8"]);
+    assert_eq!(found(checkout("          path: pr\n", r"find . -maxdepth 1 -name '*.sh' -exec sh {} \;")), [""; 0]);
+    assert_eq!(found(checkout("          path: pr\n", r"find . -name '*.sh' -exec chmod +x {} \;")), [""; 0]);
+    assert_eq!(found(checkout("", r"find . -name '*.sh' -exec env sh {} \;")), ["8"]);
+    assert_eq!(found(checkout("", r#"awk 'BEGIN { system("sh ./payload.sh") }'"#)), ["8"]);
+    assert_eq!(found(checkout("", r"awk '{ print $1 }' data.txt")), [""; 0]);
+
+    let artifact = |run: &str| {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: {run}\n"
+        );
+        lint("rules:\n  untrusted-artifact: error\n", &src)
+    };
+    assert_eq!(found(artifact(r"find . -name '*.sh' -exec sh {} \;")), ["9"]);
+    assert_eq!(found(artifact(r"find base -name '*.sh' -exec sh {} \;")), [""; 0]);
+}
