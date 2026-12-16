@@ -79,8 +79,12 @@ fn explicit_tool_must_exist() {
     assert!(status == 0 && stderr.is_empty(), "{status}: {stdout} {stderr}");
 
     // --shellcheck-rcfile must name a file, and --ruff a command
+    // On Windows `/nonexistent/rc` has no volume, so it is not absolute (filepath.IsAbs of Go) and is joined to the
+    // working directory with the native separator, which %q escapes: `"C:\\...\\nonexistent\\rc"`.
     let (status, _, stderr) = run(&empty, None, &["--shellcheck=", "--shellcheck-rcfile=/nonexistent/rc", f(&file)]);
-    assert!(status == 3 && stderr.contains("/nonexistent/rc"), "{status}: {stderr}");
+    let rc = if cfg!(windows) { r#"\\nonexistent\\rc""# } else { r#""/nonexistent/rc""# };
+    let want = format!("--shellcheck-rcfile: the shellcheckrc {rc} does not exist or is not a file");
+    assert!(status == 3 && stderr.contains(&want), "{status}: stderr should contain {want:?}: {stderr}");
     let (status, _, stderr) = run(&empty, None, &["--ruff=/nonexistent/ruff", f(&file)]);
     assert!(
         status == 3 && stderr.contains("--ruff=/nonexistent/ruff: the command was not found or is not executable"),
