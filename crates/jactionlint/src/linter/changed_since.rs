@@ -142,7 +142,7 @@ impl Linter {
     /// of a repository (stdin) and the results of the baseline files keep everything.
     pub(crate) fn filter_changed(&self, mut results: Vec<FileResult>) -> Vec<FileResult> {
         let Some(c) = &self.changed else { return results };
-        if self.baseline.flags.writing {
+        if self.baseline.writing.load(std::sync::atomic::Ordering::SeqCst) {
             return results; // the baseline records every finding
         }
         for r in results.iter_mut() {
@@ -521,5 +521,42 @@ diff --git a/b.yaml b/b.yaml
             Err("invalid value \"all\" for --changed-scope. available values are \"lines\" and \"files\"".to_string())
         );
         assert!(outside_root("..") && !outside_root("..foo/x.yaml"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_a_baseline_keeps_the_unchanged_findings() {
+        let d = std::env::temp_dir().join(format!("jactionlint-changed-baseline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
+        let root = d.to_string_lossy().into_owned();
+        std::fs::write(
+            d.join(".github/workflows/ci.yml"),
+            "on: push\nfoo: bar\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&d)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Nothing changed since HEAD, so a run shows no finding, but the baseline records every one, as in v2
+        let opts = crate::linter::LinterOptions {
+            working_dir: root.clone(),
+            changed_since: "HEAD".to_string(),
+            ..Default::default()
+        };
+        let l = Linter::new(crate::output::Output::discard(), crate::output::Output::discard(), opts).unwrap();
+        let res = l.write_baseline(&[], "").unwrap();
+        assert!(res.entries > 0, "{res:?}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
