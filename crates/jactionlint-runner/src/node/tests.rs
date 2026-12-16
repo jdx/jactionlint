@@ -8,6 +8,20 @@ use crate::archive::{GzWriter, Header, TarWriter};
 use crate::fetch::tests::{TempDir, TestServer};
 use crate::platform::host_platform;
 
+/// `node_version_of`, tried again while Linux refuses to run the script a test has just written ("text file busy"):
+/// another test thread that forks in between holds the written file open until its child execs.
+fn node_version_of(bin: &Path) -> Result<String, String> {
+    for _ in 0..100 {
+        match super::node_version_of(bin) {
+            Err(e) if e.to_lowercase().contains("text file busy") => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            r => return r,
+        }
+    }
+    super::node_version_of(bin)
+}
+
 struct Dist(#[allow(dead_code)] MutexGuard<'static, ()>);
 
 impl Dist {
