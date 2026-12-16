@@ -112,15 +112,20 @@ fn lint_branch_filter(root: &str, rel: &str, cfg: &str, workflow: &str) -> Vec<S
     lint_ids(LinterOptions::default(), root, rel, cfg, workflow, &[ID])
 }
 
-/// GITHUB_REPOSITORY names the repository of the online checks: the tests which set it run one at a time.
-static REPOSITORY_ENV: Mutex<()> = Mutex::new(());
+/// The tests of this binary run one at a time, each holding the guard of [`serial`] for its whole run: some set
+/// GITHUB_REPOSITORY, which names the repository of the online checks, and the environment must not change while
+/// another thread may read it (to run git, or in a library).
+static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Sets GITHUB_REPOSITORY for the time of the guard (`t.Setenv`).
-fn with_repository(v: &str) -> MutexGuard<'static, ()> {
-    let g = REPOSITORY_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: the tests of this binary which read the variable (the online checks) hold the lock
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sets GITHUB_REPOSITORY (`t.Setenv`). The test calling it holds the guard of [`serial`].
+fn set_repository(v: &str) {
+    assert!(SERIAL.try_lock().is_err(), "set_repository outside of a test that holds serial()");
+    // SAFETY: every test of this binary holds the guard of `serial`, so no other thread reads the environment
     unsafe { std::env::set_var("GITHUB_REPOSITORY", v) };
-    g
 }
 
 /// `onlineFixtureClient`, as the concrete type, whose calls a test counts.
@@ -137,7 +142,7 @@ fn online_options(client: &Arc<FixtureGitHubClient>) -> LinterOptions {
 /// `lintBranchFilterOnline`: `lint_branch_filter` with the online checks, which answer with
 /// testdata/online/github.json, for the repository of GITHUB_REPOSITORY.
 fn lint_branch_filter_online(repo: &str, root: &str, rel: &str, cfg: &str, workflow: &str) -> Vec<String> {
-    let _env = with_repository(repo);
+    set_repository(repo);
     lint_ids(online_options(&fixture_client()), root, rel, cfg, workflow, &[ID])
 }
 
@@ -153,6 +158,7 @@ fn check(cfg: &str, got: &[String], want: &[&str]) {
 /// `TestUnmatchedBranchFilter`.
 #[test]
 fn unmatched_branch_filter() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -278,6 +284,7 @@ const ON_MASTER: &str =
 /// repository, or when the file is not a workflow of the repository.
 #[test]
 fn needs_every_branch() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -340,6 +347,7 @@ fn unused_ignores(root: &str, opts: LinterOptions) -> Vec<String> {
 /// reported as unused in a clone that cannot say which branches the repository has, such as the checkout of a CI job.
 #[test]
 fn ignore_survives_a_clone() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -350,7 +358,7 @@ fn ignore_survives_a_clone() {
     check("clone without origin/HEAD", &unused_ignores(&ci, LinterOptions::default()), &[]);
     // With the online checks: GitHub answers, or it does not know the repository and the clone cannot say
     let online = |root: &str, repo: &str| {
-        let _env = with_repository(repo);
+        set_repository(repo);
         unused_ignores(root, online_options(&fixture_client()))
     };
     check("online", &online(&ci, "example/branch-filter"), &[]);
@@ -368,6 +376,7 @@ fn ignore_survives_a_clone() {
 /// not know the repository.
 #[test]
 fn online() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -468,7 +477,7 @@ fn online() {
     // No lookup for a filter that cannot be reported
     {
         let root = branch_repo("main", &[], &[]);
-        let _env = with_repository("example/branch-filter");
+        set_repository("example/branch-filter");
         let c = fixture_client();
         let on = "on:\n  push:\n    branches: [main, master]\n  pull_request:\n    branches: ['ma*', master]\n  pull_request_target:\n    branches-ignore: [master]\n";
         check("no lookup", &lint_ids(online_options(&c), &root, WF, DEFAULT, &wf(on), &[ID]), &[]);
