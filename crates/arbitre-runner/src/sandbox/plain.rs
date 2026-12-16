@@ -754,7 +754,7 @@ mod tests {
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
-        let base = std::env::temp_dir().join(format!("jactionlint-plain-lookpath-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("arbitre-plain-lookpath-{}", std::process::id()));
         let (first, second) = (base.join("a"), base.join("b"));
         for (d, mode) in [(&first, 0o010), (&second, 0o700)] {
             std::fs::create_dir_all(d).unwrap();

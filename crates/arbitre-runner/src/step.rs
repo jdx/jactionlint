@@ -772,7 +772,7 @@ mod tests {
     /// place is replaced by the file, not followed.
     #[test]
     fn event_file_replaces_a_link() {
-        let root = std::env::temp_dir().join(format!("jactionlint-event-{}", crate::fetch::random_suffix()));
+        let root = std::env::temp_dir().join(format!("arbitre-event-{}", crate::fetch::random_suffix()));
         std::fs::create_dir_all(&root).unwrap();
         let (secret, event) = (root.join("secret"), root.join("event.json"));
         let ev = event.to_str().unwrap();

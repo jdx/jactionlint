@@ -475,7 +475,7 @@ mod mode_tests {
 
 /// `toolUnavailable`: the external command of the rule cannot run, so the rule checked no script in this run.
 fn tool_unavailable(cmd: &str) -> bool {
-    cmd.is_empty() || jactionlint_rules::external::look_path(cmd).is_err()
+    cmd.is_empty() || arbitre_rules::external::look_path(cmd).is_err()
 }
 
 #[cfg(test)]
@@ -503,7 +503,7 @@ mod tests {
         assert!(!missing.rule_ran_as_is("shellcheck", &None));
         assert!(!missing.rule_ran_as_is("pyflakes", &None));
         // a command that runs: the rule ran
-        if let Ok(sh) = jactionlint_rules::external::look_path("sh") {
+        if let Ok(sh) = arbitre_rules::external::look_path("sh") {
             assert!(linter(&sh, "").rule_ran_as_is("shellcheck", &None));
         }
     }

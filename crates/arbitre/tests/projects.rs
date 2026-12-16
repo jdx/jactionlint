@@ -173,7 +173,7 @@ fn dependabot_file_is_linted_with_its_project() {
     std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
     std::fs::write(d.join(".github/dependabot.yml"), "version: 2\nupdates: []\n").unwrap();
     std::fs::write(
-        d.join(".github/jactionlint.yaml"),
+        d.join(".github/arbitre.yaml"),
         "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/dependabot.yml\n",
     )
     .unwrap();
@@ -183,7 +183,7 @@ fn dependabot_file_is_linted_with_its_project() {
     let f = format!("{d}/.github/dependabot.yml");
     let errs = l.lint_files(&[f.clone(), f], None).unwrap();
     assert!(
-        errs.iter().any(|e| e.id == "unused-ignore" && e.filepath.ends_with("jactionlint.yaml")),
+        errs.iter().any(|e| e.id == "unused-ignore" && e.filepath.ends_with("arbitre.yaml")),
         "the ignore of the linted file is reported as unused: {errs:?}"
     );
 }

@@ -968,7 +968,7 @@ mod tests {
     /// the sandbox would grant the file the link leads to. A link outside the directories of the step is followed.
     #[test]
     fn probe_files_skips_links_a_step_planted() {
-        let root = std::env::temp_dir().join(format!("jactionlint-probe-{}", crate::fetch::random_suffix()));
+        let root = std::env::temp_dir().join(format!("arbitre-probe-{}", crate::fetch::random_suffix()));
         let (outside, work) = (root.join("outside"), root.join("run/work"));
         let secret = outside.join("secret");
         for d in [&secret, &work.join("real"), &root.join("user")] {
