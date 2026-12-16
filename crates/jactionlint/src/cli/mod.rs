@@ -706,9 +706,11 @@ mod tests {
         assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         assert!(out.contains(".github/workflows/ci.yml"), "{out}");
         assert!(report.exists());
-        // A mistake of the command line is still told first
-        let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", "--online-report=report.json"]);
+        // A mistake of the command line is still told first, and the report written after it, as in v2
+        std::fs::remove_file(&report).unwrap();
+        let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", &report_arg]);
         assert_eq!(code, EXIT_USAGE, "{err}");
+        assert!(report.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
