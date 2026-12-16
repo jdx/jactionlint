@@ -369,7 +369,7 @@ pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintEr
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod mode_tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
