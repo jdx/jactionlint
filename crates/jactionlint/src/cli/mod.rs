@@ -36,6 +36,21 @@ pub const EXIT_USAGE: i32 = 2;
 /// `ExitStatusFailure`: a fatal error while checking (no project, an unreadable file or config).
 pub const EXIT_FAILURE: i32 = 3;
 
+/// The arguments of the process (the program name first) as text. Paths are text in the port, so an argument which is
+/// not valid UTF-8 (on Unix) is refused with the error, a usage error, rather than changed into another name that can
+/// be another file; v2 takes its bytes. The program name is only shown, so it is converted.
+pub fn args_from_os<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for (i, a) in args.into_iter().enumerate() {
+        match a.into_string() {
+            Ok(s) => out.push(s),
+            Err(a) if i == 0 => out.push(a.to_string_lossy().into_owned()),
+            Err(a) => return Err(format!("jactionlint: the argument {a:?} is not valid UTF-8 (try --help)")),
+        }
+    }
+    Ok(out)
+}
+
 /// `installedFrom`.
 const INSTALLED_FROM: &str = "installed by building from source";
 
@@ -645,6 +660,20 @@ mod tests {
             let sub = args[0];
             assert!(err.starts_with(&format!("the subcommand \"{sub}\" is not ported")), "{args:?}: {err}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn args_which_are_not_utf8_are_refused() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let os = |b: &[u8]| OsString::from_vec(b.to_vec());
+        assert_eq!(args_from_os([os(b"jactionlint"), os(b"ci.yml")]), Ok(vec!["jactionlint".into(), "ci.yml".into()]));
+        assert_eq!(
+            args_from_os([os(b"jactionlint"), os(b"bad\xff.yml")]),
+            Err(r#"jactionlint: the argument "bad\xFF.yml" is not valid UTF-8 (try --help)"#.to_string())
+        );
+        assert_eq!(args_from_os([os(b"jaction\xfflint")]), Ok(vec!["jaction\u{FFFD}lint".into()]));
     }
 
     #[test]

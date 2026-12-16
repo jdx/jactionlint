@@ -7,7 +7,13 @@ use jactionlint::Output;
 use jactionlint::cli::Command;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+    let args = match jactionlint::cli::args_from_os(std::env::args_os()) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(jactionlint::cli::EXIT_USAGE as u8);
+        }
+    };
     let stdout = Output::new(std::io::stdout(), std::io::stdout().is_terminal());
     let stderr = Output::new(std::io::stderr(), std::io::stderr().is_terminal());
     let mut stdin = std::io::stdin();

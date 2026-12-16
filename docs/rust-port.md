@@ -121,7 +121,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   repository in its workflows directory, finds a YAML file whose path is not valid UTF-8 (on Unix), it stops with
   `could not read files in "<dir>": "<path>": the path is not valid UTF-8`, where v2 lints the file under its bytes;
   other files and directories with such names are skipped or walked as in v2. The call graph leaves such a workflow
-  out.
+  out. An argument of the command which is not valid UTF-8 is a usage error (status 2), `jactionlint: the argument
+  "bad\xFF.yml" is not valid UTF-8 (try --help)`.
 - **`--version`.** The third line says `built with rustc compiler for linux/amd64` (Go's names of the OS and the
   architecture) where v2 names its Go version.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
