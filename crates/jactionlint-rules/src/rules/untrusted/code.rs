@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use jactionlint_shell::runscript::{Command, Word, analyze};
+use jactionlint_shell::runscript::{Command, Script, Word, analyze};
 use jactionlint_workflow::ast::{Exec, Step};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
@@ -136,9 +136,9 @@ fn find_programs(c: &Command, found: Option<&str>) -> Vec<FindProgram> {
 
 /// `find` runs code of the directory: a program it starts may run code, and is given files of the directory or names
 /// it. The files are of the directory when `find` looks in it or above it (`find . -exec sh {} \;` from the workspace
-/// reaches the scripts of `pr`). `dirs` are the directories the command may run in, see [`ScriptDir`]. Not in v2.
-pub fn find_runs_code_from(c: &Command, dir: &str, dirs: &[String]) -> bool {
-    let reaches = find_reaches(c, dir, dirs);
+/// reaches the scripts of `pr`). `cwd` is where the command may run, see [`ScriptDir`]. Not in v2.
+pub fn find_runs_code_from(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
+    let reaches = find_reaches(c, dir, cwd.dirs());
     let found = reaches.then(|| format!("{dir}/{{}}"));
     find_programs(c, found.as_deref()).iter().any(|p| {
         if !command_runs_code(&p.command) {
@@ -147,33 +147,78 @@ pub fn find_runs_code_from(c: &Command, dir: &str, dirs: &[String]) -> bool {
         if reaches && p.in_file_dir {
             return true; // it runs in the directory
         }
-        names_code_of(&p.command, dir, dirs)
+        names_code_of(&p.command, dir, cwd)
     })
 }
 
 /// The command, which runs code, runs code of the directory `dir` (not the root of the workspace) without running in
 /// it: `find` reaches it, the file of an option that runs a file is in it (`sed -f pr/x.sed`), a word names it and the
 /// command is not an interpreter that runs a script from elsewhere (`python3 base/check.py pr`), or a command that an
-/// inline program starts does one of these (`awk 'BEGIN { system("sh pr/run.sh") }'`). `dirs` are the directories
-/// the command may run in, see [`ScriptDir`].
-pub fn names_code_of(c: &Command, dir: &str, dirs: &[String]) -> bool {
+/// inline program starts does one of these (`awk 'BEGIN { system("sh pr/run.sh") }'`). `cwd` is where the command
+/// may run, see [`ScriptDir`].
+pub fn names_code_of(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
     if c.name == "find" {
-        return find_runs_code_from(c, dir, dirs);
+        return find_runs_code_from(c, dir, cwd);
     }
     if let Some(f) = workspace_file_of(c) {
         // the file of the option is what runs: data of the checkout in the arguments is not
         return word_is_under(Some(&f), dir);
     }
-    (command_touches(c, dir) && !runs_from_other_dir(c, dir)) || inline_runs_code_from(c, dir, dirs)
+    (command_touches(c, dir) && !runs_from_other_dir(c, dir)) || inline_runs_code_from(c, dir, cwd)
 }
 
 /// A command that an inline `awk` or `sed` program starts runs code of the directory `dir`, read like a command of
-/// the script (see [`names_code_of`]). Not in v2.
-pub fn inline_runs_code_from(c: &Command, dir: &str, dirs: &[String]) -> bool {
+/// the script (see [`names_code_of`]), from where the program runs: a `cd` before it in the same text moves it
+/// (`system("cd pr && ./run.sh")`). Not in v2.
+pub fn inline_runs_code_from(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
     inline_commands(c).unwrap_or_default().iter().any(|text| {
-        analyze(text, "")
-            .is_ok_and(|s| s.commands.iter().any(|ic| command_runs_code(ic) && names_code_of(ic, dir, dirs)))
+        let Ok(s) = analyze(text, "") else { return false };
+        let mut walk = DirWalk::from(vec![dir], cwd.sub());
+        (0..s.commands.len()).any(|i| {
+            let ic = &s.commands[i];
+            !walk.follow(&s, i) && command_runs_code(ic) && (walk.in_dir() || names_code_of(ic, dir, &walk.cwd))
+        })
     })
+}
+
+/// Where the commands of a script run, for the directories `dirs` of a checkout or a download (the workspace itself,
+/// "", is none of them): the directories [`ScriptDir`] follows, and whether a `cd` or `pushd` named one of them
+/// (`entered`), which is all that v2 reads. The commands after such a move run in the directory while it is one they
+/// may run in, or, after a later move to a directory that is not known, as in v2. v2 keeps them in it for the rest of
+/// the script, also after a `cd` out of it.
+pub struct DirWalk<'d> {
+    dirs: Vec<&'d str>,
+    pub cwd: ScriptDir,
+    entered: bool,
+}
+
+impl<'d> DirWalk<'d> {
+    /// `wd` is the working directory of the step.
+    pub fn new(dirs: Vec<&'d str>, wd: &str) -> DirWalk<'d> {
+        DirWalk::from(dirs, ScriptDir::new(wd))
+    }
+
+    /// Starts from the directories of `cwd`, where a command starts a shell of its own.
+    pub fn from(dirs: Vec<&'d str>, cwd: ScriptDir) -> DirWalk<'d> {
+        let dirs: Vec<&str> = dirs.into_iter().filter(|d| !d.is_empty()).collect();
+        let entered = dirs.iter().any(|d| cwd.within(d));
+        DirWalk { dirs, cwd, entered }
+    }
+
+    /// Follows the command `i` of the script; true when it is a `cd` or a `pushd` into one of the directories.
+    pub fn follow(&mut self, s: &Script, i: usize) -> bool {
+        self.cwd.follow(s, i);
+        let c = &s.commands[i];
+        let enters = (c.name == "cd" || c.name == "pushd")
+            && c.positional.first().is_some_and(|p| self.dirs.iter().any(|d| word_is_under(Some(p), d)));
+        self.entered |= enters;
+        enters
+    }
+
+    /// The next command may run in one of the directories.
+    pub fn in_dir(&self) -> bool {
+        self.dirs.iter().any(|d| self.cwd.within(d)) || (self.entered && self.cwd.unknown())
+    }
 }
 
 /// The path of a word written from the root of the workspace (`$GITHUB_WORKSPACE/pr`, `${GITHUB_WORKSPACE}`,
@@ -217,48 +262,197 @@ fn dir_of_word(w: &Word, base: Option<&str>) -> Option<String> {
     join_dir(base?, &v)
 }
 
-/// The directories that the commands of a run script may run in, as far as they are known: the working directory of
-/// the step, which `cd`, `pushd` and `popd` move. A move that may not happen, in a subshell, a branch or after `&&`,
-/// adds its directory to the ones before it; one to a directory that is not known or is out of the workspace drops
-/// them. Not in v2, which reads `cd` only to see whether the later commands run in a checkout.
-pub struct ScriptDir {
+/// Where a word sends `cd` from the directories `here`: directories of the workspace, and whether the place may be
+/// one that is not known (a word with a variable, `cd -`), which can be anywhere, the checkout too. A place out of
+/// the workspace (`/tmp/build`, `~`, `..` from the root) is neither.
+fn place_of_word(w: Option<&Arc<Word>>, here: &Place) -> Place {
+    let Some(w) = w else { return Place::default() }; // `cd` alone goes home
+    let v = w.value.trim_matches(super::conditions::go_space).replace('\\', "/");
+    let unknown = Place { dirs: Vec::new(), unknown: true };
+    if from_workspace_root(&v).is_some() {
+        return match dir_of_word(w, None) {
+            Some(d) => Place { dirs: vec![d], unknown: false },
+            None if w.dynamic() => unknown,
+            None => Place::default(),
+        };
+    }
+    if w.dynamic() || v == "-" {
+        return unknown;
+    }
+    let dirs = here.dirs.iter().filter_map(|d| dir_of_word(w, Some(d))).collect();
+    // a relative move from a place that is not known stays one
+    Place { dirs, unknown: here.unknown && !v.starts_with(['/', '~']) }
+}
+
+/// The places a command may run in: directories of the workspace, and whether it may also be one that is not known.
+#[derive(Clone, Debug, Default)]
+struct Place {
     dirs: Vec<String>,
-    stack: Vec<Vec<String>>,
+    unknown: bool,
+}
+
+impl Place {
+    fn add(&mut self, o: &Place) {
+        for d in &o.dirs {
+            if !self.dirs.contains(d) {
+                self.dirs.push(d.clone());
+            }
+        }
+        self.unknown |= o.unknown;
+    }
+}
+
+/// An entry of the directory stack of `pushd`: the place it saved, and whether it may not be there because the
+/// `pushd` that saved it, or a `popd` since, may not have happened.
+#[derive(Clone, Debug)]
+struct Frame {
+    place: Place,
+    maybe: bool,
+}
+
+/// The directories that the commands of a run script may run in, as far as they are known: the working directory of
+/// the step, which `cd`, `pushd` and `popd` move. A move that may not happen adds its directory to the ones before
+/// it: one in a subshell, a branch or after `&&`, and one whose failure the script handles (`cd base || true`, `cd
+/// base && make`), which leaves the commands after it in the directory before it unless the handler leaves the
+/// script (`cd base || exit 1`). A `pushd` or `popd` that may not happen leaves the stack uncertain, and a later
+/// `popd` may then return to any of the places it may hold. A move to a directory out of the workspace drops them;
+/// one to a directory that is not known (`cd "$DIR"`) drops them too, and is remembered (see [`ScriptDir::unknown`]).
+/// Not in v2, which reads `cd` only to see whether the later commands run in a checkout.
+#[derive(Clone, Debug)]
+pub struct ScriptDir {
+    here: Place,
+    stack: Vec<Frame>,
+    /// After a move whose failure the script handles: the place before it, which the commands share from the first
+    /// one that does not run only after the move succeeded (not conditional, or after the offset).
+    pending: Option<(Place, usize)>,
 }
 
 impl ScriptDir {
     pub fn new(wd: &str) -> ScriptDir {
-        ScriptDir { dirs: vec![wd.to_string()], stack: Vec::new() }
+        ScriptDir { here: Place { dirs: vec![wd.to_string()], unknown: false }, stack: Vec::new(), pending: None }
     }
 
-    /// The directories the next command may run in.
+    /// The directories that a shell which a command of the script starts (`awk 'BEGIN { system("...") }'`) begins
+    /// in: the ones of the command, with a stack of its own.
+    pub fn sub(&self) -> ScriptDir {
+        ScriptDir { here: self.here.clone(), stack: Vec::new(), pending: None }
+    }
+
+    /// The directories of the workspace the next command may run in.
     pub fn dirs(&self) -> &[String] {
-        &self.dirs
+        &self.here.dirs
     }
 
-    /// Follows the command when it moves to another directory.
-    pub fn follow(&mut self, c: &Command) {
-        let next: Vec<String> = match c.name.as_str() {
-            "cd" | "pushd" => {
+    /// The next command may run in a directory that is not known, which may be anywhere.
+    pub fn unknown(&self) -> bool {
+        self.here.unknown
+    }
+
+    /// The next command may run in the directory `dir` (not the workspace) or below it.
+    pub fn within(&self, dir: &str) -> bool {
+        !dir.is_empty() && self.here.dirs.iter().any(|d| under_dir(d, dir))
+    }
+
+    /// Follows the command `i` of the script when it moves to another directory, and adds back the directory before
+    /// a move that may have failed once a command runs whether or not it did. Call it for every command, in order.
+    pub fn follow(&mut self, s: &Script, i: usize) {
+        let c = &s.commands[i];
+        if let Some((p, until)) = &self.pending
+            && (!c.cond || c.loc.offset >= *until)
+        {
+            self.here.add(p);
+            self.pending = None;
+        }
+        if !matches!(c.name.as_str(), "cd" | "pushd" | "popd") {
+            return;
+        }
+        // the move may fail without stopping the script: a failure of a command that is tested does not, unless the
+        // handler leaves (`cd x || exit`); a failure after `&&` (`cd x && make`) never does
+        let handled = !c.cond && c.tested && (c.and_only || !failure_leaves(s, i, true));
+        let maybe = c.cond || handled;
+        let next = match c.name.as_str() {
+            "popd" => self.pop(maybe),
+            _ => {
                 let to = c.positional.first();
-                let next = self.dirs.iter().filter_map(|d| dir_of_word(to?, Some(d))).collect();
+                // `pushd` alone or `pushd +N` turns the stack: the place is not followed
+                let next = if c.name == "pushd" && to.is_none_or(|w| w.value.starts_with(['+', '-'])) {
+                    Place { dirs: Vec::new(), unknown: true }
+                } else {
+                    place_of_word(to, &self.here)
+                };
                 if c.name == "pushd" {
-                    self.stack.push(self.dirs.clone());
+                    self.stack.push(Frame { place: self.here.clone(), maybe });
                 }
                 next
             }
-            "popd" => self.stack.pop().unwrap_or_default(),
-            _ => return,
         };
         if c.cond {
-            for d in next {
-                if !self.dirs.contains(&d) {
-                    self.dirs.push(d);
-                }
-            }
+            self.here.add(&next);
+        } else if handled {
+            self.pending = Some((std::mem::replace(&mut self.here, next), logical_line_end(&s.source, c.loc.end)));
         } else {
-            self.dirs = next;
+            self.here = next;
         }
+    }
+
+    /// The place that `popd` returns to: the top of the stack, and the entries below it down to the first one that
+    /// is surely there (or, when there is none, the place where it is: `popd` fails on an empty stack). `maybe`: the
+    /// `popd` may not happen.
+    fn pop(&mut self, maybe: bool) -> Place {
+        let mut to = Place::default();
+        let mut sure = None;
+        for (k, f) in self.stack.iter().enumerate().rev() {
+            to.add(&f.place);
+            if !f.maybe {
+                sure = Some(k);
+                break;
+            }
+        }
+        if sure.is_none() {
+            to.add(&self.here);
+        }
+        let k = sure.unwrap_or(0);
+        let uncertain = maybe || self.stack.last().is_some_and(|f| f.maybe);
+        if !maybe {
+            self.stack.pop();
+        }
+        if uncertain {
+            // which of these entries are still there depends on what happened
+            for f in self.stack.iter_mut().skip(k) {
+                f.maybe = true;
+            }
+        }
+        to
+    }
+}
+
+/// The end of the line of the script that the offset is on, a line that ends with a backslash going on with the next.
+fn logical_line_end(src: &str, from: usize) -> usize {
+    let b = src.as_bytes();
+    let mut i = from.min(b.len());
+    while i < b.len() {
+        if b[i] == b'\n' && !(i > 0 && b[i - 1] == b'\\') {
+            return i;
+        }
+        i += 1;
+    }
+    b.len()
+}
+
+/// The failure of the command `i`, which is tested, leaves the script: a command that runs only because of it, or
+/// next to it (`cmd || exit 1`, `if ! cmd; then exit 1; fi`), is `exit`, `return` or `false`. With `any_status`
+/// false, an `exit 0` or `return 0` does not count, since the step then succeeds.
+pub fn failure_leaves(s: &Script, i: usize, any_status: bool) -> bool {
+    s.commands.iter().skip(i + 1).take_while(|n| n.cond).any(|n| exits(n, any_status))
+}
+
+/// The command leaves the script: `exit`, `return` or (under `set -e`) `false`. With `any_status` false, `exit 0`
+/// and `return 0` do not count.
+fn exits(c: &Command, any_status: bool) -> bool {
+    match c.name.as_str() {
+        "false" => true,
+        "exit" | "return" => any_status || c.positional.first().is_none_or(|w| w.dynamic() || w.value != "0"),
+        _ => false,
     }
 }
 
@@ -353,7 +547,9 @@ fn inline_commands(c: &Command) -> Option<Vec<String>> {
 
 /// The commands that an `awk` program starts, see [`inline_commands`]. The text of `system(...)` is made of the
 /// strings in its parentheses, the one of `cmd | getline` of the strings of the statement before the `|`, and the one
-/// of `print ... | cmd` of the strings after it.
+/// of `print ... | cmd` of the strings after it. A newline ends a statement, except where awk goes on with the next
+/// line: after a backslash, inside parentheses, and after `,`, `{`, `?`, `:`, `&&`, `||`, `do` and `else` (and, so
+/// that a command written on the next line is not lost, after `|`).
 fn awk_program_commands(prog: &str) -> Option<Vec<String>> {
     let b = prog.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -375,9 +571,17 @@ fn awk_program_commands(prog: &str) -> Option<Vec<String>> {
     let mut to_pipe: Option<usize> = None; // the command after `print ... |`, which the later strings of the statement write
     let mut to_system: Option<(usize, usize)> = None; // the command of `system(`, with the depth of its parentheses
     let mut depth = 0usize;
+    let mut last = 0u8; // the last byte that is not a space, outside comments
     let mut i = 0;
     while i < b.len() {
         match b[i] {
+            b'\n'
+                if depth > 0
+                    || matches!(last, b'\\' | b',' | b'{' | b'?' | b':' | b'&' | b'|')
+                    || ["do", "else"].iter().any(|w| {
+                        let t = prog[..i].trim_end_matches([' ', '\t']);
+                        t.len() >= w.len() && word_at(t.len() - w.len(), w)
+                    }) => {} // the statement goes on
             b'"' => {
                 let mut lit = Vec::new();
                 i += 1;
@@ -407,6 +611,7 @@ fn awk_program_commands(prog: &str) -> Option<Vec<String>> {
                 depth = depth.saturating_sub(1);
             }
             b';' | b'{' | b'}' | b'\n' => {
+                last = b';';
                 in_print = false;
                 strings.clear();
                 to_pipe = None;
@@ -436,6 +641,9 @@ fn awk_program_commands(prog: &str) -> Option<Vec<String>> {
             }
             _ if word_at(i, "print") || word_at(i, "printf") => in_print = true,
             _ => {}
+        }
+        if i < b.len() && !matches!(b[i], b' ' | b'\t' | b'\n') {
+            last = b[i];
         }
         i += 1;
     }
@@ -914,21 +1122,15 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
                 return Some("a script that is not bash".to_string());
             };
             let script = &analyzed.script;
-            let mut in_dir = !dir.is_empty() && under_dir(&wd, dir);
-            let mut cwd = ScriptDir::new(&wd);
-            for c in &script.commands {
-                cwd.follow(c);
-                if !dir.is_empty()
-                    && (c.name == "cd" || c.name == "pushd")
-                    && c.positional.first().is_some_and(|p| word_is_under(Some(p), dir))
-                {
-                    in_dir = true; // the commands after it run in the directory
-                    continue;
+            let mut walk = DirWalk::new(vec![dir], &wd);
+            for (i, c) in script.commands.iter().enumerate() {
+                if walk.follow(script, i) {
+                    continue; // the commands after it run in the directory
                 }
                 if c.loc.offset < after || !command_runs_code(c) {
                     continue;
                 }
-                if !dir.is_empty() && !in_dir && !names_code_of(c, dir, cwd.dirs()) {
+                if !dir.is_empty() && !walk.in_dir() && !names_code_of(c, dir, &walk.cwd) {
                     continue;
                 }
                 return Some(quote_name(c));
@@ -953,6 +1155,45 @@ static VALIDATION_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// verification, a numeric comparison or deleting characters.
 pub fn script_validates(s: &Step) -> bool {
     matches!(&s.exec, Some(Exec::Run(e)) if e.run.as_ref().is_some_and(|r| VALIDATION_RE.is_match(&r.value)))
+}
+
+/// The run script, which validates data (see [`script_validates`]), may fail when the validation fails, so that the
+/// job stops. It does not when the script handles the failure of every check and never leaves with a failure: each
+/// check is tested by `if`, `||` or `!` (`grep -E '^[0-9]+$' pr/id || true`, `if [[ $v =~ ^[0-9]+$ ]]; then ...;
+/// fi`), and no `exit`, `return` or `false` fails the script. A check that is not tested, or only by `&&`, may fail
+/// it under `set -e`. A script that cannot be analyzed counts as failing. Not in v2, which takes any step that
+/// validates for a check.
+pub fn validation_failure_stops(s: &Step) -> bool {
+    let Some(Exec::Run(e)) = &s.exec else { return true };
+    let Some(analyzed) = analyze_run(Some(e)) else { return true };
+    let script = &analyzed.script;
+    if script.commands.iter().any(|c| exits(c, false)) {
+        return true;
+    }
+    let src = script.source.as_str();
+    let mut checks = VALIDATION_RE.find_iter(src).peekable();
+    if checks.peek().is_none() {
+        return true;
+    }
+    checks.any(|m| {
+        // the innermost simple command the check is in; `[[ ]]` and `case` are none
+        let c = script
+            .commands
+            .iter()
+            .filter(|c| c.loc.offset <= m.start() && m.start() < c.loc.end)
+            .min_by_key(|c| c.loc.end - c.loc.offset);
+        let tested = match c {
+            Some(c) => c.tested && !c.and_only,
+            None => {
+                let start = src[..m.start()].rfind('\n').map_or(0, |k| k + 1);
+                let head = src[start..m.start()].trim_start_matches(super::conditions::go_space);
+                ["if", "elif", "while", "until", "!"].iter().any(|k| {
+                    head.strip_prefix(k).is_some_and(|r| r.starts_with(super::conditions::go_space) || *k == "!")
+                }) || src[m.end()..logical_line_end(src, m.end())].contains("||")
+            }
+        };
+        !tested
+    })
 }
 
 #[cfg(test)]
@@ -1080,6 +1321,123 @@ mod tests {
         // a cd that may not happen, or happens in a subshell, leaves the directory before it possible
         assert!(runs_from("(cd base && make)\nfind . -exec sh {} \\;", None, "pr").is_some());
         assert!(runs_from("if [ -d base ]; then cd base; fi\nfind . -exec sh {} \\;", None, "pr").is_some());
+    }
+
+    #[test]
+    fn conditional_moves_of_the_directory_stack() {
+        // a pushd or popd that may not happen leaves the stack uncertain: the popd after it may return to the root
+        let run = |s: &str| runs_from(s, None, "pr").is_some();
+        assert!(run("pushd base\nif [ -n \"$X\" ]; then pushd sub; fi\npopd\nfind . -exec sh {} \\;"));
+        assert!(run("pushd base\npushd sub\nif [ -n \"$X\" ]; then popd; fi\npopd\nfind . -exec sh {} \\;"));
+        assert!(run("pushd base\n[ -n \"$X\" ] && pushd sub\npopd\nfind . -exec sh {} \\;"));
+        // the moves that surely happen are followed
+        assert!(!run("pushd base\npushd sub\npopd\nfind . -exec sh {} \\;"));
+        // the rule does not see that a pushd and a popd are in the same branch: either may not happen, so the popd
+        // after them may return to the root
+        assert!(run("pushd base\nif [ -n \"$X\" ]; then pushd sub; popd; fi\npopd\nfind . -exec sh {} \\;"));
+        // popd on an empty stack fails and stays
+        assert!(run("popd\nfind . -exec sh {} \\;"));
+    }
+
+    #[test]
+    fn handled_failure_of_a_move() {
+        let run = |s: &str| runs_from(s, None, "pr").is_some();
+        // the script goes on in the directory before the move when the move fails
+        assert!(run("cd base || true\nfind . -exec sh {} \\;"));
+        assert!(run("cd base || echo 'no base'\nfind . -exec sh {} \\;"));
+        assert!(run("cd base && make\nfind . -exec sh {} \\;"));
+        assert!(run("if cd base; then make; fi\nfind . -exec sh {} \\;"));
+        assert!(run("pushd base || true\nfind . -exec sh {} \\;"));
+        assert!(run("cd base || true\nfind . -exec sh {} \\; | tee log"));
+        assert!(run("cd base || true; find . -exec sh {} \\;"));
+        // the commands that run only after the move succeeded, and a handler that leaves the script
+        assert!(!run("cd base && find . -exec sh {} \\;"));
+        assert!(!run("cd base && find . -exec sh {} \\; | tee log"));
+        assert!(!run("cd base || exit 1\nfind . -exec sh {} \\;"));
+        assert!(!run("cd base || exit\nfind . -exec sh {} \\;"));
+        assert!(!run("cd base || { echo 'no base'; exit 1; }\nfind . -exec sh {} \\;"));
+        assert!(!run("if ! cd base; then\n  echo 'no base'\n  exit 1\nfi\nfind . -exec sh {} \\;"));
+        assert!(!run("cd base || return\nfind . -exec sh {} \\;"));
+    }
+
+    #[test]
+    fn leaving_the_directory() {
+        // a cd out of the checkout ends the commands that run in it
+        let run = |s: &str| runs_from(s, None, "pr");
+        assert_eq!(run("cd pr\ncat x\ncd ..\nfind base -exec sh {} \\;"), None);
+        assert_eq!(run("pushd pr\ncat x\npopd\nfind base -exec sh {} \\;"), None);
+        assert_eq!(run("cd pr\ncd ../base\n./build.sh"), None);
+        assert_eq!(run("cd base\ncd pr\n./build.sh"), None); // base/pr
+        // still in it, or it may be
+        assert_eq!(run("cd pr\ncd scripts\n./build.sh").as_deref(), Some("\"build.sh\""));
+        assert_eq!(run("cd pr\nif [ -n \"$X\" ]; then cd ..; fi\nmake").as_deref(), Some("\"make\""));
+        assert_eq!(run("cd pr || true\nmake").as_deref(), Some("\"make\""));
+        // after a move to a directory that is not known, as in v2: in it once a cd named it
+        assert_eq!(run("cd pr\ncd \"$SUB\"\nmake").as_deref(), Some("\"make\""));
+        assert_eq!(run("cd \"$SUB\"\nmake"), None);
+        assert_eq!(run("cd \"$SUB\"\ncd pr\nmake").as_deref(), Some("\"make\""));
+        assert_eq!(run("cd pr\ncd /tmp\nmake"), None);
+        // the working directory of the step, and a step that works in a subdirectory of it
+        assert_eq!(runs_from("make", Some("pr"), "pr").as_deref(), Some("\"make\""));
+        assert_eq!(runs_from("cd pr\nmake", Some("sub"), "pr"), None);
+        assert_eq!(runs_from("cd pr\nmake", Some("sub"), "sub/pr").as_deref(), Some("\"make\""));
+    }
+
+    #[test]
+    fn multiline_awk_programs() {
+        let cmds = |p: &str| awk_program_commands(p).unwrap_or_default();
+        assert_eq!(cmds("BEGIN { system( \\\n  \"sh pr/run.sh\") }"), ["sh pr/run.sh"]);
+        assert_eq!(cmds("BEGIN { system(\n  \"sh pr/run.sh\") }"), ["sh pr/run.sh"]);
+        assert_eq!(cmds("BEGIN { system(x ?\n  \"sh pr/a.sh\" :\n  \"sh pr/b.sh\") }"), ["sh pr/a.shsh pr/b.sh"]);
+        assert_eq!(cmds("{ print $0 |\n  \"sh pr/run.sh\" }"), ["sh pr/run.sh"]);
+        assert_eq!(cmds("{ print $0 | \\\n  \"sh pr/run.sh\" }"), ["sh pr/run.sh"]);
+        // a newline still ends a statement
+        assert_eq!(cmds("{ print $0 | \"sort\"\n  print \"pr/x\" }"), ["sort"]);
+        assert!(runs_from("awk 'BEGIN { system( \\\n  \"sh pr/run.sh\") }'", None, "pr").is_some());
+    }
+
+    #[test]
+    fn inline_programs_follow_their_cd() {
+        let run = |s: &str| runs_from(s, None, "pr").is_some();
+        assert!(run(r#"awk 'BEGIN { system("cd pr && ./run.sh") }'"#));
+        assert!(run(r#"awk 'BEGIN { system("cd pr; make") }'"#));
+        assert!(run("sed -n '1e cd pr && ./run.sh' input.txt"));
+        assert!(run("cd pr/..\nawk 'BEGIN { system(\"cd pr && ./run.sh\") }'"));
+        assert!(!run(r#"awk 'BEGIN { system("cd base && ./run.sh") }'"#));
+        assert!(!run("cd base\nawk 'BEGIN { system(\"cd pr && ./run.sh\") }'")); // base/pr
+    }
+
+    #[test]
+    fn swallowed_validation() {
+        let stops = |run: &str| {
+            let run = run.replace('\n', "\n          ");
+            let src = format!(
+                "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          {run}\n"
+            );
+            let w = jactionlint_workflow::parse(&src).0.expect("the workflow parses");
+            let job = w.jobs.as_ref().unwrap().values().next().unwrap();
+            let s = &job.steps.as_ref().unwrap()[0];
+            assert!(script_validates(s), "{run:?} validates");
+            validation_failure_stops(s)
+        };
+        // the failure of the check fails the script
+        assert!(stops("grep -qE '^[0-9]+$' pr/id"));
+        assert!(stops("sha256sum -c pr/checksums"));
+        assert!(stops("grep -qE '^[0-9]+$' pr/id || exit 1"));
+        assert!(stops("grep -qE '^[0-9]+$' pr/id || { echo bad; false; }"));
+        assert!(stops("if ! grep -qE '^[0-9]+$' pr/id; then\n  echo bad\n  exit 1\nfi"));
+        assert!(stops("if [[ ! $(cat pr/id) =~ ^[0-9]+$ ]]; then exit 1; fi"));
+        assert!(stops("[[ $(cat pr/id) =~ ^[0-9]+$ ]]"));
+        assert!(stops("cat pr/id | grep -qE '^[0-9]+$'"));
+        assert!(stops("grep -qE '^[0-9]+$' pr/id && echo ok"));
+        assert!(stops("case \"$(cat pr/id)\" in\n  *[!0-9]*) echo bad ;;\nesac"));
+        // the script handles it and goes on
+        assert!(!stops("grep -qE '^[0-9]+$' pr/id || true"));
+        assert!(!stops("sha256sum -c pr/checksums || echo 'checksum mismatch'"));
+        assert!(!stops("if grep -qE '^[0-9]+$' pr/id; then echo ok; fi"));
+        assert!(!stops("grep -qE '^[0-9]+$' pr/id || exit 0"));
+        assert!(!stops("[[ $(cat pr/id) =~ ^[0-9]+$ ]] || echo bad"));
+        assert!(!stops("if [[ $(cat pr/id) =~ ^[0-9]+$ ]]; then echo ok; fi"));
     }
 
     #[test]

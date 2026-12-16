@@ -224,3 +224,92 @@ fn a_permission_check_that_exits_with_success_is_no_gate() {
     assert_eq!(lint("process.exit();"), ["15"]);
     assert_eq!(lint("process.exit( 0 );"), ["15"]);
 }
+
+/// Workflows that share a name are all started by a `workflow_run` that waits for that name: the name is trusted only
+/// when each of them is. v2 keeps the facts of the last file (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn workflows_with_the_same_name() {
+    let lint = |a: &str, z: &str| -> Vec<String> {
+        let src = "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{ github.event.workflow_run.id }}\n          github-token: ${{ github.token }}\n      - run: bash pr/run.sh\n";
+        let wf = |on: &str| {
+            format!("name: Build\non: {on}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n")
+        };
+        let case = serde_json::json!({
+            "config": "rules:\n  untrusted-artifact: error\n",
+            "others": {".github/workflows/a.yml": wf(a), ".github/workflows/z.yml": wf(z)},
+            "path": ".github/workflows/main.yml",
+            "src": src,
+        });
+        run(10_003, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(lint("pull_request", "push"), ["9"]);
+    assert_eq!(lint("push", "pull_request"), ["9"]);
+    assert_eq!(lint("push", "push"), [""; 0]);
+}
+
+/// A check of an artifact in a `parallel:` group runs beside the other steps of the group, so it holds back only the
+/// steps after the group; and a check whose script handles its own failure (`|| true`) does not stop the job (see
+/// "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_check_of_an_artifact_must_stop_the_job_first() {
+    let lint = |steps: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n{steps}"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_004, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    let check = "sha256sum -c pr/checksums";
+    let use_ = "bash pr/run.sh";
+    // beside the use in a parallel group
+    assert_eq!(lint(&format!("      - parallel:\n          - run: {check}\n          - run: {use_}\n")), ["9"]);
+    // in a group before the use, or before the group of the use
+    assert_eq!(
+        lint(&format!("      - parallel:\n          - run: {check}\n          - run: echo hi\n      - run: {use_}\n")),
+        [""; 0]
+    );
+    assert_eq!(
+        lint(&format!("      - run: {check}\n      - parallel:\n          - run: {use_}\n          - run: echo hi\n")),
+        [""; 0]
+    );
+    // the script of the check swallows its failure
+    assert_eq!(lint(&format!("      - run: {check} || true\n      - run: {use_}\n")), ["9"]);
+    assert_eq!(lint(&format!("      - run: {check} || echo mismatch\n      - run: {use_}\n")), ["9"]);
+    assert_eq!(lint(&format!("      - run: {check} || exit 1\n      - run: {use_}\n")), [""; 0]);
+    assert_eq!(
+        lint(&format!(
+            "      - run: |\n          if ! {check}; then\n            exit 1\n          fi\n      - run: {use_}\n"
+        )),
+        [""; 0]
+    );
+}
+
+/// A `cd` out of the download directory ends the commands that run in it: `find` after it reaches the directory only
+/// when it looks from above it. v2 counts every command after a `cd` into the directory.
+#[test]
+fn leaving_the_artifact_directory() {
+    let lint = |run_: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: |\n          {run_}\n"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_005, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(lint(r"cd pr && ls && cd .. && find base -exec sh {} \;"), ["9"]); // the cd .. may not happen
+    assert_eq!(lint("cd pr\n          ls\n          cd ..\n          find base -exec sh {} \\;"), [""; 0]);
+    assert_eq!(lint("cd pr\n          ls\n          cd ..\n          find . -exec sh {} \\;"), ["9"]);
+    assert_eq!(lint("cd pr\n          ./run.sh"), ["9"]);
+    assert_eq!(lint(r#"awk 'BEGIN { system("cd pr && ./run.sh") }'"#), ["9"]);
+}

@@ -75,8 +75,8 @@ impl SiblingWorkflows {
     }
 
     /// `parsed`: for the workflows of the project by their lower-cased names, whether they have events and all of
-    /// them are trusted ones. `None` when they could not be determined: a file that cannot be read or parsed, or a
-    /// name with an expression.
+    /// them are trusted ones (for all the workflows of a name that several have). `None` when they could not be
+    /// determined: a file that cannot be read or parsed, or a name with an expression.
     pub fn parsed(&self) -> Option<&HashMap<String, UpstreamFacts>> {
         self.scanned().by_name.as_ref()
     }
@@ -210,7 +210,9 @@ fn read_siblings(root: Option<&str>) -> SiblingScan {
                         facts &= !UPSTREAM_PR_ONLY;
                     }
                 }
-                by_name.insert(go_to_lower(&name), facts);
+                // workflows with the same name are all started by a `workflow_run` that waits for it: what holds
+                // for the name holds for each of them. v2 keeps the facts of the last one.
+                *by_name.entry(go_to_lower(&name)).or_insert(facts) &= facts;
             }
         }
         if let Some(rel) = rel {

@@ -141,17 +141,38 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   when it looks above it (`find . -exec sh {} \;` reaches the scripts of `pr/`, unless `-maxdepth` stops it), and not
   when the files it finds are only data of a script from elsewhere (`-exec python3 base/check.py {} \;`). Where it
   looks from follows the `cd`, `pushd` and `popd` before it (`cd base && find . -exec sh {} \;` does not reach `pr/`)
-  and `$GITHUB_WORKSPACE` in braces. An inline `awk` program that starts commands (`system(...)`, `cmd | getline`,
-  `print | cmd`, `|&`) runs code too, and so does an inline `sed` program with GNU sed's `e` command or the `e` flag
-  of `s` (`sed -n '1e sh ./run.sh' input.txt`, not with `--sandbox`). With a checkout or a download in a
-  subdirectory, the command that such a program starts, as far as the program writes it, is read like a command of
-  the script (`system("sh pr/run.sh")`). v2 counts neither `find` nor an inline `awk` or `sed` program as running
-  code, so it missed the checkout or the artifact that such a step runs.
+  and `$GITHUB_WORKSPACE` in braces. A move that may not happen keeps the directory before it as a place the later
+  commands may run in: one in a branch, a subshell or after `&&`, and one whose failure the script handles (`cd base
+  || true`, `cd base && make`, `if cd base; then`), unless the handler leaves the script (`cd base || exit 1`). After
+  a `pushd` or `popd` that may not happen, a later `popd` may return to any place the stack may hold. The rule does
+  not follow the branches of the script, so a `pushd` and a `popd` in the same branch count as two moves that may not
+  happen. An inline `awk` program that starts commands (`system(...)`, `cmd | getline`, `print | cmd`, `|&`) runs
+  code too, and so does an inline `sed` program with GNU sed's `e` command or the `e` flag of `s` (`sed -n '1e sh
+  ./run.sh' input.txt`, not with `--sandbox`). With a checkout or a download in a subdirectory, the command that such
+  a program starts, as far as the program writes it (on several lines too, where awk goes on with the next line), is
+  read like a script of its own that starts where the command runs (`system("sh pr/run.sh")`, `system("cd pr &&
+  ./run.sh")`). v2 counts neither `find` nor an inline `awk` or `sed` program as running code, so it missed the
+  checkout or the artifact that such a step runs.
+- **A `cd` out of a checkout.** For `untrusted-checkout` and `untrusted-artifact`, the commands after a `cd` or
+  `pushd` into the directory of a checkout or a download run in it while it is one of the places they may run in (see
+  the previous item): a `cd ..` or a `popd` out of it ends that, and `cd pr` from `base/` goes to `base/pr`. After a
+  move to a directory that is not known (`cd "$DIR"`), the commands run in it once a move named it, as in v2. v2 keeps
+  every command after a `cd` that names the directory in it, so it reported a command that ran elsewhere after the
+  script had left the directory.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later
   use only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the
   `if:` of the download or of the use) and stops the job when it fails (no `continue-on-error`), and the use is not
-  one that runs after a failure (`always()`, `failure()`, `cancelled()` in its `if:`). v2 takes any step that
-  validates for a check, so a skipped check (`if: false`) hid the use of the artifact after it.
+  one that runs after a failure (`always()`, `failure()`, `cancelled()` in its `if:`). A check in a `parallel:` group
+  runs beside the other steps of the group, so it holds back only the steps after the group. A check whose script
+  handles the failure of every check it makes (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then ...; fi`) and
+  has no `exit`, `return` or `false` that fails the step does not stop the job either. v2 takes any step that
+  validates for a check, so a skipped check (`if: false`), one beside the use or one that swallows its failure hid
+  the use of the artifact after it.
+- **Workflows with the same name.** For `untrusted-checkout` and `untrusted-artifact`, a `workflow_run` that waits
+  for a name waits for every workflow of the project with that name, so the name counts as started only by trusted
+  events (or only by pull requests) when each of them is. v2 keeps the facts of the last file
+  in the order of the directory, so a workflow named like a `pull_request` workflow and sorted after it hid the
+  `workflow_run` workflows that wait for that name.
 - **A permission check that exits with success is no gate.** For `untrusted-checkout`, an `actions/github-script`
   step that checks the permission of the user is a gate when it throws, calls `setFailed` or calls `process.exit`
   with a status that may not be 0. v2 takes any `process.exit` for a failure, so `process.exit(0)`, which lets the

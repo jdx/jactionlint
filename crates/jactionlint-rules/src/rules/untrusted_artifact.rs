@@ -7,17 +7,17 @@ use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, contains_ex
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
 use super::untrusted::code::{
-    ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
+    DirWalk, ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
     step_workdir, under_dir, word_is_under,
 };
-use super::untrusted::conditions::{condition_is_guard, go_space};
+use super::untrusted::conditions::{condition_is_guard, flatten_steps_group, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
 use super::untrusted::{rule_enabled, upstream_workflows_trusted};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::environment_gate::{EnvironmentGates, no_gate};
 use crate::support::helpers::refs_read;
-use crate::support::posture::{action_input, flatten_steps};
+use crate::support::posture::action_input;
 use crate::support::refs::{calls_status_function, condition_exprs, expr_refs, webhook_events};
 use crate::support::run_context::analyze_run;
 
@@ -82,8 +82,8 @@ impl Pass for RuleUntrustedArtifact {
         if env_job && self.gates.is_none() {
             return Ok(());
         }
-        let steps = flatten_steps(n.steps.as_deref().unwrap_or_default());
-        for (i, s) in steps.iter().enumerate() {
+        let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
+        for (i, s) in steps.iter().copied().enumerate() {
             if condition_is_guard(s.if_.as_ref()) {
                 continue;
             }
@@ -111,13 +111,16 @@ impl Pass for RuleUntrustedArtifact {
                 continue;
             }
             let mut checks = Vec::new();
-            for later in &steps[i + 1..] {
+            for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
                 if script_validates(later) {
-                    checks.push(later);
+                    checks.push(j);
                     continue;
                 }
-                // the steps from here on may rely on a check that runs before them and stops the job when it fails
-                if checks.iter().any(|c| check_holds(c, s, later)) {
+                // the steps from here on may rely on a check that runs before them and stops the job when it fails.
+                // The steps of a parallel group run together: a check in a group does not hold back the steps beside
+                // it, only the ones after the group
+                if checks.iter().any(|&c| (groups[c] == 0 || groups[c] != groups[j]) && check_holds(steps[c], s, later))
+                {
                     continue;
                 }
                 if condition_is_guard(later.if_.as_ref()) {
@@ -146,15 +149,19 @@ impl Pass for RuleUntrustedArtifact {
     }
 }
 
-use super::untrusted::code::script_validates;
+use super::untrusted::code::{script_validates, validation_failure_stops};
 
 /// The step `check`, which validates data, protects the later step `used` from the artifact of the download step `dl`:
 /// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
 /// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used`; it stops
-/// the job when it fails unless `continue-on-error` is set; and `used` is skipped after a failure unless its
-/// condition calls `always()`, `failure()` or `cancelled()`. v2 takes any step that validates for a check.
+/// the job when it fails unless `continue-on-error` is set or its script swallows the failure of its checks (see
+/// [`validation_failure_stops`]); and `used` is skipped after a failure unless its condition calls `always()`,
+/// `failure()` or `cancelled()`. v2 takes any step that validates for a check.
 fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
     if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
+        return false;
+    }
+    if !validation_failure_stops(check) {
         return false;
     }
     if let Some(u) = &used.if_ {
@@ -341,29 +348,28 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
     let wd = step_workdir(s);
     // find runs what it finds below where it looks, so it need not name the directory, and an inline program names it
     // in the commands it starts
-    let runs_from = |c: &Command, dirs: &[String]| {
+    let runs_from = |c: &Command, cwd: &ScriptDir| {
         if c.name == "find" {
-            dl.prefixes.iter().any(|p| find_runs_code_from(c, p, dirs))
+            dl.prefixes.iter().any(|p| find_runs_code_from(c, p, cwd))
         } else {
-            under(c) || dl.prefixes.iter().any(|p| inline_runs_code_from(c, p, dirs))
+            under(c) || dl.prefixes.iter().any(|p| inline_runs_code_from(c, p, cwd))
         }
     };
-    let mut in_dir = dl.prefixes.iter().any(|p| under_dir(&wd, p));
-    let mut cwd = ScriptDir::new(&wd);
-    for c in &script.commands {
-        cwd.follow(c);
+    let mut walk = DirWalk::new(dl.prefixes.iter().map(String::as_str).collect(), &wd);
+    // whether a command of the script may run in the directory, for the writes to the environment, which are not
+    // linked to a place in the script
+    let mut in_dir = walk.in_dir();
+    for (i, c) in script.commands.iter().enumerate() {
+        walk.follow(script, i);
         if c.name == "cd" || c.name == "pushd" {
-            if let Some(p0) = c.positional.first()
-                && dl.prefixes.iter().any(|p| word_is_under(Some(p0), p))
-            {
-                in_dir = true;
-            }
             continue;
         }
-        if is_extraction(c) && (dl.raw || under(c) || in_dir) {
+        let here = walk.in_dir();
+        in_dir |= here;
+        if is_extraction(c) && (dl.raw || under(c) || here) {
             return Some(format!("extracts it with {}", go_quote(&c.name)));
         }
-        if command_runs_code(c) && (in_dir || runs_from(c, cwd.dirs())) {
+        if command_runs_code(c) && (here || runs_from(c, &walk.cwd)) {
             return Some(format!("runs it with {}", go_quote(&c.name)));
         }
     }
