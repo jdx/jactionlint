@@ -91,6 +91,60 @@ fn stops_sharing_when_a_repository_turns_private() {
     assert!(not_cached(tok("b", true).tags(&ctx, "o", "r")), "the repository is private now");
 }
 
+/// A check of the visibility made before an answer does not cover it: the repository may have turned private in
+/// between. The file read a minute after the repository was found public, and after it turned private, reaches no
+/// other token; while the repository stays public, the file is shared after a check made after it.
+#[test]
+fn shares_only_on_a_check_made_after_the_answer() {
+    for turns_private in [true, false] {
+        let f = FakeGitHub::new();
+        let private = Arc::new(AtomicBool::new(false));
+        let p2 = private.clone();
+        f.handle("/repos/o/r", move |_| {
+            Resp::ok(if p2.load(Ordering::SeqCst) {
+                r#"{"private":true,"visibility":"private","default_branch":"main"}"#
+            } else {
+                r#"{"private":false,"visibility":"public","default_branch":"main"}"#
+            })
+        });
+        f.json("/repos/o/r/contents/action.yml", &super::files::contents_json("name: secret\n"));
+        let dir = f.tempdir();
+        let ctx = Ctx::new();
+        let t0 = SystemTime::now();
+        let now = Arc::new(Mutex::new(t0));
+        let mut a = f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: "a".into(), ..o() });
+        let n2 = now.clone();
+        a.now = Arc::new(move || *n2.lock().unwrap());
+
+        a.repository(&ctx, "o", "r").unwrap();
+        assert_eq!(f.count("/repos/o/r"), 1);
+        private.store(turns_private, Ordering::SeqCst);
+        *now.lock().unwrap() = t0 + MINUTE;
+        a.file_content(&ctx, "o", "r", "v1", "action.yml").unwrap();
+        assert_eq!(f.count("/repos/o/r"), 2, "the visibility must be asked after the file");
+
+        let later = t0 + MINUTE + Duration::from_secs(1);
+        for tok in ["", "b"] {
+            let c = at(
+                f.client(HttpGitHubOptions {
+                    cache_dir: dir.clone(),
+                    ttl: HOUR,
+                    token: tok.into(),
+                    offline: true,
+                    ..o()
+                }),
+                later,
+            );
+            let r = c.file_content(&ctx, "o", "r", "v1", "action.yml");
+            if turns_private {
+                assert!(not_cached(r), "token {tok:?}: the file of a repository that turned private was shared");
+            } else {
+                assert!(r.is_ok(), "token {tok:?}: the file of a public repository must be shared: {r:?}");
+            }
+        }
+    }
+}
+
 const SCAN_BODY: &str = r#"{"data":{"repository":{"refs":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"name":"b","compare":{"status":"DIVERGED"}}]}}}}"#;
 
 /// The GraphQL scan follows the same wait and stale policy as the REST requests when the limit is used up.
