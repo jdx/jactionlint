@@ -1,9 +1,12 @@
 //! The tests of containers_test.go, in its order.
 
 use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
 use jactionlint_runner::cli::EXIT_USAGE;
 use jactionlint_runner::platform::host_platform;
+use jactionlint_runner::sandbox;
 
 use super::{T, action_repo, fake_engine, must_run, read_log, repo_with, run_in, serve_node_builds};
 
@@ -24,6 +27,8 @@ pub(super) const TESTS: &[super::Test] = &[
     ("failed_setup_stops_the_services", failed_setup_stops_the_services),
     ("step_files_behind_links_are_not_used", step_files_behind_links_are_not_used),
     ("net_restricts_containers", net_restricts_containers),
+    ("timed_out_docker_action_is_removed", timed_out_docker_action_is_removed),
+    ("timed_out_docker_action_stops_in_docker", timed_out_docker_action_stops_in_docker),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -684,4 +689,94 @@ jobs:
         assert_eq!(action.contains(" --network none "), restricted, "--net={net}: {action:?}\n{l}");
         assert_eq!(out.contains("containers have no network"), net == "proxy", "--net={net}:\n{out}");
     }
+}
+
+/// Restores the time between SIGTERM and SIGKILL when a test is done.
+struct KillGrace;
+
+impl KillGrace {
+    fn set(d: Duration) -> KillGrace {
+        sandbox::set_kill_grace(d);
+        KillGrace
+    }
+}
+
+impl Drop for KillGrace {
+    fn drop(&mut self) {
+        sandbox::set_kill_grace(Duration::from_secs(3));
+    }
+}
+
+/// A Docker action that ignores SIGTERM outlives its `docker run` client when the step times out: the container of
+/// the action has a name of its own, and it is removed by that name after the step.
+fn timed_out_docker_action_is_removed() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    t.setenv("FAKE_DOCKER_HANG", "1");
+    let _grace = KillGrace::set(Duration::from_millis(200));
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - uses: docker://alpine@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+        timeout-minutes: 0.01
+      - run: echo never
+"#;
+    let dir = action_repo(&mut t, wf, &[]);
+    let out = must_run(&dir, 1, &["--container-engine", &bin]);
+    assert!(out.contains("timed out after 0.01 minutes") && out.contains("echo never: skipped"), "output:\n{out}");
+    let l = read_log(&log);
+    let run = l.lines().find(|l| l.starts_with("run --rm --init ")).unwrap_or_default();
+    let name = run.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_default();
+    assert!(name.starts_with("jactionlint-") && name.ends_with("-action"), "the action has no name: {run:?}\n{l}");
+    assert!(l.lines().any(|l| l == format!("rm -f -v {name}")), "the container {name} was not removed\n{l}");
+}
+
+/// The same with Docker: no container of the action runs on after its step timed out.
+fn timed_out_docker_action_stops_in_docker() {
+    const IMAGE: &str = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc";
+    let docker = |args: &[&str]| Command::new("docker").args(args).output().ok().filter(|o| o.status.success());
+    if docker(&["version"]).is_none() {
+        super::skip("no Docker");
+    }
+    if docker(&["image", "inspect", IMAGE]).is_none() && docker(&["pull", IMAGE]).is_none() {
+        super::skip(format!("cannot pull {IMAGE}"));
+    }
+    // the containers of jactionlint that run this image: the ones from before are not the test's
+    let ours = || {
+        let ancestor = format!("ancestor={IMAGE}");
+        let ps = docker(&["ps", "-a", "-q", "--no-trunc", "--filter", "label=jactionlint=1", "--filter", &ancestor]);
+        String::from_utf8_lossy(&ps.unwrap().stdout).split_whitespace().map(String::from).collect::<Vec<_>>()
+    };
+    let before = ours();
+    let mut t = T::default();
+    let _grace = KillGrace::set(Duration::from_millis(200));
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - uses: ./act
+        timeout-minutes: 0.02
+"#;
+    let action = format!(
+        r#"name: d
+runs:
+  using: docker
+  image: docker://{IMAGE}
+  entrypoint: /bin/sh
+  args:
+    - -c
+    - trap '' TERM; echo started; sleep 600
+"#
+    );
+    let dir = action_repo(&mut t, wf, &[("act/action.yml", &action)]);
+    let out = must_run(&dir, 1, &["--container-engine", "docker"]);
+    assert!(out.contains("started") && out.contains("timed out after 0.02 minutes"), "output:\n{out}");
+    let left: Vec<String> = ours().into_iter().filter(|id| !before.contains(id)).collect();
+    for id in &left {
+        let _ = docker(&["rm", "-f", "-v", id]);
+    }
+    assert!(left.is_empty(), "the container of the action still runs: {left:?}\n{out}");
 }

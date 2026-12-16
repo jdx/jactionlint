@@ -828,6 +828,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - The `timeout-minutes` of a step that uses a JavaScript action bounds the step as a whole: the check of the version
   of `node`, the `pre` script and the `main` script together. v2 gives `pre` and `main` a timeout each, so the step
   could take twice as long, and checks the version of `node` with no timeout but the job's.
+- The container of a Docker action has a name of its own (`jactionlint-<pid>-<n>-action`) and is removed with
+  `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
+  timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
+  went on running, with the workspace mounted and the network, while the later steps ran.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
 - `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that

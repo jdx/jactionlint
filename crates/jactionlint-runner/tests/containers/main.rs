@@ -183,6 +183,11 @@ case "$cmd" in
       *Health.Status*) echo "${FAKE_HEALTH:-healthy}" ;;
     esac ;;
   run)
+    # FAKE_DOCKER_HANG: the container of a Docker action ignores SIGTERM and runs on (the chown after it does not)
+    case "$*" in
+      *"--entrypoint chown"*) ;;
+      *) if [ -n "$FAKE_DOCKER_HANG" ]; then trap '' TERM; sleep 30; fi ;;
+    esac
     for a in "$@"; do
       case "$prev" in --env-file) echo "ENVFILE: $(cat "$a")" >> "$log"; cat "$a" >> "$log.cenv" ;; esac
       prev=$a

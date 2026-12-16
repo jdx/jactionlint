@@ -1,6 +1,7 @@
 //! Docker actions (dockeraction.go).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use jactionlint_expr::eval::{Env, Value};
 use jactionlint_workflow::ast::Step;
@@ -140,8 +141,13 @@ impl JobRun {
             Err(err) => return failf(err),
         };
 
+        // The container has a name of its own, by which it is removed after the step: a timeout or a cancellation
+        // stops the `docker run` client only, and a container that ignores SIGTERM would run on.
+        let name = format!("jactionlint-{}-{}-action", std::process::id(), e.next_container_seq());
         let mut run: Vec<String> =
-            ["run", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE].map(String::from).into();
+            ["run", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE, "--name", &name]
+                .map(String::from)
+                .into();
         if let Some(c) = &self.ctr {
             run.extend(["--network".to_string(), c.network.clone()]);
         } else if no_network(cfg.net) {
@@ -186,6 +192,8 @@ impl JobRun {
         let work = self.work.clone();
         let (res, eff2) =
             self.launch_policy(n, Some(step), &pr, direct.argv.clone(), &work, &[], Some(&direct), emit.clone(), ctx);
+        // as JobContainer::stop removes the job container; after a run that ended by itself, `--rm` has removed it
+        let _ = eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &name]);
         // files that root wrote in the mounted directories go back to the user
         let (uid, gid) = uid_gid();
         if uid != 0 {
