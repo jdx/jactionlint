@@ -100,15 +100,52 @@ const SIGTERM: i32 = 15;
 #[cfg(not(unix))]
 const SIGKILL: i32 = 9;
 
-/// `signalGroup` without process groups: `Process.Kill` of the command.
+/// What the cancellation of a command signals: the process group that the command leads, by the ID of its leader.
+#[cfg(unix)]
+#[derive(Clone)]
+struct KillTarget(u32);
+
+/// What the cancellation of a command kills: the process of the command, through a handle of its own. A handle
+/// cannot come to name another process once the command is reaped, as an ID can, and it needs no program to kill.
 #[cfg(not(unix))]
-pub(super) fn signal_group(pid: u32, _sig: i32) {
-    let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+#[derive(Clone)]
+struct KillTarget(Arc<std::os::windows::io::OwnedHandle>);
+
+impl KillTarget {
+    #[cfg(unix)]
+    fn of(child: &Child) -> io::Result<KillTarget> {
+        Ok(KillTarget(child.id()))
+    }
+
+    #[cfg(not(unix))]
+    fn of(child: &Child) -> io::Result<KillTarget> {
+        use std::os::windows::io::AsHandle;
+        Ok(KillTarget(Arc::new(child.as_handle().try_clone_to_owned()?)))
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, sig: i32) {
+        signal_group(self.0, sig);
+    }
+
+    /// `signalGroup` without process groups: `Process.Kill` of the command, which is `TerminateProcess` of its
+    /// handle. As in v2, a failure is not reported: it only fails for a process that has exited, whose wait ends.
+    #[cfg(not(unix))]
+    fn signal(&self, _sig: i32) {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn TerminateProcess(process: *mut std::ffi::c_void, exit_code: u32) -> i32;
+        }
+        // SAFETY: the handle is open as long as the target, and has the access of the handle of the child
+        unsafe { TerminateProcess(self.0.as_raw_handle(), 1) };
+    }
 }
 
 /// A started command, with the threads that copy its input and output.
 pub(super) struct Started {
     child: Child,
+    target: KillTarget,
     copiers: Vec<JoinHandle<io::Result<()>>>,
 }
 
@@ -174,7 +211,7 @@ fn abort(mut child: Child) {
 
 /// Watches the context for a command: when it ends before `finished` says the command has, the process group gets SIGTERM, and
 /// SIGKILL after the grace time.
-fn watch(ctx: &Context, pid: u32, mut finished: impl FnMut() -> bool) {
+fn watch(ctx: &Context, target: &KillTarget, mut finished: impl FnMut() -> bool) {
     while !finished() {
         if !ctx.wait(Duration::from_millis(25)) {
             continue;
@@ -182,7 +219,7 @@ fn watch(ctx: &Context, pid: u32, mut finished: impl FnMut() -> bool) {
         if finished() {
             return;
         }
-        signal_group(pid, SIGTERM);
+        target.signal(SIGTERM);
         let grace = kill_grace();
         let start = std::time::Instant::now();
         while start.elapsed() < grace {
@@ -192,7 +229,7 @@ fn watch(ctx: &Context, pid: u32, mut finished: impl FnMut() -> bool) {
             std::thread::sleep(Duration::from_millis(10));
         }
         if !finished() {
-            signal_group(pid, SIGKILL);
+            target.signal(SIGKILL);
         }
         return;
     }
@@ -244,6 +281,13 @@ impl Started {
         // of the output when the child and its children are gone.
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = spawned?;
+        let target = match KillTarget::of(&child) {
+            Ok(t) => t,
+            Err(e) => {
+                abort(child);
+                return Err(e);
+            }
+        };
         let mut copiers = Vec::new();
         let start = || -> io::Result<()> {
             for (r, w) in readers {
@@ -259,11 +303,7 @@ impl Started {
             abort(child);
             return Err(e);
         }
-        Ok(Started { child, copiers })
-    }
-
-    pub(super) fn pid(&self) -> u32 {
-        self.child.id()
+        Ok(Started { child, target, copiers })
     }
 
     /// Waits for the command, as `Run` and `RunUnrestricted` do: when the context ends first, the process group gets
@@ -272,11 +312,10 @@ impl Started {
     /// copied to its end. It returns the exit status and what `status` said, or, as `exec.Cmd.Wait` does, the first
     /// error of the copying when the command succeeded and the sandbox had nothing to say.
     pub(super) fn wait(&mut self, ctx: &Context, status: impl FnOnce() -> String) -> io::Result<(ExitStatus, String)> {
-        let pid = self.pid();
         let finished = Arc::new(AtomicBool::new(false));
         let watcher = {
-            let (ctx, finished) = (ctx.clone(), finished.clone());
-            spawn_thread("sandbox-cancel", move || watch(&ctx, pid, || finished.load(Ordering::SeqCst)))
+            let (ctx, finished, target) = (ctx.clone(), finished.clone(), self.target.clone());
+            spawn_thread("sandbox-cancel", move || watch(&ctx, &target, || finished.load(Ordering::SeqCst)))
         };
         let (st, reason) = match watcher {
             Ok(_) => {
@@ -289,7 +328,7 @@ impl Started {
             // that has ended is all written, so it no longer blocks.
             Err(_) => {
                 let child = &mut self.child;
-                watch(ctx, pid, || !matches!(child.try_wait(), Ok(None)));
+                watch(ctx, &self.target, || !matches!(child.try_wait(), Ok(None)));
                 let st = child.wait();
                 (st, status())
             }
@@ -299,7 +338,7 @@ impl Started {
         // This comes before the wait for the output: a process left in the background can hold the pipes open, and
         // the copying would wait for it forever. v2 kills after `exec.Cmd.Wait`, which waits for the copying.
         #[cfg(unix)]
-        signal_group(pid, SIGKILL);
+        self.target.signal(SIGKILL);
         // exec.Cmd.Wait waits for the copying of the output too
         let mut copy_err = None;
         for c in self.copiers.drain(..) {
@@ -440,6 +479,27 @@ mod windows_tests {
         // absolute paths stay
         assert_eq!(join_exe_dir(d, r"D:\bin\run.exe"), r"D:\bin\run.exe");
         assert_eq!(join_exe_dir(d, r"\\host\share\run.exe"), r"\\host\share\run.exe");
+    }
+}
+
+/// The cancellation of Windows, which kills through the handle of the command.
+#[cfg(all(test, windows))]
+mod windows_kill_tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// A deadline ends the command with `TerminateProcess` of its handle: exit status 1, as `Process.Kill` gives in
+    /// v2. The command has an empty environment, so nothing it runs is found through a PATH.
+    #[test]
+    fn deadline_kills_through_the_handle() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        let ping = format!(r"{root}\System32\PING.EXE");
+        let p = Policy { argv: vec![ping, "-n".into(), "30".into(), "127.0.0.1".into()], ..Policy::default() };
+        let ctx = Context::background().with_timeout(Duration::from_millis(200));
+        let start = Instant::now();
+        assert_eq!(run_unrestricted(&ctx, &p, Io::default()).unwrap(), 1);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
     }
 }
 

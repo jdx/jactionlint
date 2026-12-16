@@ -326,8 +326,7 @@ Differences from v2, on purpose or unavoidable:
   lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
 - sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
   JSON errors in a policy are serde's. `Io` takes `Arc<Mutex<dyn Write>>` writers; the same `Arc` for stdout and
-  stderr shares one pipe, as the same `io.Writer` does in Go. Without process groups (Windows), `run_unrestricted`
-  kills the command with `taskkill /F` where v2 calls `Process.Kill`.
+  stderr shares one pipe, as the same `io.Writer` does in Go.
 - sandbox: when the command exits, what it left in its process group is killed before the copying of its output ends.
   v2 kills it after `exec.Cmd.Wait`, which waits for that copying, so a background process that keeps the output
   open holds up the step until it exits or the context ends.
