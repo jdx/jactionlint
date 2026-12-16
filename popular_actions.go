@@ -2149,6 +2149,7 @@ var PopularActions = map[string]*ActionMetadata{
 			"allowed-account-ids":           {"allowed-account-ids", false, false, ""},
 			"audience":                      {"audience", false, false, ""},
 			"aws-access-key-id":             {"aws-access-key-id", false, false, ""},
+			"aws-client-timeout-ms":         {"aws-client-timeout-ms", false, false, ""},
 			"aws-profile":                   {"aws-profile", false, false, ""},
 			"aws-region":                    {"aws-region", true, false, ""},
 			"aws-secret-access-key":         {"aws-secret-access-key", false, false, ""},
