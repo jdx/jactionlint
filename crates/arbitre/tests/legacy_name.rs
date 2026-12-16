@@ -78,7 +78,8 @@ fn old_global_config_file_is_read_with_a_warning() {
     let (_, out) = lint(repo.path(), Some(xdg.path()));
     assert!(!out.contains("[missing-timeout]"), "the old global config file was not read: {out}");
     assert_eq!(count(&out, "has the name of jactionlint, which is now arbitre. rename it to"), 1, "{out}");
-    assert!(out.contains("arbitre/arbitre.yaml"), "{out}");
+    // The path is quoted like Go's %q, so a Windows separator shows as `\\`.
+    assert!(out.replace("\\\\", "/").contains("arbitre/arbitre.yaml"), "{out}");
 
     // The directory of arbitre wins
     write(xdg.path(), "arbitre/arbitre.yaml", "rules:\n  concurrency-limits: off\n");
@@ -96,8 +97,11 @@ fn old_ignore_comment_works_with_a_warning() {
     let (code, out) = lint(repo.path(), None);
     assert_eq!(code, 0, "the old ignore comments did not work: {out}");
     for line in [1, 4] {
+        // The file is named with the separator of the platform, as in the findings.
+        let file = std::path::Path::new(".github").join("workflows").join("ci.yaml");
         let want = format!(
-            "warning: .github/workflows/ci.yaml:{line}: \"# jactionlint ignore=\" has the name of jactionlint, which is now arbitre. write \"# arbitre ignore=\" instead"
+            "warning: {}:{line}: \"# jactionlint ignore=\" has the name of jactionlint, which is now arbitre. write \"# arbitre ignore=\" instead",
+            file.display()
         );
         assert_eq!(count(&out, &want), 1, "{out}");
     }
