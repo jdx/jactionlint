@@ -4131,7 +4131,7 @@
           ]
         },
         "unmatched-branch-filter": {
-          "description": "The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported. Group: correctness. Profile: default. Default level: error. https://jactionlint.jdx.dev/rules#unmatched-branch-filter",
+          "description": "The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported. Group: correctness. Profile: default. Default level: error. https://arbitre.jdx.dev/rules#unmatched-branch-filter",
           "oneOf": [
             {
               "$ref": "#/definitions/level"
