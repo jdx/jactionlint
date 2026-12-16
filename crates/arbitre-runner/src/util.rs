@@ -998,8 +998,8 @@ pub(crate) fn fmt_float(f: f64) -> String {
 pub(crate) fn relpath(root: &str, p: &str) -> String {
     // filepath.Rel of the platform, then filepath.ToSlash: on Windows `\` separates too and the volumes are compared
     // without regard to case
-    match jactionlint_config::gopath::rel(root, p) {
-        Some(r) if !r.starts_with("..") => jactionlint_config::gopath::to_slash(&r),
+    match arbitre_config::gopath::rel(root, p) {
+        Some(r) if !r.starts_with("..") => arbitre_config::gopath::to_slash(&r),
         _ => p.to_string(),
     }
 }
@@ -1064,7 +1064,7 @@ mod tests {
     fn relpath_has_slashes() {
         // A native path under the root, as a user passes it (`run --list C:\repo\.github\workflows\ci.yml`)
         let (root, outside) = if cfg!(windows) { (r"C:\repo", r"C:\other\ci.yml") } else { ("/repo", "/other/ci.yml") };
-        let sep = jactionlint_config::gopath::SEPARATOR;
+        let sep = arbitre_config::gopath::SEPARATOR;
         assert_eq!(relpath(root, &format!("{root}{sep}.github{sep}workflows{sep}ci.yml")), ".github/workflows/ci.yml");
         assert_eq!(relpath(root, &format!("{root}/.github/workflows/ci.yml")), ".github/workflows/ci.yml");
         assert_eq!(relpath(root, root), ".");

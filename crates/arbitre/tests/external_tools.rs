@@ -88,7 +88,7 @@ fn explicit_tool_must_exist() {
     let (status, _, stderr) = run(&empty, None, &["--shellcheck=", "--shellcheck-rcfile=/nonexistent/rc", f(&file)]);
     let rc = if cfg!(windows) {
         let cwd = std::env::current_dir().unwrap();
-        jactionlint_core::gofmt::go_quote(&jactionlint_config::gopath::join(&[f(&cwd), "/nonexistent/rc"]))
+        arbitre_core::gofmt::go_quote(&arbitre_config::gopath::join(&[f(&cwd), "/nonexistent/rc"]))
     } else {
         r#""/nonexistent/rc""#.to_string()
     };

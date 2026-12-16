@@ -412,7 +412,7 @@ fn artipacked_fix_leaves_a_shared_node_alone() {
             assert!(e.fix.is_none(), "{name}: want no fix: {:?}", e.fix);
             let n = e.no_fix.as_ref().unwrap_or_else(|| panic!("{name}: no reason: {e:?}"));
             assert!(
-                n.code == jactionlint_core::NoFixCode::UnsupportedShape && n.reason.contains(want),
+                n.code == arbitre_core::NoFixCode::UnsupportedShape && n.reason.contains(want),
                 "{name}: reason {:?}",
                 n.reason
             );

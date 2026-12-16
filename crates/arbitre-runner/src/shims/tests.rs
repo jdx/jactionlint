@@ -69,7 +69,7 @@ fn artifact_names_are_reserved() {
 fn rel_to_the_workspace() {
     // An absolute path has a volume on Windows, and the result has `/` there too
     let (w, other) = if cfg!(windows) { (r"C:\w", r"C:\other\dist") } else { ("/w", "/other/dist") };
-    let sep = jactionlint_config::gopath::SEPARATOR;
+    let sep = arbitre_config::gopath::SEPARATOR;
     assert_eq!(rel(w, "./dist/a"), "dist/a");
     assert_eq!(rel(w, &format!("{w}{sep}dist")), "dist");
     assert_eq!(rel(w, &format!("{w}{sep}dist{sep}a")), "dist/a");

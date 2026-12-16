@@ -352,7 +352,7 @@ fn fix_fail_fast_action_inputs_shared_with() {
     for e in &errs {
         assert!(e.fix.is_none(), "{e:?}");
         let why = e.no_fix.as_ref().unwrap();
-        assert_eq!(why.code, jactionlint_core::NoFixCode::UnsupportedShape);
+        assert_eq!(why.code, arbitre_core::NoFixCode::UnsupportedShape);
     }
     assert!(errs[0].no_fix.as_ref().unwrap().reason.contains("YAML anchor and alias"), "{errs:?}");
 }

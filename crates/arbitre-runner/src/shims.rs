@@ -224,7 +224,7 @@ fn join_os(a: impl AsRef<OsStr>, b: impl AsRef<OsStr>) -> OsString {
 /// and filepath.ToSlash of the platform: on Windows an absolute path has a volume, and `\` separates too). A name
 /// that starts with two dots (`..foo`) is in the workspace; v2 kept such a path absolute, and it matched nothing.
 fn rel(work: &str, p: &str) -> String {
-    use jactionlint_config::gopath;
+    use arbitre_config::gopath;
     let p = p.strip_prefix("./").unwrap_or(p);
     if gopath::is_abs(p)
         && let Some(r) = gopath::rel(work, p)
