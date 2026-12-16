@@ -36,11 +36,9 @@ pub fn run_unrestricted(ctx: &Context, p: &Policy, io: Io) -> Result<i32, RunErr
     exit_status(status.map(|(s, _)| s))
 }
 
-/// `exec.Cmd.Env`: an empty environment inherits the one of this process, as a nil `Env` does in Go.
+/// `exec.Cmd.Env`: the environment of the policy is the whole environment of the command. An empty one is empty, as
+/// the non-nil list of `ScrubEnv` is in Go; the command never inherits the environment of this process.
 pub(super) fn set_env(cmd: &mut Command, env: &[String]) {
-    if env.is_empty() {
-        return;
-    }
     cmd.env_clear();
     for kv in env {
         if let Some((k, v)) = kv.split_once('=') {
@@ -512,6 +510,19 @@ mod tests {
         FAIL_THREAD.with(|n| n.set(None));
         assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    }
+
+    /// A policy's `env` is the whole environment of the command, even when it is empty: the command inherits nothing
+    /// of this process, whose environment can hold tokens.
+    #[test]
+    fn empty_env_inherits_nothing() {
+        assert!(std::env::var_os("PATH").is_some(), "the test needs a variable to leak");
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let p = Policy { argv: vec!["/usr/bin/env".into()], ..Policy::default() };
+        let io = Io { stdout: Some(out.clone() as Output), ..Io::default() };
+        assert_eq!(run_unrestricted(&Context::background(), &p, io).unwrap(), 0);
+        let got = std::mem::take(&mut *out.lock().unwrap());
+        assert_eq!(String::from_utf8_lossy(&got), "", "the command saw the environment of the caller");
     }
 
     /// As `exec.LookPath`, a file of `PATH` that has an execute bit, but not one for this user, is skipped.
