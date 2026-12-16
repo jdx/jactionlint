@@ -168,6 +168,35 @@ impl Semaphore {
     }
 }
 
+/// What a running cell holds: its permit of `max-parallel` and, with `--parallel`, its slot. Both go back when it is
+/// dropped, so a cell that panics does not keep them from the cells that wait for them.
+struct CellHold {
+    local: Arc<Semaphore>,
+    slot: Option<(Arc<Shared>, usize)>,
+}
+
+impl Drop for CellHold {
+    fn drop(&mut self) {
+        self.local.release();
+        if let Some((shared, slot)) = &self.slot
+            && let Some(s) = &shared.slots
+        {
+            s.give(*slot);
+        }
+    }
+}
+
+/// Runs a cell, with the text of a panic in it as the error. A panic in a cell is a failure of the cell: the other
+/// cells and jobs go on and the run fails. v2 has no such case, as a panic in a goroutine ends the program.
+fn catch_cell(run: impl FnOnce() -> JobResult) -> Result<JobResult, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).map_err(|p| {
+        p.downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| p.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a value that is not a string".to_string())
+    })
+}
+
 /// What the engine of a run and the engines of the reusable workflows it calls share: what `e.root()` gives in v2.
 pub(crate) struct Shared {
     summary: Mutex<Vec<SummaryLine>>,
@@ -509,26 +538,28 @@ impl Engine {
                 continue;
             }
             let slot = if use_slots { self.shared.slots.as_ref().map_or(0, Slots::take) } else { 0 };
+            let hold = CellHold { local: local.clone(), slot: use_slots.then(|| (self.shared.clone(), slot)) };
             let run = {
-                let (e, pj, c, env, cell_ctx, results, local) = (
-                    self.clone(),
-                    pj.clone(),
-                    c.clone(),
-                    env.clone(),
-                    cell_ctx.clone(),
-                    results.clone(),
-                    local.clone(),
-                );
+                let (e, pj, c, env, cell_ctx, results) =
+                    (self.clone(), pj.clone(), c.clone(), env.clone(), cell_ctx.clone(), results.clone());
                 move || {
-                    let cr = e.run_cell(&cell_ctx, &pj, &c, i, total, (fail_fast, max_parallel), &env, slot);
+                    // the permit and the slot go back when the cell ends, also by a panic
+                    let _hold = hold;
+                    let cr = match catch_cell(|| {
+                        e.run_cell(&cell_ctx, &pj, &c, i, total, (fail_fast, max_parallel), &env, slot)
+                    }) {
+                        Ok(cr) => cr,
+                        Err(msg) => {
+                            let name = format!("{}{}", e.prefix, c.job_name());
+                            e.pr.note(0, &format!("error: job {name}: the runner panicked: {msg}"));
+                            e.add_summary(&name, "failure", "the runner panicked");
+                            JobResult::new("failure")
+                        }
+                    };
                     if fail_fast && cr.bad() {
                         cell_ctx.cancel();
                     }
                     lock(&results)[i] = Some(cr);
-                    local.release();
-                    if use_slots && let Some(s) = &e.shared.slots {
-                        s.give(slot);
-                    }
                 }
             };
             if concurrent {
@@ -710,4 +741,45 @@ fn start_cache(cfg: &Config, pr: &Arc<Printer>) -> Result<Option<(Service, Arc<S
 /// `durationOf`: the time since the start, for the printer.
 pub(crate) fn duration_of(start: Instant) -> Duration {
     start.elapsed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cell that panics under `--parallel` gives back its permit of max-parallel and its slot, and is a failure:
+    /// the cells that wait for them run, and the job does not end as skipped or successful.
+    #[test]
+    fn a_panicking_cell_gives_back_its_permit_and_slot() {
+        let shared = Arc::new(Shared {
+            summary: Mutex::new(Vec::new()),
+            warned: Mutex::new(HashSet::new()),
+            job_seq: Mutex::new(0),
+            slots: Some(Slots::new(1)),
+            ctr_eng: Mutex::new(None),
+            ctr_seq: Mutex::new(0),
+            cache_port: None,
+            cache_env: BTreeMap::new(),
+            cache_store: None,
+            rd: None,
+            node: NodeProvider::new(),
+            artifacts: Mutex::new(()),
+        });
+        let local = Arc::new(Semaphore::new(1));
+        local.acquire();
+        let slot = shared.slots.as_ref().unwrap().take();
+        let hold = CellHold { local: local.clone(), slot: Some((shared.clone(), slot)) };
+        let res = std::thread::spawn(move || {
+            let _hold = hold;
+            catch_cell(|| panic!("boom in the cell"))
+        })
+        .join()
+        .expect("the panic is caught");
+        assert_eq!(res.err().as_deref(), Some("boom in the cell"));
+        assert_eq!(*lock(&local.n), 1, "the permit of max-parallel was kept");
+        assert_eq!(lock(&shared.slots.as_ref().unwrap().free).len(), 1, "the slot was kept");
+        // a panic with a value that is not a string, and a cell that ends normally
+        assert_eq!(catch_cell(|| std::panic::panic_any(7)).err().as_deref(), Some("a value that is not a string"));
+        assert_eq!(catch_cell(|| JobResult::new("success")).map(|r| r.result).as_deref(), Ok("success"));
+    }
 }

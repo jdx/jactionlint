@@ -835,6 +835,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
   timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
   went on running, with the workspace mounted and the network, while the later steps ran.
+- A panic in a matrix cell run with `--parallel` makes that cell fail, with a note and a line in the summary, and
+  gives back its permit of `max-parallel` and its slot, so the other cells and jobs go on. Before, the permit and
+  the slot were kept, so the cells waiting for them waited for ever, and a lone cell vanished from the result of
+  its job. In v2 a panic in a goroutine ends the program.
 - The `strategy` context holds the `fail-fast` and `max-parallel` of the job, the settings its cells run with (true
   and the number of cells when the job sets none). v2 gives every job `true` and the number of cells.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
