@@ -2,6 +2,9 @@
 //! runs with its own PATH, so that shellcheck, pyflakes and git are there or not without changing the environment of
 //! the tests.
 
+// Every test runs the binary, which needs both features
+#![cfg(all(feature = "run", feature = "http"))]
+
 mod common;
 
 use std::path::{Path, PathBuf};

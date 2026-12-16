@@ -3,6 +3,9 @@
 //! in this process, but the cache command, which works in the working directory and reads `JACTIONLINT_CACHE_DIR`,
 //! and so runs as the binary.
 
+// `jactionlint run`, through the binary, which needs both features
+#![cfg(all(feature = "run", feature = "http"))]
+
 mod common;
 
 use std::path::Path;
