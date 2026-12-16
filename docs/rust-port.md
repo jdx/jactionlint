@@ -157,6 +157,11 @@ is left of libyaml, on purpose:
   takes the token before. The token only decides when the parser moves past the comment, which no difference in a
   tree or an error was found for.
 - **Errors.** The port keeps the problem and its mark, not libyaml's context (see the config files below).
+- **A second byte order mark.** yaml.v4's scanner skips a U+FEFF at the start of a line, but it checks the first
+  three bytes of its buffer instead of the ones at its position. After the mark which the reader drops, a file which
+  starts with a second one has that mark skipped (moving the columns of the first line by one) and then loses the
+  first character of the lines after it while the buffer still starts with the mark: `\ufeff\ufeff\nab: 1` has the key
+  `b`. The port drops a second mark at the start of the text, with the first one, and nothing else.
 
 On Windows, go-runewidth takes East Asian widths from the code page of the console; the port takes the default
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.

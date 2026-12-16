@@ -1266,6 +1266,18 @@ d: e
         assert_eq!((with.message, with.line, with.column), (without.message, without.line, without.column));
     }
 
+    /// A file which starts with two byte order marks loses both and nothing else, where yaml.v4 also drops the first
+    /// character of the lines after them (see "A second byte order mark" in docs/rust-port.md).
+    #[test]
+    fn two_byte_order_marks() {
+        let src = decode(b"\xef\xbb\xbf\xef\xbb\xbf\nab: 1\ncd: 2\n").unwrap();
+        assert_eq!(src, "\u{feff}\nab: 1\ncd: 2\n");
+        let d = load(&src).unwrap();
+        let keys: Vec<(&str, usize, usize)> =
+            d.root.content[0].content.iter().step_by(2).map(|n| (n.value.as_str(), n.line, n.column)).collect();
+        assert_eq!(keys, [("ab", 2, 1), ("cd", 3, 1)]);
+    }
+
     /// A tab which only separates tokens is no part of any value.
     #[test]
     fn separating_tabs_are_not_content() {
