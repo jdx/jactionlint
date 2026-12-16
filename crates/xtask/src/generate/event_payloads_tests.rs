@@ -259,6 +259,38 @@ fn recursive_reference_is_an_error() {
     assert!(generate(&i, &TEST_CONFIG).is_err());
 }
 
+/// The keys of the schemas and the references between them are `/`-separated on every platform, as the old
+/// generator joined them with `path.Join(path.Dir(base), ref)`: on Windows a native join would look up
+/// `pull_request\closed.schema.json`, which is not a key.
+#[test]
+fn octokit_references_are_slash_separated() {
+    let mut files = OctokitFiles::new();
+    for k in [
+        "common/user.schema.json",
+        "pull_request/closed.schema.json",
+        "pull_request/a\\b.schema.json",
+        "top.schema.json",
+    ] {
+        files.insert(k.into(), b"{}".to_vec());
+    }
+    let o = Octokit(&files);
+    for (base, reference, want) in [
+        ("pull_request/opened.schema.json", "closed.schema.json", "pull_request/closed.schema.json"),
+        ("pull_request/opened.schema.json", "./closed.schema.json", "pull_request/closed.schema.json"),
+        ("pull_request/opened.schema.json", "../top.schema.json", "top.schema.json"),
+        ("pull_request/opened.schema.json", "common/user.schema.json", "common/user.schema.json"),
+        ("common/pull-request.schema.json", "user.schema.json", "common/user.schema.json"),
+        ("top.schema.json", "pull_request/closed.schema.json", "pull_request/closed.schema.json"),
+        // `\\` is a character of the name, not a separator.
+        ("pull_request/opened.schema.json", "a\\b.schema.json", "pull_request/a\\b.schema.json"),
+    ] {
+        match o.resolve(base, reference) {
+            Ok((_, p)) => assert_eq!(p, want, "{base} + {reference}"),
+            Err(e) => panic!("{base} + {reference}: {e}"),
+        }
+    }
+}
+
 fn obj(names: &[&str]) -> Rc<Node> {
     let mut n = Node::new(Kind::Object);
     for k in names {

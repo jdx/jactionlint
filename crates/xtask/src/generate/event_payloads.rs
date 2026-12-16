@@ -402,7 +402,8 @@ impl Resolver for Octokit<'_> {
         let p = if reference.starts_with("common/") {
             reference.to_string()
         } else {
-            gopath::join(&[&gopath::dir(base), reference])
+            // `path.Join(path.Dir(base), ref)`: the keys of the schemas are `/`-separated on every platform.
+            gopath::slash_clean(&format!("{}/{reference}", gopath::slash_dir(base)))
         };
         let b = self.0.get(&p).ok_or_else(|| format!("the schema {p} does not exist"))?;
         let s = parse_object(b).map_err(|e| format!("could not parse {p}: {e}"))?;
