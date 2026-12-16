@@ -1743,6 +1743,19 @@ d: e
         }
     }
 
+    /// A NUL ends the stream for libyaml, also in a quoted scalar: the tab scan stops there, with the result of
+    /// a source without tabs, instead of looping at it. The decoder rejects NUL, but [`load`] takes any text.
+    #[test]
+    fn nul_in_a_quoted_scalar_with_a_tab() {
+        for (with_tab, without) in
+            [("a: \"x\0y\"\t\n", "a: \"x\0y\"\n"), ("a: 'x\0y'\t\n", "a: 'x\0y'\n"), ("a: \"x\ty\0\n", "a: \"x y\0\n")]
+        {
+            let got = load(with_tab).err().map(|e| (e.message, e.line, e.column));
+            let want = load(without).err().map(|e| (e.message, e.line, e.column));
+            assert_eq!(got, want, "{with_tab:?}");
+        }
+    }
+
     /// A tab which only separates tokens is no part of any value.
     #[test]
     fn separating_tabs_are_not_content() {

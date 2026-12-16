@@ -646,7 +646,9 @@ impl Scanner<'_> {
         let quote = if single { '\'' } else { '"' };
         self.bump();
         loop {
-            if self.document_indicator() || self.at_end() {
+            // A NUL is the end of the stream for libyaml (`isZeroChar`), "found unexpected end of stream". The
+            // decoder rejects it, but `load` takes any text.
+            if self.document_indicator() || self.at(0) == '\0' {
                 return Err(Stop::Other);
             }
             let mut leading_blanks = false;
