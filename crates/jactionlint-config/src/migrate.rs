@@ -294,8 +294,12 @@ fn alias_keys(pairs: &[(&Node, &Node)]) -> Vec<bool> {
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
 pub fn migrate_config(input: &str) -> Result<(String, Vec<String>), String> {
     parse_config_inner(input.as_bytes())?;
-    // The reader of yaml.v4 skips a byte order mark at the start, and the migrated config which v2 encodes has none
+    // The reader of yaml.v4 skips a byte order mark at the start, and the migrated config which v2 encodes has none.
+    // A second mark is dropped too, as `load` drops it ("A second byte order mark" in docs/rust-port.md): the lines
+    // which are edited must be the text whose columns the nodes count. A third is part of a key, which the parse
+    // above has refused.
     let src = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let Some(top) = doc.root.content.first().filter(|n| n.kind == Kind::Mapping) else {
         return Ok((input.to_string(), Vec::new()));
@@ -1122,10 +1126,13 @@ paths:
         let src = "\u{feff}\u{feff}\nconfig-variables:\n  - |\n    x\n\n    # y\nrequire-shell: true\n";
         let (out, migrated) = migrate_config(src).unwrap();
         assert_eq!(migrated, ["require-shell"]);
-        assert_eq!(
-            out.trim_start_matches('\u{feff}'),
-            "\nconfig-variables:\n  - |\n    x\n\n    # y\nrules:\n  require-shell: error\n"
-        );
+        assert_eq!(out, "\nconfig-variables:\n  - |\n    x\n\n    # y\nrules:\n  require-shell: error\n");
+        // The columns of the first line are counted after both marks, which are dropped: v2 writes "profile: pedantic"
+        // for the first. It also loses the first character of the lines after them, which the port does not
+        let (out, migrated) = migrate_config("\u{feff}\u{feff}profile: strict\n").unwrap();
+        assert_eq!((out.as_str(), migrated), ("profile: pedantic\n", vec!["profile".to_string()]));
+        let (out, _) = migrate_config("\u{feff}\u{feff}profile: 'strict' # x\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "profile: pedantic # x\nrules:\n  require-shell: error\n");
     }
 
     #[test]
