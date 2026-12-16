@@ -108,10 +108,15 @@ pub(crate) fn uses_ref_at(src: &[u8], line_start: usize, col: usize) -> Option<U
         let i = line[start..].iter().position(|b| *b == line[off])?;
         end = start + i;
     } else {
+        // A plain scalar ends where a comment starts, at a `#` after a space or a tab, without the blanks in front.
+        // A `#` inside the value is part of it: `o/r@v1.2.3#x` is not the tag v1.2.3. v2 stops at every `#` and blank.
         start = off;
         let mut e = off;
-        while e < line.len() && !matches!(line[e], b' ' | b'\t' | b'#') {
+        while e < line.len() && !(line[e] == b'#' && e > off && matches!(line[e - 1], b' ' | b'\t')) {
             e += 1;
+        }
+        while e > off && matches!(line[e - 1], b' ' | b'\t') {
+            e -= 1;
         }
         end = e;
     }
@@ -136,6 +141,13 @@ mod tests {
             assert_eq!(got, want, "line {line}");
         }
         assert!(uses_ref_at(src, starts[1], 200).is_none(), "a column outside the line");
+        // YAML keeps a `#` that no blank precedes, and the blanks inside a plain scalar
+        let src = b"steps:\n  - uses: o/r@v1.2.3#x # c\n  - uses: o/r@v1 x\t# c\n  - uses: o/r@v2 \r\n";
+        let starts = line_starts(src);
+        for (line, want) in [(2, "o/r@v1.2.3#x"), (3, "o/r@v1 x"), (4, "o/r@v2")] {
+            let got = uses_ref_at(src, starts[line - 1], 11).map(|r| r.raw).unwrap_or_default();
+            assert_eq!(got, want, "line {line}");
+        }
     }
 
     #[test]

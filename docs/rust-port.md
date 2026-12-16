@@ -502,7 +502,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **A `#` in a plain value which a fix edits.** The fixes which edit a `uses:` or image value in place (the pin fixes
   of `unpinned-uses` and `unpinned-images`, and `missing-version-comment`) read a plain value up to white space, as
   YAML does: `uses: o/r@v1#v1` names the tag `v1#v1`. v2 stops at the first `#`, so its safe pin fix resolved `v1`
-  and wrote `o/r@<sha>#v1`, which names no commit and breaks the workflow.
+  and wrote `o/r@<sha>#v1`, which names no commit and breaks the workflow. The `immutable-release` policy of
+  `unpinned-uses` reads the value of a finding the same way; v2 looked up the release `v1` for
+  `o/r@v1#v1` and dropped the finding when that release was immutable, though the tag `v1#v1` can still move.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
