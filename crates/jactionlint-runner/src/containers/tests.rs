@@ -61,6 +61,12 @@ fn option_messages() {
     // a short option glued to a value is passed only when it takes one
     assert_eq!(parse_options("-uroot", false).unwrap(), ["-uroot"]);
     assert!(parse_options("-it", false).unwrap_err().contains("-it is not on the list"));
+    // an option whose second character is not ASCII is refused, as in v2, whose w[:2] cuts bytes
+    assert_eq!(
+        parse_options("-é", false).unwrap_err(),
+        "the container option -é is not on the list of options that jactionlint passes through (--unsafe-container-options allows any option)"
+    );
+    assert!(parse_options("-éx=1", false).unwrap_err().contains("-éx is not on the list"));
 }
 
 #[test]

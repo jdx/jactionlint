@@ -356,9 +356,10 @@ pub fn parse_options(opts: &str, unsafe_: bool) -> Result<Vec<String>, String> {
             Some((n, _)) => (n, true),
             None => (w.as_str(), false),
         };
-        // short options glued to their value, such as -m512m or -v/a:/b
+        // short options glued to their value, such as -m512m or -v/a:/b. A second character that is not ASCII
+        // makes no short option: v2's w[:2] cuts it into bytes that name no option either.
         let b = w.as_bytes();
-        let short = if b.len() > 2 && b[0] == b'-' && b[1] != b'-' { &w[..2] } else { "" };
+        let short = if b.len() > 2 && b[0] == b'-' && b[1] != b'-' { w.get(..2).unwrap_or("") } else { "" };
         if let Some(why) = refused(name) {
             return Err(refuse(name, why));
         }
