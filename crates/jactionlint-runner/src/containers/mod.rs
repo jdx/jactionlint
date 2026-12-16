@@ -53,8 +53,18 @@ impl CtrEngine {
 
     /// `output` with owned arguments.
     pub(crate) fn output_v(&self, ctx: &Context, args: &[String]) -> Result<String, String> {
+        self.output_env(ctx, args, &[])
+    }
+
+    /// `output_v` with variables (`NAME=VALUE`) added to the environment of the engine.
+    pub(crate) fn output_env(&self, ctx: &Context, args: &[String], env: &[String]) -> Result<String, String> {
         let mut cmd = Command::new(&self.bin);
         cmd.args(args);
+        for kv in env {
+            if let Some((k, v)) = kv.split_once('=') {
+                cmd.env(k, v);
+            }
+        }
         let (out, errb, r) = run_ctx(ctx, cmd);
         if let Err(err) = r {
             let mut msg = String::from_utf8_lossy(&errb).trim().to_string();

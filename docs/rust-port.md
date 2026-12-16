@@ -835,6 +835,13 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
   timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
   went on running, with the workspace mounted and the network, while the later steps ran.
+- The container of a Docker action is made with `docker create`, by a client that neither the timeout of the step
+  nor a cancellation stops, and the step is `docker start -a` of it, so the container exists before anything can
+  stop the step and its removal always finds it. The timeout of the step starts with `start`. v2 runs `docker run`
+  as the step: a step that timed out or was cancelled before the engine had created the container killed the client
+  while the engine went on to create it, and the container stayed, never started, in the state "Created". The
+  output and the exit status of the action are those of `docker start -a`, which are the container's, as with
+  `docker run`; an error of the engine in making the container fails the step with its message.
 - A panic in a matrix cell run with `--parallel` makes that cell fail, with a note and a line in the summary, and
   gives back its permit of `max-parallel` and its slot, so the other cells and jobs go on. Before, the permit and
   the slot were kept, so the cells waiting for them waited for ever, and a lone cell vanished from the result of

@@ -29,6 +29,11 @@ pub(super) const TESTS: &[super::Test] = &[
     ("net_restricts_containers", net_restricts_containers),
     ("timed_out_docker_action_is_removed", timed_out_docker_action_is_removed),
     ("timed_out_docker_action_stops_in_docker", timed_out_docker_action_stops_in_docker),
+    (
+        "docker_action_timed_out_while_it_starts_is_removed_in_docker",
+        docker_action_timed_out_while_it_starts_is_removed_in_docker,
+    ),
+    ("docker_action_output_and_status_in_docker", docker_action_output_and_status_in_docker),
     ("docker_action_chown_is_restricted", docker_action_chown_is_restricted),
     ("docker_action_chown_is_restricted_in_docker", docker_action_chown_is_restricted_in_docker),
 ];
@@ -337,7 +342,8 @@ runs:
         &[
             "build -q -t jactionlint-action:",
             "-f ",
-            "run --rm --init --label jactionlint=1 --workdir /github/workspace",
+            "create --rm --init --label jactionlint=1 --workdir /github/workspace",
+            "start -a jactionlint-",
             "--cap-drop=ALL",
             ":/github/workspace",
             ":/github/home",
@@ -686,7 +692,7 @@ jobs:
         let out = must_run(&dir, 0, &["--container-engine", &bin, "--net", net]);
         let l = read_log(&log);
         let create = l.lines().find(|l| l.starts_with("network create ")).unwrap_or_default();
-        let action = l.lines().find(|l| l.starts_with("run --rm --init ")).unwrap_or_default();
+        let action = l.lines().find(|l| l.starts_with("create --rm --init ")).unwrap_or_default();
         assert_eq!(create.contains(" --internal "), restricted, "--net={net}: {create:?}\n{l}");
         assert_eq!(action.contains(" --network none "), restricted, "--net={net}: {action:?}\n{l}");
         assert_eq!(out.contains("containers have no network"), net == "proxy", "--net={net}:\n{out}");
@@ -709,8 +715,9 @@ impl Drop for KillGrace {
     }
 }
 
-/// A Docker action that ignores SIGTERM outlives its `docker run` client when the step times out: the container of
-/// the action has a name of its own, and it is removed by that name after the step.
+/// A Docker action that ignores SIGTERM outlives its `docker start -a` client when the step times out: the container
+/// of the action has a name of its own, by which it is created and started, and it is removed by that name after the
+/// step.
 fn timed_out_docker_action_is_removed() {
     let mut t = T::default();
     let (bin, log) = fake_engine(&mut t);
@@ -729,14 +736,77 @@ jobs:
     let out = must_run(&dir, 1, &["--container-engine", &bin]);
     assert!(out.contains("timed out after 0.01 minutes") && out.contains("echo never: skipped"), "output:\n{out}");
     let l = read_log(&log);
-    let run = l.lines().find(|l| l.starts_with("run --rm --init ")).unwrap_or_default();
-    let name = run.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_default();
-    assert!(name.starts_with("jactionlint-") && name.ends_with("-action"), "the action has no name: {run:?}\n{l}");
+    let create = l.lines().find(|l| l.starts_with("create --rm --init ")).unwrap_or_default();
+    let name = create.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_default();
+    assert!(name.starts_with("jactionlint-") && name.ends_with("-action"), "the action has no name: {create:?}\n{l}");
+    let start = format!("start -a {name}");
+    let pos = |want: &str| l.lines().position(|x| x == want);
+    assert!(pos(&start).is_some_and(|p| pos(create).is_some_and(|c| c < p)), "not started after its create\n{l}");
     assert!(l.lines().any(|l| l == format!("rm -f -v {name}")), "the container {name} was not removed\n{l}");
 }
 
 /// The same with Docker: no container of the action runs on after its step timed out.
 fn timed_out_docker_action_stops_in_docker() {
+    // The timeout leaves the container time to start: the engine takes a second or more before the container runs
+    // (more on CI), and a step killed before that tests the case below instead.
+    docker_action_times_out_in_docker("0.1", true);
+}
+
+/// A Docker action whose step times out while its container is still starting leaves no container. With `docker run`
+/// as the step, the client could be killed before the engine had created the container: the removal by name found
+/// nothing, and the container the engine created after it stayed, in the state "Created", for ever.
+fn docker_action_timed_out_while_it_starts_is_removed_in_docker() {
+    docker_action_times_out_in_docker("0.005", false);
+}
+
+/// The output and the exit status of a Docker action reach the step through `docker start -a`, and `--rm` removes
+/// the container that ended by itself.
+fn docker_action_output_and_status_in_docker() {
+    const IMAGE: &str = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc";
+    let docker = |args: &[&str]| Command::new("docker").args(args).output().ok().filter(|o| o.status.success());
+    if docker(&["version"]).is_none() {
+        super::skip("no Docker");
+    }
+    if docker(&["image", "inspect", IMAGE]).is_none() && docker(&["pull", IMAGE]).is_none() {
+        super::skip(format!("cannot pull {IMAGE}"));
+    }
+    let mut t = T::default();
+    let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - uses: ./act\n        with:\n          who: Mona\n";
+    let action = format!(
+        r#"name: d
+inputs:
+  who:
+    default: nobody
+runs:
+  using: docker
+  image: docker://{IMAGE}
+  entrypoint: /bin/sh
+  args:
+    - -c
+    - echo "out $INPUT_WHO"; echo "err $1" >&2; exit 3
+    - x
+    - two
+"#
+    );
+    let dir = action_repo(&mut t, wf, &[("act/action.yml", &action)]);
+    let out = must_run(&dir, 1, &["--container-engine", "docker"]);
+    assert!(out.contains("out Mona") && out.contains("err two") && out.contains("exit status 3"), "output:\n{out}");
+    let prefix = format!("jactionlint-{}-", std::process::id());
+    let ps = docker(&["ps", "-a", "--filter", "label=jactionlint=1", "--format", "{{.Names}}"]).unwrap();
+    let left: Vec<String> = String::from_utf8_lossy(&ps.stdout)
+        .split_whitespace()
+        .filter(|n| n.starts_with(&prefix) && n.ends_with("-action"))
+        .map(String::from)
+        .collect();
+    for n in &left {
+        let _ = docker(&["rm", "-f", "-v", n]);
+    }
+    assert!(left.is_empty(), "the container of the action is left: {left:?}\n{out}");
+}
+
+/// Runs a Docker action that ignores SIGTERM with a step timeout of `minutes`, and checks that the step timed out
+/// (after the action started, when `started`) and that no container of it is left, running or not.
+fn docker_action_times_out_in_docker(minutes: &str, started: bool) {
     const IMAGE: &str = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc";
     let docker = |args: &[&str]| Command::new("docker").args(args).output().ok().filter(|o| o.status.success());
     if docker(&["version"]).is_none() {
@@ -754,16 +824,16 @@ fn timed_out_docker_action_stops_in_docker() {
     let before = ours();
     let mut t = T::default();
     let _grace = KillGrace::set(Duration::from_millis(200));
-    // The timeout leaves the container time to start: `docker run` takes a second or more before the container
-    // runs (more on CI), and a step killed before that tests nothing here.
-    let wf = r#"on: push
+    let wf = format!(
+        r#"on: push
 jobs:
   j:
     runs-on: self-hosted
     steps:
       - uses: ./act
-        timeout-minutes: 0.1
-"#;
+        timeout-minutes: {minutes}
+"#
+    );
     let action = format!(
         r#"name: d
 runs:
@@ -775,14 +845,17 @@ runs:
     - trap '' TERM; echo started; sleep 600
 "#
     );
-    let dir = action_repo(&mut t, wf, &[("act/action.yml", &action)]);
+    let dir = action_repo(&mut t, &wf, &[("act/action.yml", &action)]);
     let out = must_run(&dir, 1, &["--container-engine", "docker"]);
-    assert!(out.contains("started") && out.contains("timed out after 0.1 minutes"), "output:\n{out}");
+    let timed_out = out.contains(&format!("timed out after {minutes} minutes"));
+    assert!(timed_out && (!started || out.contains("started")), "output:\n{out}");
+    // a container that the engine was still making when the step ended would show up a moment later
+    std::thread::sleep(Duration::from_secs(2));
     let left: Vec<String> = ours().into_iter().filter(|id| !before.contains(id)).collect();
     for id in &left {
         let _ = docker(&["rm", "-f", "-v", id]);
     }
-    assert!(left.is_empty(), "the container of the action still runs: {left:?}\n{out}");
+    assert!(left.is_empty(), "a container of the action is left: {left:?}\n{out}");
 }
 
 /// Whether the tests run as root, for whom a Docker action needs no `chown` after it.

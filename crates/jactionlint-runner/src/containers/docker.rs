@@ -144,25 +144,27 @@ impl JobRun {
         };
 
         // The container has a name of its own, by which it is removed after the step: a timeout or a cancellation
-        // stops the `docker run` client only, and a container that ignores SIGTERM would run on.
+        // stops the engine's client only, and a container that ignores SIGTERM would run on. It is created first, by
+        // a client that neither of them stops, and then started with `start -a` as the step: a `docker run` stopped
+        // before the engine had created its container left one that the removal had not found.
         let name = format!("jactionlint-{}-{}-action", std::process::id(), e.next_container_seq());
-        let mut run: Vec<String> =
-            ["run", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE, "--name", &name]
+        let mut create: Vec<String> =
+            ["create", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE, "--name", &name]
                 .map(String::from)
                 .into();
         if let Some(c) = &self.ctr {
-            run.extend(["--network".to_string(), c.network.clone()]);
+            create.extend(["--network".to_string(), c.network.clone()]);
         } else if no_network(cfg.net) {
-            run.extend(["--network".to_string(), "none".to_string()]);
+            create.extend(["--network".to_string(), "none".to_string()]);
             if cfg.net == Net::Proxy {
                 say(PROXY_NOTE);
             }
         }
         if !cfg.platform.is_empty() {
-            run.extend(["--platform".to_string(), cfg.platform.clone()]);
+            create.extend(["--platform".to_string(), cfg.platform.clone()]);
         }
-        run.extend(hardening());
-        run.extend([
+        create.extend(hardening());
+        create.extend([
             "-v".to_string(),
             format!("{}:{CTR_WORKSPACE}", self.work),
             "-v".to_string(),
@@ -176,26 +178,32 @@ impl JobRun {
             "-v".to_string(),
             format!("{}:{CTR_TOOLS}", rd.tool_cache),
         ]);
-        run.extend(ea);
+        create.extend(ea);
         if !meta.entrypoint.is_empty() {
             match ienv.interpolate(&meta.entrypoint) {
-                Ok(ep) => run.extend(["--entrypoint".to_string(), ep]),
+                Ok(ep) => create.extend(["--entrypoint".to_string(), ep]),
                 Err(err) => return failf(err.to_string()),
             }
         }
-        run.push(image.clone());
-        run.extend(args);
+        create.push(image.clone());
+        create.extend(args);
 
-        let mut argv = vec![eng.bin.clone()];
-        argv.extend(run);
-        let mut denv = environ();
-        denv.extend(cenv);
-        let direct = Policy { version: POLICY_VERSION, net: Net::Open, argv, env: denv, ..Policy::default() };
+        let remove = || {
+            let _ =
+                eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &name]);
+        };
+        if let Err(err) = eng.output_env(&Context::background().with_timeout(Duration::from_secs(60)), &create, &cenv) {
+            // a create that timed out may still have made the container
+            remove();
+            return failf(err);
+        }
+        let argv = vec![eng.bin.clone(), "start".to_string(), "-a".to_string(), name.clone()];
+        let direct = Policy { version: POLICY_VERSION, net: Net::Open, argv, env: environ(), ..Policy::default() };
         let work = self.work.clone();
         let (res, eff2) =
             self.launch_policy(n, Some(step), &pr, direct.argv.clone(), &work, &[], Some(&direct), emit.clone(), ctx);
         // as JobContainer::stop removes the job container; after a run that ended by itself, `--rm` has removed it
-        let _ = eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &name]);
+        remove();
         // Files that root wrote in the mounted directories go back to the user. The `chown` is the image's, so it
         // gets no network (it needs none), the hardening of the action, a name, and a deadline after which the
         // container is removed by that name. v2 runs it with the network and no deadline.

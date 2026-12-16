@@ -182,17 +182,17 @@ case "$cmd" in
       *"if .State.Health"*) echo yes ;;
       *Health.Status*) echo "${FAKE_HEALTH:-healthy}" ;;
     esac ;;
-  run)
-    # FAKE_DOCKER_HANG: the container of a Docker action ignores SIGTERM and runs on (the chown after it does not)
-    case "$*" in
-      # FAKE_CHOWN_HANG: the chown of the image hangs
-      *"--entrypoint chown"*) if [ -n "$FAKE_CHOWN_HANG" ]; then exec sleep 30; fi ;;
-      *) if [ -n "$FAKE_DOCKER_HANG" ]; then trap '' TERM; sleep 30; fi ;;
-    esac
+  run|create)
+    # FAKE_CHOWN_HANG: the chown of the image hangs
+    case "$*" in *"--entrypoint chown"*) if [ -n "$FAKE_CHOWN_HANG" ]; then exec sleep 30; fi ;; esac
     for a in "$@"; do
       case "$prev" in --env-file) echo "ENVFILE: $(cat "$a")" >> "$log"; cat "$a" >> "$log.cenv" ;; esac
       prev=$a
     done
+    if [ "$cmd" = create ]; then echo 0123456789abcdef; else echo "docker-action-output"; fi ;;
+  start)
+    # FAKE_DOCKER_HANG: the container of a Docker action ignores SIGTERM and runs on
+    if [ -n "$FAKE_DOCKER_HANG" ]; then trap '' TERM; sleep 30; fi
     echo "docker-action-output" ;;
   exec)
     if [ -n "$FAKE_DOCKER_NO_MOUNTS" ] && [ "$2" = test ]; then exit 1; fi
