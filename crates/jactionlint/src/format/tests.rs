@@ -159,6 +159,10 @@ fn tera_templates() {
         ("{% for f in findings %}[{{ f.fix?.description | default(value=\"-\") }}]{% endfor %}", "[-][d]"),
         ("{{ findings[1]?.fix?.edits[0]?.new_text }}", "<x>"),
         ("{{ [...findings, ...findings] | length }} {{ {...findings[0], \"line\": 9} | get(key=\"line\") }}", "4 9"),
+        // A statement's strings, which hold text like a Go template
+        ("{% set x = '{{.Message}}' %}{{ x }}", "{{.Message}}"),
+        ("{% set x = \"a \\\" %} {{range .}}\" %}{{ x }}", "a \" %} {{range .}}"),
+        ("{% set x = `{{ $e }}` -%} {{ x }}", "{{ $e }}"),
     ] {
         assert_eq!(template(t, &r).as_deref(), Ok(want), "{t}");
     }
@@ -228,6 +232,8 @@ fn go_templates_are_recognized() {
         "{{ f?.x }}{{.Message}}",
         "{{ [...a] }}{{ . }}",
         "{{ .... }}",
+        "{% if true %}{{.Message}}{% endif %}",
+        "{% set x = '%}' %}{{.Message}}",
     ] {
         let p = Printer::new(t, &PrinterOptions::default());
         let e = p.expect_err(t);

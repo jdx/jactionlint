@@ -94,7 +94,7 @@ const GO_ACTIONS: &[&str] = &["range", "end", "if", "else", "with", "define", "t
 const TERA_WORDS: &[&str] = &["and", "or", "not", "in", "is", "if", "else", "as"];
 
 /// The text of the `{{ }}` tags of the template, with their string literals emptied. The text of `{% raw %}`
-/// blocks and of `{# #}` comments is not looked at, as Tera's lexer skips it.
+/// blocks and of `{# #}` comments is not looked at, as Tera's lexer skips it, nor the text of `{% %}` statements.
 fn tags(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = s;
@@ -125,7 +125,12 @@ fn tags(s: &str) -> Vec<String> {
                     None => break,
                 }
             } else {
-                rest = tag;
+                // A statement ends at the first `%}` outside its strings, whose text is not a tag
+                // (`{% set x = '{{.Message}}' %}`)
+                match tera_statement_end(tag) {
+                    Some(e) => rest = &tag[e..],
+                    None => break,
+                }
             }
             continue;
         }
@@ -164,6 +169,34 @@ fn tags(s: &str) -> Vec<String> {
         rest = &body[end.min(body.len())..];
     }
     out
+}
+
+/// The offset in `body`, the text after `{%`, of the end of the `%}` which closes the statement, if one does. As in
+/// Tera's lexer, a string is quoted with `"`, `'` or `` ` ``, a backslash in it escapes the next character, and a
+/// `%}` in a string does not end the statement.
+fn tera_statement_end(body: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut it = body.char_indices();
+    while let Some((j, c)) = it.next() {
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    it.next();
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '%' && body[j..].starts_with("%}") {
+                    return Some(j + 2);
+                }
+                if matches!(c, '"' | '\'' | '`') {
+                    quote = Some(c);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The text after a `{% name %}` tag at the start of `s`, if it starts with one (`skip_tag` in Tera's lexer:
