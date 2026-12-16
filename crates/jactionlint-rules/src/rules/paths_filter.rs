@@ -381,7 +381,8 @@ fn opaque_submodules(root: &str, seen: &HashSet<String>) -> Vec<String> {
         if k.trim_matches(go_space) != "path" {
             continue;
         }
-        let p = go_to_lower(&gopath::clean(v.trim_matches(go_space).trim_matches('"')));
+        // path.Clean: the paths of .gitmodules and of the repository use `/` on every platform
+        let p = go_to_lower(&gopath::slash_clean(v.trim_matches(go_space).trim_matches('"')));
         let dir = format!("{p}/");
         if !seen.iter().any(|s| s.starts_with(&dir)) {
             ret.push(p);

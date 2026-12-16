@@ -255,3 +255,17 @@ fn filter_glob_regexp_parts() {
     assert_eq!(filter_glob_regexp("?a"), None);
     assert_eq!(filter_glob_regexp("[!a]"), None);
 }
+
+#[test]
+fn opaque_submodule_paths_use_slashes() {
+    // The paths are matched with the `/` paths of the repository, so they are cleaned as path.Clean does on every
+    // platform
+    let dir = temp_dir();
+    write_files(
+        &dir,
+        &[(".gitmodules", "[submodule \"a\"]\n\tpath = ./vendor/Lib/\n[submodule \"b\"]\n\tpath = full\n")],
+    );
+    let seen = HashSet::from(["full/x.c".to_string()]);
+    assert_eq!(opaque_submodules(dir.to_str().unwrap(), &seen), ["vendor/lib"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
