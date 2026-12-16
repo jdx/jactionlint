@@ -474,15 +474,25 @@ mod tests {
 
     #[test]
     fn like_go() {
-        assert_eq!(clean("a/./b/../c/"), "a/c");
-        assert_eq!(clean("/../a"), "/a");
-        assert_eq!(clean("../../a"), "../../a");
-        assert_eq!(join(&["a/b", "../c.yml"]), "a/c.yml");
-        assert_eq!(join(&[".", "x"]), "x");
-        assert_eq!(dir("a/b/c.yml"), "a/b");
-        assert_eq!(dir("c.yml"), ".");
-        assert_eq!(rel("/a/b", "/a/b/c/d"), Some("c/d".to_string()));
-        assert_eq!(rel("/a/b", "/a/x"), Some("../x".to_string()));
+        // Cases of path/filepath on Unix, which these functions pass on any host (windows_like_go has the ones of
+        // Windows)
+        let u = false;
+        assert_eq!(imp::clean("a/./b/../c/", u), "a/c");
+        assert_eq!(imp::clean("/../a", u), "/a");
+        assert_eq!(imp::clean("../../a", u), "../../a");
+        assert_eq!(imp::join(&["a/b", "../c.yml"], u), "a/c.yml");
+        assert_eq!(imp::join(&[".", "x"], u), "x");
+        assert_eq!(imp::dir("a/b/c.yml", u), "a/b");
+        assert_eq!(imp::dir("c.yml", u), ".");
+        assert_eq!(imp::rel("/a/b", "/a/b/c/d", u), Some("c/d".to_string()));
+        assert_eq!(imp::rel("/a/b", "/a/x", u), Some("../x".to_string()));
+        assert_eq!(imp::rel("/a", "b", u), None);
+        // The functions of the host write its separator
+        let sep = SEPARATOR;
+        assert_eq!(clean("a/./b/../c/"), format!("a{sep}c"));
+        assert_eq!(join(&["a/b", "../c.yml"]), format!("a{sep}c.yml"));
+        assert_eq!(dir("a/b/c.yml"), format!("a{sep}b"));
+        assert_eq!(rel("/a/b", "/a/b/c/d"), Some(format!("c{sep}d")));
         assert_eq!(rel("/a", "b"), None);
         assert!(is_path_in_dir("/a", "/a/b"));
         assert!(!is_path_in_dir("/a", "/b"));

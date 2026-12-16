@@ -1422,19 +1422,21 @@ mod tests {
             c.baseline = b.to_string();
             c
         };
+        // The resolved paths are joined with the separator of the platform (filepath.Join)
+        let native = |p: &str| p.replace('/', &gopath::SEPARATOR.to_string());
         let flags = BaselineFlags::default();
         assert_eq!(
             resolve_baseline_setting(&flags, "/r", Some(&cfg("auto"))),
-            Some(("/r/.github/jactionlint-baseline.json".to_string(), false))
+            Some((native("/r/.github/jactionlint-baseline.json"), false))
         );
         assert_eq!(resolve_baseline_setting(&flags, "/r", Some(&cfg("Off"))), None);
-        assert_eq!(resolve_baseline_setting(&flags, "/r", Some(&cfg("b.json"))), Some(("/r/b.json".to_string(), true)));
+        assert_eq!(resolve_baseline_setting(&flags, "/r", Some(&cfg("b.json"))), Some((native("/r/b.json"), true)));
         assert_eq!(resolve_baseline_setting(&flags, "/r", None), None);
         let check = BaselineFlags { check: true, ..Default::default() };
-        assert_eq!(resolve_baseline_setting(&check, "/r", Some(&cfg("b.json"))), Some(("/r/b.json".to_string(), true)));
+        assert_eq!(resolve_baseline_setting(&check, "/r", Some(&cfg("b.json"))), Some((native("/r/b.json"), true)));
         assert_eq!(
             resolve_baseline_setting(&check, "/r", None),
-            Some(("/r/.github/jactionlint-baseline.json".to_string(), true))
+            Some((native("/r/.github/jactionlint-baseline.json"), true))
         );
         assert!(baseline_names_a_file(Some(&cfg("x.json"))));
         assert!(!baseline_names_a_file(Some(&cfg(" YES "))));
