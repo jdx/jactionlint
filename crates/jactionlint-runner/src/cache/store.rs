@@ -571,7 +571,7 @@ pub(super) fn hex(b: &[u8]) -> String {
 }
 
 /// A random suffix for a temporary file.
-fn random_suffix() -> String {
+pub(super) fn random_suffix() -> String {
     let mut b = [0u8; 8];
     if getrandom::fill(&mut b).is_err() {
         let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());

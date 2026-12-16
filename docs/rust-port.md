@@ -333,6 +333,11 @@ Differences from v2, on purpose or unavoidable:
   is deleted only with the last of them.
 - cache: an archive larger than the whole cache (`max_bytes`) is refused before anything is evicted. v2 saves it,
   evicts every entry with it, and reports the save as a success.
+- cache: a v1 upload commits only when its chunks wrote every byte of it. v2 checks only the length of the file, so
+  a missing chunk, or one whose body was shorter than its `Content-Range`, saves an archive with zeros in it.
+- cache: Put Block List assembles the blocks in a file of its own, which replaces the upload only when every block is
+  in it, as a block list that Azure refuses leaves the blob as it was. v2 assembles in the upload itself, so a list
+  with a missing block leaves a part of the archive, or truncates a complete one, for the commit to save.
 - cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
   lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
 - sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of

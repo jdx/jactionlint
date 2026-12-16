@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -22,7 +22,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::store::{CacheError, Entry, Pending, Store, blocks_dir, hex};
+use super::store::{CacheError, Entry, Pending, Store, blocks_dir, hex, random_suffix};
 use super::time::format_http_date;
 
 const TWIRP_PREFIX: &str = "/twirp/github.actions.results.api.v1.CacheService/";
@@ -42,6 +42,10 @@ struct Inner {
     log: Mutex<Option<LogFn>>,
     /// The requests being served, which `close` waits for.
     active: (Mutex<usize>, Condvar),
+    /// The bytes that the chunks of each v1 upload wrote, by ID: `[from, to)`. A commit needs all of them, since
+    /// chunks come in any order and a missing one leaves a hole of zeros in a file of the right length. v2 checks
+    /// only the length.
+    received: Mutex<BTreeMap<i64, Vec<(u64, u64)>>>,
 }
 
 /// `Service`: the cache service. It stops when it is closed or dropped.
@@ -74,6 +78,7 @@ impl Service {
             origin: format!("http://{addr}"),
             log: Mutex::new(None),
             active: (Mutex::new(0), Condvar::new()),
+            received: Mutex::new(BTreeMap::new()),
         });
         let server = Arc::new(server);
         let accept = {
@@ -317,6 +322,10 @@ fn read_limited(r: &mut dyn Read, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 impl Inner {
+    fn lock_received(&self) -> std::sync::MutexGuard<'_, BTreeMap<i64, Vec<(u64, u64)>>> {
+        self.received.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn done(&self) {
         let (lock, cv) = &self.active;
         *lock.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
@@ -536,8 +545,9 @@ impl Inner {
                         return twirp_error(400, "malformed", "Content-Range");
                     };
                     let mut limited = body.take(chunk_len(from, to));
-                    if let Err(e) = write_body(&p.path, &mut limited, false, from as u64) {
-                        return twirp_error(500, "internal", &e.to_string());
+                    match write_body(&p.path, &mut limited, false, from as u64) {
+                        Err(e) => return twirp_error(500, "internal", &e.to_string()),
+                        Ok(n) => self.lock_received().entry(p.id).or_default().push((from as u64, from as u64 + n)),
                     }
                     return empty(204);
                 }
@@ -545,9 +555,20 @@ impl Inner {
                     .ok()
                     .and_then(|b| decode_first::<V1Commit>(&b).ok())
                     .map_or(0, |c| c.size);
+                if let Ok(m) = fs::metadata(&p.path) {
+                    let got = self.lock_received().get(&p.id).map_or(0, |r| covered(r));
+                    if got < m.len() {
+                        return twirp_error(
+                            400,
+                            "malformed",
+                            &format!("the upload of {} has no chunk for the bytes from {got}", p.key),
+                        );
+                    }
+                }
                 if let Err(e) = self.store.commit(&p, size) {
                     return twirp_error(400, "malformed", &e.to_string());
                 }
+                self.lock_received().remove(&p.id);
                 empty(204)
             }
             _ => twirp_error(404, "bad_route", &format!("unknown route {}", r.path)),
@@ -592,34 +613,58 @@ fn put_blob(r: &Req, body: &mut dyn Read, p: &Pending) -> Answer {
                 return twirp_error(500, "internal", &e.to_string());
             }
         }
-        // Put Block List: assemble the parts in the order given
+        // Put Block List: assemble the parts in the order given, in a file of its own that replaces the upload only
+        // when every part is in it. v2 assembles in the upload itself, so a list with a missing block leaves a part
+        // of the archive (or truncates a complete one) for the commit to save.
         "blocklist" => {
             let b = read_limited(body, 8 << 20).unwrap_or_default();
             let ids = match block_list(&String::from_utf8_lossy(&b)) {
                 Ok(ids) => ids,
                 Err(e) => return twirp_error(400, "malformed", &format!("block list: {e}")),
             };
-            let mut out = match open_write(&p.path, true) {
-                Ok(f) => f,
-                Err(e) => return twirp_error(500, "internal", &e.to_string()),
-            };
-            for id in ids {
-                let Ok(mut part) = fs::File::open(blocks.join(path_escape(id.trim()))) else {
-                    return twirp_error(400, "malformed", &format!("InvalidBlockList: block {id} was not uploaded"));
-                };
-                if let Err(e) = io::copy(&mut part, &mut out) {
-                    return twirp_error(500, "internal", &e.to_string());
-                }
+            let mut tmp = p.path.as_os_str().to_owned();
+            tmp.push(format!(".assembly-{}", random_suffix()));
+            let tmp = PathBuf::from(tmp);
+            if let Err(a) = assemble(&tmp, &blocks, &ids) {
+                let _ = fs::remove_file(&tmp);
+                return a;
             }
-            if let Err(e) = out.flush() {
+            if let Err(e) = fs::rename(&tmp, &p.path) {
+                let _ = fs::remove_file(&tmp);
                 return twirp_error(500, "internal", &e.to_string());
             }
-            drop(out);
             let _ = fs::remove_dir_all(&blocks);
         }
         other => return twirp_error(400, "malformed", &format!("unsupported blob operation {other}")),
     }
     Answer { status: 201, headers: azure_headers(r), body: Body::Empty }
+}
+
+/// Copies the blocks of the list, in order, to a new file.
+fn assemble(path: &Path, blocks: &Path, ids: &[String]) -> Result<(), Answer> {
+    let internal = |e: io::Error| twirp_error(500, "internal", &e.to_string());
+    let mut out = open_write(path, true).map_err(internal)?;
+    for id in ids {
+        let Ok(mut part) = fs::File::open(blocks.join(path_escape(id.trim()))) else {
+            return Err(twirp_error(400, "malformed", &format!("InvalidBlockList: block {id} was not uploaded")));
+        };
+        io::copy(&mut part, &mut out).map_err(internal)?;
+    }
+    out.flush().map_err(internal)
+}
+
+/// How many bytes from the start the ranges `[from, to)` cover without a gap.
+fn covered(ranges: &[(u64, u64)]) -> u64 {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut end = 0;
+    for (from, to) in sorted {
+        if from > end {
+            break;
+        }
+        end = end.max(to);
+    }
+    end
 }
 
 fn open_write(path: &Path, truncate: bool) -> io::Result<fs::File> {
@@ -630,12 +675,11 @@ fn open_write(path: &Path, truncate: bool) -> io::Result<fs::File> {
     o.open(path)
 }
 
-/// `writeBody`: writes the request body to a file at an offset.
-fn write_body(path: &Path, body: &mut dyn Read, truncate: bool, off: u64) -> io::Result<()> {
+/// `writeBody`: writes the request body to a file at an offset. It returns how many bytes it wrote.
+fn write_body(path: &Path, body: &mut dyn Read, truncate: bool, off: u64) -> io::Result<u64> {
     let mut f = open_write(path, truncate)?;
     f.seek(SeekFrom::Start(off))?;
-    io::copy(body, &mut f)?;
-    Ok(())
+    io::copy(body, &mut f)
 }
 
 /// `http.ServeContent` for an archive: the whole file, or the single byte range that the client asks for.

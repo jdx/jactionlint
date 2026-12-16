@@ -619,6 +619,97 @@ fn v1_round_trip() {
     );
 }
 
+/// A v1 upload commits only when its chunks wrote every byte: a missing chunk, or one whose body was shorter than its
+/// range, leaves a hole of zeros in a file whose length is right.
+#[test]
+fn v1_commit_needs_every_chunk() {
+    let (svc, _st, _dir) = new_service(false);
+    let base = format!("{}/_apis/artifactcache/", svc.origin());
+    let reserve = |key: &str| {
+        let body = format!(r#"{{"key":"{key}","version":"ver","cacheSize":10}}"#);
+        let (code, b, _) = http("POST", &format!("{base}caches"), svc.token(), body.as_bytes(), &[]);
+        assert_eq!(code, 201, "reserve: {}", String::from_utf8_lossy(&b));
+        serde_json::from_slice::<Json>(&b).unwrap()["cacheId"].as_i64().unwrap()
+    };
+    let patch = |id: i64, rng: &str, data: &str| {
+        let hdr = [("Content-Type", "application/octet-stream"), ("Content-Range", rng)];
+        let c = http("PATCH", &format!("{base}caches/{id}"), svc.token(), data.as_bytes(), &hdr).0;
+        assert_eq!(c, 204, "PATCH {rng}");
+    };
+    let commit = |id: i64| http("POST", &format!("{base}caches/{id}"), svc.token(), br#"{"size":10}"#, &[]);
+    let restore = |key: &str| {
+        let (code, b, _) = http("GET", &format!("{base}cache?keys={key}&version=ver"), svc.token(), b"", &[]);
+        if code == 204 {
+            return None;
+        }
+        let hit: Json = serde_json::from_slice(&b).unwrap();
+        Some(http("GET", hit["archiveLocation"].as_str().unwrap(), "", b"", &[]).1)
+    };
+
+    let id = reserve("tail");
+    patch(id, "bytes 5-9/*", "WORLD");
+    let (c, b, _) = commit(id);
+    assert_eq!(c, 400, "a commit without the first chunk: {}", String::from_utf8_lossy(&b));
+    assert!(
+        String::from_utf8_lossy(&b).contains("has no chunk for the bytes from 0"),
+        "{}",
+        String::from_utf8_lossy(&b)
+    );
+    assert_eq!(restore("tail"), None);
+    // the missing chunk completes it
+    patch(id, "bytes 0-4/*", "HELLO");
+    assert_eq!(commit(id).0, 204);
+    assert_eq!(restore("tail").as_deref(), Some(&b"HELLOWORLD"[..]));
+
+    // a chunk whose body is shorter than its range
+    let id = reserve("short");
+    patch(id, "bytes 0-8/*", "HELLO");
+    patch(id, "bytes 9-9/*", "D");
+    assert_eq!(commit(id).0, 400, "a commit with a hole after a short chunk");
+    patch(id, "bytes 5-8/*", "WORL");
+    assert_eq!(commit(id).0, 204);
+    assert_eq!(restore("short").as_deref(), Some(&b"HELLOWORLD"[..]));
+}
+
+/// A block list with a block that was not uploaded leaves the upload as it was, and keeps the blocks for a list that
+/// is right.
+#[test]
+fn v2_failed_block_list_leaves_the_upload() {
+    let (svc, _st, _dir) = new_service(false);
+    let put = |url: &str, data: &[u8]| http("PUT", url, "", data, &[("x-ms-blob-type", "BlockBlob")]).0;
+    let finalize = |key: &str, size: usize| {
+        rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": key, "sizeBytes": size.to_string(), "version": "v"}))
+    };
+    let restore = |key: &str| {
+        let get = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": key, "version": "v"}));
+        http("GET", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[]).1
+    };
+
+    // a complete upload is not truncated by a list that fails
+    let up = rpc(&svc, "CreateCacheEntry", json!({"key": "whole", "version": "v"}))["signedUploadUrl"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(put(&up, b"whole"), 201);
+    assert_eq!(put(&format!("{up}&comp=block&blockid=AAA%3D"), b"abc"), 201);
+    let bad = b"<BlockList><Latest>AAA=</Latest><Latest>nope</Latest></BlockList>";
+    assert_eq!(put(&format!("{up}&comp=blocklist"), bad), 400);
+    assert_eq!(finalize("whole", 5)["ok"], true);
+    assert_eq!(restore("whole"), b"whole");
+
+    // a part of the archive cannot be committed, and the blocks stay for a list that is right
+    let up = rpc(&svc, "CreateCacheEntry", json!({"key": "parts", "version": "v"}))["signedUploadUrl"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(put(&format!("{up}&comp=block&blockid=AAA%3D"), b"abc"), 201);
+    assert_eq!(put(&format!("{up}&comp=blocklist"), bad), 400);
+    assert_eq!(finalize("parts", 3)["ok"], false, "a part of the archive was committed");
+    assert_eq!(put(&format!("{up}&comp=blocklist"), b"<BlockList><Latest>AAA=</Latest></BlockList>"), 201);
+    assert_eq!(finalize("parts", 3)["ok"], true);
+    assert_eq!(restore("parts"), b"abc");
+}
+
 #[test]
 fn read_only_service() {
     let (svc, _st, _dir) = new_service(true);
