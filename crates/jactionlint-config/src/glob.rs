@@ -73,22 +73,38 @@ pub fn validate_pattern(s: &str) -> bool {
 
 /// `MatchUnvalidated`: whether the path matches the pattern. A malformed pattern matches nothing it cannot read.
 pub fn match_unvalidated(pattern: &str, name: &str) -> bool {
-    do_match(pattern.as_bytes(), name.as_bytes(), -1, -1, -1, -1, 0, 0)
+    let name = name.as_bytes();
+    let mut work = vec![Match { pattern: pattern.as_bytes().to_vec(), bt: [-1; 4], pat_idx: 0, name_idx: 0 }];
+    while let Some(m) = work.pop() {
+        if do_match(m, name, &mut work) {
+            return true;
+        }
+    }
+    false
 }
 
 const SEP: char = '/';
 
-#[allow(clippy::too_many_arguments)]
-fn do_match(
-    pattern: &[u8],
-    name: &[u8],
-    mut ds_pat_bt: isize,
-    mut ds_name_bt: isize,
-    mut star_pat_bt: isize,
-    mut star_name_bt: isize,
-    mut pat_idx: usize,
-    mut name_idx: usize,
-) -> bool {
+/// A call of doublestar's `doMatchWithSeparator`: the pattern, the backtracking points (`doublestarPatternBacktrack`,
+/// `doublestarNameBacktrack`, `starPatternBacktrack`, `starNameBacktrack`) and where to start.
+struct Match {
+    pattern: Vec<u8>,
+    bt: [isize; 4],
+    pat_idx: usize,
+    name_idx: usize,
+}
+
+/// `doMatchWithSeparator`. doublestar recurses into each alternative of a `{...}` and matches when one of them does;
+/// this pushes them on `work`, last first, for [`match_unvalidated`] to try in the same order, and returns false, so
+/// that a pattern of thousands of groups does not overflow the stack.
+fn do_match(m: Match, name: &[u8], work: &mut Vec<Match>) -> bool {
+    let Match {
+        pattern,
+        bt: [mut ds_pat_bt, mut ds_name_bt, mut star_pat_bt, mut star_name_bt],
+        mut pat_idx,
+        mut name_idx,
+    } = m;
+    let pattern = &pattern[..];
     let pat_len = pattern.len();
     let name_len = name.len();
     let mut start_of_segment = true;
@@ -191,16 +207,19 @@ fn do_match(
                     pat_idx += 1;
                     let Some(closing) = index_matched_closing_alt(&pattern[pat_idx..]) else { return false };
                     let closing = closing + pat_idx;
+                    let bt = [ds_pat_bt, ds_name_bt, star_pat_bt, star_name_bt];
+                    let mut alts = Vec::new();
                     while let Some(comma) = index_next_alt(&pattern[pat_idx..closing]) {
                         let comma = comma + pat_idx;
-                        let p = splice(pattern, before, &pattern[pat_idx..comma], closing);
-                        if do_match(&p, name, ds_pat_bt, ds_name_bt, star_pat_bt, star_name_bt, before, name_idx) {
-                            return true;
-                        }
+                        alts.push(pat_idx..comma);
                         pat_idx = comma + 1;
                     }
-                    let p = splice(pattern, before, &pattern[pat_idx..closing], closing);
-                    return do_match(&p, name, ds_pat_bt, ds_name_bt, star_pat_bt, star_name_bt, before, name_idx);
+                    alts.push(pat_idx..closing);
+                    for alt in alts.into_iter().rev() {
+                        let pattern = splice(pattern, before, &pattern[alt], closing);
+                        work.push(Match { pattern, bt, pat_idx: before, name_idx });
+                    }
+                    return false;
                 }
                 c => {
                     if c == b'\\' {
@@ -261,7 +280,19 @@ fn splice(pattern: &[u8], before: usize, alt: &[u8], closing: usize) -> Vec<u8> 
     p
 }
 
+/// `isZeroLengthPattern`, with the alternatives of a leading `{...}` tried from a list instead of by recursion.
 fn is_zero_length_pattern(pattern: &[u8]) -> bool {
+    let mut work = vec![pattern.to_vec()];
+    while let Some(p) = work.pop() {
+        if is_zero_length_pattern_one(&p, &mut work) {
+            return true;
+        }
+    }
+    false
+}
+
+/// One call of `isZeroLengthPattern`: the alternatives of a leading `{...}` go on `work`, last first.
+fn is_zero_length_pattern_one(pattern: &[u8], work: &mut Vec<Vec<u8>>) -> bool {
     let sep = b'/';
     match pattern.len() {
         0 => return true,
@@ -277,18 +308,18 @@ fn is_zero_length_pattern(pattern: &[u8]) -> bool {
         let Some(closing) = index_matched_closing_alt(&pattern[1..]) else { return false };
         let closing = closing + 1;
         let mut pat_idx = 1;
+        let mut alts = Vec::new();
         while let Some(comma) = index_next_alt(&pattern[pat_idx..closing]) {
             let comma = comma + pat_idx;
-            let mut p = pattern[pat_idx..comma].to_vec();
-            p.extend_from_slice(&pattern[closing + 1..]);
-            if is_zero_length_pattern(&p) {
-                return true;
-            }
+            alts.push(pat_idx..comma);
             pat_idx = comma + 1;
         }
-        let mut p = pattern[pat_idx..closing].to_vec();
-        p.extend_from_slice(&pattern[closing + 1..]);
-        return is_zero_length_pattern(&p);
+        alts.push(pat_idx..closing);
+        for alt in alts.into_iter().rev() {
+            let mut p = pattern[alt].to_vec();
+            p.extend_from_slice(&pattern[closing + 1..]);
+            work.push(p);
+        }
     }
     false
 }
@@ -456,5 +487,27 @@ mod tests {
         ] {
             assert_eq!(match_unvalidated(p, n), ok, "{p} {n}");
         }
+    }
+
+    /// doublestar recurses once for each `{...}`, which Go's growing stack allows: thousands of groups must not
+    /// overflow the stack, before a path or after it.
+    #[test]
+    fn many_brace_groups() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let groups = "{}".repeat(10_000);
+                let p = format!("{groups}.github/workflows/*.yml");
+                assert!(validate_pattern(&p));
+                assert!(match_unvalidated(&p, ".github/workflows/ci.yml"));
+                assert!(!match_unvalidated(&p, ".github/workflows/ci.yaml"));
+                let p = format!(".github/workflows/*.yml{groups}");
+                assert!(match_unvalidated(&p, ".github/workflows/ci.yml"));
+                let p = format!(".github/{{a,b,workflows/{{x,*.yml}}}}{}", "{,}".repeat(10_000));
+                assert!(match_unvalidated(&p, ".github/workflows/ci.yml"));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
