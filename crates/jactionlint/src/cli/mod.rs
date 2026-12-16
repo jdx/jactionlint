@@ -712,7 +712,13 @@ mod tests {
             let (out, ob) = Output::buffer();
             let (err, eb) = Output::buffer();
             let mut stdin = std::io::empty();
-            let mut cmd = Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: dir.clone() };
+            let mut cmd = Command {
+                stdin: &mut stdin,
+                stdout: out,
+                stderr: err,
+                working_dir: dir.clone(),
+                on_rules_created: None,
+            };
             let mut a = vec!["jactionlint".to_string()];
             a.extend(args.iter().map(|s| s.to_string()));
             let code = cmd.main(&a);
