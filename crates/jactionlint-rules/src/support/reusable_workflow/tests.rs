@@ -523,6 +523,22 @@ fn find_concurrently() {
     assert!(cache.get("./ok.yaml").is_some_and(Option::is_some));
 }
 
+/// v2 checks the cache, converts the event of the workflow, then writes it: an entry which a search wrote in the
+/// meantime is replaced by the metadata of the workflow being linted, while a failure of the search is still returned.
+#[test]
+fn written_event_replaces_entry_of_search() {
+    let dir = testdir();
+    let c = LocalReusableWorkflowCache::new(&dir, &dir, None);
+    assert_eq!(*c.find_metadata("./ok.yaml").unwrap().unwrap(), wanted());
+    // The write which checked the cache before the search wrote its entry
+    c.write_converted("./ok.yaml".into(), ReusableWorkflowMetadata::default());
+    assert_eq!(*c.find_metadata("./ok.yaml").unwrap().unwrap(), ReusableWorkflowMetadata::default());
+
+    let want = c.find_metadata("./broken.yaml").unwrap_err();
+    c.write_converted("./broken.yaml".into(), ReusableWorkflowMetadata::default());
+    assert_eq!(c.find_metadata("./broken.yaml").unwrap_err(), want);
+}
+
 #[test]
 fn null_cache() {
     let c = LocalReusableWorkflowCache::null(None);

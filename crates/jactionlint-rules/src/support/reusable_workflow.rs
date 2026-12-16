@@ -334,8 +334,14 @@ impl LocalReusableWorkflowCache {
         if self.dbg.is_some() {
             self.debug(&format!("Workflow call metadata from workflow {wpath}: &{m:?}"));
         }
-        // Another thread may have written it in the meantime; the first entry stays
-        self.cache.lock().unwrap().entry(spec).or_insert_with(|| Some(Arc::new(m)));
+        self.write_converted(spec, m);
+    }
+
+    /// The end of [`Self::write_workflow_call_event_from_workflow`]: like v2, the metadata of the workflow replaces an
+    /// entry which a search wrote since it checked the cache, so that the callers compare what the run lints. A
+    /// failure of the search stays recorded apart, and is still what the search of the workflow returns.
+    fn write_converted(&self, spec: String, m: ReusableWorkflowMetadata) {
+        self.cache.lock().unwrap().insert(spec, Some(Arc::new(m)));
     }
 
     /// `secretUse`: the secrets which the local reusable workflow of the spec reads. `None` when it cannot be
