@@ -85,6 +85,17 @@ pub(crate) struct Prepared {
     pub(crate) final_path: String,
 }
 
+/// Writes the event file of the job unless it is already there as a regular file, which the steps of the job share.
+/// A step in a job container can write to its directory, and the event file is made readable to the next step and
+/// mounted into Docker actions, so a link or anything else that is not a regular file is replaced: through a link the
+/// sandbox and the mount would expose the file it leads to. v2 keeps whatever is at that path.
+fn ensure_event_file(p: &str, body: impl FnOnce() -> String) -> Result<(), String> {
+    if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    crate::util::write_new_file(p, body().as_bytes(), 0o644)
+}
+
 fn path_list_sep() -> char {
     if cfg!(windows) { ';' } else { ':' }
 }
@@ -112,14 +123,13 @@ impl JobRun {
         for p in f.writable() {
             crate::util::write_new_file(&p, b"", 0o600)?;
         }
-        if std::fs::metadata(&f.event).is_err() {
+        ensure_event_file(&f.event, || {
             let ev = match self.env.contexts.get("github") {
                 Some(eval::Value::Object(m)) => m.get("event").cloned().unwrap_or(eval::Value::Null),
                 _ => eval::Value::Null,
             };
-            let b = crate::value::go_json(&ev).unwrap_or_default();
-            crate::util::write_new_file(&f.event, b.as_bytes(), 0o644)?;
-        }
+            crate::value::go_json(&ev).unwrap_or_default()
+        })?;
         Ok(f)
     }
 
@@ -633,5 +643,33 @@ pub(crate) fn step_timeout(step: &Step) -> Duration {
     match step.timeout_minutes.as_ref() {
         Some(t) if t.expression.is_none() && t.value > 0.0 => Duration::from_secs_f64(t.value * 60.0),
         _ => Duration::ZERO,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::ensure_event_file;
+
+    /// The event file is written once for the job and kept, but a link that a step in a job container left in its
+    /// place is replaced by the file, not followed.
+    #[test]
+    fn event_file_replaces_a_link() {
+        let root = std::env::temp_dir().join(format!("jactionlint-event-{}", crate::fetch::random_suffix()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (secret, event) = (root.join("secret"), root.join("event.json"));
+        let ev = event.to_str().unwrap();
+        std::fs::write(&secret, "private").unwrap();
+
+        ensure_event_file(ev, || "{}".to_string()).unwrap();
+        assert_eq!(std::fs::read_to_string(&event).unwrap(), "{}");
+        ensure_event_file(ev, || unreachable!("an existing event file is kept")).unwrap();
+
+        std::fs::remove_file(&event).unwrap();
+        std::os::unix::fs::symlink(&secret, &event).unwrap();
+        ensure_event_file(ev, || r#"{"a":1}"#.to_string()).unwrap();
+        assert!(std::fs::symlink_metadata(&event).unwrap().is_file(), "the link was kept");
+        assert_eq!(std::fs::read_to_string(&event).unwrap(), r#"{"a":1}"#);
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "private");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

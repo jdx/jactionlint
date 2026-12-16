@@ -868,6 +868,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   step files that a job container mounts, is removed and the file is created anew. v2 writes through such a link,
   so a step could have the runner overwrite a file of this machine that the sandbox keeps from it.
   The same goes for the env files of containers and the file that checks that a job container sees its mounts.
+  The event file, which the steps of a job share, is kept only while it is a regular file: v2 keeps whatever is at
+  its path, so a link that a step in a job container left there exposed the file it leads to, to the sandbox of the
+  next step and to the mounts of a Docker action.
 - Each step run in a job container gets an env file with a name of its own, from the clock and a counter. v2 names
   it from the clock only, so two steps of a job that start in the same tick (`parallel`, a background step) shared
   one file, and a step could start with the environment, and the secrets, of the other.
