@@ -258,3 +258,75 @@ fn short_sha_keeps_twelve() {
     assert_eq!(short_sha("0123456789abcdef"), "0123456789ab");
     assert_eq!(short_sha("abc"), "abc");
 }
+
+/// A link that a step (a `background: true` one, say) puts in the place of a directory or of the file of an
+/// artifact download after the check of the path does not make the runner write through it: the file is opened one
+/// name at a time from the workspace, without following a link.
+#[cfg(unix)]
+#[test]
+fn artifact_copy_does_not_follow_a_link_planted_after_the_check() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, outside) = (join2(&root, "w"), join2(&root, "outside"));
+    write(&root, "src/f.txt", "artifact");
+    write(&outside, "secret", "keep");
+    std::fs::create_dir_all(&w).unwrap();
+    let src = join2(&root, "src/f.txt");
+    let secret = || std::fs::read_to_string(join2(&outside, "secret")).unwrap();
+    // the directory was checked, then became a link out
+    std::os::unix::fs::symlink(&outside, join2(&w, "dl")).unwrap();
+    assert!(copy_file(&src, &w, &join2(&w, "dl/secret")).is_err());
+    assert_eq!(secret(), "keep", "the copy went through a link in the place of its directory");
+    assert!(make_dir_beneath(&w, &join2(&w, "dl/sub")).is_err());
+    assert!(!std::path::Path::new(&join2(&outside, "sub")).exists(), "a directory was made through a link");
+    // the file was checked, then became a link out
+    std::os::unix::fs::symlink(join2(&outside, "secret"), join2(&w, "f.txt")).unwrap();
+    assert!(copy_file(&src, &w, &join2(&w, "f.txt")).is_err());
+    assert_eq!(secret(), "keep", "the copy went through a link in the place of its file");
+    // a regular file is replaced, and the directories of a new one are made
+    write(&w, "g.txt", "an older and longer content");
+    copy_file(&src, &w, &join2(&w, "g.txt")).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w, "g.txt")).unwrap(), "artifact");
+    copy_file(&src, &w, &join2(&w, "new/dir/h.txt")).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w, "new/dir/h.txt")).unwrap(), "artifact");
+    make_dir_beneath(&w, &join2(&w, "made/here")).unwrap();
+    assert!(std::fs::metadata(join2(&w, "made/here")).unwrap().is_dir());
+}
+
+/// The same for a cache restore: the directory of an entry was checked, then became a link out of the workspace.
+#[cfg(unix)]
+#[test]
+fn cache_restore_does_not_follow_a_link_planted_after_the_check() {
+    use super::cache::restore_entry;
+    use crate::archive::{TYPE_DIR, TYPE_SYMLINK};
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, outside) = (join2(&root, "w"), join2(&root, "outside"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, join2(&w, "d")).unwrap();
+    let (d, x) = (join2(&w, "d"), join2(&w, "d/x"));
+    let reg = Header { typeflag: TYPE_REG, name: "w/d/x".into(), mode: 0o644, size: 4, ..Header::default() };
+    assert!(restore_entry(&reg, &mut &b"data"[..], &w, &d, &x).is_err());
+    let dir_h = Header { typeflag: TYPE_DIR, name: "w/d/x/".into(), mode: 0o755, ..Header::default() };
+    assert!(restore_entry(&dir_h, &mut &b""[..], &w, &d, &x).is_err());
+    let link = Header { typeflag: TYPE_SYMLINK, name: "w/d/x".into(), linkname: "y".into(), ..Header::default() };
+    assert!(restore_entry(&link, &mut &b""[..], &w, &d, &x).is_err());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "the restore wrote through the link");
+    // in a real directory each kind is restored, over what was there
+    let (sub, y) = (join2(&w, "sub"), join2(&w, "sub/y"));
+    let reg = Header { name: "w/sub/y".into(), ..reg };
+    restore_entry(&reg, &mut &b"data"[..], &w, &sub, &y).unwrap();
+    assert_eq!(std::fs::read_to_string(&y).unwrap(), "data");
+    let link = Header { name: "w/sub/y".into(), linkname: "z".into(), ..link };
+    restore_entry(&link, &mut &b""[..], &w, &sub, &y).unwrap();
+    assert_eq!(std::fs::read_link(&y).unwrap().to_string_lossy(), "z");
+    let dir_h = Header { name: "w/sub/e/".into(), ..dir_h };
+    restore_entry(&dir_h, &mut &b""[..], &w, &sub, &join2(&sub, "e")).unwrap();
+    assert!(std::fs::metadata(join2(&sub, "e")).unwrap().is_dir());
+    // a directory whose name is a link to a directory of the workspace is that directory, as in v2
+    std::os::unix::fs::symlink("e", join2(&sub, "l")).unwrap();
+    let dir_l = Header { name: "w/sub/l/".into(), ..dir_h };
+    restore_entry(&dir_l, &mut &b""[..], &w, &sub, &join2(&sub, "l")).unwrap();
+    assert!(std::fs::symlink_metadata(join2(&sub, "l")).unwrap().file_type().is_symlink());
+}

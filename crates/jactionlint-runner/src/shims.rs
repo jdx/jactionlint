@@ -448,6 +448,7 @@ fn shim_download_artifact(
 
 /// `copyDir`: copies the files of src into dst, refusing to write through a link that leads out of the root.
 fn copy_dir(src: &str, dst: &str, root: &str) -> Result<(), String> {
+    let real_root = eval_symlinks(root)?;
     walk_dir(src, &mut |p, ft, err| {
         if let Some(err) = err {
             let op = if ft.is_some() { "open" } else { "lstat" };
@@ -458,31 +459,53 @@ fn copy_dir(src: &str, dst: &str, root: &str) -> Result<(), String> {
         let target = join2(dst, &r);
         let real = resolve_inside(root, &target)?;
         if ft.is_dir() {
-            return crate::util::mkdir_all(&real);
+            return make_dir_beneath(&real_root, &real);
         }
         if ft.is_symlink() {
             return Ok(());
         }
-        copy_file(p, &real)
+        copy_file(p, &real_root, &real)
     })
 }
 
-/// The file part of `copyDir`: the permissions of the source with the owner's write bit, for a new file.
-fn copy_file(src: &str, dst: &str) -> Result<(), String> {
-    let mut input = std::fs::File::open(src).map_err(|e| path_error("open", src, &e))?;
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        input.metadata().map(|m| m.permissions().mode() & 0o777).unwrap_or(0) | 0o600
-    };
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+/// The directory part of `copyDir`: `os.MkdirAll` of `real`, a path under `real_root` that [`resolve_inside`]
+/// checked. On Unix it is made one name at a time, without following a link that a step put in the place of one of
+/// its directories after the check. v2 makes it by name, through such a link.
+fn make_dir_beneath(real_root: &str, real: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(mode);
+        let Some(r) = filepath_rel(real_root, real) else { return Err(format!("{real} is not under {real_root}")) };
+        crate::util::BeneathDir::open(real_root, &r, true).map(drop).map_err(|e| path_error("mkdir", real, &e))
     }
-    let mut out = o.open(dst).map_err(|e| path_error("open", dst, &e))?;
+    #[cfg(not(unix))]
+    {
+        let _ = real_root;
+        crate::util::mkdir_all(real)
+    }
+}
+
+/// The file part of `copyDir`: the permissions of the source with the owner's write bit, for a new file. On Unix
+/// the file is opened under `real_root` one name at a time and without following a link, so a link that a step put
+/// in the place of the file or of one of its directories after the check makes the copy fail instead of writing a
+/// file of this machine. v2 opens the path by name, through such a link.
+fn copy_file(src: &str, real_root: &str, dst: &str) -> Result<(), String> {
+    let mut input = std::fs::File::open(src).map_err(|e| path_error("open", src, &e))?;
+    #[cfg(unix)]
+    let mut out = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = input.metadata().map(|m| m.permissions().mode() & 0o777).unwrap_or(0) | 0o600;
+        let Some(r) = filepath_rel(real_root, dst) else { return Err(format!("{dst} is not under {real_root}")) };
+        crate::util::BeneathDir::open(real_root, &dir(&r), true)
+            .and_then(|d| d.create_file(&base(&r), mode, false))
+            .map_err(|e| path_error("open", dst, &e))?
+    };
+    #[cfg(not(unix))]
+    let mut out = {
+        let _ = real_root;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        o.open(dst).map_err(|e| path_error("open", dst, &e))?
+    };
     std::io::copy(&mut input, &mut out).map_err(|e| format!("read {src}: {}", os_text(&e)))?;
     Ok(())
 }

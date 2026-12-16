@@ -475,44 +475,97 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
         // Never write through a link: resolve the directory that holds the entry.
         let real = resolve_inside(root, &dir(&target)).map_err(|e| format!("{}: {e}", h.name))?;
         target = join2(&real, &base(&target));
-        match h.typeflag {
-            TYPE_DIR => crate::util::mkdir_all(&target)?,
-            TYPE_REG => {
-                go_remove(&target);
-                crate::util::mkdir_all(&dir(&target))?;
-                let mut o = std::fs::OpenOptions::new();
-                o.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    o.mode((h.mode as u32 & 0o777) | 0o200);
-                }
-                let mut out = o.open(&target).map_err(|e| path_error("open", &target, &e))?;
-                std::io::copy(&mut tr, &mut out).map_err(|e| e.to_string())?;
-            }
-            TYPE_SYMLINK => {
-                let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(&target), &h.linkname) };
-                if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
-                    continue; // a link that leaves the directory is not restored
-                }
-                go_remove(&target);
-                symlink(&h.linkname, &target)?;
-            }
-            _ => {}
-        }
+        restore_entry(&h, &mut tr, root, &real, &target)?;
     }
 }
 
+/// Writes an entry of the archive at `target`, in the directory `real` that [`resolve_inside`] checked under `root`.
+/// On Unix the directory is opened one name at a time without following a link, and the entry is made in it by its
+/// name, so a link that a step put in the place of one of its directories after the check makes the restore fail
+/// instead of writing a file of this machine. v2 writes by name, through such a link.
+#[cfg(unix)]
+pub(super) fn restore_entry(
+    h: &Header,
+    tr: &mut impl Read,
+    root: &str,
+    real: &str,
+    target: &str,
+) -> Result<(), String> {
+    let real_root = std::fs::canonicalize(root).map_err(|e| path_error("lstat", root, &e))?;
+    let real_root = real_root.to_string_lossy();
+    let Some(r) = rel(&real_root, real) else { return Err(format!("{real} is not under {real_root}")) };
+    let name = base(target);
+    match h.typeflag {
+        TYPE_DIR => {
+            // a link inside the root at the name of the directory leads to it, as os.MkdirAll follows it
+            let real_dir = resolve_inside(root, target).map_err(|e| format!("{}: {e}", h.name))?;
+            let Some(rd) = rel(&real_root, &real_dir) else {
+                return Err(format!("{real_dir} is not under {real_root}"));
+            };
+            crate::util::BeneathDir::open(&real_root, &rd, true).map_err(|e| path_error("mkdir", target, &e))?;
+        }
+        TYPE_REG => {
+            let d = crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", real, &e))?;
+            d.remove(&name);
+            let mut out = d
+                .create_file(&name, (h.mode as u32 & 0o777) | 0o200, true)
+                .map_err(|e| path_error("open", target, &e))?;
+            std::io::copy(tr, &mut out).map_err(|e| e.to_string())?;
+        }
+        TYPE_SYMLINK => {
+            let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
+            if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
+                return Ok(()); // a link that leaves the directory is not restored
+            }
+            let d = crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", real, &e))?;
+            d.remove(&name);
+            d.symlink(&h.linkname, &name).map_err(|e| format!("symlink {} {target}: {}", h.linkname, os_text(&e)))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Steps do not run on Windows; the entry is written by its path.
+#[cfg(not(unix))]
+pub(super) fn restore_entry(
+    h: &Header,
+    tr: &mut impl Read,
+    root: &str,
+    _real: &str,
+    target: &str,
+) -> Result<(), String> {
+    match h.typeflag {
+        TYPE_DIR => crate::util::mkdir_all(target)?,
+        TYPE_REG => {
+            go_remove(target);
+            crate::util::mkdir_all(&dir(target))?;
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|e| path_error("open", target, &e))?;
+            std::io::copy(tr, &mut out).map_err(|e| e.to_string())?;
+        }
+        TYPE_SYMLINK => {
+            let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
+            if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
+                return Ok(()); // a link that leaves the directory is not restored
+            }
+            go_remove(target);
+            symlink(&h.linkname, target)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// `os.Remove`: a file, a link or an empty directory.
+#[cfg(not(unix))]
 fn go_remove(p: &str) {
     if std::fs::remove_file(p).is_err() {
         let _ = std::fs::remove_dir(p);
     }
-}
-
-#[cfg(unix)]
-fn symlink(old: &str, new: &str) -> Result<(), String> {
-    std::os::unix::fs::symlink(old, new).map_err(|e| format!("symlink {old} {new}: {}", os_text(&e)))
 }
 
 #[cfg(not(unix))]

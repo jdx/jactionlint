@@ -869,6 +869,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
   had put under its own workspace or home, which the later job's sandbox cannot run.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
+- The download-artifact shim and the restore of the cache shim write in the workspace one name at a time from the
+  workspace's directory, without following a link (`openat` with `O_NOFOLLOW` on Unix): a link that a step, such as
+  a `background: true` one, puts in the place of a directory or of a file of the download after the path was
+  checked makes the step fail. v2 checks the path, then opens it by name, so such a link could make the runner
+  overwrite a file of this machine that the sandbox keeps from the step.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
 - The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its

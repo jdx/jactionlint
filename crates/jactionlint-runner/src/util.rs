@@ -181,6 +181,135 @@ pub(crate) fn write_new_file(p: &str, data: &[u8], mode: u32) -> Result<(), Stri
     f.write_all(data).map_err(|e| path_error("write", p, &e))
 }
 
+/// A directory opened under a root one name at a time, without following a link, for the runner to write in a
+/// directory that steps can change while it works there (a `background: true` step, say). A path checked by name
+/// and then opened by name can meet a link put in its place between the two; a write through such a directory
+/// handle cannot.
+#[cfg(unix)]
+pub(crate) struct BeneathDir(std::os::fd::OwnedFd);
+
+#[cfg(unix)]
+impl BeneathDir {
+    /// Opens `rel` (a `/`-separated path relative to `root`; `.` or "" is the root itself) under `root`. Each name
+    /// of `rel` must be a directory and not a link, and none may be `..`; with `create`, a missing one is made with
+    /// the mode 0o755 (less the umask), as `os.MkdirAll` makes it. `root` itself is opened as it is.
+    pub(crate) fn open(root: &str, rel: &str, create: bool) -> std::io::Result<BeneathDir> {
+        let mut d = BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?);
+        for n in rel.split('/').filter(|n| !n.is_empty() && *n != ".") {
+            d = d.subdir(n, create)?;
+        }
+        Ok(d)
+    }
+
+    fn subdir(&self, name: &str, create: bool) -> std::io::Result<BeneathDir> {
+        use std::os::fd::AsRawFd;
+        check_name(name)?;
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
+        let link = |e: std::io::Error| {
+            if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                std::io::Error::other(format!("{name} in its path is a symbolic link or not a directory"))
+            } else {
+                e
+            }
+        };
+        match open_at(Some(&self.0), name, flags, 0) {
+            Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
+                let c = c_name(name)?;
+                // SAFETY: a valid descriptor and C string; the result is checked
+                if unsafe { libc::mkdirat(self.0.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::AlreadyExists {
+                        return Err(e);
+                    }
+                }
+                open_at(Some(&self.0), name, flags, 0).map(BeneathDir).map_err(link)
+            }
+            r => r.map(BeneathDir).map_err(link),
+        }
+    }
+
+    /// Opens the regular file `name` of the directory for writing, without following a link and without blocking on
+    /// a named pipe: created with `mode` (less the umask) when it does not exist; with `excl` it must not, otherwise
+    /// it is truncated. Whatever is not a regular file is refused.
+    pub(crate) fn create_file(&self, name: &str, mode: u32, excl: bool) -> std::io::Result<std::fs::File> {
+        check_name(name)?;
+        let mut flags = libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        if excl {
+            flags |= libc::O_EXCL;
+        }
+        let f = std::fs::File::from(open_at(Some(&self.0), name, flags, mode)?);
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        if !excl {
+            f.set_len(0)?;
+        }
+        Ok(f)
+    }
+
+    /// `os.Remove` of the name in the directory: a file, a link or an empty directory; an error is ignored.
+    pub(crate) fn remove(&self, name: &str) {
+        use std::os::fd::AsRawFd;
+        let Ok(c) = c_name(name) else { return };
+        // SAFETY: a valid descriptor and C string
+        unsafe {
+            if libc::unlinkat(self.0.as_raw_fd(), c.as_ptr(), 0) != 0 {
+                libc::unlinkat(self.0.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR);
+            }
+        }
+    }
+
+    /// Makes the link `name` in the directory, which leads to `target`.
+    pub(crate) fn symlink(&self, target: &str, name: &str) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        check_name(name)?;
+        let (t, c) = (c_name(target)?, c_name(name)?);
+        // SAFETY: a valid descriptor and C strings; the result is checked
+        if unsafe { libc::symlinkat(t.as_ptr(), self.0.as_raw_fd(), c.as_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn check_name(name: &str) -> std::io::Result<()> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        let q = jactionlint_core::gofmt::go_quote(name);
+        return Err(std::io::Error::other(format!("{q} is not a name in the directory")));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn c_name(s: &str) -> std::io::Result<std::ffi::CString> {
+    std::ffi::CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+}
+
+/// `open` (no directory) or `openat`, close-on-exec.
+#[cfg(unix)]
+fn open_at(
+    dir: Option<&std::os::fd::OwnedFd>,
+    name: &str,
+    flags: i32,
+    mode: u32,
+) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let c = c_name(name)?;
+    // SAFETY: c is a valid C string and dir an open descriptor; the result is checked
+    let fd = unsafe {
+        match dir {
+            Some(d) => libc::openat(d.as_raw_fd(), c.as_ptr(), flags | libc::O_CLOEXEC, mode as libc::c_uint),
+            None => libc::open(c.as_ptr(), flags | libc::O_CLOEXEC, mode as libc::c_uint),
+        }
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fd was just opened and is owned by nothing else
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// `strings.TrimSpace`.
 pub(crate) fn trim_space(s: &str) -> &str {
     s.trim_matches(jactionlint_workflow::ast::go_space)
