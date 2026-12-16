@@ -127,6 +127,42 @@ jobs:
     );
 }
 
+/// The timeout-minutes of a step that uses a composite action bounds its steps together: here no inner step is
+/// slow enough to time out on its own.
+#[test]
+fn composite_step_timeout() {
+    let _serial = one_at_a_time();
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - id: a
+        uses: ./act
+        timeout-minutes: 0.02
+      - if: always()
+        run: echo "outcome=${{ steps.a.outcome }}"
+"#;
+    let act = r#"runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: sleep 1
+    - shell: bash
+      run: sleep 1
+    - shell: bash
+      run: sleep 1
+    - shell: bash
+      run: echo after-the-timeout
+"#;
+    let Some(r) = action_repo(wf, &[("act/action.yml", act)]) else { return };
+    let start = Instant::now();
+    let out = r.must_run(1, &[]);
+    assert_has(&out, &["timed out after 0.02 minutes", "outcome=failure"], "output");
+    assert!(!out.contains("after-the-timeout\n"), "the action went on after its timeout:\n{out}");
+    assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
+}
+
 /// `TestNodeActionPrePostState`.
 #[test]
 fn node_action_pre_post_state() {

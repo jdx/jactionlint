@@ -357,13 +357,7 @@ impl JobRun {
         pol.env = pr.env.clone();
         pol.dir = dir.to_string();
 
-        let mut timeout = Duration::ZERO;
-        if let Some(t) = step.and_then(|s| s.timeout_minutes.as_ref())
-            && t.expression.is_none()
-            && t.value > 0.0
-        {
-            timeout = Duration::from_secs_f64(t.value * 60.0);
-        }
+        let timeout = step.map_or(Duration::ZERO, step_timeout);
         let sctx = if timeout > Duration::ZERO { ctx.with_timeout(timeout) } else { ctx.clone() };
 
         let cs = Arc::new(Mutex::new(CmdState::default()));
@@ -632,4 +626,12 @@ pub(crate) fn github_str(ev: &Env, key: &str) -> String {
 #[allow(dead_code)]
 pub(crate) fn path_sep() -> char {
     path_list_sep()
+}
+
+/// The `timeout-minutes` of a step, zero when it has none (or one given by an expression).
+pub(crate) fn step_timeout(step: &Step) -> Duration {
+    match step.timeout_minutes.as_ref() {
+        Some(t) if t.expression.is_none() && t.value > 0.0 => Duration::from_secs_f64(t.value * 60.0),
+        _ => Duration::ZERO,
+    }
 }

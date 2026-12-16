@@ -822,6 +822,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   of earlier steps.
 - The post step of an action runs with a fresh context where v2 uses `context.WithoutCancel`; both ignore the
   cancellation of the job.
+- The `timeout-minutes` of a step that uses a composite action bounds the steps of the action together, and the step
+  fails with "timed out after N minutes" when they take longer. v2 ignores it for a composite action, which ran until
+  the job timed out.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
 - `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that

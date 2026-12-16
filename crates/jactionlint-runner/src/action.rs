@@ -768,6 +768,11 @@ impl JobRun {
             return (StepResult::of("failure", "composite actions are nested too deeply"), eff);
         }
         let mut child = self.clone();
+        // The timeout-minutes of the uses step bounds the steps of the action together.
+        let timeout = crate::step::step_timeout(step);
+        if timeout > std::time::Duration::ZERO {
+            child.ctx = self.ctx.with_timeout(timeout);
+        }
         child.depth = self.depth + 1;
         child.steps = BTreeMap::new();
         child.step_no = 0;
@@ -825,6 +830,13 @@ impl JobRun {
                     eff.outputs.insert(name.clone(), v);
                 }
             }
+        }
+        if timeout > std::time::Duration::ZERO
+            && child.ctx.err() == Some(crate::ctx::CtxError::DeadlineExceeded)
+            && !self.ctx.is_done()
+        {
+            let note = format!("timed out after {} minutes", eval::format_number(timeout.as_secs_f64() / 60.0));
+            return (StepResult::of("failure", note), eff);
         }
         if inner_failed {
             return (StepResult::of("failure", "a step of the action failed"), eff);
