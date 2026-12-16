@@ -99,6 +99,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   but not checked yet (step 10).
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
+- **The output of git after it exits.** The deadline of the git commands which read a repository also bounds the
+  reading of their output: a process which git starts (a hook, an fsmonitor) and which keeps the pipes open makes
+  the command time out at the deadline, and the port falls back as for a git that did not finish. v2 reads the pipes
+  until they close, without a deadline (`exec.Cmd` without `WaitDelay`), and waits as long as that process lives.
 - **Paths which are not UTF-8.** Paths are text in the port. When the walk of a directory finds a YAML file whose
   path is not valid UTF-8 (on Unix), it stops with `could not read files in "<dir>": "<path>": the path is not valid
   UTF-8`, where v2 lints the file under its bytes; other files and directories with such names are skipped or walked

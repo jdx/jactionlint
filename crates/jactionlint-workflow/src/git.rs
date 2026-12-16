@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// The time which the reads of git for the call graph have together (`gitActionFiles`).
@@ -66,23 +67,28 @@ where
 /// error captured and no standard input, and kills it when it has not exited by the deadline, which is then an error
 /// of kind `TimedOut`. Commands which share a context in v2 share the deadline: one which starts after the deadline
 /// does not run.
+///
+/// The deadline also bounds the reading of the output: a process the command started (a hook, an fsmonitor) can keep
+/// the pipes open after the command exits. v2 reads them until they close, without a deadline; this returns `TimedOut`
+/// at the deadline instead and leaves the threads which read the pipes to end when the last process closes them.
 pub fn output_until(cmd: &mut Command, deadline: Instant) -> io::Result<Output> {
     let timed_out = || io::Error::new(io::ErrorKind::TimedOut, "the command did not finish in time");
     if Instant::now() >= deadline {
         return Err(timed_out());
     }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    fn read<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    fn read<R: Read + Send + 'static>(pipe: Option<R>, which: usize, tx: mpsc::Sender<(usize, Vec<u8>)>) {
         std::thread::spawn(move || {
             let mut b = Vec::new();
             if let Some(mut p) = pipe {
                 let _ = p.read_to_end(&mut b);
             }
-            b
-        })
+            let _ = tx.send((which, b));
+        });
     }
-    let stdout = read(child.stdout.take());
-    let stderr = read(child.stderr.take());
+    read(child.stdout.take(), 0, tx.clone());
+    read(child.stderr.take(), 1, tx);
     let mut pause = Duration::from_millis(1);
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -92,14 +98,21 @@ pub fn output_until(cmd: &mut Command, deadline: Instant) -> io::Result<Output> 
         if now >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = (stdout.join(), stderr.join());
             return Err(timed_out());
         }
         std::thread::sleep(pause.min(deadline - now));
         pause = (pause * 2).min(Duration::from_millis(50));
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    let mut out = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok((which, b)) => out[which] = b,
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(timed_out()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let [stdout, stderr] = out;
     Ok(Output { status, stdout, stderr })
 }
 
@@ -142,5 +155,24 @@ mod tests {
 
         let err = output_until(Command::new("true").arg("x"), Instant::now()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "a command after the deadline does not start");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_until_a_descendant_keeps_the_pipes_open() {
+        // The command exits at once, but the process it starts in the background keeps its standard output and error.
+        let start = Instant::now();
+        let err =
+            output_until(Command::new("sh").args(["-c", "sleep 5 &"]), start + Duration::from_millis(200)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(4), "returned at the deadline: {:?}", start.elapsed());
+
+        // The same while the command still runs: killed at the deadline, without waiting for the pipes.
+        let start = Instant::now();
+        let err =
+            output_until(Command::new("sh").args(["-c", "sleep 5 & sleep 5"]), start + Duration::from_millis(200))
+                .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(4), "returned at the deadline: {:?}", start.elapsed());
     }
 }
