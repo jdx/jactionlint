@@ -817,6 +817,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - Go's maps have no order; where v2 prints or writes the keys of one in that random order (the inputs of a
   dispatch, the outputs of a job, the env file of a container), the port uses the order of the file or sorts.
 - A step's name is cut to 77 bytes as v2 does, and a letter that the cut splits is printed as `�`.
+- `github.workspace` is the workspace of the job (its copy of the checkout, or the checkout with `--in-place`), the
+  directory GITHUB_WORKSPACE names. v2 leaves it at the checkout, so `${{ github.workspace }}/file` missed the files
+  of earlier steps.
 - The post step of an action runs with a fresh context where v2 uses `context.WithoutCancel`; both ignore the
   cancellation of the job.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;

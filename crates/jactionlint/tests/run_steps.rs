@@ -139,3 +139,23 @@ fn next_script_is_not_written_through_a_link() {
     assert!(out.contains("second-ran"), "{out}");
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "the script was written through the link\n{out}");
 }
+
+/// `github.workspace` is the workspace of the job, as GITHUB_WORKSPACE is, so a later step sees through it the files
+/// that an earlier one wrote to the copy of the checkout.
+#[test]
+fn github_workspace_is_the_copy() {
+    if let Some(why) = cannot_run_steps() {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    let Some(r) = home_repo(concat!(
+        "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n",
+        "      - run: echo generated > generated.txt\n",
+        "      - run: test \"${{ github.workspace }}\" = \"$GITHUB_WORKSPACE\" && cat \"${{ github.workspace }}/generated.txt\"\n",
+    )) else {
+        return;
+    };
+    let (code, out, err) = r.run_in(&["w", "--no-lint"]);
+    assert!(code == 0 && out.contains("generated"), "code {code}\n{out}\n{err}");
+    assert!(!r.dir.join("generated.txt").exists(), "a file leaked into the checkout");
+}

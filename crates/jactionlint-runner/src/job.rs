@@ -300,6 +300,7 @@ impl JobRun {
         } else if let Err(err) = copy_workspace(&cfg.root, &self.rd.work) {
             return self.fail_job(start, &format!("cannot copy the workspace: {err}"));
         }
+        self.set_github_workspace();
 
         let mut _ctr_guard: Option<crate::containers::StopGuard> = None;
         if wants_container {
@@ -770,6 +771,17 @@ impl JobRun {
         r.insert("temp".into(), Value::String(self.rd.temp.clone()));
         r.insert("tool_cache".into(), Value::String(self.rd.tool_cache.clone()));
         self.env.contexts.insert("runner".into(), Value::object(r));
+    }
+
+    /// Points `github.workspace` at the workspace of the job, the directory that GITHUB_WORKSPACE names, so that
+    /// `${{ github.workspace }}/file` sees what earlier steps wrote. v2 leaves it at the original checkout.
+    pub(crate) fn set_github_workspace(&mut self) {
+        let mut g = match self.env.contexts.get("github") {
+            Some(Value::Object(m)) => (**m).clone(),
+            _ => BTreeMap::new(),
+        };
+        g.insert("workspace".into(), Value::String(self.work.clone()));
+        self.env.contexts.insert("github".into(), Value::object(g));
     }
 
     /// `parentEnv`: the environment a step inherits from: the caller's, or the image's inside a container.
