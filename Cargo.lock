@@ -626,6 +626,7 @@ dependencies = [
  "jactionlint-core",
  "jactionlint-workflow",
  "jactionlint-yaml",
+ "libc",
  "regex",
  "sha2",
 ]

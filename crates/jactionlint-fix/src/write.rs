@@ -128,7 +128,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("jactionlint-fix-write-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let target_dir = dir.join(std::ffi::OsStr::from_bytes(b"t\xff"));
-        std::fs::create_dir_all(&target_dir).unwrap();
+        if let Err(e) = std::fs::create_dir_all(&target_dir) {
+            let _ = std::fs::remove_dir_all(&dir);
+            // A file system which takes only UTF-8 names (APFS on macOS) refuses the name with EILSEQ, so no such
+            // target can exist there
+            assert_eq!(e.raw_os_error(), Some(libc::EILSEQ), "{e}");
+            eprintln!("skipped: the file system refuses a name which is not UTF-8: {e}");
+            return;
+        }
         let target = target_dir.join("ci.yaml");
         std::fs::write(&target, "old\n").unwrap();
         let link = dir.join("link.yaml");
