@@ -274,7 +274,9 @@ mod tests {
         let e = decode(v2).unwrap();
         assert_eq!(e.url, "https://api.github.com/repos/o/r");
         assert_eq!(e.etag, "\"1\"");
-        assert_eq!(format_rfc3339_nano_utc(e.fetched), "2026-12-14T09:00:00.123456789Z");
+        // a SystemTime of Windows counts in 100 ns, so the last two digits of a time of Go are lost there
+        let want = if cfg!(windows) { "2026-12-14T09:00:00.1234567Z" } else { "2026-12-14T09:00:00.123456789Z" };
+        assert_eq!(format_rfc3339_nano_utc(e.fetched), want);
         assert_eq!(e.body, br#"{"a":1}"#);
         assert_eq!(e.shared.map(format_rfc3339_nano_utc).as_deref(), Some("2026-12-14T09:00:00Z"));
         let again = decode(&encode(&e).unwrap()).unwrap();
