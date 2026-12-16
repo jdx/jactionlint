@@ -724,8 +724,14 @@ impl JobRun {
         // The files a step talks to the runner through are writable one by one: it cannot replace them.
         pol.write.extend(files.writable());
         pol.read.push(files.event.clone());
-        pol.read.extend(probe_files(&[&self.work, workdir, &self.rd.root]));
+        let probes = probe_files(&[&self.work, workdir, &self.rd.root], &pol.write);
+        pol.read.extend(probes);
         pol
+    }
+
+    /// The directories a step can write to, for [`probe_files`].
+    pub(crate) fn step_writable(&self) -> Vec<String> {
+        self.policy_for(&FileSet::default(), &self.work, "").write
     }
 
     /// `inCtr`: whether the steps run inside the job container.
@@ -830,7 +836,17 @@ fn truncate_bytes(s: &str, n: usize) -> String {
 /// `probeFiles`: the package.json files in the parent directories of the given paths. Node looks for one in every
 /// parent of the script it runs and fails on a file it is denied, while a file that does not exist is fine, so these
 /// files (and only these) are made readable.
-pub(crate) fn probe_files(dirs: &[&str]) -> Vec<String> {
+///
+/// The sandbox grants a path where its links lead, so a file is left out when it, or a directory on its path, is a
+/// link that sits in one of the `writable` directories of the step: a step could have put it there to point to any
+/// file of this machine. v2 follows such links.
+pub(crate) fn probe_files(dirs: &[&str], writable: &[String]) -> Vec<String> {
+    let writable: Vec<std::path::PathBuf> = writable
+        .iter()
+        .filter(|w| !w.is_empty())
+        .flat_map(|w| [std::path::PathBuf::from(w), std::fs::canonicalize(w).unwrap_or_default()])
+        .filter(|w| !w.as_os_str().is_empty())
+        .collect();
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for d in dirs {
@@ -840,6 +856,7 @@ pub(crate) fn probe_files(dirs: &[&str]) -> Vec<String> {
             if seen.insert(f.clone())
                 && let Ok(st) = std::fs::metadata(&f)
                 && st.is_file()
+                && !has_planted_link(std::path::Path::new(&f), &writable)
             {
                 out.push(f);
             }
@@ -853,6 +870,22 @@ pub(crate) fn probe_files(dirs: &[&str]) -> Vec<String> {
     out
 }
 
+/// Whether `p` or one of its parents is a link that lies, where its own parents really are, inside one of the
+/// `writable` directories.
+fn has_planted_link(p: &std::path::Path, writable: &[std::path::PathBuf]) -> bool {
+    p.ancestors().any(|q| {
+        if !std::fs::symlink_metadata(q).is_ok_and(|m| m.file_type().is_symlink()) {
+            return false;
+        }
+        let real = match (q.parent().map(std::fs::canonicalize), q.file_name()) {
+            (Some(Ok(parent)), Some(name)) => parent.join(name),
+            _ => q.to_path_buf(),
+        };
+        // the directory itself is not the step's to replace, only what is in it
+        writable.iter().any(|w| (q != w && q.starts_with(w)) || (real != *w && real.starts_with(w)))
+    })
+}
+
 /// `containerWhat`.
 fn container_what(image: &str, j: &Job) -> String {
     if image.is_empty() {
@@ -862,4 +895,41 @@ fn container_what(image: &str, j: &Job) -> String {
         return format!("container {image} (--container)");
     }
     format!("job container {image}")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::probe_files;
+
+    /// A package.json that a step replaced by a link, or put behind a link to a directory, is not made readable:
+    /// the sandbox would grant the file the link leads to. A link outside the directories of the step is followed.
+    #[test]
+    fn probe_files_skips_links_a_step_planted() {
+        let root = std::env::temp_dir().join(format!("jactionlint-probe-{}", crate::fetch::random_suffix()));
+        let (outside, work) = (root.join("outside"), root.join("run/work"));
+        let secret = outside.join("secret");
+        for d in [&secret, &work.join("real"), &root.join("user")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(secret.join("package.json"), "{}").unwrap();
+        std::fs::write(work.join("real/package.json"), "{}").unwrap();
+        symlink(secret.join("package.json"), work.join("package.json")).unwrap();
+        symlink(&secret, work.join("linked")).unwrap();
+        // a link that the user made, above the workspace
+        symlink(secret.join("package.json"), root.join("run/package.json")).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let writable = [s(&work)];
+
+        let got = probe_files(&[&s(&work.join("real")), &s(&work.join("linked"))], &writable);
+        assert!(got.contains(&s(&work.join("real/package.json"))), "{got:?}");
+        assert!(!got.contains(&s(&work.join("package.json"))), "a link in place of the file: {got:?}");
+        assert!(!got.contains(&s(&work.join("linked/package.json"))), "a link to a directory: {got:?}");
+        assert!(got.contains(&s(&root.join("run/package.json"))), "a link of the user: {got:?}");
+        // v2's behaviour without a writable directory
+        let all = probe_files(&[&s(&work.join("linked"))], &[]);
+        assert!(all.contains(&s(&work.join("linked/package.json"))), "{all:?}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

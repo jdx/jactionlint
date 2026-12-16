@@ -871,6 +871,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - Each step run in a job container gets an env file with a name of its own, from the clock and a counter. v2 names
   it from the clock only, so two steps of a job that start in the same tick (`parallel`, a background step) shared
   one file, and a step could start with the environment, and the secrets, of the other.
+- The `package.json` files in the parents of the workspace, of the working directory and of a JavaScript action,
+  which a step may read because Node.js looks for them, leave out a file that is, or lies behind, a link in a
+  directory the step can write. The sandbox grants a path where its links lead, and v2 follows such a link, so a
+  step could replace `package.json` of the workspace with a link and have the next step read any file of this
+  machine.
 - A job whose containers fail to start removes everything it started: a service that starts but does not become
   healthy, and the network and services when the setup of the job container fails (an env value with a line break,
   an expression that does not evaluate). v2 leaves those running, with their published ports.

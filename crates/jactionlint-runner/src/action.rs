@@ -601,7 +601,7 @@ impl JobRun {
                     return (StepResult::of("failure", "script outside the action"), Effects::default());
                 }
                 let mut extra_read = vec![ra.dir.clone()];
-                extra_read.extend(probe_files(&[&ra.dir]));
+                extra_read.extend(probe_files(&[&ra.dir], &jr.step_writable()));
                 jr.launch(lab, Some(step), &pr, vec![bin, file], &jr.work, &extra_read, em.clone(), cx)
             };
 
