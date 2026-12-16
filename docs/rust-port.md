@@ -99,6 +99,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   but not checked yet (step 10).
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
+- **Paths which are not UTF-8.** Paths are text in the port. When the walk of a directory finds a YAML file whose
+  path is not valid UTF-8 (on Unix), it stops with `could not read files in "<dir>": "<path>": the path is not valid
+  UTF-8`, where v2 lints the file under its bytes; other files and directories with such names are skipped or walked
+  as in v2.
 - **`--version`.** The third line says `built with rustc compiler for linux/amd64` (Go's names of the OS and the
   architecture) where v2 names its Go version.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options

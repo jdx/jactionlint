@@ -1308,41 +1308,57 @@ fn new_file_result(file: &str, path: &str, src: Vec<u8>, errs: Vec<Error>) -> Fi
 }
 
 /// `collectWorkflowFiles`: every YAML file in the directory, recursively, sorted. No file is an error.
+///
+/// The walk is `filepath.Walk`'s: it lstats the root, opens and reads each directory, and lstats each entry, and the
+/// first of these which fails ends it with that operation and path (`open .github/workflows/sub: permission
+/// denied`). Paths are text in the port, so a YAML file whose path is not valid UTF-8, which v2 lints, is an error
+/// rather than a file whose name is changed.
 pub fn collect_workflow_files(dir: &str) -> Result<Vec<String>, LintError> {
-    fn walk(d: &str, out: &mut Vec<String>) -> std::io::Result<()> {
-        let mut entries: Vec<_> = std::fs::read_dir(d)?.collect::<Result<_, _>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for e in entries {
-            let p = gopath::join(&[d, &e.file_name().to_string_lossy()]);
+    use std::path::Path;
+
+    /// The op of `*fs.PathError` for a directory whose entries could not be read after it was opened
+    const READDIR: &str = if cfg!(windows) { "readdir" } else { "readdirent" };
+
+    fn is_yaml(name: &[u8]) -> bool {
+        name.ends_with(b".yml") || name.ends_with(b".yaml")
+    }
+
+    /// Walks the directory at `fs`, whose path as Go writes it is `shown`. `utf8` is whether the names of `shown`
+    /// are all valid UTF-8, so that it is the real path.
+    fn walk(fs: &Path, shown: &str, utf8: bool, out: &mut Vec<String>) -> Result<(), String> {
+        let rd = std::fs::read_dir(fs).map_err(|e| gopath::path_error("open", shown, &e))?;
+        let mut names = Vec::new();
+        for e in rd {
+            names.push(e.map_err(|e| gopath::path_error(READDIR, shown, &e))?.file_name());
+        }
+        names.sort();
+        for name in names {
+            let child = fs.join(&name);
+            let child_utf8 = utf8 && name.to_str().is_some();
+            let child_shown = gopath::join(&[shown, &name.to_string_lossy()]);
             // filepath.Walk follows no links: a link to a directory is a file for it
-            if e.file_type()?.is_dir() {
-                walk(&p, out)?;
-            } else if p.ends_with(".yml") || p.ends_with(".yaml") {
-                out.push(p);
+            let m = std::fs::symlink_metadata(&child).map_err(|e| gopath::path_error("lstat", &child_shown, &e))?;
+            if m.is_dir() {
+                walk(&child, &child_shown, child_utf8, out)?;
+            } else if is_yaml(name.as_encoded_bytes()) {
+                if !child_utf8 {
+                    return Err(format!("{}: the path is not valid UTF-8", go_quote(&child_shown)));
+                }
+                out.push(child_shown);
             }
         }
         Ok(())
     }
+
+    let read_error = |msg: String| LintError::new(format!("could not read files in {}: {msg}", go_quote(dir)));
     let mut files = Vec::new();
     // filepath.Walk lstats the root: a link to a directory given as the root is a file, and is not walked
-    std::fs::symlink_metadata(dir)
-        .and_then(|m| {
-            if m.is_dir() {
-                walk(dir, &mut files)
-            } else {
-                if dir.ends_with(".yml") || dir.ends_with(".yaml") {
-                    files.push(dir.to_string());
-                }
-                Ok(())
-            }
-        })
-        .map_err(|e| {
-            LintError::new(format!(
-                "could not read files in {}: {}",
-                go_quote(dir),
-                gopath::path_error("lstat", dir, &e)
-            ))
-        })?;
+    let m = std::fs::symlink_metadata(dir).map_err(|e| read_error(gopath::path_error("lstat", dir, &e)))?;
+    if m.is_dir() {
+        walk(Path::new(dir), dir, true, &mut files).map_err(read_error)?;
+    } else if is_yaml(dir.as_bytes()) {
+        files.push(dir.to_string());
+    }
     files.sort();
     if files.is_empty() {
         return Err(LintError::new(format!("no YAML file was found in {}", go_quote(dir))));
@@ -1401,6 +1417,75 @@ mod tests {
         assert_eq!(collect_workflow_files(&file_link_s).unwrap(), std::slice::from_ref(&file_link_s));
         let missing = d.join("missing").to_string_lossy().into_owned();
         assert!(collect_workflow_files(&missing).unwrap_err().to_string().contains("lstat"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The error of the walk has the operation and the path which failed, as the one of filepath.Walk
+    #[cfg(unix)]
+    #[test]
+    fn walk_errors_name_the_path_which_failed() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("walk-errors");
+        let ds = d.to_string_lossy().into_owned();
+        let missing = gopath::join(&[&ds, "missing"]);
+        assert_eq!(
+            collect_workflow_files(&missing).unwrap_err().to_string(),
+            format!("could not read files in {}: lstat {missing}: no such file or directory", go_quote(&missing))
+        );
+        std::fs::write(d.join("ci.yml"), "on: push\n").unwrap();
+        let sub = d.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads the directory anyway
+        if std::fs::read_dir(&sub).is_err() {
+            assert_eq!(
+                collect_workflow_files(&ds).unwrap_err().to_string(),
+                format!(
+                    "could not read files in {}: open {}: permission denied",
+                    go_quote(&ds),
+                    gopath::join(&[&ds, "sub"])
+                )
+            );
+        }
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(collect_workflow_files(&ds).unwrap(), [gopath::join(&[&ds, "ci.yml"])]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A name which is not UTF-8 is not changed into another one: what is not YAML is skipped as in v2, and a YAML
+    /// file, which the port cannot name, is an error
+    #[cfg(unix)]
+    #[test]
+    fn walk_names_which_are_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let d = temp_dir("walk-non-utf8");
+        let ds = d.to_string_lossy().into_owned();
+        // macOS does not allow such names
+        if std::fs::write(d.join(OsStr::from_bytes(b"notes\xff.txt")), "").is_err() {
+            std::fs::remove_dir_all(&d).unwrap();
+            return;
+        }
+        std::fs::write(d.join("ci.yml"), "on: push\n").unwrap();
+        // the lossy name of the file below, which must not be taken for it
+        std::fs::write(d.join("a\u{FFFD}.yml"), "on: push\n").unwrap();
+        let other = d.join(OsStr::from_bytes(b"other\xff"));
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("README"), "").unwrap();
+        assert_eq!(
+            collect_workflow_files(&ds).unwrap(),
+            [gopath::join(&[&ds, "a\u{FFFD}.yml"]), gopath::join(&[&ds, "ci.yml"])]
+        );
+        std::fs::write(other.join("x.yaml"), "on: push\n").unwrap();
+        let shown = gopath::join(&[&ds, "other\u{FFFD}", "x.yaml"]);
+        assert_eq!(
+            collect_workflow_files(&ds).unwrap_err().to_string(),
+            format!("could not read files in {}: {}: the path is not valid UTF-8", go_quote(&ds), go_quote(&shown))
+        );
+        std::fs::remove_file(other.join("x.yaml")).unwrap();
+        std::fs::write(d.join(OsStr::from_bytes(b"a\xff.yml")), "on: push\n").unwrap();
+        let err = collect_workflow_files(&ds).unwrap_err().to_string();
+        assert!(err.ends_with(": the path is not valid UTF-8"), "{err}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
