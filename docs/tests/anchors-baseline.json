@@ -2,11 +2,14 @@
  "/actionlint": [
   "a-config-file-written-for-actionlint",
   "coming-from-actionlint",
+  "constructs-that-only-jactionlint-accepts",
+  "findings-that-only-jactionlint-reports",
   "from-the-checks-of-actionlint-to-rule-ids",
   "get-the-behavior-of-actionlint",
   "hk",
   "turn-rules-off-on-top-of-it",
   "what-is-stricter-than-actionlint",
+  "where-jactionlint-differs",
   "where-shellcheck-findings-are-reported"
  ],
  "/api": [
@@ -20,7 +23,7 @@
   "action-metadata-syntax-validation",
   "actions-that-do-not-fail-by-default-pedantic",
   "ai-agent-actions",
-  "all-checks-done-by-arbitre",
+  "all-checks-done-by-jactionlint",
   "archived-repositories-online",
   "availability-of-contexts-and-special-functions",
   "background-step-results-read-before-a-wait",
@@ -320,12 +323,13 @@
   "platform",
   "profiles",
   "rules",
-  "shellcheck"
+  "shellcheck",
+  "where-jactionlint-reads-the-config-file"
  ],
  "/": [
   "example-of-a-broken-workflow",
   "install",
-  "arbitre-reports-7-errors"
+  "jactionlint-reports-7-errors"
  ],
  "/install": [
   "build-from-source",
@@ -339,6 +343,7 @@
  ],
  "/playground": [],
  "/reference": [
+  "jactionlint",
   "references"
  ],
  "/rules": [
@@ -528,7 +533,7 @@
   "hk",
   "how-fixing-converges-and-what-it-checks",
   "ignore-some-errors",
-  "arbitre-command",
+  "jactionlint-command",
   "json-schema-of-the-output",
   "lines-and-columns",
   "megalinter",
@@ -544,6 +549,7 @@
   "profile",
   "pulsar-edit",
   "reviewdog",
+  "run-jactionlint",
   "run-one-rule-or-run-without-the-ignores",
   "shell-completion",
   "super-linter",
@@ -554,8 +560,8 @@
   "trunk",
   "typos-in-github-event",
   "usage",
-  "use-arbitre-on-github-actions",
-  "using-arbitre-from-go-program",
+  "use-jactionlint-on-github-actions",
+  "using-jactionlint-from-go-program",
   "vim-and-neovim",
   "vs-code",
   "when-shellcheck-or-pyflakes-is-missing",
@@ -599,13 +605,15 @@
   "excessive-permissions",
   "false-positive-review",
   "features",
-  "findings-only-arbitre-reports",
+  "findings-only-jactionlint-reports",
+  "findings-that-zizmor-reports-and-jactionlint-does-not",
   "fixers",
   "ignore-comments",
-  "intentional-differences-where-arbitre-goes-beyond-zizmor",
-  "arbitre-and-zizmor",
+  "intentional-differences-where-jactionlint-goes-beyond-zizmor",
+  "jactionlint-and-zizmor",
   "lessons-applied",
   "limits-of-the-workflow-rules",
+  "move-from-zizmor-to-jactionlint",
   "online-audits",
   "online-client-where-it-differs-from-zizmor",
   "permissions-against-zizmor",
@@ -616,5 +624,27 @@
   "what-is-not-done",
   "where-a-rule-differs-on-purpose",
   "where-zizmor-is-wrong"
+ ],
+ "/ci": [
+  "run-jactionlint-in-ci"
+ ],
+ "/cli": [
+  "files-jactionlint-reads-and-writes",
+  "variables-that-jactionlint-reads"
+ ],
+ "/cli-reference": [
+  "jactionlint-cache",
+  "jactionlint-cache-ls",
+  "jactionlint-cache-path",
+  "jactionlint-cache-prune",
+  "jactionlint-cache-rm",
+  "jactionlint-run",
+  "jactionlint-update"
+ ],
+ "/hooks": [
+  "what-hk-gets-from-jactionlint"
+ ],
+ "/zizmor-measurements": [
+  "findings-only-jactionlint-reports"
  ]
 }
