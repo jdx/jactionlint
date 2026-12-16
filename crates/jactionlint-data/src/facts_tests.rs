@@ -56,6 +56,18 @@ fn floats_as_go() {
     }
 }
 
+// A number reads back to the same f64 that Go wrote, so a document survives a round trip. Without the
+// float_roundtrip feature serde_json rounds the significand before scaling and reads 1.8743385462724271.
+#[test]
+fn numbers_read_exactly() {
+    for text in ["1.8743385462724274", "0.1", "30", "1.5e-7", "5e-324", "1759488449117418.2", "1e+21"] {
+        let doc = format!(r#"{{"value": {text}}}"#);
+        let n: NumberFact = serde_json::from_str(&doc).unwrap();
+        assert_eq!(n.value, text.parse::<f64>().unwrap(), "{text}");
+        assert_eq!(go_json_float(n.value), text, "{text}");
+    }
+}
+
 #[test]
 fn schema_is_the_one_of_v2() {
     let schema: Value = serde_json::from_str(FACTS_SCHEMA).unwrap();

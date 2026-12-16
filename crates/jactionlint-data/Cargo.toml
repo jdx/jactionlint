@@ -13,5 +13,6 @@ categories = ["development-tools"]
 [dependencies]
 jactionlint-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# float_roundtrip: read a number to the f64 Go wrote, as strconv.ParseFloat does, not one ulp away.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
