@@ -1118,6 +1118,14 @@ paths:
         }
         let src = "\u{feff}rules: {}\n";
         assert_eq!(migrate_config(src).unwrap(), (src.to_string(), Vec::new()));
+        // After a second mark, the lines of a block scalar are still known to be text, as in the tree
+        let src = "\u{feff}\u{feff}\nconfig-variables:\n  - |\n    x\n\n    # y\nrequire-shell: true\n";
+        let (out, migrated) = migrate_config(src).unwrap();
+        assert_eq!(migrated, ["require-shell"]);
+        assert_eq!(
+            out.trim_start_matches('\u{feff}'),
+            "\nconfig-variables:\n  - |\n    x\n\n    # y\nrules:\n  require-shell: error\n"
+        );
     }
 
     #[test]

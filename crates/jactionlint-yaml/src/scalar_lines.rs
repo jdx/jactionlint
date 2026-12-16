@@ -25,8 +25,9 @@ fn yaml_lines(src: &str) -> Vec<Vec<char>> {
 /// after its header, with the blank lines at its end when it keeps them (`|+`), and the lines after the first of a
 /// quoted or plain scalar. Such a line is text of the scalar even when it looks like a comment (`# text`), so a tool
 /// which edits the source line by line must keep it with its scalar. The documents are read up to the first syntax
-/// error.
+/// error, and a byte order mark at the start is skipped as [`load`](crate::load) skips it.
 pub fn scalar_continuation_lines(src: &str) -> Vec<bool> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let lines = yaml_lines(src);
     let mut out = vec![false; lines.len()];
     let chars: Vec<char> = src.chars().collect();
@@ -99,5 +100,16 @@ mod tests {
         assert_eq!(lines("a: &x !!str # c\n  >-\n    x\n    # y\n\nb: 1\n"), [3, 4]);
         assert_eq!(lines("a: !<tag:a> |+\n  x\n\nb: 1\n"), [2, 3]);
         assert_eq!(lines("a: !!str\n  \"x\n  # y\"\nb: 1\n"), [3]);
+    }
+
+    /// A byte order mark at the start is skipped like `load` skips it, so the scalars are those of the tree: a file
+    /// which starts with two, of which a caller drops the first, has the lines of the one without.
+    #[test]
+    fn byte_order_mark() {
+        for src in ["\nfoo: |\n  # x\n", "# c\nfoo: |\n  # x\n", "foo: |\n  # x\n"] {
+            assert_eq!(lines(&format!("\u{feff}{src}")), lines(src), "{src:?}");
+        }
+        assert_eq!(lines("\u{feff}\nfoo: |\n  # x\n"), [3]);
+        assert_eq!(scalar_continuation_lines("\u{feff}a: |+\n  x\n").len(), 3);
     }
 }
