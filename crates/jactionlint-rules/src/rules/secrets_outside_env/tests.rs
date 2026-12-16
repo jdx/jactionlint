@@ -131,8 +131,7 @@ fn call_sites_are_the_secrets_mapping() {
 
 /// A local callee which reads the secret only in jobs with an environment (secrets_outside_env_callee_environment of
 /// testdata/projects).
-#[test]
-fn callee_reads_in_env_only() {
+fn lint_with_callee(src: &str) -> Vec<usize> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let root: PathBuf = std::env::temp_dir().join(format!(
         "jactionlint-secrets-outside-env-{}-{}",
@@ -147,7 +146,6 @@ fn callee_reads_in_env_only() {
     )
     .unwrap();
     let root_s = root.to_str().unwrap().to_string();
-    let src = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/callee.yaml\n    secrets:\n      token: ${{ secrets.TOKEN }}\n      other: ${{ secrets.TOKEN }}\n  b:\n    uses: ./.github/workflows/callee.yaml\n    secrets:\n      TOKEN: x${{ secrets.TOKEN }}\n";
     let (w, _) = jactionlint_workflow::parse(src);
     let cfg = Arc::new(config("rules:\n  secrets-outside-env: error\n"));
     let mut env = RuleEnv::new("ci.yaml", src.as_bytes(), ".");
@@ -160,6 +158,20 @@ fn callee_reads_in_env_only() {
     v.visit(&w.unwrap()).unwrap();
     let got: Vec<usize> = rules[0].base_mut().take_errs().iter().map(|e| e.line).collect();
     let _ = std::fs::remove_dir_all(&root);
+    got
+}
+
+#[test]
+fn callee_reads_in_env_only() {
+    let src = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/callee.yaml\n    secrets:\n      token: ${{ secrets.TOKEN }}\n      other: ${{ secrets.TOKEN }}\n  b:\n    uses: ./.github/workflows/callee.yaml\n    secrets:\n      TOKEN: x${{ secrets.TOKEN }}\n";
     // The same-name mapping is protected by the environment of the callee; another name or a transformed value is not
-    assert_eq!(got, [7, 11]);
+    assert_eq!(lint_with_callee(src), [7, 11]);
+}
+
+/// An alias gives the value of `OTHER` the position and the text of the value of `TOKEN`; it is still checked with
+/// its own key, as v2 does, and reported (at the position of the anchor).
+#[test]
+fn aliased_secret_keeps_its_key() {
+    let src = "on: push\njobs:\n  a:\n    uses: ./.github/workflows/callee.yaml\n    secrets:\n      TOKEN: &t ${{ secrets.TOKEN }}\n      OTHER: *t\n";
+    assert_eq!(lint_with_callee(src), [6]);
 }

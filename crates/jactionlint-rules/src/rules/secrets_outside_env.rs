@@ -2,6 +2,7 @@
 //! organization secret is exposed to every job which asks for it, and a secret passed to a reusable workflow by such a
 //! job.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use jactionlint_core::gofmt::{go_equal_fold, go_quote, go_to_lower, go_to_upper};
@@ -69,15 +70,12 @@ impl Pass for RuleSecretsOutsideEnv {
                 return;
             }
             if let Some(call) = &j.workflow_call {
-                // Only expressions in the values under "secrets:" pass secrets to the callee. v2 compares the
-                // pointers of the strings; the port their positions and values
-                let s = &site.str;
-                let Some(key) = call
-                    .secrets
-                    .iter()
-                    .flatten()
-                    .find(|(_, sec)| sec.value.pos == s.pos && sec.value.value == s.value)
-                    .map(|(k, _)| k)
+                // Only expressions in the values under "secrets:" pass secrets to the callee. Like v2, the strings are
+                // compared by their addresses: a YAML alias gives two entries the same position and value, and each
+                // entry must be checked with its own key
+                let Cow::Borrowed(s) = site.str else { return };
+                let Some(key) =
+                    call.secrets.iter().flatten().find(|(_, sec)| std::ptr::eq(&sec.value, s)).map(|(k, _)| k)
                 else {
                     return;
                 };
