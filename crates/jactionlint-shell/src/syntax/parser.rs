@@ -271,7 +271,28 @@ pub(crate) struct Parser<'a> {
 
     pub(crate) lit_on: bool,
     pub(crate) lit_bs: Vec<u8>,
+
+    /// The depth of nesting, in units of [`NESTING_CHAIN`]: see [`MAX_NESTING`].
+    pub(crate) nesting: usize,
+    /// The depth of the deepest node, in units of [`NESTING_CHAIN`], of the tree which the innermost chain has read
+    /// so far, with the links which wrap it: see [`Parser::chain`].
+    pub(crate) peak: usize,
 }
+
+/// How deep a script can nest: statements in statements, words in words, and arithmetic and test expressions in
+/// themselves, together. Each level is a few frames of recursion of the parser, so a deeper script is an error
+/// instead of a stack overflow (mvdan.cc/sh is written in Go, whose stacks grow). A level takes up to 16 KiB of stack
+/// in a debug build, and the default stack of a thread is 2 MiB. No real script comes close.
+pub const MAX_NESTING: usize = 100;
+
+/// The share of a level which a link of a chain takes: `&&`, `||`, `|`, `elif` and the operators of arithmetic. A
+/// chain is a loop in the parser, but a deep tree after it, which dropping and walking it recurse into. A link of
+/// `&&`, `||`, `|` or a left-associative operator wraps all the tree before it, which counts too: see
+/// [`Parser::chain`].
+pub(crate) const NESTING_CHAIN: usize = 1;
+
+/// A level of nesting, in units of [`NESTING_CHAIN`]: a chain can have 8 links for each level.
+pub(crate) const NESTING_LEVEL: usize = 8;
 
 /// Parses a script as jactionlint does with mvdan.cc/sh: the bash variant, comments dropped.
 pub fn parse(src: &str) -> Result<File, Error> {
@@ -330,7 +351,56 @@ impl<'a> Parser<'a> {
             rx_first_part: false,
             lit_on: false,
             lit_bs: Vec::new(),
+            nesting: 0,
+            peak: 0,
         }
+    }
+
+    /// Goes `units` deeper, or fails with an error when the script nests deeper than [`MAX_NESTING`]. The caller
+    /// restores [`Parser::nesting`] when it returns, as [`Parser::nested`] does.
+    pub(crate) fn deeper(&mut self, units: usize) -> bool {
+        if self.nesting + units > MAX_NESTING * NESTING_LEVEL {
+            self.too_deep();
+            return false;
+        }
+        self.nesting += units;
+        self.peak = self.peak.max(self.nesting);
+        true
+    }
+
+    fn too_deep(&mut self) {
+        self.cur_err(format!("the script is nested too deeply. it can nest at most {MAX_NESTING} levels"));
+    }
+
+    /// Reads a left-associative chain with `f`: `&&` and `||`, `|`, or an operator of arithmetic. `f` calls
+    /// [`Parser::link`] before each link. `a && b && c` is `(a && b) && c`, so a link wraps all the tree read before
+    /// it and makes it deeper, not only what follows: `{ a && a; } && a && a` nests as deep as both chains together,
+    /// and so does `1*1*1+1+1`. [`Parser::nesting`] is the depth at which the parser reads, which a link of an
+    /// earlier chain no longer counts in; [`Parser::peak`] is the depth of the tree, which links do.
+    pub(crate) fn chain<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let outer = std::mem::replace(&mut self.peak, self.nesting);
+        let r = self.nested(0, f);
+        self.peak = self.peak.max(outer);
+        r
+    }
+
+    /// Goes a link of a chain deeper (see [`Parser::chain`]), or fails like [`Parser::deeper`] when the tree read so
+    /// far would nest too deeply.
+    pub(crate) fn link(&mut self) -> bool {
+        if self.peak + NESTING_CHAIN > MAX_NESTING * NESTING_LEVEL {
+            self.too_deep();
+            return false;
+        }
+        self.peak += NESTING_CHAIN;
+        self.deeper(NESTING_CHAIN)
+    }
+
+    /// Runs `f` `units` deeper and restores the depth after it, with the links of chains which `f` read.
+    pub(crate) fn nested<T>(&mut self, units: usize, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let saved = self.nesting;
+        let r = if self.deeper(units) { f(self) } else { None };
+        self.nesting = saved;
+        r
     }
 
     fn incomplete(&self) -> bool {
@@ -626,6 +696,10 @@ impl<'a> Parser<'a> {
     }
 
     fn word_part(&mut self) -> Option<WordPart> {
+        self.nested(NESTING_LEVEL, Parser::word_part_nested)
+    }
+
+    fn word_part_nested(&mut self) -> Option<WordPart> {
         match self.tok {
             Token::Lit | Token::LitWord | Token::LitRedir => {
                 let l = self.lit(self.pos, self.val.clone());
@@ -1315,7 +1389,11 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn get_stmt(&mut self, read_end: bool, bin_cmd: bool, _fn_body: bool) -> Option<Stmt> {
+    fn get_stmt(&mut self, read_end: bool, bin_cmd: bool, fn_body: bool) -> Option<Stmt> {
+        self.nested(NESTING_LEVEL, |p| p.chain(|p| p.get_stmt_nested(read_end, bin_cmd, fn_body)))
+    }
+
+    fn get_stmt_nested(&mut self, read_end: bool, bin_cmd: bool, _fn_body: bool) -> Option<Stmt> {
         let (pos, ok) = self.got_rsrv("!");
         let mut s = Stmt { position: pos, ..Default::default() };
         if ok {
@@ -1337,6 +1415,9 @@ impl<'a> Parser<'a> {
             if bin_cmd {
                 // left associativity: in a list of BinaryCmds, the right recursion should only read a single element
                 return Some(s);
+            }
+            if !self.link() {
+                return None;
             }
             let op_pos = self.pos;
             let op = BinCmdOperator::from_token(self.tok).unwrap_or(BinCmdOperator::AndStmt);
@@ -1375,7 +1456,11 @@ impl<'a> Parser<'a> {
         Some(s)
     }
 
-    fn got_stmt_pipe(&mut self, mut s: Stmt, bin_cmd: bool) -> Option<Stmt> {
+    fn got_stmt_pipe(&mut self, s: Stmt, bin_cmd: bool) -> Option<Stmt> {
+        self.chain(|p| p.got_stmt_pipe_nested(s, bin_cmd))
+    }
+
+    fn got_stmt_pipe_nested(&mut self, mut s: Stmt, bin_cmd: bool) -> Option<Stmt> {
         while self.peek_redir() {
             self.do_redirect(&mut s);
         }
@@ -1507,6 +1592,9 @@ impl<'a> Parser<'a> {
                 // left associativity: in a list of BinaryCmds, the right recursion should only read a single element
                 return Some(s);
             }
+            if !self.link() {
+                break;
+            }
             let op_pos = self.pos;
             let op = BinCmdOperator::from_token(self.tok).unwrap_or(BinCmdOperator::Pipe);
             self.next();
@@ -1571,7 +1659,11 @@ impl<'a> Parser<'a> {
         root.then_pos = self.follow_rsrv(root.position, "if <cond>", "then");
         root.then = self.follow_stmts("then", root.then_pos, &["fi", "elif", "else"]);
         let mut elses = Vec::new();
+        let saved = self.nesting;
         while self.tok == Token::LitWord && self.val == "elif" {
+            if !self.deeper(NESTING_CHAIN) {
+                break;
+            }
             let mut elf = IfClause { position: self.pos, ..Default::default() };
             self.next();
             elf.cond = self.follow_stmts("elif", elf.position, &["then"]);
@@ -1586,6 +1678,7 @@ impl<'a> Parser<'a> {
             elses.push(els);
         }
         root.fi_pos = self.stmt_end(root.position, "if", "fi");
+        self.nesting = saved;
         // All the nested IfClauses share the same FiPos.
         let mut tail: Option<Box<IfClause>> = None;
         while let Some(mut els) = elses.pop() {
@@ -1761,6 +1854,13 @@ impl<'a> Parser<'a> {
     }
 
     fn test_expr_binary(&mut self, past_and_or: bool) -> Option<TestExpr> {
+        if past_and_or {
+            return self.test_expr_binary_nested(true);
+        }
+        self.nested(NESTING_LEVEL, |p| p.test_expr_binary_nested(false))
+    }
+
+    fn test_expr_binary_nested(&mut self, past_and_or: bool) -> Option<TestExpr> {
         self.got(Token::Newl);
         let left = if past_and_or { self.test_expr_unary() } else { self.test_expr_binary(true) };
         let left = left?;
@@ -1892,13 +1992,19 @@ impl<'a> Parser<'a> {
         s.cmd = Some(Command::DeclClause(Box::new(ds)));
     }
 
+    /// Reads the statement of `time` or `coproc`, a level deeper like the statements of [`Parser::get_stmt`]: it
+    /// can be `time` or `coproc` again, so `time time ... true` would recurse without a limit otherwise.
+    fn clause_stmt(&mut self) -> Option<Stmt> {
+        self.nested(NESTING_LEVEL, |p| p.got_stmt_pipe(Stmt { position: p.pos, ..Default::default() }, false))
+    }
+
     fn time_clause(&mut self, s: &mut Stmt) {
         let mut tc = TimeClause { time: self.pos, ..Default::default() };
         self.next();
         if self.got_rsrv("-p").1 {
             tc.posix_format = true;
         }
-        tc.stmt = self.got_stmt_pipe(Stmt { position: self.pos, ..Default::default() }, false);
+        tc.stmt = self.clause_stmt();
         s.cmd = Some(Command::TimeClause(Box::new(tc)));
     }
 
@@ -1907,13 +2013,13 @@ impl<'a> Parser<'a> {
         self.next();
         if is_bash_compound_command(self.tok, &self.val) {
             // has no name
-            let stmt = self.got_stmt_pipe(Stmt { position: self.pos, ..Default::default() }, false);
+            let stmt = self.clause_stmt();
             cc.stmt = stmt.unwrap_or_default();
             s.cmd = Some(Command::CoprocClause(Box::new(cc)));
             return;
         }
         cc.name = self.get_word();
-        let stmt = self.got_stmt_pipe(Stmt { position: self.pos, ..Default::default() }, false);
+        let stmt = self.clause_stmt();
         match stmt {
             None => {
                 let Some(name) = cc.name.take() else {

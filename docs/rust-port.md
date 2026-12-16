@@ -34,6 +34,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Deep JSON in `fromJSON`.** The JSON is read up to 10,000 levels, as in v2, with the same error past that, but
   what is nested inside more than 128 arrays or objects has the type `any`. A type thousands of levels deep would
   exhaust the stack when a message prints it.
+- **Shell nesting.** A `run:` script nested deeper than 100 levels (statements in statements, such as subshells,
+  blocks, `if`, `time`, `coproc` and substitutions, words in words, arithmetic and `[[ ]]` expressions) is a parse
+  error, "the script is nested too deeply"; a chain of `&&`, `||`, `|`, `elif` or arithmetic operators counts a
+  level for every 8 links. A link of `&&`, `||`, `|` or a left-associative arithmetic operator also makes everything
+  before it in the chain deeper, so chains wrapped in chains (`{ a && a; } && a`, `1*1+1`) add up. mvdan.cc/sh has
+  no limit, and in a debug build about 130 levels, or a pipeline of 2,000 commands, overflowed the 2 MiB stack of a
+  thread.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.

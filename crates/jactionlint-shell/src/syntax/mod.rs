@@ -32,7 +32,7 @@ mod tokens;
 mod walk;
 
 pub use nodes::*;
-pub use parser::{Error, LangError, ParseError, parse};
+pub use parser::{Error, LangError, MAX_NESTING, ParseError, parse};
 pub use tokens::{
     BinAritOperator, BinCmdOperator, BinTestOperator, CaseOperator, GlobOperator, ParExpOperator, ParNamesOperator,
     ProcOperator, RedirOperator, Token, UnAritOperator, UnTestOperator,
