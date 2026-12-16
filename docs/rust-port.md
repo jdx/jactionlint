@@ -54,6 +54,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.
+- **Constant `format()` results.** `obfuscation` computes the result of `format()` with literal arguments up to
+  64 KiB. Past that, a call which is the whole expression is reported as a constant expression, without its value,
+  and a call inside an expression is not reported. v2 builds the whole result, so a format which repeats a long
+  argument (`format('{0}{0}...', '<60 KB>')`) can take gigabytes.
 - **Templates.** `--format` templates are Tera (decision 2 below), so everything about them differs: the template
   sees `findings`, whose fields have the names of `--format json` (a field which the JSON omits has Go's zero value,
   `none` for no fix); `getVersion()`, `allRules()` and `allKinds()` are functions and `json` and `toPascalCase`

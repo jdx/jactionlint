@@ -207,3 +207,24 @@ fn nested_format_is_bounded() {
     assert!(constant_values(&e).is_none());
     assert!(!constant_opens_expression(&e));
 }
+
+// A format which repeats a long literal is not computed past MAX_CONSTANT_TEXT, where v2 builds the whole result:
+// 60,000 placeholders and an argument of 60,000 bytes would make 3.6 GB, then copy it into the message.
+#[test]
+fn literal_format_is_bounded() {
+    let call = |n: usize, arg: &str| format!("format('{}', '{arg}')", "{0}".repeat(n));
+    let long = "a".repeat(60_000);
+    let ExprNode::FuncCall { args, .. } = parse(&call(60_000, &long)) else { panic!() };
+    assert_eq!(format_of_literals(&args), None);
+    // The expression is still constant, and reported without its value
+    let got = expression_findings(&parse(&call(60_000, &long)), "jobs.<job_id>.env");
+    assert_eq!(
+        got.iter().map(|(_, _, m)| m.as_str()).collect::<Vec<_>>(),
+        ["the expression is constant so it can be replaced by its value. write the value itself"]
+    );
+    // Up to the limit the result is computed
+    let ExprNode::FuncCall { args, .. } = parse(&call(2, &"a".repeat(MAX_CONSTANT_TEXT / 2))) else { panic!() };
+    assert_eq!(format_of_literals(&args).map(|s| s.len()), Some(MAX_CONSTANT_TEXT));
+    let ExprNode::FuncCall { args, .. } = parse(&call(3, &"a".repeat(MAX_CONSTANT_TEXT / 2))) else { panic!() };
+    assert_eq!(format_of_literals(&args), None);
+}

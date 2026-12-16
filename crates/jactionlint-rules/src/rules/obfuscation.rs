@@ -461,7 +461,9 @@ fn calls_format(n: &ExprNode) -> bool {
     found
 }
 
-/// `formatOfLiterals`: format() for arguments which are all literals.
+/// `formatOfLiterals`: format() for arguments which are all literals. `None` as well when the arguments it puts in
+/// make the result longer than [`MAX_CONSTANT_TEXT`]: v2 builds it whatever its size, and a format which repeats a
+/// long argument can make gigabytes.
 pub fn format_of_literals(args: &[ExprNode]) -> Option<String> {
     let Some(ExprNode::String { value: s, .. }) = args.first() else { return None };
     let mut vals = Vec::with_capacity(args.len() - 1);
@@ -491,6 +493,9 @@ pub fn format_of_literals(args: &[ExprNode]) -> Option<String> {
                     return None;
                 }
                 out.extend_from_slice(vals[n as usize].as_bytes());
+                if out.len() > MAX_CONSTANT_TEXT {
+                    return None;
+                }
                 i += j + 1;
             }
             b'}' => {
