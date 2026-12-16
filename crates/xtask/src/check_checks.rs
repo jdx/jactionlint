@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -40,6 +41,9 @@ const PROFILE_MARKER: &str = "# profile:";
 /// Names the file of the example in the project, `# file: .github/workflows/ci.yml`. The findings name it and the
 /// project has it, so a rule that reads the workflows of the repository sees the example too.
 const FILE_MARKER: &str = "# file:";
+/// Makes the repository of the example a clone of a repository with these branches, `# branches: main, develop`. The
+/// first one is the default branch of the remote origin, for a rule that reads the branches of the clone.
+const BRANCHES_MARKER: &str = "# branches:";
 
 /// The blocks that follow an example input and come before its output: the configuration to lint with (merged over
 /// the example configuration) and a file of the project to lint in.
@@ -70,6 +74,8 @@ struct Markers {
     select: Vec<String>,
     profile: String,
     file: String,
+    /// The branches of the remote of the repository, the default one first
+    branches: Vec<String>,
 }
 
 /// `parseMarkers`: reads the marker lines at the head of an example input. The head ends at the first line which is
@@ -89,6 +95,11 @@ fn parse_markers(src: &str) -> Result<Markers, String> {
         } else if let Some(rest) = l.strip_prefix(FILE_MARKER) {
             m.file = rest.trim().to_string();
             check_example_file_path(&m.file)?;
+        } else if let Some(rest) = l.strip_prefix(BRANCHES_MARKER) {
+            m.branches.extend(rest.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+            if m.branches.is_empty() {
+                return Err(format!("{} lists no branch", go_quote(l)));
+            }
         } else if let Some(rest) = l.strip_prefix(PROFILE_MARKER) {
             m.profile = rest.trim().to_string();
             if m.profile.is_empty() {
@@ -314,7 +325,11 @@ fn lint_example(ex: &Example) -> Result<String, String> {
     // path filter) is about these files, not about the ones of this repository.
     let dir = TempDir::new()?;
     let io = |e: std::io::Error| e.to_string();
-    std::fs::create_dir_all(dir.0.join(".git")).map_err(io)?;
+    if m.branches.is_empty() {
+        std::fs::create_dir_all(dir.0.join(".git")).map_err(io)?;
+    } else {
+        clone_with_branches(&dir.0, &m.branches)?;
+    }
     std::fs::create_dir_all(dir.0.join(".github").join("workflows")).map_err(io)?;
     let mut files = ex.files.clone();
     if !m.file.is_empty() {
@@ -349,6 +364,56 @@ fn lint_example(ex: &Example) -> Result<String, String> {
     // Some messages contain absolute file paths. Replace them not to make the document depend on the current file
     // system.
     Ok(buf.text().replace(&root, "/path/to/repo"))
+}
+
+/// `cloneWithBranches`: makes `dir`, which is empty, a clone of a new repository that has the branches. The first one is
+/// the default branch, which the remote-tracking branch origin/HEAD names, as after git clone.
+fn clone_with_branches(dir: &Path, branches: &[String]) -> Result<(), String> {
+    let src = TempDir::new()?;
+    let hooks = format!("core.hooksPath={}", src.0.join("no-hooks").display());
+    let git = |args: &[&str]| -> Result<(), String> {
+        // A hook of the global configuration (core.hooksPath) must not run in the repositories of the example
+        let args = [&["-c", hooks.as_str()], args].concat();
+        let mut cmd = Command::new("git");
+        cmd.args(&args);
+        // The variables of a git hook (GIT_DIR, GIT_INDEX_FILE) would point the commands at the repository of the hook
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(name);
+            }
+        }
+        let out = cmd.output().map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+        if !out.status.success() {
+            let status = out.status.code().map_or_else(|| out.status.to_string(), |c| format!("exit status {c}"));
+            let text = [out.stdout, out.stderr].concat();
+            return Err(format!("git {}: {status}: {}", args.join(" "), String::from_utf8_lossy(&text)));
+        }
+        Ok(())
+    };
+    let (src_dir, dst) = (src.0.to_string_lossy(), dir.to_string_lossy());
+    git(&["-C", &src_dir, "init", "-q", &format!("--initial-branch={}", branches[0])])?;
+    git(&[
+        "-C",
+        &src_dir,
+        "-c",
+        "user.name=example",
+        "-c",
+        "user.email=example@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--no-verify",
+        "--allow-empty",
+        "-m",
+        "init",
+    ])?;
+    for b in &branches[1..] {
+        git(&["-C", &src_dir, "branch", b])?;
+    }
+    // A path, not a file:// URL, whose escapes would change a path with % in it. The file transport is allowed for this
+    // clone only, whatever protocol.file.allow says in the global configuration.
+    git(&["-c", "protocol.file.allow=always", "clone", "-q", "--no-local", "--origin", "origin", &src_dir, &dst])
 }
 
 /// The examples are linted one at a time: an online example sets an environment variable of the process.

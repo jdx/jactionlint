@@ -205,7 +205,7 @@ fn merged_config_parses() {
 #[test]
 fn markers() {
     let m = parse_markers(
-        "# requires --online\n# select: a, b,c\n# profile: pedantic\n# file: .github/workflows/ci.yml\non: push\n# select: ignored\n",
+        "# requires --online\n# select: a, b,c\n# profile: pedantic\n# file: .github/workflows/ci.yml\n# branches: main, develop\non: push\n# select: ignored\n",
     )
     .unwrap();
     assert_eq!(
@@ -216,6 +216,7 @@ fn markers() {
             select: vec!["a".into(), "b".into(), "c".into()],
             profile: "pedantic".into(),
             file: ".github/workflows/ci.yml".into(),
+            branches: vec!["main".into(), "develop".into()],
         }
     );
 
@@ -223,7 +224,7 @@ fn markers() {
     let m = parse_markers("# ERROR: oops\n# select: a\n").unwrap();
     assert!(m.select.is_empty(), "a comment of the example must end the head: {m:?}");
 
-    for src in ["# select:\n", "# profile:\n", "# file: ../x\n", "# file:\n"] {
+    for src in ["# select:\n", "# profile:\n", "# file: ../x\n", "# file:\n", "# branches: ,\n"] {
         assert!(parse_markers(src).is_err(), "{src:?} did not fail");
     }
 }
