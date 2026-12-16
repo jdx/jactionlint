@@ -450,7 +450,7 @@ fn copy_upload(real_root: &str, src: impl AsRef<OsStr>, base: &str, dst: impl As
     let (src_os, dst_os) = (src.as_ref(), dst.as_ref());
     let (src, dst) = (&*src_os.to_string_lossy(), &*dst_os.to_string_lossy());
     let r = match src_os.to_str() {
-        Some(s) => jactionlint_config::gopath::rel(real_root, s).filter(|r| !leaves_dir(r)).map(OsString::from),
+        Some(s) => arbitre_config::gopath::rel(real_root, s).filter(|r| !leaves_dir(r)).map(OsString::from),
         None => rel_os(real_root, src_os),
     }
     .ok_or_else(|| format!("{src} is not under {real_root}"))?;

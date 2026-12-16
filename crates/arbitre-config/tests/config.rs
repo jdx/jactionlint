@@ -767,7 +767,7 @@ fn recursive_aliases() {
         (
             "fix:\n  rules: &f [*f]\n",
             Some(
-                "unknown rule ID \"f\" in \"fix.rules\" at line 2, column 14. see https://jactionlint.jdx.dev/rules for all rule IDs",
+                "unknown rule ID \"f\" in \"fix.rules\" at line 2, column 14. see https://arbitre.jdx.dev/rules for all rule IDs",
             ),
         ),
         (
@@ -778,7 +778,7 @@ fn recursive_aliases() {
             "config-variables: &v [a]\nconfig-secrets: [*v]\n",
             Some("yaml: construct errors: line 1: cannot construct !!seq into string"),
         ),
-        ("profile: &p [*p]\n", Some("yaml: construct errors: line 1: cannot construct !!seq into jactionlint.Profile")),
+        ("profile: &p [*p]\n", Some("yaml: construct errors: line 1: cannot construct !!seq into arbitre.Profile")),
         (
             "paths: &p\n  ignore: *p\n",
             Some("go-yaml load error in composer at L2.C11: anchor 'p' value contains itself"),
@@ -808,7 +808,7 @@ fn recursive_aliases() {
         ),
         (
             "required-actions: &r [*r]\n",
-            Some("yaml: construct errors: line 1: cannot construct !!seq into jactionlint.RequiredActionRule"),
+            Some("yaml: construct errors: line 1: cannot construct !!seq into arbitre.RequiredActionRule"),
         ),
         (
             "update: &u\n  include-tags: *u\n",
@@ -827,7 +827,7 @@ fn recursive_aliases() {
         (
             "fix: &f\n  rules: *f\n",
             Some(
-                "unknown rule ID \"rules\" in \"fix.rules\" at line 2, column 3. see https://jactionlint.jdx.dev/rules for all rule IDs",
+                "unknown rule ID \"rules\" in \"fix.rules\" at line 2, column 3. see https://arbitre.jdx.dev/rules for all rule IDs",
             ),
         ),
         (

@@ -409,7 +409,7 @@ mod mode_tests {
 
     #[test]
     fn writing_keeps_the_entries_of_the_rules_which_did_not_run() {
-        let d = std::env::temp_dir().join(format!("jactionlint-baseline-unported-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("arbitre-baseline-unported-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".git")).unwrap();
         std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
@@ -430,7 +430,7 @@ mod mode_tests {
             ..Default::default()
         };
         let old = Baseline {
-            version: jactionlint_config::baseline::BASELINE_VERSION,
+            version: arbitre_config::baseline::BASELINE_VERSION,
             entries: vec![
                 entry(".github/workflows/actions.lock", "actions-lock"),
                 entry(".github/workflows/ci.yml", "actions-lock"),

@@ -732,7 +732,7 @@ mod tests {
     /// writes the report once that work is done. (A tool named on the command line is looked up first, as in v2.)
     #[test]
     fn not_ported_options_stop_after_the_modes_before_them() {
-        let d = std::env::temp_dir().join(format!("jactionlint-cli-not-ported-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("arbitre-cli-not-ported-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".git")).unwrap();
         std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
@@ -753,12 +753,12 @@ mod tests {
                 working_dir: dir.clone(),
                 on_rules_created: None,
             };
-            let mut a = vec!["jactionlint".to_string()];
+            let mut a = vec!["arbitre".to_string()];
             a.extend(args.iter().map(|s| s.to_string()));
             let code = cmd.main(&a);
             (code, ob.text(), eb.text())
         };
-        let config = d.join(".github/jactionlint.yaml");
+        let config = d.join(".github/arbitre.yaml");
 
         // The report is written when the work is done, whatever the work was
         let report = d.join("report.json");

@@ -655,8 +655,7 @@ pub(super) fn restore_entry(
         }
         TYPE_SYMLINK => {
             // as on Unix, against the resolved root, since `target` is in the resolved directory
-            let real_root =
-                jactionlint_config::gopath::eval_symlinks(root).map_err(|e| path_error("lstat", root, &e))?;
+            let real_root = arbitre_config::gopath::eval_symlinks(root).map_err(|e| path_error("lstat", root, &e))?;
             let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
             if is_abs(&h.linkname) || !in_dir(&real_root, &clean(&resolved)) {
                 return Ok(()); // a link that leaves the directory is not restored

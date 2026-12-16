@@ -538,7 +538,7 @@ diff --git a/b.yaml b/b.yaml
     #[cfg(unix)]
     #[test]
     fn writing_a_baseline_keeps_the_unchanged_findings() {
-        let d = std::env::temp_dir().join(format!("jactionlint-changed-baseline-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("arbitre-changed-baseline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
         let root = d.to_string_lossy().into_owned();
