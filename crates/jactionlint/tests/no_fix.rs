@@ -448,7 +448,9 @@ fn lint_no_fix_golden(format: &str) -> String {
     let dir = common::testdata().join("nofix");
     let proj = Arc::new(Project::with_config(&dir.to_string_lossy(), None));
     l.lint_file(&dir.join("w.yaml").to_string_lossy(), Some(proj)).unwrap();
-    buf.text()
+    // The path is shown with the separator of the platform; the goldens have `/`, as lintNoFixGolden makes it on Windows
+    let out = buf.text();
+    if cfg!(windows) { out.replace(r"testdata\\nofix\\", "testdata/nofix/") } else { out }
 }
 
 /// `TestNoFixGoldens`: the JSON and the SARIF log of findings that have no applicable fix, byte for byte.
