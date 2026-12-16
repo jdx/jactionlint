@@ -159,6 +159,14 @@ fn spawn_thread<T: Send + 'static>(
     if tests::FAIL_THREAD.with(|n| n.get() == Some(name)) {
         return Err(io::Error::from_raw_os_error(libc::EAGAIN));
     }
+    #[cfg(all(test, unix))]
+    let f = {
+        let delay = tests::DELAY_THREADS.with(std::cell::Cell::get);
+        move || {
+            std::thread::sleep(delay);
+            f()
+        }
+    };
     std::thread::Builder::new().name(name.to_string()).spawn(f)
 }
 
@@ -299,8 +307,12 @@ impl Started {
             Ok(())
         };
         if let Err(e) = start() {
-            // The command runs already: it must not go on while the caller hears that it could not start.
+            // The command runs already: it must not go on while the caller hears that it could not start, and
+            // neither may the copying of what it wrote. Its process group is gone, so the copying reaches the end.
             abort(child);
+            for c in copiers {
+                let _ = c.join();
+            }
             return Err(e);
         }
         Ok(Started { child, target, copiers })
@@ -515,6 +527,8 @@ mod tests {
     thread_local! {
         /// The name of the thread that [`spawn_thread`] fails to start on this thread.
         pub(super) static FAIL_THREAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+        /// How long the threads that [`spawn_thread`] starts on this thread wait before they run.
+        pub(super) static DELAY_THREADS: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     }
 
     fn sh(script: &str) -> Policy {
@@ -564,6 +578,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(800));
             assert!(!m.exists(), "{thread}: the command went on after the failed start");
         }
+    }
+
+    /// When the copying of the input cannot start, the copying of the output that started is over before the error
+    /// returns: nothing the command wrote reaches the caller's writer after it hears that the command did not run.
+    #[test]
+    fn failed_copier_start_joins_the_copiers_that_started() {
+        let out = sink();
+        let io = Io { stdin: Some(Box::new(io::empty())), stdout: Some(out.clone()), stderr: None };
+        FAIL_THREAD.with(|n| n.set(Some("sandbox-input")));
+        DELAY_THREADS.with(|n| n.set(Duration::from_millis(300)));
+        let r = run_unrestricted(&Context::background(), &sh("echo hi"), io);
+        FAIL_THREAD.with(|n| n.set(None));
+        DELAY_THREADS.with(|n| n.set(Duration::ZERO));
+        assert!(matches!(r, Err(RunError::Setup(_))), "{r:?}");
+        assert_eq!(Arc::strong_count(&out), 1, "a thread that copies the output still runs");
     }
 
     /// Without the thread that watches the context, a deadline still ends the command.
