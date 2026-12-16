@@ -788,7 +788,7 @@ impl RuleAction {
         if root.is_empty() || in_submodule(root, rel) {
             return;
         }
-        let c = gopath::clean(rel);
+        let c = gopath::slash_clean(rel);
         let dir = if c == "." { "./".to_string() } else { format!("./{c}") };
         let msg = format!(
             "{} does not refer to an action: the repository has no action.yml or action.yaml in {}. a self-repository reference is resolved at the commit that runs the workflow, so the action must be in the repository",
@@ -802,19 +802,9 @@ impl RuleAction {
     /// project with a leading "./", the way a workflow refers to a local action, so that the message is the same on
     /// every machine. A path outside the project stays as it is.
     fn shown(&self, p: &str) -> String {
-        let Some(root) = self.cache.root() else { return p.to_string() };
-        if p.is_empty() {
-            return p.to_string();
-        }
-        match gopath::rel(&gopath::abs(root), &gopath::abs(p)) {
-            Some(rel) if rel != ".." && !rel.starts_with("../") => {
-                if rel == "." {
-                    "./".to_string()
-                } else {
-                    format!("./{rel}")
-                }
-            }
-            _ => p.to_string(),
+        match self.cache.root() {
+            Some(root) => shown_in(root, p),
+            None => p.to_string(),
         }
     }
 
@@ -875,6 +865,19 @@ impl RuleAction {
     }
 }
 
+/// `shown` for the root of the project: the path relative to the root with `/` and a leading "./", or the path as
+/// it is when it is outside the project.
+fn shown_in(root: &str, p: &str) -> String {
+    if p.is_empty() {
+        return p.to_string();
+    }
+    match gopath::rel_slash_inside(&gopath::abs(root), &gopath::abs(p)) {
+        Some(rel) if rel == "." => "./".to_string(),
+        Some(rel) => format!("./{rel}"),
+        None => p.to_string(),
+    }
+}
+
 /// `filepath.Base`.
 fn go_base(p: &str) -> &str {
     if p.is_empty() {
@@ -890,13 +893,14 @@ fn go_base(p: &str) -> &str {
 /// `inSubmodule`: the path (relative to the root of the repository) is in a submodule listed in .gitmodules.
 fn in_submodule(root: &str, rel: &str) -> bool {
     let Ok(b) = std::fs::read(gopath::join(&[root, ".gitmodules"])) else { return false };
-    let rel = gopath::clean(rel);
+    // path.Clean: the paths of .gitmodules and of `$/` use `/` on every platform
+    let rel = gopath::slash_clean(rel);
     String::from_utf8_lossy(&b).split('\n').any(|l| {
         let Some((k, v)) = l.trim().split_once('=') else { return false };
         if k.trim() != "path" {
             return false;
         }
-        let p = gopath::clean(v.trim());
+        let p = gopath::slash_clean(v.trim());
         rel == p || rel.starts_with(&format!("{p}/"))
     })
 }

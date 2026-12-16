@@ -226,3 +226,35 @@ fn url_uses_helpers() {
     assert_eq!(go_base("Dockerfile/"), "Dockerfile");
     assert_eq!(go_base(""), ".");
 }
+
+#[test]
+fn shown_paths_use_slashes() {
+    // The message shows the path the way a workflow refers to it, with `/` also on Windows
+    let root = if cfg!(windows) { r"C:\repo" } else { "/repo" };
+    let j = |parts: &[&str]| {
+        let mut elems = vec![root];
+        elems.extend_from_slice(parts);
+        gopath::join(&elems)
+    };
+    assert_eq!(shown_in(root, &j(&[".github", "actions", "a"])), "./.github/actions/a");
+    assert_eq!(shown_in(root, &j(&["a", "action.yml"])), "./a/action.yml");
+    assert_eq!(shown_in(root, root), "./");
+    let outside = j(&["..", "other", "a"]);
+    assert_eq!(shown_in(root, &outside), outside);
+    assert_eq!(shown_in(root, ""), "");
+}
+
+#[test]
+fn submodule_paths_use_slashes() {
+    let root = std::env::temp_dir().join(format!("jactionlint-submodule-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join(".gitmodules"), "[submodule \"x\"]\n\tpath = vendor/x\n\turl = https://example.com/x\n")
+        .unwrap();
+    let root_s = root.to_string_lossy().into_owned();
+    assert!(in_submodule(&root_s, "vendor/x"));
+    assert!(in_submodule(&root_s, "./vendor/x/action"));
+    assert!(!in_submodule(&root_s, "vendor/xy"));
+    assert!(!in_submodule(&root_s, "other"));
+    std::fs::remove_dir_all(&root).unwrap();
+}
