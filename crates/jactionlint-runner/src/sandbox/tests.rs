@@ -113,6 +113,9 @@ fn dangerous_env() {
     }
 }
 
+/// The policy of the sandboxes of Linux and macOS, with Unix paths and a `:`-separated PATH (policy_test.go builds on
+/// every system but Windows).
+#[cfg(unix)]
 #[test]
 fn default_policy_of_a_step() {
     let p = default_policy(&Options {
