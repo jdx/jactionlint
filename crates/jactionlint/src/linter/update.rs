@@ -453,7 +453,7 @@ impl Linter {
                 ..r.clone()
             })
             .collect();
-        self.printer.print(&mut out, &shown, &self.run_info()).map_err(|e| LintError::new(e.0))?;
+        self.printer.print(&mut out, &shown, &self.run_info()).map_err(LintError::from)?;
         self.report_changed_note();
         self.print_update_summary(&res, uo.mode);
         if uo.mode == UpdateMode::Apply {

@@ -160,7 +160,7 @@ impl Linter {
             res.errors.extend(r.errs.iter().cloned());
         }
         let mut out = if opts.dry_run { self.log_out.clone() } else { self.out.clone() };
-        self.printer.print(&mut out, &results, &self.run_info()).map_err(|e| LintError::new(e.0))?;
+        self.printer.print(&mut out, &results, &self.run_info()).map_err(LintError::from)?;
         self.print_fix_summary(&res, opts.dry_run);
         self.report_baseline_note(&results);
         self.report_tool_notes();
