@@ -846,6 +846,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   had put under its own workspace or home, which the later job's sandbox cannot run.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
+- A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
+  checks through its parent, outside them, so the restore failed the step.
 - The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
   own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
 - `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless

@@ -459,7 +459,19 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
                 go_quote(&h.name)
             ));
         };
-        let mut target = if rest.is_empty() { root.to_string() } else { join2(root, rest) };
+        if rest.is_empty() {
+            // The workspace or the home itself, which a cache of `.` or `~` has: its parent is outside the root, and
+            // only a directory can stand there.
+            if h.typeflag != TYPE_DIR {
+                return Err(format!(
+                    "the archive has an entry {} in the place of the workspace or the home directory",
+                    go_quote(&h.name)
+                ));
+            }
+            crate::util::mkdir_all(root)?;
+            continue;
+        }
+        let mut target = join2(root, rest);
         // Never write through a link: resolve the directory that holds the entry.
         let real = resolve_inside(root, &dir(&target)).map_err(|e| format!("{}: {e}", h.name))?;
         target = join2(&real, &base(&target));

@@ -131,6 +131,33 @@ fn cache_archive_round_trip() {
     assert!(std::fs::symlink_metadata(join2(&w2, "build/out/outside")).is_err());
 }
 
+/// A cache of the whole workspace or home (`path: .`, `path: ~`) restores: its first entry is the root itself.
+#[test]
+fn cache_of_whole_roots_restores() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    write(&w, "src/a.txt", "a");
+    write(&h, ".cache/b.txt", "b");
+    let arch = join2(&root, "a.tgz");
+    // w, w/src, w/src/a.txt, h, h/.cache, h/.cache/b.txt
+    assert_eq!(write_cache_archive(&arch, &s(&[".", "~"]), &w, &h).unwrap(), 6);
+    let (w2, h2) = (join2(&root, "w2"), join2(&root, "h2"));
+    std::fs::create_dir_all(&w2).unwrap();
+    std::fs::create_dir_all(&h2).unwrap();
+    extract_cache(&arch, &w2, &h2).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w2, "src/a.txt")).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(join2(&h2, ".cache/b.txt")).unwrap(), "b");
+
+    // a file cannot take the place of a root
+    let hdr = Header { name: "w".into(), typeflag: TYPE_REG, size: 1, mode: 0o644, ..Header::default() };
+    let bad = join2(&root, "bad.tgz");
+    std::fs::write(&bad, archive_of(&[hdr])).unwrap();
+    let err = extract_cache(&bad, &w2, &h2).unwrap_err();
+    assert_eq!(err, "the archive has an entry \"w\" in the place of the workspace or the home directory");
+    assert!(std::fs::metadata(&w2).unwrap().is_dir());
+}
+
 /// A file behind a link to a directory out of the workspace is not read: the step could have made the link to have
 /// the runner archive a file that the sandbox keeps from it.
 #[cfg(unix)]
