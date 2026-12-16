@@ -401,10 +401,10 @@ impl BeneathDir {
         Ok(())
     }
 
-    /// The names in the directory, without `.` and `..`, in the order the directory gives them.
+    /// The names in the directory, without `.` and `..`, in the order the directory gives them. An error to read the
+    /// directory is an error, not the end of the listing.
     fn names(&self) -> std::io::Result<Vec<std::ffi::CString>> {
         use std::os::fd::AsRawFd;
-        let mut names = Vec::new();
         // SAFETY: dup of a valid descriptor; fdopendir takes the copy, which closedir closes
         let d = unsafe { libc::dup(self.0.as_raw_fd()) };
         if d < 0 {
@@ -419,20 +419,11 @@ impl BeneathDir {
         // the copy shares the offset of the descriptor, which an earlier listing left at the end
         // SAFETY: dp is an open directory stream
         unsafe { libc::rewinddir(dp) };
-        loop {
-            // SAFETY: dp is an open directory stream; the entry is read before the next call
-            let ent = unsafe { libc::readdir(dp) };
-            if ent.is_null() {
-                break;
-            }
-            let n = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
-            if n.to_bytes() != b"." && n.to_bytes() != b".." {
-                names.push(n.to_owned());
-            }
-        }
+        // SAFETY: dp is an open directory stream, closed just after
+        let names = unsafe { read_names(dp) };
         // SAFETY: dp is open and not used after
         unsafe { libc::closedir(dp) };
-        Ok(names)
+        names
     }
 
     /// The entries of the directory, sorted by name (as bytes, as Go sorts them), with their kind; a link is not
@@ -493,6 +484,55 @@ impl BeneathDir {
             return Err(std::io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+/// The names that `readdir` gives for the directory stream `dp`, without `.` and `..`. `readdir` returns null both
+/// at the end of the directory and on an error, and only an error sets `errno`: it is cleared before each call, so
+/// that a read that fails (an I/O error, say) makes the listing an error instead of a part of the directory that
+/// looks whole.
+///
+/// # Safety
+///
+/// `dp` must be an open directory stream.
+#[cfg(unix)]
+unsafe fn read_names(dp: *mut libc::DIR) -> std::io::Result<Vec<std::ffi::CString>> {
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: the errno of this thread; dp is an open directory stream, and the entry is read before the next
+        // call
+        let ent = unsafe {
+            *errno_location() = 0;
+            libc::readdir(dp)
+        };
+        if ent.is_null() {
+            // SAFETY: as above
+            return match unsafe { *errno_location() } {
+                0 => Ok(names),
+                e => Err(std::io::Error::from_raw_os_error(e)),
+            };
+        }
+        // SAFETY: readdir returned an entry, whose name is a C string
+        let n = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
+        if n.to_bytes() != b"." && n.to_bytes() != b".." {
+            names.push(n.to_owned());
+        }
+    }
+}
+
+/// The address of the `errno` of the calling thread.
+#[cfg(unix)]
+fn errno_location() -> *mut libc::c_int {
+    // SAFETY: each returns the address of the errno of the calling thread
+    unsafe {
+        #[cfg(any(target_os = "linux", target_os = "emscripten", target_os = "fuchsia"))]
+        return libc::__errno_location();
+        #[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
+        return libc::__errno();
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd", target_os = "dragonfly"))]
+        return libc::__error();
+        #[cfg(any(target_os = "solaris", target_os = "illumos"))]
+        return libc::___errno();
     }
 }
 
@@ -651,5 +691,31 @@ mod tests {
         std::fs::write(sub.join("f"), "f").unwrap();
         assert!(write_new_file(&s(&sub), b"z", 0o600).is_err());
         assert!(sub.join("f").exists());
+    }
+
+    /// A directory that cannot be read to its end is an error, not a shorter listing: here the descriptor of the
+    /// stream is made a regular file before the first read, so `readdir` fails (ENOTDIR on Linux).
+    #[cfg(unix)]
+    #[test]
+    fn a_read_error_is_not_the_end_of_the_directory() {
+        use std::os::fd::AsRawFd;
+        let d = crate::fetch::tests::TempDir::new();
+        std::fs::write(d.0.join("a"), "a").unwrap();
+        let dir = BeneathDir::open(d.0.to_string_lossy().as_ref(), "", false).unwrap();
+        assert_eq!(dir.names().unwrap(), vec![std::ffi::CString::new("a").unwrap()]);
+        let file = std::fs::File::open(d.0.join("a")).unwrap();
+        // SAFETY: the stream is opened on a copy of the descriptor, which dup2 replaces with a copy of the file's (no
+        // other descriptor is closed or reused), and closedir closes it
+        let r = unsafe {
+            let dp = libc::fdopendir(libc::dup(dir.0.as_raw_fd()));
+            assert!(!dp.is_null());
+            assert!(libc::dup2(file.as_raw_fd(), libc::dirfd(dp)) >= 0);
+            let r = read_names(dp);
+            libc::closedir(dp);
+            r
+        };
+        assert!(r.is_err(), "a failed read of the directory listed {r:?}");
+        // the directory itself is still listed whole
+        assert_eq!(dir.entries().unwrap().len(), 1);
     }
 }
