@@ -85,11 +85,14 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
   editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
   and the new entries of "rules" would differ, as in v2 nothing else changes.
-- **What is not ported yet stops the command.** The options and subcommands whose machinery comes in a later step
-  parse like v2 and are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the
-  command exits with status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for
-  it (see docs/rust-port.md)` on stderr, at the point where v2 would start the work: the subcommands `run`, `cache`
-  and `update`; `--fix` and `--diff`; the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`,
+- **What is not ported yet stops the command.** The subcommands `run`, `cache` and `update` stop at once, before
+  their options are read (so `--help` after them does not print their help either): their command lines come with
+  their machinery, `run` and `cache` in step 11 and `update` in step 12. The command exits with status 3 and `the
+  subcommand "<name>" is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
+  docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
+  are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
+  status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
+  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`,
   `--online-report`); `--changed-since`; and an external tool named on the command line (`--shellcheck=CMD`,
   `--pyflakes=CMD`, `--ruff`, `--shellcheck-rcfile`). Without these options the command runs what is ported. A
   config file which turns the online checks on does not stop the command: the online rules are not run.
