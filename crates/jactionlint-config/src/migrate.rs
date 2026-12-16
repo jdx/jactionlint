@@ -366,7 +366,29 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
         Some((k, v)) => {
             let kl = k.line - 1;
             let empty = v.kind != Kind::Mapping || v.content.is_empty();
-            if v.kind == Kind::Mapping && v.style == Style::Flow && !v.content.is_empty() {
+            // An alias ("rules: *r") is an alias node in yaml.v4, which v2 replaces with a mapping of the new entries
+            // alone, dropping the rules of the anchor. The tree of the port has the node of its anchor there, which
+            // starts before the key; its text is not under the key, so the port does not edit it.
+            let alias = (v.line, v.column) < (k.line, k.column);
+            if new_entries.is_empty() {
+                // Every rule is in "rules" already: the mapping stays as it is. The comments of the removed keys go
+                // above the first key of a block mapping, as in v2, and above "rules" otherwise.
+                let first = v
+                    .content
+                    .first()
+                    .filter(|f| v.kind == Kind::Mapping && v.style != Style::Flow && !alias && f.line > k.line);
+                let (at, indent) = match first {
+                    Some(f) => (head_comment_start(&lines, f.line - 1), " ".repeat(f.column - 1)),
+                    None => (head_comment_start(&lines, kl), top_indent.clone()),
+                };
+                if !comment.is_empty() {
+                    inserts.push((at, comment.iter().map(|c| format!("{indent}{c}")).collect()));
+                }
+            } else if alias && !empty {
+                return Err("could not migrate the config: \"rules\" is an alias of a mapping; write the mapping in \
+                            place of the alias"
+                    .to_string());
+            } else if v.kind == Kind::Mapping && v.style == Style::Flow && !v.content.is_empty() {
                 // A flow mapping: the entries go after its last one, before its closing brace
                 let Some((l, at)) = flow_mapping_last_entry_end(&lines, v.line - 1, v.column - 1) else {
                     return Err("could not migrate the config: \"rules\" is not a mapping it can edit".to_string());
@@ -384,7 +406,14 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                 let value_start = line.char_indices().nth(v.column - 1).map_or(line.len(), |(i, _)| i);
                 let colon = if v.line == k.line { line[..value_start].rfind(':') } else { None };
                 let colon = colon.unwrap_or_else(|| line.find(':').unwrap_or(line.len()));
-                let trailing = if v.line == k.line { line_comment(line, value_start) } else { None };
+                let trailing = if alias {
+                    // "rules: *r # c": the comment after the alias
+                    line_comment(line, colon + 1)
+                } else if v.line == k.line {
+                    line_comment(line, value_start)
+                } else {
+                    None
+                };
                 out[kl] = Some(match trailing {
                     Some(c) => format!("{}: {c}", &line[..colon]),
                     None => format!("{}:", &line[..colon]),
@@ -401,6 +430,12 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             } else {
                 // A block mapping: the entries go after its last one, at the column of its keys
                 let first = &v.content[0];
+                // A first key which is an alias ("*k : warn") is the node of its anchor, elsewhere in the file
+                if first.line <= k.line {
+                    return Err("could not migrate the config: the first key of \"rules\" is an alias; write the \
+                                rule ID in place of the alias"
+                        .to_string());
+                }
                 let indent = " ".repeat(first.column - 1);
                 let end = pair_end(&lines, &pairs, rules_idx.unwrap_or_default());
                 inserts.push((end, new_entries.iter().map(|e| format!("{indent}{e}")).collect()));
@@ -775,6 +810,52 @@ paths:
         let (out, migrated) = migrate_config("config-variables: [&p all]\nprofile: *p\nrequire-shell: true\n").unwrap();
         assert_eq!(migrated, ["require-shell"]);
         assert_eq!(out, "config-variables: [&p all]\nprofile: *p\nrules:\n  require-shell: error\n");
+    }
+
+    /// "rules: *r" is an alias node in yaml.v4; the tree of the port has the node of the anchor there, whose text is
+    /// elsewhere in the file. The alias is replaced, never the anchor, and an alias the port cannot edit is refused.
+    #[test]
+    fn aliased_rules() {
+        // An alias of an empty mapping becomes a mapping of the entries, as in v2; the anchor stays
+        let src = "paths:\n  a/**: &r {}\nrules: *r # c\nrequire-shell: true\n";
+        let (out, migrated) = migrate_config(src).unwrap();
+        assert_eq!(migrated, ["require-shell"]);
+        assert_eq!(out, "paths:\n  a/**: &r {}\nrules: # c\n  require-shell: error\n");
+        // Nothing to add to it: it is left as it is
+        let src = "paths:\n  a/**: &r {}\nrules: *r # c\nprofile: strict\n";
+        assert_eq!(migrate_config(src).unwrap().0, "paths:\n  a/**: &r {}\nrules: *r # c\nprofile: pedantic\n");
+        // A key which is an alias is the node of its anchor: the entries are not written at its column
+        let src = "paths:\n  a/**: {ignore: [&k unpinned-uses]}\nrules:\n  *k : warn\nrequire-shell: true\n";
+        let e = migrate_config(src).unwrap_err();
+        assert!(e.contains("the first key of \"rules\" is an alias"), "{e}");
+        let src = "paths:\n  a/**: {ignore: [&k unpinned-uses]}\nrules: {*k : warn}\nrequire-shell: true\n";
+        assert_eq!(
+            migrate_config(src).unwrap().0,
+            "paths:\n  a/**: {ignore: [&k unpinned-uses]}\nrules: {*k : warn, require-shell: error}\n"
+        );
+    }
+
+    /// When every rule of the deprecated keys is in "rules" already, or only the profile is migrated, "rules" is not
+    /// edited
+    #[test]
+    fn rules_without_new_entries() {
+        for (src, want) in [
+            ("profile: strict\nrules: {unpinned-uses: warn}\n", "profile: pedantic\nrules: {unpinned-uses: warn}\n"),
+            ("profile: strict\nrules: {unpinned-uses: warn,}\n", "profile: pedantic\nrules: {unpinned-uses: warn,}\n"),
+            ("profile: strict\nrules: {} # c\n", "profile: pedantic\nrules: {} # c\n"),
+            ("profile: strict\nrules:\n", "profile: pedantic\nrules:\n"),
+            ("rules: {require-shell: warn}\nrequire-shell: true\n", "rules: {require-shell: warn}\n"),
+            ("rules: {require-shell: warn}\n# c\nrequire-shell: true\n", "# c\nrules: {require-shell: warn}\n"),
+            ("rules:\n  require-shell: warn\n# c\nrequire-shell: true\n", "rules:\n  # c\n  require-shell: warn\n"),
+            (
+                "  rules: {require-shell: warn}\n  # c\n  require-shell: true\n",
+                "  # c\n  rules: {require-shell: warn}\n",
+            ),
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(migrated.len(), 1, "{src:?}");
+            assert_eq!(out, want, "{src:?}");
+        }
     }
 
     #[test]

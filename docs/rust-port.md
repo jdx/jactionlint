@@ -68,7 +68,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **`--migrate-config`** edits the text of the config file: it removes the deprecated keys with the comments right
   above them and writes their entries into "rules". v2 encodes the whole document again with yaml.v4, which also
   drops the blank lines and re-quotes and re-indents the keys it did not change. The migrated keys, the entries and
-  their order are v2's. A config file whose top-level mapping is in flow style (`{...}`) is an error.
+  their order are v2's. A config file whose top-level mapping is in flow style (`{...}`) is an error. "rules" is
+  edited only when it gets new entries, where v2 also rewrites `rules: {}` and `rules: *r` with nothing to add. v2
+  replaces `rules: *r` with a mapping of the new entries alone, dropping the rules of the anchor; the port does that
+  for an alias of an empty mapping, the only one a valid config can have there, and refuses an alias of a mapping
+  with entries or a rule ID written as an alias in a block "rules" rather than write the entries in the wrong place.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
