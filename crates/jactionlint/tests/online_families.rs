@@ -1452,3 +1452,15 @@ fn immutable_release_without_lookup() {
     assert!(has_id(&errs, "unpinned-uses"), "{:?}", line_ids(&errs));
     assert!(l.online_skipped() <= 1, "{} skipped lookups", l.online_skipped());
 }
+
+/// A quote written twice in a single-quoted value is part of the tag: `'o/r@v1.2.3''x'` asks for the tag v1.2.3'x,
+/// which the immutable release v1.2.3 does not cover. v2 read the tag up to the first quote and accepted it.
+#[test]
+fn immutable_release_of_a_tag_with_a_quote() {
+    let _serial = serial();
+    let f = Arc::new(Fake { releases: HashMap::from([("o/r/v1.2.3".into(), Ok(true))]), ..Fake::api() });
+    let repo = online_project("immutable-quote", &workflow_with(&["uses: 'o/r@v1.2.3''x'"]), IMMUTABLE_CONFIG);
+    let (errs, _) = run(&repo, &f, true);
+    assert_eq!(unpinned(&errs), ["o/r@v1.2.3'x"], "{}", messages(&errs));
+    assert_eq!(f.count("/repos/o/r/releases/tags/v1.2.3"), 0, "{:?}", f.asked());
+}

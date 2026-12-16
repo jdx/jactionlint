@@ -505,6 +505,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   and wrote `o/r@<sha>#v1`, which names no commit and breaks the workflow. The `immutable-release` policy of
   `unpinned-uses` reads the value of a finding the same way; v2 looked up the release `v1` for
   `o/r@v1#v1` and dropped the finding when that release was immutable, though the tag `v1#v1` can still move.
+- **A quote written twice in a single-quoted `uses:` value.** The `immutable-release` policy of `unpinned-uses`
+  reads `uses: 'o/r@v1.2.3''x'` as YAML does, the tag `v1.2.3'x`. v2 stopped at the first quote, looked up the
+  release `v1.2.3` and dropped the finding when that release was immutable, though the tag `v1.2.3'x` can still move.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

@@ -102,15 +102,33 @@ pub(crate) fn uses_ref_at(src: &[u8], line_start: usize, col: usize) -> Option<U
         }
         off += rune_width(&line[off..]);
     }
-    let (start, end);
-    if off < line.len() && (line[off] == b'"' || line[off] == b'\'') {
-        start = off + 1;
-        let i = line[start..].iter().position(|b| *b == line[off])?;
-        end = start + i;
+    let spec = if off < line.len() && line[off] == b'\'' {
+        // A single-quoted scalar writes a quote as two: `'o/r@v1.2.3''x'` is the tag v1.2.3'x, not v1.2.3. v2 stops
+        // at the first quote, so it looked up another tag than the one the workflow uses.
+        let mut spec = Vec::new();
+        let mut i = off + 1;
+        loop {
+            match *line.get(i)? {
+                b'\'' if line.get(i + 1) == Some(&b'\'') => {
+                    spec.push(b'\'');
+                    i += 2;
+                }
+                b'\'' => break,
+                b => {
+                    spec.push(b);
+                    i += 1;
+                }
+            }
+        }
+        spec
+    } else if off < line.len() && line[off] == b'"' {
+        // A double-quoted scalar escapes with a backslash, which is refused below, so the first quote ends it
+        let start = off + 1;
+        let i = line[start..].iter().position(|b| *b == b'"')?;
+        line[start..start + i].to_vec()
     } else {
         // A plain scalar ends where a comment starts, at a `#` after a space or a tab, without the blanks in front.
         // A `#` inside the value is part of it: `o/r@v1.2.3#x` is not the tag v1.2.3. v2 stops at every `#` and blank.
-        start = off;
         let mut e = off;
         while e < line.len() && !(line[e] == b'#' && e > off && matches!(line[e - 1], b' ' | b'\t')) {
             e += 1;
@@ -118,9 +136,9 @@ pub(crate) fn uses_ref_at(src: &[u8], line_start: usize, col: usize) -> Option<U
         while e > off && matches!(line[e - 1], b' ' | b'\t') {
             e -= 1;
         }
-        end = e;
-    }
-    let spec = String::from_utf8_lossy(&line[start..end]);
+        line[off..e].to_vec()
+    };
+    let spec = String::from_utf8_lossy(&spec);
     if spec.is_empty() || spec.contains(['\\', '{', '}', '[', ']', ',']) {
         return None;
     }
@@ -161,6 +179,13 @@ mod tests {
         assert!(uses_ref_at(src, starts[4], 11).is_none());
         assert!(uses_ref_at(src, starts[1], 99).is_none());
         assert!(uses_ref_at(src, starts[0], 7).is_none());
+        // A single-quoted value writes a quote as two, which is part of the ref
+        let src = b"- uses: 'o/r@v1.2.3''test'\n- uses: 'o/r@v1''' # c\n- uses: 'o/r@v1''\n- uses: ''\n";
+        let starts = line_starts(src);
+        assert_eq!(uses_ref_at(src, starts[0], 9).map(|r| r.reference), Some("v1.2.3'test".to_string()));
+        assert_eq!(uses_ref_at(src, starts[1], 9).map(|r| r.raw), Some("o/r@v1'".to_string()));
+        assert!(uses_ref_at(src, starts[2], 9).is_none(), "an unterminated quote");
+        assert!(uses_ref_at(src, starts[3], 9).is_none(), "an empty value");
         // A flow mapping is not a `uses:` value
         assert!(uses_ref_at(b"{uses: a/b@v1}", 0, 1).is_none());
         // The column counts characters
