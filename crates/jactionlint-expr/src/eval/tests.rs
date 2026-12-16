@@ -449,6 +449,30 @@ fn identity_of_arrays() {
     assert!(!b("fromJSON('{}') == fromJSON('{}')"));
 }
 
+/// A value whose levels each hold the level below twice has few containers and an exponential number of paths: the
+/// search for a non-finite number visits each container once.
+#[test]
+fn shared_containers_are_searched_once() {
+    let nested = |bottom: Value| {
+        let mut v = arr(vec![bottom]);
+        for _ in 0..64 {
+            v = arr(vec![v.clone(), obj(vec![("a", v.clone()), ("b", v)])]);
+        }
+        v
+    };
+    let finite = nested(n(1.0));
+    let Value::Array(ref a) = finite else { unreachable!() };
+    assert!(!value::has_non_finite(a));
+    let nan = nested(n(f64::NAN));
+    let Value::Array(ref a) = nan else { unreachable!() };
+    assert!(value::has_non_finite(a));
+    let mut e = Env::default();
+    e.contexts.insert("v".to_string(), nan);
+    assert_eq!(to_json(&e.eval("v.*").unwrap()), "null", "a filter with a NaN is null, as in v2");
+    e.contexts.insert("v".to_string(), finite);
+    assert!(matches!(e.eval("v.*").unwrap(), Value::Array(ref a) if a.len() == 2));
+}
+
 #[test]
 fn deep_json() {
     // The deepest value of encoding/json, through the evaluator and back. Go's stacks grow; here a thread with a

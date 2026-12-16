@@ -1,7 +1,7 @@
 //! The values of expressions and the coercion rules of GitHub Actions (value.go and ref.go of
 //! internal/runner/eval).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::sync::{Arc, LazyLock};
 
@@ -495,11 +495,14 @@ pub fn compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
 pub(super) fn has_non_finite(items: &[Value]) -> bool {
     // a stack of its own, for values as deep as fromJSON allows
     let mut pending: Vec<&Value> = items.iter().collect();
+    // Arrays and objects are shared, and a value can hold the same one many times at each of its levels: each is
+    // searched once, or a value of a few dozen containers would take as many steps as its paths.
+    let mut seen: HashSet<*const ()> = HashSet::new();
     while let Some(v) = pending.pop() {
         match v {
             Value::Number(f) if !f.is_finite() => return true,
-            Value::Array(a) => pending.extend(a.iter()),
-            Value::Object(m) => pending.extend(m.values()),
+            Value::Array(a) if seen.insert(Arc::as_ptr(a).cast()) => pending.extend(a.iter()),
+            Value::Object(m) if seen.insert(Arc::as_ptr(m).cast()) => pending.extend(m.values()),
             _ => {}
         }
     }
