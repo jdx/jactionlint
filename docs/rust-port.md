@@ -903,6 +903,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - `--net=none` and `--net=proxy` restrict containers too: the network of a job is created `--internal` and a Docker
   action outside a job container runs with `--network none`; with `--net=proxy` a note says that containers have no
   network, since they cannot reach the proxy. v2 gives containers the network whatever `--net` says.
+- The `chown` that gives the files root wrote in the mounts of a Docker action back to the user runs the action's
+  image, so it gets `--network none` whatever `--net` says, the hardening of the action's container, a name, and a
+  deadline of ten minutes, after which its container is removed by that name. v2 runs it with the network and no
+  deadline, so an image with a `chown` of its own could send the workspace anywhere under `--net=none`, or hang
+  the run.
 - Every line of the transcript is masked, the headers and notes of the runner too, not only the output of the steps:
   a step named `Deploy ${{ secrets.TOKEN }}` prints `Deploy ***`, also with `--dry-run`. v2 prints the secret.
 - A job whose containers fail to start removes everything it started: a service that starts but does not become

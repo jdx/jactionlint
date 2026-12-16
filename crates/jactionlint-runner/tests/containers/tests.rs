@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jactionlint_runner::cli::EXIT_USAGE;
 use jactionlint_runner::platform::host_platform;
@@ -29,6 +29,8 @@ pub(super) const TESTS: &[super::Test] = &[
     ("net_restricts_containers", net_restricts_containers),
     ("timed_out_docker_action_is_removed", timed_out_docker_action_is_removed),
     ("timed_out_docker_action_stops_in_docker", timed_out_docker_action_stops_in_docker),
+    ("docker_action_chown_is_restricted", docker_action_chown_is_restricted),
+    ("docker_action_chown_is_restricted_in_docker", docker_action_chown_is_restricted_in_docker),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -779,4 +781,113 @@ runs:
         let _ = docker(&["rm", "-f", "-v", id]);
     }
     assert!(left.is_empty(), "the container of the action still runs: {left:?}\n{out}");
+}
+
+/// Whether the tests run as root, for whom a Docker action needs no `chown` after it.
+fn runs_as_root() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: getuid has no preconditions
+        unsafe { libc::getuid() == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Restores the deadline of the `chown` after a Docker action when a test is done.
+struct ChownTimeout;
+
+impl ChownTimeout {
+    fn set(d: Duration) -> ChownTimeout {
+        jactionlint_runner::containers::set_chown_timeout(d);
+        ChownTimeout
+    }
+}
+
+impl Drop for ChownTimeout {
+    fn drop(&mut self) {
+        jactionlint_runner::containers::set_chown_timeout(Duration::from_secs(10 * 60));
+    }
+}
+
+/// The files root wrote in the mounts of a Docker action go back to the user with the `chown` of the action's image,
+/// so it runs with no network whatever `--net` says, with the hardening of the action, and under a deadline after
+/// which its container is removed by its name. v2 gave it the network and no deadline.
+fn docker_action_chown_is_restricted() {
+    if runs_as_root() {
+        super::skip("root needs no chown");
+    }
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    t.setenv("FAKE_CHOWN_HANG", "1");
+    let _timeout = ChownTimeout::set(Duration::from_millis(300));
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - uses: docker://alpine@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+      - run: echo after
+"#;
+    let dir = action_repo(&mut t, wf, &[]);
+    let start = Instant::now();
+    let out = must_run(&dir, 0, &["--container-engine", &bin, "--net", "open"]);
+    assert!(start.elapsed() < Duration::from_secs(20), "the run waited for the chown: {:?}", start.elapsed());
+    assert!(out.contains("after"), "output:\n{out}");
+    let l = read_log(&log);
+    let chown = l.lines().find(|l| l.contains("--entrypoint chown")).unwrap_or_default();
+    for want in
+        [" --network none ", " --label jactionlint=1 ", " --cap-drop=ALL ", " --security-opt no-new-privileges "]
+    {
+        assert!(chown.contains(want), "the chown lacks {want:?}: {chown:?}\n{l}");
+    }
+    let name = chown.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_default();
+    assert!(name.starts_with("jactionlint-") && name.ends_with("-chown"), "the chown has no name: {chown:?}\n{l}");
+    assert!(l.lines().any(|l| l == format!("rm -f -v {name}")), "the container {name} was not removed\n{l}");
+}
+
+/// The same with Docker: an image whose `chown` looks for a network finds only the loopback, and a `chown` that
+/// ignores SIGTERM and hangs is removed after the deadline.
+fn docker_action_chown_is_restricted_in_docker() {
+    const IMAGE: &str = "alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc";
+    if runs_as_root() {
+        super::skip("root needs no chown");
+    }
+    let docker = |args: &[&str]| Command::new("docker").args(args).output().ok().filter(|o| o.status.success());
+    if docker(&["version"]).is_none() {
+        super::skip("no Docker");
+    }
+    if docker(&["image", "inspect", IMAGE]).is_none() && docker(&["pull", IMAGE]).is_none() {
+        super::skip(format!("cannot pull {IMAGE}"));
+    }
+    let mut t = T::default();
+    let _timeout = ChownTimeout::set(Duration::from_secs(5));
+    let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - uses: ./act\n";
+    let action = "name: d\nruns:\n  using: docker\n  image: Dockerfile\n  entrypoint: /bin/true\n";
+    let dockerfile = format!("FROM {IMAGE}\nCOPY chown.sh /usr/local/bin/chown\n");
+    let chown = "#!/bin/sh\nls /sys/class/net > /github/workspace/chown-net.txt\ntrap '' TERM\nsleep 600\n";
+    let dir = action_repo(
+        &mut t,
+        wf,
+        &[("act/action.yml", action), ("act/Dockerfile", &dockerfile), ("act/chown.sh", chown)],
+    );
+    let start = Instant::now();
+    let out = must_run(&dir, 0, &["--container-engine", "docker", "--net", "open", "--in-place"]);
+    let took = start.elapsed();
+    let prefix = format!("jactionlint-{}-", std::process::id());
+    let ps = docker(&["ps", "-a", "--filter", "label=jactionlint=1", "--format", "{{.Names}}"]).unwrap();
+    let left: Vec<String> = String::from_utf8_lossy(&ps.stdout)
+        .split_whitespace()
+        .filter(|n| n.starts_with(&prefix) && n.ends_with("-chown"))
+        .map(String::from)
+        .collect();
+    for n in &left {
+        let _ = docker(&["rm", "-f", "-v", n]);
+    }
+    assert!(left.is_empty(), "the chown container still runs: {left:?}\n{out}");
+    assert!(took < Duration::from_secs(120), "the run waited for the chown: {took:?}\n{out}");
+    let net = std::fs::read_to_string(dir.join("chown-net.txt")).unwrap_or_else(|e| panic!("{e}\n{out}"));
+    assert_eq!(net, "lo\n", "the chown had a network");
 }

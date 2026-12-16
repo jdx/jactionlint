@@ -7,7 +7,9 @@ use jactionlint_expr::eval::{Env, Value};
 use jactionlint_workflow::ast::Step;
 use sha2::{Digest, Sha256};
 
-use super::{PROXY_NOTE, check_image_trust, env_args, environ, hardening, no_network, remap_env, uid_gid};
+use super::{
+    PROXY_NOTE, check_image_trust, chown_timeout, env_args, environ, hardening, no_network, remap_env, uid_gid,
+};
 use crate::action::{ActionMeta, ResolvedAction, input_env};
 use crate::ctx::Context;
 use crate::job::{JobRun, StepResult};
@@ -194,34 +196,40 @@ impl JobRun {
             self.launch_policy(n, Some(step), &pr, direct.argv.clone(), &work, &[], Some(&direct), emit.clone(), ctx);
         // as JobContainer::stop removes the job container; after a run that ended by itself, `--rm` has removed it
         let _ = eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &name]);
-        // files that root wrote in the mounted directories go back to the user
+        // Files that root wrote in the mounted directories go back to the user. The `chown` is the image's, so it
+        // gets no network (it needs none), the hardening of the action, a name, and a deadline after which the
+        // container is removed by that name. v2 runs it with the network and no deadline.
         let (uid, gid) = uid_gid();
         if uid != 0 {
             let owner = format!("{uid}:{gid}");
-            let _ = eng.output(
-                &Context::background(),
-                &[
-                    "run",
-                    "--rm",
-                    "--entrypoint",
-                    "chown",
-                    "-v",
-                    &format!("{work}:{CTR_WORKSPACE}"),
-                    "-v",
-                    &format!("{}:{CTR_HOME}", rd.home),
-                    "-v",
-                    &format!("{}:{CTR_TEMP}", rd.temp),
-                    "-v",
-                    &format!("{files_dir}:{CTR_FILES}"),
-                    &image,
-                    "-R",
-                    &owner,
-                    CTR_WORKSPACE,
-                    CTR_HOME,
-                    CTR_TEMP,
-                    CTR_FILES,
-                ],
-            );
+            let cname = format!("jactionlint-{}-{}-chown", std::process::id(), e.next_container_seq());
+            let mut args: Vec<String> =
+                ["run", "--rm", "--label", "jactionlint=1", "--name", &cname, "--network", "none"]
+                    .map(String::from)
+                    .into();
+            if !cfg.platform.is_empty() {
+                args.extend(["--platform".to_string(), cfg.platform.clone()]);
+            }
+            args.extend(hardening());
+            args.extend([
+                "--entrypoint".to_string(),
+                "chown".to_string(),
+                "-v".to_string(),
+                format!("{work}:{CTR_WORKSPACE}"),
+                "-v".to_string(),
+                format!("{}:{CTR_HOME}", rd.home),
+                "-v".to_string(),
+                format!("{}:{CTR_TEMP}", rd.temp),
+                "-v".to_string(),
+                format!("{files_dir}:{CTR_FILES}"),
+                image.clone(),
+                "-R".to_string(),
+                owner,
+            ]);
+            args.extend([CTR_WORKSPACE, CTR_HOME, CTR_TEMP, CTR_FILES].map(String::from));
+            let _ = eng.output_v(&Context::background().with_timeout(chown_timeout()), &args);
+            let _ =
+                eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &cname]);
         }
         (res, Some(eff2), String::new())
     }

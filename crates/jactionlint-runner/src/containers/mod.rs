@@ -421,6 +421,20 @@ pub(crate) fn no_network(net: crate::sandbox::Net) -> bool {
 /// The note of a job or a Docker action whose containers have no network under `--net=proxy`.
 pub(crate) const PROXY_NOTE: &str = "--net=proxy: containers have no network, they cannot reach the proxy";
 
+/// The deadline of the container that gives the files root wrote in the mounts of a Docker action back to the user.
+static CHOWN_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(10 * 60 * 1000);
+
+/// How long the `chown` after a Docker action may take: it runs the action's image, whose `chown` could hang.
+pub(crate) fn chown_timeout() -> Duration {
+    Duration::from_millis(CHOWN_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Changes the deadline of the `chown` after a Docker action, for tests.
+#[doc(hidden)]
+pub fn set_chown_timeout(d: Duration) {
+    CHOWN_TIMEOUT_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `hardening`: the arguments every container of jactionlint gets: no capability beyond what a root userland needs,
 /// no new privileges, no privileged mode, no host network, no Docker socket, only the mounts jactionlint adds.
 pub fn hardening() -> Vec<String> {
