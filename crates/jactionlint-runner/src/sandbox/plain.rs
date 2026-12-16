@@ -19,6 +19,8 @@ pub fn run_unrestricted(ctx: &Context, p: &Policy, io: Io) -> Result<i32, RunErr
         return Err(RunError::Setup("policy has no command".to_string()));
     }
     let path = look_path_in(&p.argv[0], &p.env).map_err(RunError::Setup)?;
+    #[cfg(windows)]
+    let path = program_in_dir(path, &p.dir);
     let mut cmd = Command::new(&path);
     cmd.args(&p.argv[1..]);
     set_env(&mut cmd, &p.env);
@@ -334,12 +336,68 @@ pub(super) fn look_path_in(name: &str, env: &[String]) -> Result<String, String>
     Err(format!("{name}: command not found in PATH"))
 }
 
-/// `exec.LookPath` of a path with a separator: the file when it is executable.
+/// `exec.LookPath` of a path with a separator: the file when this user may execute it (`findExecutable`, which asks
+/// `eaccess(X_OK)` and looks at the mode bits only where the system cannot answer).
 #[cfg(unix)]
 fn find_executable(p: &str) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
     let m = std::fs::metadata(p).ok()?;
-    (!m.is_dir() && m.permissions().mode() & 0o111 != 0).then(|| p.to_string())
+    if m.is_dir() {
+        return None;
+    }
+    let c = std::ffi::CString::new(p).ok()?;
+    // SAFETY: a NUL-terminated path that outlives the call
+    if unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0 {
+        return Some(p.to_string());
+    }
+    // ENOSYS: no eaccess; EPERM: a seccomp filter of a container refuses it
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::ENOSYS | libc::EPERM) => (m.permissions().mode() & 0o111 != 0).then(|| p.to_string()),
+        _ => None,
+    }
+}
+
+/// On Windows, a relative program is relative to the directory of the command, as in Go: `exec.Cmd.Start` looks for
+/// it there with the extensions of PATHEXT (`lookExtensions`), and `syscall.StartProcess` joins it to the directory
+/// (`joinExeDirAndFName`). Rust's `Command` would make it absolute against the current directory of this process.
+#[cfg(windows)]
+fn program_in_dir(path: String, dir: &str) -> String {
+    let path = if dir.is_empty() {
+        path
+    } else {
+        let dir = std::path::absolute(dir).map_or_else(|_| dir.to_string(), |d| d.to_string_lossy().into_owned());
+        join_exe_dir(&dir, &path)
+    };
+    find_executable(&path).unwrap_or(path)
+}
+
+/// `joinExeDirAndFName` of Go on Windows without its final `FullPath`: the program `p` for a command run in the
+/// absolute directory `dir`. A path from the root of a drive (`\x`) takes the drive of the directory, and a path
+/// relative to a drive (`C:x`) is relative to the directory when it is on that drive.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn join_exe_dir(dir: &str, p: &str) -> String {
+    let is_slash = |c: u8| c == b'/' || c == b'\\';
+    let (b, d) = (p.as_bytes(), dir.as_bytes());
+    let dir = dir.trim_end_matches(['/', '\\']);
+    if b.is_empty() || (b.len() > 2 && is_slash(b[0]) && is_slash(b[1])) {
+        return p.to_string();
+    }
+    let drive = (d.len() > 1 && d[1] == b':').then(|| &dir[..2]);
+    if b.len() > 1 && b[1] == b':' {
+        return match drive {
+            Some(v) if b.len() > 2 && !is_slash(b[2]) && v.as_bytes()[0].eq_ignore_ascii_case(&b[0]) => {
+                format!("{dir}\\{}", &p[2..])
+            }
+            _ => p.to_string(),
+        };
+    }
+    if is_slash(b[0]) {
+        return match drive {
+            Some(v) => format!("{v}{p}"),
+            None => p.to_string(),
+        };
+    }
+    format!("{dir}\\{p}")
 }
 
 /// `exec.LookPath` of a path with a separator on Windows: the file, or the file with an extension of PATHEXT.
@@ -357,6 +415,28 @@ fn find_executable(p: &str) -> Option<String> {
         return Some(p.to_string());
     }
     exts.iter().map(|e| format!("{p}{e}")).find(|c| is_file(c))
+}
+
+/// The resolution of Windows is plain text, checked on every host.
+#[cfg(test)]
+mod windows_tests {
+    use super::join_exe_dir;
+
+    #[test]
+    fn relative_programs_are_relative_to_the_directory() {
+        let d = r"C:\work\repo";
+        assert_eq!(join_exe_dir(d, r"scripts\run.exe"), r"C:\work\repo\scripts\run.exe");
+        assert_eq!(join_exe_dir(d, r".\run"), r"C:\work\repo\.\run");
+        assert_eq!(join_exe_dir(r"C:\", "run.cmd"), r"C:\run.cmd");
+        // from the root of the drive of the directory
+        assert_eq!(join_exe_dir(d, r"\tools\run.exe"), r"C:\tools\run.exe");
+        // relative to a drive: the directory on the same drive only
+        assert_eq!(join_exe_dir(d, r"c:bin\run.exe"), r"C:\work\repo\bin\run.exe");
+        assert_eq!(join_exe_dir(d, r"D:bin\run.exe"), r"D:bin\run.exe");
+        // absolute paths stay
+        assert_eq!(join_exe_dir(d, r"D:\bin\run.exe"), r"D:\bin\run.exe");
+        assert_eq!(join_exe_dir(d, r"\\host\share\run.exe"), r"\\host\share\run.exe");
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -432,6 +512,29 @@ mod tests {
         FAIL_THREAD.with(|n| n.set(None));
         assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    }
+
+    /// As `exec.LookPath`, a file of `PATH` that has an execute bit, but not one for this user, is skipped.
+    #[test]
+    fn path_lookup_needs_execute_permission_for_this_user() {
+        use std::os::unix::fs::PermissionsExt;
+        // root may execute any file with an execute bit
+        // SAFETY: geteuid has no preconditions
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("jactionlint-plain-lookpath-{}", std::process::id()));
+        let (first, second) = (base.join("a"), base.join("b"));
+        for (d, mode) in [(&first, 0o010), (&second, 0o700)] {
+            std::fs::create_dir_all(d).unwrap();
+            let f = d.join("tool");
+            std::fs::write(&f, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let env = [format!("PATH={}:{}", first.display(), second.display())];
+        let found = look_path_in("tool", &env);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(found.unwrap(), format!("{}/tool", second.display()));
     }
 
     /// As `exec.Cmd.Wait`, an error of the copying fails a command that succeeded, and only one that succeeded.
