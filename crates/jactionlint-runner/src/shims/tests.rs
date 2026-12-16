@@ -159,6 +159,36 @@ fn cache_archive_round_trip() {
     assert!(std::fs::symlink_metadata(join2(&w2, "build/out/outside")).is_err());
 }
 
+/// A workspace reached through a link (a repository under a linked directory, or `/var` on macOS) restores the
+/// links of its cache that stay inside it, and still not the ones that leave it.
+#[cfg(unix)]
+#[test]
+fn cache_restore_keeps_links_of_a_linked_workspace() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    write(&w, "out/keep.txt", "keep");
+    std::fs::create_dir_all(join2(&w, "out/sub")).unwrap();
+    std::os::unix::fs::symlink("keep.txt", join2(&w, "out/link")).unwrap();
+    std::os::unix::fs::symlink("../keep.txt", join2(&w, "out/sub/up")).unwrap();
+    std::os::unix::fs::symlink("../../..", join2(&w, "out/sub/out")).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let arch = join2(&root, "a.tgz");
+    write_cache_archive(&arch, &s(&["out"]), &w, &h).unwrap();
+
+    let (w2, h2) = (join2(&root, "real-w2"), join2(&root, "h2"));
+    std::fs::create_dir_all(&w2).unwrap();
+    std::fs::create_dir_all(&h2).unwrap();
+    let linked = join2(&root, "w2");
+    std::os::unix::fs::symlink(&w2, &linked).unwrap();
+    extract_cache(&arch, &linked, &h2).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w2, "out/keep.txt")).unwrap(), "keep");
+    assert_eq!(std::fs::read_link(join2(&w2, "out/link")).unwrap().to_string_lossy(), "keep.txt");
+    assert_eq!(std::fs::read_link(join2(&w2, "out/sub/up")).unwrap().to_string_lossy(), "../keep.txt");
+    // a link that leaves the directory is not restored
+    assert!(std::fs::symlink_metadata(join2(&w2, "out/sub/out")).is_err());
+}
+
 /// A cache of the whole workspace or home (`path: .`, `path: ~`) restores: its first entry is the root itself.
 #[test]
 fn cache_of_whole_roots_restores() {

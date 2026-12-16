@@ -513,8 +513,10 @@ pub(super) fn restore_entry(
             std::io::copy(tr, &mut out).map_err(|e| e.to_string())?;
         }
         TYPE_SYMLINK => {
+            // `target` is in the resolved directory, so the link is checked against the resolved root: a root that
+            // is reached through a link would make every link look outside it. v2 checks it against the root.
             let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
-            if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
+            if is_abs(&h.linkname) || !in_dir(&real_root, &clean(&resolved)) {
                 return Ok(()); // a link that leaves the directory is not restored
             }
             let d = crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", real, &e))?;
@@ -548,8 +550,11 @@ pub(super) fn restore_entry(
             std::io::copy(tr, &mut out).map_err(|e| e.to_string())?;
         }
         TYPE_SYMLINK => {
+            // as on Unix, against the resolved root, since `target` is in the resolved directory
+            let real_root =
+                jactionlint_config::gopath::eval_symlinks(root).map_err(|e| path_error("lstat", root, &e))?;
             let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
-            if is_abs(&h.linkname) || !in_dir(root, &clean(&resolved)) {
+            if is_abs(&h.linkname) || !in_dir(&real_root, &clean(&resolved)) {
                 return Ok(()); // a link that leaves the directory is not restored
             }
             go_remove(target);

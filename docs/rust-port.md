@@ -876,6 +876,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   overwrite a file of this machine that the sandbox keeps from the step.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
+- The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is
+  reached through a link (a repository under a linked directory, `/var` on macOS). v2 checks the target of a link,
+  in the resolved directory, against the unresolved root, so every link looked outside it and was silently dropped.
 - The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
   own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
 - A reusable workflow of another repository that calls `./.github/workflows/<file>` calls the file of its own
