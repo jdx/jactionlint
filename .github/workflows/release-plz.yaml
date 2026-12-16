@@ -206,11 +206,12 @@ jobs:
         with:
           skip-existing: true
 
-  # The release is published: check that the download script gets it, as users do
+  # The release is published: check that the download script gets it, as users do.
+  # The script takes only X.Y.Z versions, so pre-releases skip this, as they skip PyPI.
   download-check:
     name: Check the download
     needs: [release, publish-release]
-    if: ${{ needs.release.outputs.tag != '' }}
+    if: ${{ needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
