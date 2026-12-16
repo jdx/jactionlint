@@ -1943,6 +1943,27 @@ pub static RULES: &[RuleInfo] = &[
         ],
     },
     RuleInfo {
+        id: "unmatched-branch-filter",
+        group: RuleGroup::Correctness,
+        summary: "The branches filter names master in a repository whose default branch is main, or the other way round, so the workflow never runs for the default branch. With the option pedantic, every plain branch name of branches or branches-ignore that names no branch is reported.",
+        default_level: Severity::Error,
+        profile: Some(Profile::Default),
+        online: false,
+        opt_in: false,
+        fixable: false,
+        docs_anchor: "check-unmatched-branch-filter",
+        options: &[
+            RuleOption {
+                name: "pedantic",
+                kind: OptionKind::Bool,
+                default: OptionDefault::None,
+                summary: "Also report the pedantic checks, which are noisier. Unset, they run under the pedantic profile.",
+                min: 0,
+                validated: false,
+            },
+        ],
+    },
+    RuleInfo {
         id: "unmatched-paths-filter",
         group: RuleGroup::Correctness,
         summary: "An entry of paths or paths-ignore matches no file of the repository.",
