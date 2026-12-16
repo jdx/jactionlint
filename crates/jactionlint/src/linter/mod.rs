@@ -747,6 +747,7 @@ impl Linter {
         project: Option<Arc<Project>>,
     ) -> Result<Vec<FileResult>, LintError> {
         self.log(&format!("Linting {} files", paths.len()));
+        self.begin_ignore_run();
         // The projects are found first: finding one changes the state of the linter
         let mut projs = Vec::with_capacity(paths.len());
         for p in paths {
@@ -795,6 +796,7 @@ impl Linter {
         };
         let src = gopath::read_file(path).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(path)))?;
         let shown = self.rel_to_cwd(path);
+        self.begin_ignore_run();
         let errs = self.check(&shown, &src, project.as_ref())?;
         self.print_one(new_file_result(path, &shown, src, errs))
     }
@@ -818,6 +820,7 @@ impl Linter {
         {
             project = self.project_at(path)?;
         }
+        self.begin_ignore_run();
         let errs = self.check(path, content, project.as_ref())?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }
@@ -825,6 +828,7 @@ impl Linter {
     /// Checks the content as the file at the path, like [`Linter::lint`], without looking for the repository of the
     /// path: no configuration, baseline or call graph of a repository applies.
     pub(crate) fn lint_content(&self, path: &str, content: &[u8]) -> Result<Vec<Error>, LintError> {
+        self.begin_ignore_run();
         let errs = self.check(path, content, None)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
     }

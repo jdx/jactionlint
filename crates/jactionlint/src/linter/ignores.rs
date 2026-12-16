@@ -24,7 +24,9 @@ pub(crate) struct IgnoreRun {
 /// `ignoreRunConfig`.
 struct IgnoreRunConfig {
     cfg: Arc<Config>,
-    project: Option<Arc<Project>>,
+    /// The repositories whose files were linted with the configuration, once each. An explicit or user-global
+    /// configuration can apply to several; v2 keeps the last one.
+    projects: Vec<Arc<Project>>,
     /// The absolute paths linted with the configuration.
     files: BTreeSet<String>,
     /// The indexes of the entries which suppressed a finding.
@@ -37,7 +39,7 @@ impl IgnoreRun {
     fn config(&mut self, cfg: &Arc<Config>) -> &mut IgnoreRunConfig {
         self.cfgs.entry(Arc::as_ptr(cfg) as usize).or_insert_with(|| IgnoreRunConfig {
             cfg: cfg.clone(),
-            project: None,
+            projects: Vec::new(),
             files: BTreeSet::new(),
             used: BTreeSet::new(),
             skipped: BTreeSet::new(),
@@ -46,6 +48,12 @@ impl IgnoreRun {
 }
 
 impl Linter {
+    /// Starts a run: what an earlier run left, because it failed before `finish_ignore_run` or does not report the
+    /// ignores (`--baseline-write`), is dropped so that it does not add findings to this one. v2 keeps it.
+    pub(crate) fn begin_ignore_run(&self) {
+        self.ignore_run.lock().unwrap().cfgs.clear();
+    }
+
     /// `configIgnoreNow`: the day for the expiry of the ignores.
     fn ignore_today(&self) -> Date {
         let now = self.now.unwrap_or_else(SystemTime::now);
@@ -70,8 +78,10 @@ impl Linter {
         }
         let mut run = self.ignore_run.lock().unwrap();
         let rc = run.config(cfg);
-        if let Some(p) = project {
-            rc.project = Some(p.clone());
+        if let Some(p) = project
+            && !rc.projects.iter().any(|q| q.root_dir() == p.root_dir())
+        {
+            rc.projects.push(p.clone());
         }
         if !path.is_empty() && path != "<stdin>" {
             rc.files.insert(self.abs_file_path(path));
@@ -115,9 +125,9 @@ impl Linter {
         hit
     }
 
-    /// `coveredFiles`: the absolute paths which a complete run would lint in the project.
-    fn covered_files(&self, project: Option<&Arc<Project>>) -> Option<BTreeSet<String>> {
-        let p = project?;
+    /// `coveredFiles`: the absolute paths which a complete run would lint in the project. Unlike v2, the Actions lock
+    /// file is one of them, as in [`Linter::repository_files`].
+    fn covered_files(&self, p: &Arc<Project>) -> Option<BTreeSet<String>> {
         let files = match jactionlint_workflow::graph::project_workflow_files(&p.workflows_dir()) {
             Ok(v) => v,
             // a repository with only actions has no workflows directory
@@ -125,7 +135,7 @@ impl Linter {
             Err(_) => return None,
         };
         let mut all = BTreeSet::new();
-        for f in files.into_iter().chain(p.dependabot_files()) {
+        for f in files.into_iter().chain(p.dependabot_files()).chain(p.actions_lock_files()) {
             all.insert(gopath::clean(&abs_path(&f)));
         }
         let graph = self.call_graph_of(p);
@@ -146,8 +156,16 @@ impl Linter {
         let mut by_path: BTreeMap<String, Vec<Error>> = BTreeMap::new();
         for rc in cfgs.values() {
             let cfg = &rc.cfg;
-            let covered = self.covered_files(rc.project.as_ref());
-            let root = rc.project.as_ref().map(|p| p.root_dir().to_string()).unwrap_or_default();
+            // Every repository which shares the configuration is complete: an entry is judged unused only when it
+            // is in each of them (`judgeUnused` of v2 with its last project)
+            let projects: Vec<(Option<BTreeSet<String>>, String)> =
+                rc.projects.iter().map(|p| (self.covered_files(p), p.root_dir().to_string())).collect();
+            let judge = |ig| {
+                if projects.is_empty() {
+                    return judge_unused(ig, None, &rc.files, "");
+                }
+                projects.iter().all(|(covered, root)| judge_unused(ig, covered.as_ref(), &rc.files, root))
+            };
             let ccfg: Cfg = Some(cfg.clone());
             let online = self.online_on(&ccfg);
             let mut skipped = rc.skipped.clone();
@@ -164,7 +182,7 @@ impl Linter {
                     && !ig.allow_unused
                     && !rc.used.contains(&i)
                     && ig.some_rule_runs(cfg, online, &skipped)
-                    && judge_unused(ig, covered.as_ref(), &rc.files, &root)
+                    && judge(ig)
                 {
                     fs.push((ig.unused_finding(), false));
                 }

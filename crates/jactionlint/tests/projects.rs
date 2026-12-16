@@ -186,3 +186,96 @@ fn dependabot_file_is_linted_with_its_project() {
         "the ignore of the linted file is reported as unused: {errs:?}"
     );
 }
+
+const VALID_WORKFLOW: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+
+/// A repository in a temporary directory with the workflows and the files, relative to its root.
+fn repo_with(name: &str, files: &[(&str, &str)]) -> String {
+    let d = temp_dir(name);
+    std::fs::create_dir_all(d.join(".git")).unwrap();
+    for (f, content) in files {
+        let p = d.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    d.to_string_lossy().into_owned()
+}
+
+/// The state of the "ignores" of a run which failed does not reach the next run on the same linter.
+#[test]
+fn ignores_of_a_failed_run_are_not_reported_by_the_next() {
+    let a = repo_with(
+        "ignores-failed-a",
+        &[
+            (".github/workflows/ci.yml", VALID_WORKFLOW),
+            (
+                ".github/jactionlint.yaml",
+                "rules:\n  expired-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: x.yml\n    expires: 2000-01-01\n",
+            ),
+        ],
+    );
+    let b = repo_with("ignores-failed-b", &[(".github/workflows/ci.yml", VALID_WORKFLOW)]);
+    let l = Linter::new(Output::discard(), Output::discard(), LinterOptions::default()).unwrap();
+    let files = [format!("{a}/.github/workflows/ci.yml"), format!("{a}/.github/workflows/missing.yml")];
+    let e = l.lint_files(&files, None).unwrap_err();
+    assert!(e.message.contains("could not read"), "{}", e.message);
+    let errs = l.lint_file(&format!("{b}/.github/workflows/ci.yml"), None).unwrap();
+    assert!(errs.is_empty(), "the expired ignore of the failed run is not reported: {errs:?}");
+    // The run of A itself still reports it
+    let errs = l.lint_file(&files[0], None).unwrap();
+    assert!(errs.iter().any(|e| e.id == "expired-ignore"), "{errs:?}");
+}
+
+/// A configuration given to several repositories judges an entry of "ignores" with all of them: a file of one which
+/// was not linted keeps the entry from being unused, whichever repository was linted last.
+#[test]
+fn shared_config_judges_ignores_with_every_repository() {
+    let a = repo_with(
+        "ignores-shared-a",
+        &[(".github/workflows/ci.yml", VALID_WORKFLOW), (".github/workflows/extra.yml", VALID_WORKFLOW)],
+    );
+    let names = ["ci", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
+    let files: Vec<(String, &str)> =
+        names.iter().map(|n| (format!(".github/workflows/{n}.yml"), VALID_WORKFLOW)).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(f, c)| (f.as_str(), *c)).collect();
+    let b = repo_with("ignores-shared-b", &files);
+    let cfg_dir = temp_dir("ignores-shared-config");
+    let cfg = cfg_dir.join("jactionlint.yaml");
+    std::fs::write(
+        &cfg,
+        "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/workflows/extra.yml\n",
+    )
+    .unwrap();
+    let opts = LinterOptions { config_file: cfg.to_string_lossy().into_owned(), ..Default::default() };
+    let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+    let mut paths = vec![format!("{a}/.github/workflows/ci.yml")];
+    paths.extend(names.iter().map(|n| format!("{b}/.github/workflows/{n}.yml")));
+    for _ in 0..5 {
+        let errs = l.lint_files(&paths, None).unwrap();
+        assert!(errs.is_empty(), "extra.yml of A was not linted, so the entry is not unused: {errs:?}");
+    }
+    // With extra.yml linted too, it is
+    paths.push(format!("{a}/.github/workflows/extra.yml"));
+    let errs = l.lint_files(&paths, None).unwrap();
+    assert!(errs.iter().any(|e| e.id == "unused-ignore"), "{errs:?}");
+}
+
+/// The Actions lock file is one of the files of a repository: an entry of "ignores" for it is not unused when a
+/// library call lints only a workflow.
+#[test]
+fn ignores_of_the_actions_lock_file_wait_for_it() {
+    let d = repo_with(
+        "ignores-actions-lock",
+        &[
+            (".github/workflows/ci.yml", VALID_WORKFLOW),
+            (".github/workflows/actions.lock", "version: 1\n"),
+            (
+                ".github/jactionlint.yaml",
+                "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/workflows/actions.lock\n",
+            ),
+        ],
+    );
+    let l = Linter::new(Output::discard(), Output::discard(), LinterOptions::default()).unwrap();
+    let errs = l.lint_file(&format!("{d}/.github/workflows/ci.yml"), None).unwrap();
+    assert!(errs.is_empty(), "the lock file was not linted, so the entry is not unused: {errs:?}");
+}

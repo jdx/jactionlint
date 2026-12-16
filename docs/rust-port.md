@@ -102,6 +102,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   but not checked yet (step 10).
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
+- **Unused and expired entries of "ignores".** Each run of a `Linter` starts with no state about the entries: v2
+  keeps what a run which failed (a file it could not read) or which does not report them (`--baseline-write`)
+  recorded, and the next run reports those entries too. A configuration which several repositories share (one given
+  with `--config-file`, or the user-global one) judges an entry unused only when every one of them was linted
+  completely; v2 looks at the repository which was linted last. The Actions lock file is one of the files of a
+  repository there, so an entry for it is not unused when a library call lints only the workflows, which v2
+  reports.
 - **The output of git after it exits.** The deadline of the git commands which read a repository also bounds the
   reading of their output: a process which git starts (a hook, an fsmonitor) and which keeps the pipes open makes
   the command time out at the deadline, and the port falls back as for a git that did not finish. v2 reads the pipes
