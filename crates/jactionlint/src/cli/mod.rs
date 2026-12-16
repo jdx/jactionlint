@@ -652,8 +652,9 @@ mod tests {
         }
     }
 
-    /// An external tool or `--online-report` does not change what runs no rule: v2 writes the config or prints the
-    /// facts with them, and the port stops for `--online-report` once that work is done, where v2 writes the report.
+    /// `--online-report` does not stop what runs no rule before it is done: v2 writes the config or prints the facts
+    /// with it, and the report once the work is done, so the port stops where that would be. (A tool named on the
+    /// command line is looked up first, as in v2, so it must exist.)
     #[test]
     fn not_ported_options_stop_after_the_modes_before_them() {
         let d = std::env::temp_dir().join(format!("jactionlint-cli-not-ported-{}", std::process::id()));
@@ -677,17 +678,6 @@ mod tests {
             (code, ob.text(), eb.text())
         };
         let config = d.join(".github/jactionlint.yaml");
-
-        // A tool runs with the rules only, so it does not need to exist here
-        for tool in ["--shellcheck=shellcheck", "--ruff=ruff"] {
-            let (code, out, err) = run_in(&["--init-config", tool]);
-            assert_eq!((code, err.as_str()), (EXIT_OK, ""), "{tool}: {out}");
-            assert!(config.exists(), "{tool}");
-            std::fs::remove_file(&config).unwrap();
-            let (code, out, err) = run_in(&["--export-facts", tool]);
-            assert_eq!((code, err.as_str()), (EXIT_OK, ""), "{tool}");
-            assert!(out.contains(".github/workflows/ci.yml"), "{tool}: {out}");
-        }
 
         // The report is written when the work is done
         let (code, _, err) = run_in(&["--init-config", "--online-report=report.json"]);
