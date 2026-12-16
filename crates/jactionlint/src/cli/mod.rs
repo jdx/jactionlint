@@ -668,9 +668,8 @@ mod tests {
         }
     }
 
-    /// `--online-report` does not stop what runs no rule before it is done: v2 writes the config or prints the facts
-    /// with it, and the report once the work is done, so the port stops where that would be. (A tool named on the
-    /// command line is looked up first, as in v2, so it must exist.)
+    /// `--online-report` does not change what runs no rule: v2 writes the config or prints the facts with it, and
+    /// writes the report once that work is done. (A tool named on the command line is looked up first, as in v2.)
     #[test]
     fn not_ported_options_stop_after_the_modes_before_them() {
         let d = std::env::temp_dir().join(format!("jactionlint-cli-not-ported-{}", std::process::id()));
@@ -695,15 +694,18 @@ mod tests {
         };
         let config = d.join(".github/jactionlint.yaml");
 
-        // The report is written when the work is done
-        let (code, _, err) = run_in(&["--init-config", "--online-report=report.json"]);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        // The report is written when the work is done, whatever the work was
+        let report = d.join("report.json");
+        let report_arg = format!("--online-report={}", report.display());
+        let (code, _, err) = run_in(&["--init-config", &report_arg]);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         assert!(config.exists());
-        let (code, out, err) = run_in(&["--export-facts", "--online-report=report.json"]);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        assert!(report.exists());
+        std::fs::remove_file(&report).unwrap();
+        let (code, out, err) = run_in(&["--export-facts", &report_arg]);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         assert!(out.contains(".github/workflows/ci.yml"), "{out}");
+        assert!(report.exists());
         // A mistake of the command line is still told first
         let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", "--online-report=report.json"]);
         assert_eq!(code, EXIT_USAGE, "{err}");
