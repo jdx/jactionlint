@@ -7,7 +7,7 @@ mod common;
 
 use jactionlint_runner::cli::{EXIT_ERROR, EXIT_USAGE};
 
-use common::run::{TempDir, cannot_run_steps, home_repo};
+use common::run::{TempDir, action_repo, cannot_run_steps, home_repo};
 
 /// `TestWorkspaceCopyAndInPlace`.
 #[test]
@@ -122,4 +122,20 @@ fn runs_on_of_another_os_is_skipped() {
             && out.contains("neutral labels run here"),
         "code {code}\n{out}\n{err}"
     );
+}
+
+/// A step cannot have the runner write the script of the next step through a link it left at that path in
+/// RUNNER_TEMP, onto a file of this machine that the sandbox keeps from it.
+#[test]
+fn next_script_is_not_written_through_a_link() {
+    let Some(r) = action_repo("", &[]) else { return };
+    let victim = r.base.join("victim");
+    std::fs::write(&victim, "keep\n").unwrap();
+    r.set_workflow(&format!(
+        "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - run: ln -s '{}' \"$RUNNER_TEMP/step-2.sh\"\n        shell: bash\n      - run: echo second-ran\n        shell: bash\n",
+        victim.display()
+    ));
+    let out = r.must_run(0, &[]);
+    assert!(out.contains("second-ran"), "{out}");
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "the script was written through the link\n{out}");
 }

@@ -103,8 +103,9 @@ impl JobRun {
             summary: join2(&dir, "summary.md"),
             dir,
         };
+        // a step in a container can write to this directory, so write the files without following a link it left
         for p in f.writable() {
-            crate::util::write_file(&p, b"", 0o600)?;
+            crate::util::write_new_file(&p, b"", 0o600)?;
         }
         if std::fs::metadata(&f.event).is_err() {
             let ev = match self.env.contexts.get("github") {
@@ -112,7 +113,7 @@ impl JobRun {
                 _ => eval::Value::Null,
             };
             let b = crate::value::go_json(&ev).unwrap_or_default();
-            crate::util::write_file(&f.event, b.as_bytes(), 0o644)?;
+            crate::util::write_new_file(&f.event, b.as_bytes(), 0o644)?;
         }
         Ok(f)
     }
@@ -282,7 +283,8 @@ impl JobRun {
         }
         let script_path = join2(&self.rd.temp, &format!("{}{}", n.0.replace(' ', "-"), spec.ext));
         let body = format!("{}{script}{}", spec.prelude, spec.postlude);
-        if let Err(e) = crate::util::write_file(&script_path, body.as_bytes(), 0o600) {
+        // RUNNER_TEMP is writable by the steps, so an earlier step may have left a link at this path
+        if let Err(e) = crate::util::write_new_file(&script_path, body.as_bytes(), 0o600) {
             return fail(format!("cannot write the script: {e}"));
         }
         self.launch(n, Some(step), &pr, spec.command(&script_path), &dir, &[], emit, ctx)

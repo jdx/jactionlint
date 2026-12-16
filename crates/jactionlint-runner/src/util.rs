@@ -160,6 +160,27 @@ pub(crate) fn write_file(p: &str, data: &[u8], mode: u32) -> Result<(), String> 
     f.write_all(data).map_err(|e| path_error("write", p, &e))
 }
 
+/// Writes a new file at `p` in a directory that steps can write to: whatever a step left at that path (a link to a
+/// file of this machine, say) is removed first, and the file is created exclusively, so the write never goes through
+/// a link. A link planted again in between makes it fail instead. A directory at `p` is not removed.
+pub(crate) fn write_new_file(p: &str, data: &[u8], mode: u32) -> Result<(), String> {
+    use std::io::Write;
+    if std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()) {
+        std::fs::remove_file(p).map_err(|e| path_error("remove", p, &e))?;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut f = o.open(p).map_err(|e| path_error("open", p, &e))?;
+    f.write_all(data).map_err(|e| path_error("write", p, &e))
+}
+
 /// `strings.TrimSpace`.
 pub(crate) fn trim_space(s: &str) -> &str {
     s.trim_matches(jactionlint_workflow::ast::go_space)
@@ -218,5 +239,33 @@ mod tests {
         assert!(in_dir("/a", "/a"));
         assert!(!in_dir("/a", "/ab"));
         assert!(!in_dir("/a/b", "/a"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_new_file_does_not_follow_a_link() {
+        let d = crate::fetch::tests::TempDir::new();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let target = d.0.join("outside");
+        std::fs::write(&target, "keep").unwrap();
+        let script = d.0.join("step-2.sh");
+        std::os::unix::fs::symlink(&target, &script).unwrap();
+        write_new_file(&s(&script), b"echo hi", 0o600).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep", "the write went through the link");
+        assert!(!std::fs::symlink_metadata(&script).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "echo hi");
+        // a dangling link and a file left behind are replaced too
+        std::fs::remove_file(&script).unwrap();
+        std::os::unix::fs::symlink(d.0.join("missing"), &script).unwrap();
+        write_new_file(&s(&script), b"x", 0o600).unwrap();
+        assert!(!d.0.join("missing").exists());
+        write_new_file(&s(&script), b"y", 0o600).unwrap();
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "y");
+        // a directory is not removed
+        let sub = d.0.join("dir");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("f"), "f").unwrap();
+        assert!(write_new_file(&s(&sub), b"z", 0o600).is_err());
+        assert!(sub.join("f").exists());
     }
 }

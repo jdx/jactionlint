@@ -838,6 +838,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   jactionlint, so a workflow could read a token of the user that it was never given.
 - The upload-artifact shim refuses the artifact names `.` and `..`. In v2 they name the directory of the artifacts
   or the run directory itself, which `overwrite: true` deletes.
+- The script of a `run:` step and the files of a step (`GITHUB_ENV` and the others, the event file) are written
+  without following a link: whatever an earlier step left at that path in `RUNNER_TEMP`, or in the directory of the
+  step files that a job container mounts, is removed and the file is created anew. v2 writes through such a link,
+  so a step could have the runner overwrite a file of this machine that the sandbox keeps from it.
 
 ## Decisions
 
