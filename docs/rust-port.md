@@ -94,7 +94,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
   docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`,
   `--online-report`); `--changed-since`; and an external tool named on the command line (`--shellcheck=CMD`,
-  `--pyflakes=CMD`, `--ruff`, `--shellcheck-rcfile`). Without these options the command runs what is ported. A
+  `--pyflakes=CMD`, `--ruff`, `--shellcheck-rcfile`). So a tool stops the command when the linting would start, and
+  `--online-report` when the work is done, where v2 writes the report: `--init-config`, `--migrate-config` and
+  `--export-facts` do their work with them. Without these options the command runs what is ported. A
   config file which turns the online checks on does not stop the command: the online rules are not run.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is

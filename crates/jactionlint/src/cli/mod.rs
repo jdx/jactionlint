@@ -153,14 +153,18 @@ impl Command<'_> {
     fn run_linter(&mut self, opts: LinterOptions, r: Run) -> Result<Vec<Error>, LintError> {
         let format = opts.format.clone();
         let l = Linter::new(self.stdout.clone(), self.stderr.clone(), opts)?;
-        let stdin_only = r.args.len() == 1 && r.args[0] == "-";
-
-        if let Some(t) = r.tools {
-            return Err(not_ported(t));
-        }
-        if r.online_report {
+        let online_report = r.online_report;
+        let res = self.run_with(&l, &format, r)?;
+        // v2 writes the report when the work is done, whatever the work was, so this is where it stops
+        if online_report {
             return Err(not_ported("--online-report"));
         }
+        Ok(res)
+    }
+
+    fn run_with(&mut self, l: &Linter, format: &str, r: Run) -> Result<Vec<Error>, LintError> {
+        let stdin_only = r.args.len() == 1 && r.args[0] == "-";
+
         if r.init_config {
             l.generate_default_config("")?;
             return Ok(Vec::new());
@@ -204,6 +208,10 @@ impl Command<'_> {
                 return Err(LintError::usage("--suggest-timeouts prints the formats text and json only"));
             }
             return Err(not_ported("--suggest-timeouts"));
+        }
+        // The tools run with the rules, so what does not lint (the config, the facts) does not need them, as in v2
+        if let Some(t) = r.tools {
+            return Err(not_ported(t));
         }
         if r.online {
             return Err(not_ported("the online checks (--online or JACTIONLINT_ONLINE)"));
@@ -660,6 +668,61 @@ mod tests {
             let sub = args[0];
             assert!(err.starts_with(&format!("the subcommand \"{sub}\" is not ported")), "{args:?}: {err}");
         }
+    }
+
+    /// An external tool or `--online-report` does not stop what runs no rule before it is done: v2 writes the config
+    /// or prints the facts with them (the report once the work is done), so the port stops where that work would be.
+    #[test]
+    fn not_ported_options_stop_after_the_modes_before_them() {
+        let d = std::env::temp_dir().join(format!("jactionlint-cli-not-ported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
+        std::fs::write(
+            d.join(".github/workflows/ci.yml"),
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+        )
+        .unwrap();
+        let dir = d.to_string_lossy().into_owned();
+        let run_in = |args: &[&str]| {
+            let (out, ob) = Output::buffer();
+            let (err, eb) = Output::buffer();
+            let mut stdin = std::io::empty();
+            let mut cmd = Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: dir.clone() };
+            let mut a = vec!["jactionlint".to_string()];
+            a.extend(args.iter().map(|s| s.to_string()));
+            let code = cmd.main(&a);
+            (code, ob.text(), eb.text())
+        };
+        let config = d.join(".github/jactionlint.yaml");
+
+        // A tool runs with the rules only
+        for tool in ["--shellcheck=shellcheck", "--ruff=ruff"] {
+            let (code, out, err) = run_in(&["--init-config", tool]);
+            assert_eq!((code, err.as_str()), (EXIT_OK, ""), "{tool}: {out}");
+            assert!(config.exists(), "{tool}");
+            std::fs::remove_file(&config).unwrap();
+            let (code, out, err) = run_in(&["--export-facts", tool]);
+            assert_eq!((code, err.as_str()), (EXIT_OK, ""), "{tool}");
+            assert!(out.contains(".github/workflows/ci.yml"), "{tool}: {out}");
+            let (code, _, err) = run_in(&[tool]);
+            assert_eq!(code, EXIT_FAILURE, "{tool}");
+            assert!(err.contains("integration) is not ported"), "{tool}: {err}");
+        }
+
+        // The report is written when the work is done
+        let (code, _, err) = run_in(&["--init-config", "--online-report=report.json"]);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        assert!(config.exists());
+        let (code, out, err) = run_in(&["--export-facts", "--online-report=report.json"]);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        assert!(out.contains(".github/workflows/ci.yml"), "{out}");
+        // A mistake of the command line is still told first
+        let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", "--online-report=report.json"]);
+        assert_eq!(code, EXIT_USAGE, "{err}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]
