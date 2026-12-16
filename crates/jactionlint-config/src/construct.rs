@@ -400,7 +400,8 @@ pub(crate) fn parse_duration(s: &str) -> Option<i64> {
                 return None;
             }
         }
-        d += v;
+        // Go adds in uint64, which wraps: two components of 1<<63 sum to 0, which time.ParseDuration accepts
+        d = d.wrapping_add(v);
         if d > 1 << 63 {
             return None;
         }
@@ -596,6 +597,11 @@ mod tests {
             ("5", None),
             (".s", None),
             ("1d", None),
+            ("9223372036854775807ns1ns", None),
+            ("9223372036854775808ns1ns", None),
+            // time.ParseDuration returns 0 and no error for these
+            ("9223372036854775808ns9223372036854775808ns", Some(0)),
+            ("-9223372036854775808ns9223372036854775808ns", Some(0)),
         ] {
             assert_eq!(parse_duration(s), want, "{s}");
         }
