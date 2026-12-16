@@ -3,8 +3,8 @@
 
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -142,11 +142,19 @@ impl KillTarget {
     }
 }
 
+/// What the copying of the input ended with, once it has ended.
+type InputResult = Arc<Mutex<Option<io::Result<()>>>>;
+
 /// A started command, with the threads that copy its input and output.
 pub(super) struct Started {
     child: Child,
     target: KillTarget,
+    /// The threads that copy the output.
     copiers: Vec<JoinHandle<io::Result<()>>>,
+    /// The result of the thread that copies the input, which is not joined: it can block for good in a read of an
+    /// input that never ends (a pipe whose writer stays open), and once the command has exited nothing reads what it
+    /// copies.
+    input: Option<InputResult>,
 }
 
 /// Starts a thread of the plumbing of a command. Tests make the start of a named thread fail, as it does when the
@@ -191,7 +199,13 @@ fn copy_out(mut r: impl Read + Send + 'static, w: Output) -> io::Result<JoinHand
 
 /// Copies the input to the command, as `exec.Cmd` does: an error of the reading is reported, and so is an error of
 /// the writing, but a broken pipe, which only says that the command did not read all its input (`skipStdinCopyError`).
-fn copy_in(mut input: Box<dyn Read + Send>, mut pipe: ChildStdin) -> io::Result<()> {
+/// The result goes to `done` before the pipe is closed, so it is there when a command that read to the end exits.
+fn copy_in(input: Box<dyn Read + Send>, mut pipe: ChildStdin, done: &InputResult) {
+    let r = copy_input(input, &mut pipe);
+    *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+}
+
+fn copy_input(mut input: Box<dyn Read + Send>, pipe: &mut ChildStdin) -> io::Result<()> {
     let mut buf = vec![0u8; 32 << 10];
     loop {
         let n = match input.read(&mut buf) {
@@ -297,12 +311,18 @@ impl Started {
             }
         };
         let mut copiers = Vec::new();
+        let mut input = None;
         let start = || -> io::Result<()> {
             for (r, w) in readers {
                 copiers.push(copy_out(r, w)?);
             }
-            if let (Some(input), Some(pipe)) = (io.stdin, child.stdin.take()) {
-                copiers.push(spawn_thread("sandbox-input", move || copy_in(input, pipe))?);
+            if let (Some(stdin), Some(pipe)) = (io.stdin, child.stdin.take()) {
+                let done = InputResult::default();
+                spawn_thread("sandbox-input", {
+                    let done = done.clone();
+                    move || copy_in(stdin, pipe, &done)
+                })?;
+                input = Some(done);
             }
             Ok(())
         };
@@ -315,7 +335,7 @@ impl Started {
             }
             return Err(e);
         }
-        Ok(Started { child, target, copiers })
+        Ok(Started { child, target, copiers, input })
     }
 
     /// Waits for the command, as `Run` and `RunUnrestricted` do: when the context ends first, the process group gets
@@ -357,6 +377,14 @@ impl Started {
             if let Ok(Err(e)) = c.join() {
                 copy_err.get_or_insert(e);
             }
+        }
+        // ... and of the input, which this does not wait for: a read of an input that never ends would hold up the
+        // step after its command exited, past any deadline. An error of the input that comes after the command has
+        // exited is not reported.
+        if let Some(done) = self.input.take()
+            && let Some(Err(e)) = done.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            copy_err.get_or_insert(e);
         }
         let st = st?;
         // Go reports an error of the copying only when the command otherwise succeeded: after a failure, the error of
@@ -593,6 +621,21 @@ mod tests {
         DELAY_THREADS.with(|n| n.set(Duration::ZERO));
         assert!(matches!(r, Err(RunError::Setup(_))), "{r:?}");
         assert_eq!(Arc::strong_count(&out), 1, "a thread that copies the output still runs");
+    }
+
+    /// An input that never ends, such as a pipe whose writer stays open, does not hold up the command once it has
+    /// exited.
+    #[test]
+    fn idle_input_does_not_hold_up_the_wait() {
+        let (r, w) = io::pipe().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let io = Io { stdin: Some(Box::new(r)), ..Io::default() };
+            let _ = tx.send(run_unrestricted(&Context::background(), &sh("exit 3"), io));
+        });
+        let got = rx.recv_timeout(Duration::from_secs(10));
+        drop(w);
+        assert_eq!(got.expect("the run waits for the input").unwrap(), 3);
     }
 
     /// Without the thread that watches the context, a deadline still ends the command.

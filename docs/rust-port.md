@@ -350,6 +350,10 @@ Differences from v2, on purpose or unavoidable:
 - sandbox: when the command exits, what it left in its process group is killed before the copying of its output ends.
   v2 kills it after `exec.Cmd.Wait`, which waits for that copying, so a background process that keeps the output
   open holds up the step until it exits or the context ends.
+- sandbox: once the command has exited, the copying of its input (`Io.stdin`) is not waited for; an error of the
+  input that came before is reported, one that comes later is not. `exec.Cmd.Wait` waits for it when the input is
+  not an `*os.File`, so an input that never ends (a pipe whose writer stays open) holds up the step for good, past
+  any deadline. `Io.stdin` is a reader, never passed to the command as a file, so this covers pipes too.
 - sandbox: with `--net=proxy`, the seccomp filter of Linux allows only TCP sockets on IPv4 and IPv6: a stream
   socket with the protocol 0 or `IPPROTO_TCP`. v2 refuses datagram and raw sockets only, so a step could open an
   SCTP, MPTCP or DCCP socket, whose connections Landlock does not restrict, and reach any host past the proxy.
