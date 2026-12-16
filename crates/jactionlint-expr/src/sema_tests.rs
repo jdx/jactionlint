@@ -1339,3 +1339,25 @@ fn context_availability_defaults_to_none() {
         );
     }
 }
+
+/// A JSON value nested as deep as fromJSON accepts is checked, and its type reported, without exhausting a
+/// small thread stack: the type of what is nested deeper than [`MAX_JSON_TYPE_DEPTH`] is any.
+#[test]
+fn deep_from_json_is_checked_on_a_small_stack() {
+    let depth = 10000;
+    let input = format!("startsWith(fromJSON('{}1{}'), 'a')", "[".repeat(depth), "]".repeat(depth));
+    let errs = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let mut c = ExprSemanticsChecker::new(false, None, None);
+            let (_, errs) = c.check(&parse(&input));
+            errs.iter().map(|e| e.message.clone()).collect::<Vec<_>>()
+        })
+        .unwrap()
+        .join()
+        .expect("checking the deep JSON value did not finish");
+    let levels = crate::json::MAX_JSON_TYPE_DEPTH + 1;
+    let want = format!("{}any{}", "array<".repeat(levels), ">".repeat(levels));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].contains(&want), "{}", errs[0]);
+}

@@ -31,6 +31,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Expression nesting.** An expression nested deeper than 128 levels (parentheses, `!`, arguments, indexes, chains
   of operators or of `.a` and `[0]`) is an `expression-syntax` error. Go's stacks grow, Rust's do not, and GitHub
   itself rejects expressions deeper than 50.
+- **Deep JSON in `fromJSON`.** The JSON is read up to 10,000 levels, as in v2, with the same error past that, but
+  what is nested inside more than 128 arrays or objects has the type `any`. A type thousands of levels deep would
+  exhaust the stack when a message prints it.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.

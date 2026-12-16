@@ -25,6 +25,12 @@ pub(super) enum JsonResult {
 
 const MAX_NESTING_DEPTH: usize = 10000;
 
+/// How deep the inferred type of a JSON value nests. A value inside more containers than this has the type any:
+/// the reader accepts [`MAX_NESTING_DEPTH`] levels, as v2 does, but formatting, comparing or merging a type that
+/// deep would exhaust the stack of a thread, where v2's growable goroutine stacks do not run out. The limit is
+/// the one on the nesting of an expression ([`crate::parser::MAX_NESTING`]).
+pub(crate) const MAX_JSON_TYPE_DEPTH: usize = crate::parser::MAX_NESTING;
+
 /// An error of jsontext, before it is translated to a `SyntaxError`.
 #[derive(Debug)]
 enum JErr {
@@ -409,7 +415,11 @@ impl Decoder<'_> {
             }
 
             // Finish values and close containers until a new value starts
-            while let Some(ty) = done.take() {
+            while let Some(mut ty) = done.take() {
+                // A value inside more than MAX_JSON_TYPE_DEPTH containers is any, so no deep type is ever built
+                if stack.len() > MAX_JSON_TYPE_DEPTH {
+                    ty = ExprType::Any;
+                }
                 let Some(top) = stack.last_mut() else {
                     return Ok((ty, pos));
                 };
