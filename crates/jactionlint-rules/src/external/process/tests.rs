@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
@@ -38,7 +38,7 @@ fn strs(v: &[&str]) -> Vec<String> {
 fn run_concurrently() {
     let p = Arc::new(ConcurrentProcess::new(5));
     let Some(sleep) = command(&p, "sleep") else { return };
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     for _ in 0..5 {
         sleep.run(&strs(&["0.1"]), String::new(), |r| r.map(|_| ()));
     }
@@ -289,6 +289,26 @@ fn look_path_errors_are_the_ones_of_go() {
     if let Ok(sh) = look_path("sh") {
         assert_eq!(resolve_external_command("sh -e"), Ok((sh, vec!["-e".to_string()])));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn look_path_refuses_relative_path_entries() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("jactionlint-lookpath-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let exe = d.join("tool");
+    std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let abs = d.to_string_lossy().into_owned();
+    let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+    let rel = gopath::rel(&cwd, &abs).unwrap();
+    assert_eq!(look_path_unix("tool", &abs), Ok(gopath::join(&[&abs, "tool"])));
+    // execabs: a name found through a relative directory of PATH is not run, with v2's text
+    let want = format!("tool resolves to executable in current directory (./{})", gopath::join(&[&rel, "tool"]));
+    assert_eq!(look_path_unix("tool", &format!("{rel}:{abs}")), Err(want));
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// The stderr saved of `b` when it is written in chunks of `chunk` bytes.

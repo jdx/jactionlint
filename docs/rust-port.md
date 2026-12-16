@@ -178,8 +178,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   - The runner of the commands starts a thread only once a slot is free (as many as CPUs, like v2's semaphore), and
     the findings of a command join those of its rule when the file is done, so the order does not depend on which
     process ends first; v2 sorts them the same way.
-  - On Windows, a command name is looked up on `PATH` with the extensions of `PATHEXT`, without the other rules of
-    Go's `exec.LookPath` (such as `NoDefaultCurrentDirectoryInExePath`).
+  - On Windows, `exec.LookPath` accepts a command found in the current directory when `PATH` has the same file at an
+    absolute path, which it checks with `os.SameFile`; the port compares the canonical paths of the two files.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).

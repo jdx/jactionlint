@@ -309,32 +309,41 @@ impl ExternalCommand {
     }
 }
 
-/// `exec.LookPath` (with execabs): the path of the executable. A name with a separator is the path of a file;
-/// another is looked up in the directories of `PATH`. The error is the text of Go's `*exec.Error`.
+/// `execabs.LookPath`: the path of the executable, as `exec.LookPath` finds it. A name with a separator is the path
+/// of a file; another is looked up in the directories of `PATH`. A name that resolves to a file relative to the
+/// current directory (through `.` or a relative directory of `PATH`, or on Windows the current directory itself) is
+/// an error, so that linting a checkout never runs one of its files. The error is the text of v2's error.
 pub fn look_path(file: &str) -> Result<String, String> {
-    let err = |why: String| format!("exec: {}: {why}", go_quote(file));
     #[cfg(windows)]
     {
-        return look_path_windows(file).map_err(err);
+        use jactionlint_config::golookpath::{WindowsLookEnv, look_path_windows};
+        look_path_windows(file, &WindowsLookEnv::of_process()).map_err(|e| e.execabs_text(file))
     }
     #[cfg(not(windows))]
     {
-        if file.contains('/') {
-            return find_executable(file).map(|_| file.to_string()).map_err(err);
-        }
-        let path = std::env::var("PATH").unwrap_or_default();
-        for dir in path.split(':') {
-            let dir = if dir.is_empty() { "." } else { dir };
-            let p = gopath::join(&[dir, file]);
-            if find_executable(&p).is_ok() {
-                if !gopath::is_abs(&p) {
-                    return Err(err("cannot run executable found relative to current directory".to_string()));
-                }
-                return Ok(p);
-            }
-        }
-        Err(err("executable file not found in $PATH".to_string()))
+        look_path_unix(file, &std::env::var("PATH").unwrap_or_default())
     }
+}
+
+/// `exec.LookPath` of Unix with the directories of `PATH` given, and the check of execabs.
+#[cfg(not(windows))]
+fn look_path_unix(file: &str, path: &str) -> Result<String, String> {
+    let err = |why: String| format!("exec: {}: {why}", go_quote(file));
+    if file.contains('/') {
+        return find_executable(file).map(|_| file.to_string()).map_err(err);
+    }
+    for dir in path.split(':') {
+        let dir = if dir.is_empty() { "." } else { dir };
+        let p = gopath::join(&[dir, file]);
+        if find_executable(&p).is_ok() {
+            if !gopath::is_abs(&p) {
+                // exec.ErrDot, which execabs turns into its own error
+                return Err(jactionlint_config::golookpath::rel_error(file, &p));
+            }
+            return Ok(p);
+        }
+    }
+    Err(err("executable file not found in $PATH".to_string()))
 }
 
 /// `findExecutable` of os/exec: the file exists, is not a directory and may be executed.
@@ -354,35 +363,6 @@ fn find_executable(file: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// `exec.LookPath` of Windows: the extensions of `PATHEXT` are tried, in the working directory first.
-#[cfg(windows)]
-fn look_path_windows(file: &str) -> Result<String, String> {
-    let exts: Vec<String> = std::env::var("PATHEXT")
-        .unwrap_or_else(|_| ".com;.exe;.bat;.cmd".to_string())
-        .split(';')
-        .filter(|e| !e.is_empty())
-        .map(|e| if e.starts_with('.') { e.to_lowercase() } else { format!(".{}", e.to_lowercase()) })
-        .collect();
-    let find = |p: &str| -> Option<String> {
-        let has_ext = std::path::Path::new(p)
-            .extension()
-            .is_some_and(|e| exts.contains(&format!(".{}", e.to_string_lossy().to_lowercase())));
-        if has_ext && std::fs::metadata(p).is_ok_and(|m| !m.is_dir()) {
-            return Some(p.to_string());
-        }
-        exts.iter().map(|e| format!("{p}{e}")).find(|c| std::fs::metadata(c).is_ok_and(|m| !m.is_dir()))
-    };
-    if file.contains(['/', '\\', ':']) {
-        return find(file).ok_or_else(|| "file does not exist".to_string());
-    }
-    for dir in std::env::var("PATH").unwrap_or_default().split(';').filter(|d| !d.is_empty()) {
-        if let Some(p) = find(&std::path::Path::new(dir).join(file).to_string_lossy()) {
-            return Ok(p);
-        }
-    }
-    Err("executable file not found in %PATH%".to_string())
 }
 
 #[cfg(test)]
