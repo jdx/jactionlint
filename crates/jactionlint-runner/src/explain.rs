@@ -54,7 +54,7 @@ From a Mac or a Windows machine, --container runs the ubuntu-* cells in a Linux 
     Reason {
         id: "container-option-refused",
         title: "A container option was refused",
-        text: r#"The options: string of a container or service is not passed to the container engine as it is. It is checked against a list of options that limit resources, set health checks and users. Options that would widen access (--privileged, --cap-add, -v or --mount of a host path, --network host, --pid, --device, --security-opt, -p) are refused, and so are options that are not on the list.
+        text: r#"The options: string of a container or service is not passed to the container engine as it is. It is checked against a list of options that limit resources, set health checks and users. Options that would widen access (--privileged, --cap-add, -v or --mount of a host path, --network host, --pid, --device, --security-opt, -p) are refused, and so are options that are not on the list. -e NAME (or --env NAME) without =VALUE is refused too: the container engine would copy NAME from the environment of jactionlint, which holds what the job is not given.
 
 --unsafe-container-options passes the string through unchanged."#,
     },

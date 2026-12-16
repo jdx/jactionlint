@@ -833,6 +833,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
 - The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
   own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
+- `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
+  `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
+  jactionlint, so a workflow could read a token of the user that it was never given.
 
 ## Decisions
 

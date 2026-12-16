@@ -369,6 +369,7 @@ pub fn parse_options(opts: &str, unsafe_: bool) -> Result<Vec<String>, String> {
         }
         let opt = allowed(name);
         if opt.is_none() && !short.is_empty() && allowed(short) == Some(true) {
+            check_env_value(short, &w[2..])?;
             out.push(w.clone());
             i += 1;
             continue;
@@ -384,11 +385,27 @@ pub fn parse_options(opts: &str, unsafe_: bool) -> Result<Vec<String>, String> {
                 return Err(format!("the container option {name} needs a value"));
             }
             i += 1;
+            check_env_value(name, &words[i])?;
             out.push(words[i].clone());
+        } else if has_eq {
+            check_env_value(name, w.split_once('=').map_or("", |(_, v)| v))?;
         }
         i += 1;
     }
     Ok(out)
+}
+
+/// Refuses `--env NAME` and `-e NAME` without `=VALUE`: the engine then copies the variable from its own
+/// environment, which is the environment of jactionlint (a token of the user, say), not the scrubbed one of the job.
+/// Podman also takes a pattern such as `-e 'AWS_*'` there. v2 passes such an option through.
+fn check_env_value(name: &str, value: &str) -> Result<(), String> {
+    if (name == "--env" || name == "-e") && !value.contains('=') {
+        return Err(format!(
+            "the container option {name} {value} is refused: without =VALUE the container engine copies {value} from the environment of jactionlint; write {name} {value}=VALUE (--unsafe-container-options allows it){}",
+            explain_ref("container-option-refused")
+        ));
+    }
+    Ok(())
 }
 
 /// `hardening`: the arguments every container of jactionlint gets: no capability beyond what a root userland needs,

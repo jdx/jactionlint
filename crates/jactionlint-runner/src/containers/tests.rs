@@ -64,6 +64,34 @@ fn option_messages() {
 }
 
 #[test]
+fn env_options_need_a_value() {
+    // without =VALUE the engine copies the variable from the environment of jactionlint
+    for opts in [
+        "-e GITHUB_TOKEN",
+        "--env GITHUB_TOKEN",
+        "--env=GITHUB_TOKEN",
+        "-e=GITHUB_TOKEN",
+        "-eGITHUB_TOKEN",
+        "-e 'AWS_*'",
+    ] {
+        match parse_options(opts, false) {
+            Err(err) if err.contains("is refused: without =VALUE") => {}
+            r => panic!("{opts:?}: {r:?}"),
+        }
+    }
+    assert_eq!(
+        parse_options("-e GITHUB_TOKEN", false).unwrap_err(),
+        "the container option -e GITHUB_TOKEN is refused: without =VALUE the container engine copies GITHUB_TOKEN from the environment of jactionlint; write -e GITHUB_TOKEN=VALUE (--unsafe-container-options allows it) (jactionlint run --explain container-option-refused)"
+    );
+    for opts in ["-e A=1", "--env A=", "--env=A=1", "-e=A=1", "-eA=1", "-e A=b=c"] {
+        assert_eq!(parse_options(opts, false).unwrap().concat(), opts.replace(' ', ""), "{opts:?}");
+    }
+    // other options with = in their value are not affected
+    assert_eq!(parse_options("--label=a --hostname h", false).unwrap(), ["--label=a", "--hostname", "h"]);
+    assert_eq!(parse_options("-e GITHUB_TOKEN", true).unwrap(), ["-e", "GITHUB_TOKEN"]);
+}
+
+#[test]
 fn shell_words() {
     let ok = |s: &str| shellwords::parse(s).unwrap();
     assert_eq!(ok(""), Vec::<String>::new());
