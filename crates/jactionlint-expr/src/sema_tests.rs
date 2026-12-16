@@ -715,6 +715,15 @@ fn expr_semantics_check_error() {
             &["broken JSON string is passed to fromJSON() at offset 12"],
         ),
         err(
+            "invalid JSON escape before a character of more than one byte",
+            r#"fromJSON('"a\é"') || fromJSON('"a\日b"') || fromJSON('"a\qb"')"#,
+            &[
+                r#"broken JSON string is passed to fromJSON() at offset 4: invalid escape sequence "\\\xc3" in string"#,
+                r#"broken JSON string is passed to fromJSON() at offset 4: invalid escape sequence "\\\xe6" in string"#,
+                "broken JSON string is passed to fromJSON() at offset 4: invalid escape sequence `\\q` in string",
+            ],
+        ),
+        err(
             "case() with too few arguments",
             "case() || case(true) || case(true, 'a')",
             &[

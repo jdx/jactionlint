@@ -265,6 +265,8 @@ impl Decoder<'_> {
                         n += 6;
                     }
                     _ => {
+                        // jsonwire takes b[n:n+2], so the escape keeps only the first byte of a character that
+                        // is longer, as in v2: `"a\é"` is `invalid escape sequence "\\\xc3" in string`
                         let end = n + 1 + utf8_len_at(b, n + 1).min(1);
                         return Err((pos + n, invalid_escape(&b[n..end])));
                     }
