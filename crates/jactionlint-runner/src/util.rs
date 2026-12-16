@@ -294,6 +294,65 @@ impl BeneathDir {
         self.remove_all_c(&c_name(name)?)
     }
 
+    /// Opens `rel` (a `/`-separated path; `.` or "" is this directory, opened again) under this directory as
+    /// [`BeneathDir::open`] opens it under a root: each name must be a directory and not a link, and with `create`
+    /// a missing one is made.
+    pub(crate) fn open_beneath(&self, rel: &str, create: bool) -> std::io::Result<BeneathDir> {
+        let mut d: Option<BeneathDir> = None;
+        for n in rel.split('/').filter(|n| !n.is_empty() && *n != ".") {
+            let next = d.as_ref().unwrap_or(self).subdir(n, create)?;
+            d = Some(next);
+        }
+        match d {
+            Some(d) => Ok(d),
+            None => Ok(BeneathDir(self.0.try_clone()?)),
+        }
+    }
+
+    /// Opens the regular file `name` of the directory for reading and writing, without following a link, without
+    /// blocking on a named pipe and without truncating it: created with `mode` (less the umask) when it does not
+    /// exist; with `excl` it must not. Whatever is not a regular file is refused.
+    pub(crate) fn open_rw(&self, name: &str, mode: u32, excl: bool) -> std::io::Result<std::fs::File> {
+        check_name(name)?;
+        let mut flags = libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        if excl {
+            flags |= libc::O_EXCL;
+        }
+        let f = std::fs::File::from(open_at(Some(&self.0), name, flags, mode)?);
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        Ok(f)
+    }
+
+    /// `os.Rename` of `from` to `to`, both names in the directory: a link at either is renamed or replaced, not
+    /// followed.
+    pub(crate) fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        check_name(from)?;
+        check_name(to)?;
+        let (f, t) = (c_name(from)?, c_name(to)?);
+        let fd = self.0.as_raw_fd();
+        // SAFETY: a valid descriptor and C strings; the result is checked
+        if unsafe { libc::renameat(fd, f.as_ptr(), fd, t.as_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Whether `name` in the directory is a regular file; a link is not followed, so it is not one.
+    pub(crate) fn is_file(&self, name: &str) -> bool {
+        use std::os::fd::AsRawFd;
+        let Ok(c) = c_name(name) else { return false };
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: a valid descriptor, C string and buffer; the result is checked
+        if unsafe { libc::fstatat(self.0.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            return false;
+        }
+        // SAFETY: fstatat filled it
+        unsafe { st.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFREG
+    }
+
     fn remove_all_c(&self, c: &std::ffi::CStr) -> std::io::Result<()> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let fd = self.0.as_raw_fd();

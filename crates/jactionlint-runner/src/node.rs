@@ -15,9 +15,11 @@ use sha2::{Digest, Sha256};
 use crate::archive::{self, GzReader, TarReader};
 use crate::ctx::Context;
 use crate::fetch::{
-    CtxReader, RemoveOnDrop, absolute, clean_path, copy_to_file, create_file, get, http_client, in_dir, is_abs_link,
-    link_inside, make_parent, mkdir_temp, os_text, path_error, random_suffix, status_text, symlink,
+    CtxReader, absolute, clean_path, copy_to_file, get, http_client, in_dir, is_abs_link, link_inside, os_text,
+    path_error, random_suffix, status_text,
 };
+#[cfg(not(unix))]
+use crate::fetch::{RemoveOnDrop, create_file, make_parent, mkdir_temp, symlink};
 use crate::platform::Platform;
 
 /// `nodeDist`: where Node.js is downloaded from.
@@ -187,6 +189,13 @@ pub fn latest_node(ctx: &Context, major: i64) -> Result<String, String> {
 
 /// `installNode` downloads node-v<ver>-<os>-<arch>.tar.gz, verifies its SHA-256 against SHASUMS256.txt of the
 /// release, and unpacks it to <tools>/node/<ver>/<arch>.
+///
+/// Steps can write the tool cache, so on Unix the download, the unpacking, the lock and the publication all go
+/// through a handle on `node/<ver>` opened from `tools` one name at a time without following a link, and every name
+/// beneath it is opened without following one either: a link that a step put in the place of `node`, of `node/<ver>`
+/// or of a directory being unpacked makes the installation fail instead of writing into, or removing, a directory of
+/// this machine, and an `<arch>` that is a link is removed, not what it leads to. v2 makes, removes and renames these
+/// paths by name, through such links.
 pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &str) -> Result<PathBuf, String> {
     let file = format!("node-v{ver}-{goos}-{arch}.tar.gz");
     let dist = node_dist();
@@ -204,18 +213,46 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
     }
     let dest = clean_path(&tools.join("node").join(ver).join(arch));
     let parent = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
-    crate::util::create_dir_all(&parent).map_err(|e| path_error("mkdir", &parent, &e))?;
-    let (tmp_path, mut tmp) = loop {
-        let p = parent.join(format!(".download-{}", random_suffix()));
-        match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
-            Ok(f) => break (p, f),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(path_error("open", &p, &e)),
+    let url = format!("{dist}/v{ver}/{file}");
+    #[cfg(unix)]
+    install_beneath(ctx, tools, ver, arch, &parent, &url, &file, &want)?;
+    #[cfg(not(unix))]
+    {
+        crate::util::create_dir_all(&parent).map_err(|e| path_error("mkdir", &parent, &e))?;
+        let (tmp_path, mut tmp) = loop {
+            let p = parent.join(format!(".download-{}", random_suffix()));
+            match fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
+                Ok(f) => break (p, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(path_error("open", &p, &e)),
+            }
+        };
+        let _remove_tmp = RemoveFileOnDrop(tmp_path.clone());
+        download_checked(ctx, &url, &file, &want, &mut tmp, &tmp_path)?;
+        let stage = RemoveOnDrop(mkdir_temp(&parent, ".unpack-")?);
+        unpack_node(&mut tmp, &stage.0)?;
+        if fs::metadata(stage.0.join("bin").join("node")).is_err() {
+            return Err("the Node.js archive has no bin/node".to_string());
         }
-    };
-    let _remove_tmp = RemoveFileOnDrop(tmp_path.clone());
-    let resp = get(ctx, http_client()?, &format!("{dist}/v{ver}/{file}"), &[])
-        .map_err(|e| format!("cannot download {file}: {e}"))?;
+        crate::fetch::write_marker(&stage.0)?;
+        // The tool cache is shared between jobs and runs: a release that another one installed meanwhile is kept,
+        // since a job may be running it, and this download is dropped.
+        crate::fetch::publish(&stage.0, &dest, &parent)?;
+    }
+    Ok(dest.join("bin").join("node"))
+}
+
+/// Downloads `url` (the archive `file`) into `tmp` (at `tmp_path`), checks it against the SHA-256 `want` and seeks
+/// back to its start.
+fn download_checked(
+    ctx: &Context,
+    url: &str,
+    file: &str,
+    want: &str,
+    tmp: &mut fs::File,
+    tmp_path: &Path,
+) -> Result<(), String> {
+    let resp = get(ctx, http_client()?, url, &[]).map_err(|e| format!("cannot download {file}: {e}"))?;
     if resp.status() != 200 {
         return Err(format!("cannot download {file}: {}", status_text(resp.status())));
     }
@@ -231,7 +268,7 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
         };
         h.update(&buf[..n]);
         tmp.write_all(&buf[..n])
-            .map_err(|e| format!("cannot download {file}: {}", path_error("write", &tmp_path, &e)))?;
+            .map_err(|e| format!("cannot download {file}: {}", path_error("write", tmp_path, &e)))?;
     }
     let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != want {
@@ -239,21 +276,91 @@ pub fn install_node(ctx: &Context, tools: &Path, ver: &str, goos: &str, arch: &s
             "the checksum of {file} is {got}, not the {want} that nodejs.org lists: refusing to run it"
         ));
     }
-    tmp.seek(std::io::SeekFrom::Start(0)).map_err(|e| path_error("seek", &tmp_path, &e))?;
-    let stage = RemoveOnDrop(mkdir_temp(&parent, ".unpack-")?);
-    unpack_node(&mut tmp, &stage.0)?;
-    if fs::metadata(stage.0.join("bin").join("node")).is_err() {
-        return Err("the Node.js archive has no bin/node".to_string());
-    }
-    crate::fetch::write_marker(&stage.0)?;
-    // The tool cache is shared between jobs and runs: a release that another one installed meanwhile is kept, since
-    // a job may be running it, and this download is dropped.
-    crate::fetch::publish(&stage.0, &dest, &parent)?;
-    Ok(dest.join("bin").join("node"))
+    tmp.seek(std::io::SeekFrom::Start(0)).map_err(|e| path_error("seek", tmp_path, &e))?;
+    Ok(())
 }
 
+/// The Unix part of [`install_node`]: everything happens in `node/<ver>` (`parent`), opened from `tools` without
+/// following a link.
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+fn install_beneath(
+    ctx: &Context,
+    tools: &Path,
+    ver: &str,
+    arch: &str,
+    parent: &Path,
+    url: &str,
+    file: &str,
+    want: &str,
+) -> Result<(), String> {
+    use crate::util::BeneathDir;
+    let d = BeneathDir::open(&tools.to_string_lossy(), &format!("node/{ver}"), true)
+        .map_err(|e| path_error("mkdir", parent, &e))?;
+    let (tmp_name, mut tmp) = loop {
+        let n = format!(".download-{}", random_suffix());
+        match d.open_rw(&n, 0o600, true) {
+            Ok(f) => break (n, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(path_error("open", &parent.join(&n), &e)),
+        }
+    };
+    let _remove_tmp = RemoveBeneathOnDrop(&d, tmp_name.clone());
+    download_checked(ctx, url, file, want, &mut tmp, &parent.join(&tmp_name))?;
+    let stage_name = loop {
+        let n = format!(".unpack-{}", random_suffix());
+        match d.make_dir(&n) {
+            Ok(()) => break n,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(path_error("mkdir", &parent.join(&n), &e)),
+        }
+    };
+    let _remove_stage = RemoveBeneathOnDrop(&d, stage_name.clone());
+    let stage_path = parent.join(&stage_name);
+    let stage = d.open_beneath(&stage_name, false).map_err(|e| path_error("open", &stage_path, &e))?;
+    unpack_node_beneath(&mut tmp, &stage, &stage_path)?;
+    if !stage.open_beneath("bin", false).is_ok_and(|b| b.exists("node").unwrap_or(false)) {
+        return Err("the Node.js archive has no bin/node".to_string());
+    }
+    // whatever the archive put at the name of the marker is removed first and never written through
+    const MARKER: &str = ".jactionlint-complete";
+    stage.remove(MARKER);
+    stage.create_file(MARKER, 0o644, true).map_err(|e| path_error("open", &stage_path.join(MARKER), &e))?;
+    drop(stage);
+    // The tool cache is shared between jobs and runs: a release that another one installed meanwhile is kept, since
+    // a job may be running it, and this download is dropped.
+    let lock = d.open_rw(".lock", 0o600, false).map_err(|e| path_error("open", &parent.join(".lock"), &e))?;
+    let _lock = crate::cache::lock_file(lock).map_err(|e| path_error("flock", &parent.join(".lock"), &e))?;
+    let complete = || d.open_beneath(arch, false).is_ok_and(|a| a.is_file(MARKER));
+    if complete() {
+        return Ok(()); // another job finished first
+    }
+    // an interrupted earlier attempt, or a link that a step put there: removed, not followed
+    d.remove_all(arch).map_err(|e| path_error("unlinkat", &parent.join(arch), &e))?;
+    if let Err(e) = d.rename(&stage_name, arch) {
+        if complete() {
+            return Ok(()); // another run finished first
+        }
+        return Err(format!("rename {} {}: {}", stage_path.display(), parent.join(arch).display(), os_text(&e)));
+    }
+    Ok(())
+}
+
+/// Removes a name of a directory handle, and what it holds, when it goes out of scope, without following a link.
+#[cfg(unix)]
+struct RemoveBeneathOnDrop<'a>(&'a crate::util::BeneathDir, String);
+
+#[cfg(unix)]
+impl Drop for RemoveBeneathOnDrop<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.remove_all(&self.1);
+    }
+}
+
+#[cfg(not(unix))]
 struct RemoveFileOnDrop(PathBuf);
 
+#[cfg(not(unix))]
 impl Drop for RemoveFileOnDrop {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -274,6 +381,71 @@ pub fn http_get(ctx: &Context, url: &str, limit: u64) -> Result<Vec<u8>, String>
 /// `unpackNode` extracts the release tarball without its top-level directory. Symlinks (npm, npx, corepack) stay
 /// inside.
 pub fn unpack_node(r: impl Read, dst: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::util::create_dir_all(dst).map_err(|e| path_error("mkdir", dst, &e))?;
+        let d = crate::util::BeneathDir::open(&dst.to_string_lossy(), "", false)
+            .map_err(|e| path_error("open", dst, &e))?;
+        unpack_node_beneath(r, &d, dst)
+    }
+    #[cfg(not(unix))]
+    {
+        unpack_entries(r, dst, |h, _name, target, tr| match h.typeflag {
+            archive::TYPE_DIR => crate::util::create_dir_all(target).map_err(|e| path_error("mkdir", target, &e)),
+            archive::TYPE_REG => {
+                make_parent(target)?;
+                let mode = if h.mode & 0o111 != 0 { 0o755 } else { 0o644 };
+                let mut f = create_file(target, mode)?;
+                copy_to_file(tr, &mut f, target).map(drop)
+            }
+            archive::TYPE_SYMLINK => {
+                make_parent(target)?;
+                let _ = fs::remove_file(target);
+                symlink(&h.linkname, target)
+            }
+            _ => Ok(()),
+        })
+    }
+}
+
+/// [`unpack_node`] into the directory handle `d` (at `dst`): every directory of an entry is opened (or made) one
+/// name at a time without following a link, and files and links are made in it without following a link, so a link
+/// that a step put in the place of a directory being unpacked makes the unpacking fail instead of writing through it.
+#[cfg(unix)]
+fn unpack_node_beneath(r: impl Read, d: &crate::util::BeneathDir, dst: &Path) -> Result<(), String> {
+    unpack_entries(r, dst, |h, name, target, tr| {
+        let (dir, base) = match name.rfind('/') {
+            Some(i) => (&name[..i], &name[i + 1..]),
+            None => ("", name),
+        };
+        let parent = target.parent().unwrap_or(target);
+        match h.typeflag {
+            archive::TYPE_DIR => d.open_beneath(name, true).map(drop).map_err(|e| path_error("mkdir", target, &e)),
+            archive::TYPE_REG => {
+                let dd = d.open_beneath(dir, true).map_err(|e| path_error("mkdir", parent, &e))?;
+                let mode = if h.mode & 0o111 != 0 { 0o755 } else { 0o644 };
+                let mut f = dd.create_file(base, mode, false).map_err(|e| path_error("open", target, &e))?;
+                copy_to_file(tr, &mut f, target).map(drop)
+            }
+            archive::TYPE_SYMLINK => {
+                let dd = d.open_beneath(dir, true).map_err(|e| path_error("mkdir", parent, &e))?;
+                dd.remove(base);
+                dd.symlink(&h.linkname, base)
+                    .map_err(|e| format!("symlink {} {}: {}", h.linkname, target.display(), os_text(&e)))
+            }
+            _ => Ok(()),
+        }
+    })
+}
+
+/// The walk of [`unpack_node`]: calls `f` with each entry of the archive whose path stays in `dst` once its
+/// top-level directory is dropped (the header, that path, the path under `dst` and the archive to read its content
+/// from). The links that are absolute or that lead out of `dst` are skipped.
+fn unpack_entries<R: Read>(
+    r: R,
+    dst: &Path,
+    mut f: impl FnMut(&archive::Header, &str, &Path, &mut TarReader<GzReader<R>>) -> Result<(), String>,
+) -> Result<(), String> {
     let gz = GzReader::new(r).map_err(|e| e.to_string())?;
     let mut tr = TarReader::new(gz);
     let root = absolute(dst);
@@ -291,24 +463,12 @@ pub fn unpack_node(r: impl Read, dst: &Path) -> Result<(), String> {
         if !in_dir(&root, &target) {
             return Err(unsafe_path());
         }
-        match h.typeflag {
-            archive::TYPE_DIR => crate::util::create_dir_all(&target).map_err(|e| path_error("mkdir", &target, &e))?,
-            archive::TYPE_REG => {
-                make_parent(&target)?;
-                let mode = if h.mode & 0o111 != 0 { 0o755 } else { 0o644 };
-                let mut f = create_file(&target, mode)?;
-                copy_to_file(&mut tr, &mut f, &target)?;
-            }
-            archive::TYPE_SYMLINK => {
-                if is_abs_link(&h.linkname) || !link_inside(&root, &target, &h.linkname) {
-                    continue;
-                }
-                make_parent(&target)?;
-                let _ = fs::remove_file(&target);
-                symlink(&h.linkname, &target)?;
-            }
-            _ => {}
+        if h.typeflag == archive::TYPE_SYMLINK
+            && (is_abs_link(&h.linkname) || !link_inside(&root, &target, &h.linkname))
+        {
+            continue;
         }
+        f(&h, name, &target, &mut tr)?;
     }
     Ok(())
 }

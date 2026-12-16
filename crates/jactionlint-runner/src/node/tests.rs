@@ -212,3 +212,97 @@ fn unpack_node_refuses_escapes() {
     let dst = TempDir::new();
     assert_eq!(unpack_node(&z[..], &dst.0).unwrap_err(), r#"unsafe path "../evil" in the Node.js archive"#);
 }
+
+/// Steps can write the tool cache, so a link that one put in the place of `node`, `node/<ver>` or `node/<ver>/<arch>`
+/// must not make an installation write into, or remove, a directory of this machine: a link above `<arch>` makes it
+/// fail, and a link at `<arch>` is replaced, not followed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn node_install_does_not_follow_links_in_the_tool_cache() {
+    let ver = "20.98.0";
+    let host = host_platform();
+    let arch = host.node_arch();
+    let file = format!("node-v{ver}-{}-{arch}.tar.gz", host.node_os());
+    let top = file.trim_end_matches(".tar.gz").to_string();
+    let script = format!("#!/bin/sh\necho v{ver}\n");
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    let h = Header {
+        typeflag: archive::TYPE_REG,
+        name: format!("{top}/bin/node"),
+        size: script.len() as i64,
+        mode: 0o755,
+        ..Header::default()
+    };
+    tw.write_header(&h).unwrap();
+    tw.write_all(script.as_bytes()).unwrap();
+    let tarball = tw.finish().unwrap().finish().unwrap();
+    let sum: String = Sha256::digest(&tarball).iter().map(|b| format!("{b:02x}")).collect();
+    let srv = {
+        let file = file.clone();
+        TestServer::new(move |r| {
+            let p = r.path.as_str();
+            if p == format!("/v{ver}/SHASUMS256.txt") {
+                (200, vec![], format!("{sum}  {file}\n").into_bytes())
+            } else if p == format!("/v{ver}/{file}") {
+                (200, vec![], tarball.clone())
+            } else {
+                (404, vec![], vec![])
+            }
+        })
+    };
+    let _d = Dist::set(&srv.url);
+    let ctx = Context::background();
+    // a directory of this machine, with a directory of the name of the architecture and no marker in it
+    let host_dir = TempDir::new();
+    fs::create_dir_all(host_dir.0.join(&arch)).unwrap();
+    fs::write(host_dir.0.join(&arch).join("precious"), "keep").unwrap();
+    let untouched = || {
+        assert_eq!(fs::read_to_string(host_dir.0.join(&arch).join("precious")).unwrap(), "keep");
+        let names: Vec<_> = fs::read_dir(&host_dir.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from(&arch)], "the installation wrote into the directory");
+    };
+    let install = |tools: &Path| install_node(&ctx, tools, ver, &host.node_os(), &arch);
+
+    // node/<ver> is a link
+    let tools = TempDir::new();
+    fs::create_dir_all(tools.0.join("node")).unwrap();
+    std::os::unix::fs::symlink(&host_dir.0, tools.0.join("node").join(ver)).unwrap();
+    let err = install(&tools.0).unwrap_err();
+    assert!(err.contains("is a symbolic link"), "{err}");
+    untouched();
+
+    // node is a link
+    let tools = TempDir::new();
+    fs::create_dir_all(host_dir.0.join(&arch).join(ver)).unwrap();
+    std::os::unix::fs::symlink(host_dir.0.join(&arch), tools.0.join("node")).unwrap();
+    let err = install(&tools.0).unwrap_err();
+    assert!(err.contains("is a symbolic link"), "{err}");
+    fs::remove_dir(host_dir.0.join(&arch).join(ver)).unwrap();
+    untouched();
+
+    // node/<ver>/<arch> is a link: the link is replaced by the installation
+    let tools = TempDir::new();
+    fs::create_dir_all(tools.0.join("node").join(ver)).unwrap();
+    let dest = tools.0.join("node").join(ver).join(&arch);
+    std::os::unix::fs::symlink(host_dir.0.join(&arch), &dest).unwrap();
+    let bin = install(&tools.0).unwrap();
+    untouched();
+    assert!(fs::symlink_metadata(&dest).unwrap().is_dir(), "the link was not replaced");
+    assert_eq!(node_version_of(&bin).unwrap(), format!("v{ver}"));
+}
+
+/// A directory being unpacked that a step replaced by a link is not written through.
+#[cfg(unix)]
+#[test]
+fn unpack_node_does_not_write_through_a_link() {
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    let h = Header { typeflag: archive::TYPE_REG, name: "top/bin/node".into(), size: 1, ..Header::default() };
+    tw.write_header(&h).unwrap();
+    tw.write_all(b"x").unwrap();
+    let z = tw.finish().unwrap().finish().unwrap();
+    let (dst, outside) = (TempDir::new(), TempDir::new());
+    std::os::unix::fs::symlink(&outside.0, dst.0.join("bin")).unwrap();
+    let err = unpack_node(&z[..], &dst.0).unwrap_err();
+    assert!(err.contains("bin in its path is a symbolic link"), "{err}");
+    assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0, "the unpacking wrote through the link");
+}
