@@ -417,8 +417,8 @@ fn decode_input(c: &mut Ctor, name: &str, v: &Node) -> Option<ReusableWorkflowMe
     let mut d = Ctor::default();
     let (mut required, mut has_default, mut ty) = (false, false, String::new());
     if let Some(fields) = struct_fields(&mut d, v, "jactionlint.metadata") {
-        for (field, f) in fields {
-            match field.as_str() {
+        for (field, f) in fields.iter() {
+            match field {
                 "required" => {
                     if let Some(b) = d.bool(f) {
                         required = b;
@@ -430,6 +430,13 @@ fn decode_input(c: &mut Ctor, name: &str, v: &Node) -> Option<ReusableWorkflowMe
                 _ => {}
             }
         }
+        fields.finish(&mut d);
+    }
+    // `n.Decode` returns the error which stopped it alone (a merge which is not a mapping), which yaml.v4 reports at
+    // the node of the input as an error of `UnmarshalYAML`
+    if let Some(e) = d.failed {
+        c.custom_error(v, e);
+        return None;
     }
     if !d.errors.is_empty() {
         c.errors.extend(d.errors);
@@ -479,8 +486,8 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
         let mut d = Ctor::default();
         let mut required = false;
         if let Some(fields) = struct_fields(&mut d, &kv[1], "jactionlint.ReusableWorkflowMetadataSecret") {
-            for (field, f) in fields {
-                match field.as_str() {
+            for (field, f) in fields.iter() {
+                match field {
                     "required" => {
                         if let Some(b) = d.bool(f) {
                             required = b;
@@ -492,6 +499,12 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
                     _ => {}
                 }
             }
+            fields.finish(&mut d);
+        }
+        // The error which stopped `v.Decode` is reported at the node of the secrets, as an error of `UnmarshalYAML`
+        if let Some(e) = d.failed {
+            c.custom_error(n, e);
+            return None;
         }
         if !d.errors.is_empty() {
             c.errors.extend(d.errors);
@@ -522,14 +535,15 @@ fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
 fn decode_metadata(c: &mut Ctor, n: &Node) -> ReusableWorkflowMetadata {
     let mut m = ReusableWorkflowMetadata::default();
     let Some(fields) = struct_fields(c, n, "jactionlint.ReusableWorkflowMetadata") else { return m };
-    for (field, v) in fields {
-        match field.as_str() {
+    for (field, v) in fields.iter() {
+        match field {
             "inputs" => m.inputs = decode_inputs(c, v).unwrap_or_default(),
             "outputs" => m.outputs = decode_outputs(c, v).unwrap_or_default(),
             "secrets" => m.secrets = decode_secrets(c, v).unwrap_or_default(),
             _ => {}
         }
     }
+    fields.finish(c);
     m
 }
 
@@ -551,14 +565,19 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     if let Some(root) = doc.root.content.first()
         && let Some(fields) = struct_fields(&mut c, root, "jactionlint.workflow")
     {
-        for (field, v) in fields {
-            match field.as_str() {
+        for (field, v) in fields.iter() {
+            match field {
                 "on" => on = Some(v),
                 "permissions" => permissions = Some(v),
                 "jobs" => jobs = Some(v),
                 _ => {}
             }
         }
+        fields.finish(&mut c);
+    }
+    // A merge which is not a mapping stops the decode, and yaml.v4 returns that error alone
+    if let Some(e) = c.failed {
+        return Err(e);
     }
     c.result()?;
 
@@ -574,6 +593,9 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
             {
                 let mut c = Ctor::default();
                 let v = decode_metadata(&mut c, &kv[1]);
+                if let Some(e) = c.failed {
+                    return Err(e);
+                }
                 c.result()?;
                 m = Some(v);
             }

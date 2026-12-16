@@ -192,6 +192,40 @@ fn unmarshal_errors() {
     }
 }
 
+/// A merge (`<<`) which is not a mapping stops the decode it is in: the whole file, or the `Decode` of an input or
+/// of the secrets, whose error yaml.v4 reports at their node with the other errors. The messages are taken from v2.
+#[test]
+fn unmarshal_merge_errors() {
+    let merge = |l: usize, c: usize| {
+        format!(
+            "go-yaml load error in constructor at L{l}.C{c}: map merge requires map or sequence of maps as the value"
+        )
+    };
+    for (src, want) in [
+        ("<<: 1\non:\n  workflow_call:\n", merge(1, 5)),
+        ("on:\n  workflow_call:\n    <<: 9\n    inputs:\n      x:\n        <<: 1\n", merge(3, 9)),
+        (
+            "on:\n  workflow_call:\n    inputs:\n      x:\n        <<: 1\n        type: string\n",
+            format!("yaml: construct errors: line 5: {}", merge(5, 13)),
+        ),
+        (
+            "on:\n  workflow_call:\n    outputs: 3\n    inputs:\n      x:\n        <<: [{required: abc}, 3]\n",
+            format!(
+                "yaml: construct errors: line 3: yaml: on.workflow_call.outputs must be mapping node but scalar node \
+                 was found at line 3, column 14; line 6: {}",
+                merge(6, 31)
+            ),
+        ),
+        (
+            "on:\n  workflow_call:\n    inputs:\n      x:\n        required: abc\n    secrets:\n      s:\n        \
+             required: [1]\n        <<: 2\n",
+            format!("yaml: construct errors: line 5: cannot construct !!str `abc` into bool; line 7: {}", merge(9, 13)),
+        ),
+    ] {
+        assert_eq!(parse(src).unwrap_err(), want, "{src}");
+    }
+}
+
 #[test]
 fn unmarshal_job_permissions() {
     let m = parse("on: {workflow_call: {}}\njobs: {a: {x: 1, x: 2}, b: [1]}\n").unwrap();
