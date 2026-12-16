@@ -92,7 +92,7 @@ func (rc *RequiredCheck) UnmarshalYAML(n *yaml.Node) error {
 			out.Events, err = strs(k, v)
 			for _, e := range out.Events {
 				if err == nil && !slices.Contains(requiredCheckEvents, e) {
-					err = fmt.Errorf("unknown event %q in \"required-checks\" at line %d, column %d. available events are %s", e, v.Line, v.Column, sortedQuotes(slices.Clone(requiredCheckEvents)))
+					err = fmt.Errorf("unknown event %q in \"required-checks\" at line %d, column %d. available events are %s", e, v.Line, v.Column, sortedQuotes(requiredCheckEvents))
 				}
 			}
 		case "branches":

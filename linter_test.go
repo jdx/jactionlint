@@ -1169,3 +1169,60 @@ func TestNewLinterNilOptions(t *testing.T) {
 		t.Errorf("nil options: want %q, have %q", want, have)
 	}
 }
+
+// Files are linted in parallel and share the configuration. A file which uses an undefined configuration variable
+// lists the defined ones in its message; listing them must not reorder the shared list while other files look up
+// their variables in it, or those files report variables which are defined.
+func TestLinterConfigVariablesInParallel(t *testing.T) {
+	vars := make([]string, 0, 100)
+	for i := 100; i >= 1; i-- {
+		vars = append(vars, fmt.Sprintf("V%d", i))
+	}
+	want := slices.Clone(vars)
+
+	dir := t.TempDir()
+	files := make([]string, 0, 16)
+	for n := range 16 {
+		var b strings.Builder
+		b.WriteString("on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n")
+		for _, v := range vars {
+			fmt.Fprintf(&b, "      - run: echo ${{ vars.%s }}\n", v)
+		}
+		if n%2 == 0 {
+			fmt.Fprintf(&b, "      - run: echo ${{ vars.UNDEFINED%d }}\n", n)
+		}
+		p := filepath.Join(dir, fmt.Sprintf("workflow%d.yaml", n))
+		if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, p)
+	}
+
+	cfg := &Config{ConfigVariables: vars}
+	l, err := NewLinter(io.Discard, &LinterOptions{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errs, err := l.LintFiles(files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	undefined := 0
+	for _, e := range errs {
+		if !strings.Contains(e.Message, "undefined configuration variable") {
+			continue
+		}
+		if !strings.Contains(e.Message, `variable "undefined`) {
+			t.Errorf("a defined variable was reported: %s", e.Message)
+			continue
+		}
+		undefined++
+	}
+	if undefined != 8 {
+		t.Errorf("want 8 findings of undefined variables, have %d", undefined)
+	}
+	if !slices.Equal(cfg.ConfigVariables, want) {
+		t.Errorf("linting reordered the configuration variables: %v", cfg.ConfigVariables[:5])
+	}
+}

@@ -353,7 +353,7 @@ func (sema *ExprSemanticsChecker) reportUnknownPayloadProp(n ExprNode, path, pro
 		b.WriteString(strconv.Quote(sema.payload.events[0]))
 	} else {
 		b.WriteString(", the payload of the events ")
-		b.WriteString(sortedQuotes(append([]string(nil), sema.payload.events...)))
+		b.WriteString(sortedQuotes(sema.payload.events))
 	}
 	if s := didYouMean(prop, names); s != "" {
 		b.WriteString(". did you mean ")

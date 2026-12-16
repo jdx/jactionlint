@@ -1,6 +1,7 @@
 package jactionlint
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,18 @@ func TestQuotesSortedQuotes(t *testing.T) {
 				t.Errorf("want: %s\nhave: %s", want, have)
 			}
 		})
+	}
+}
+
+func TestQuotesSortedQuotesKeepsInput(t *testing.T) {
+	// Callers pass shared slices, such as the webhook types of AllWebhookTypes and the configuration variables
+	// which every file linted in parallel reads, so sorting must not reorder its input
+	in := []string{"piyo", "foo", "bar"}
+	if have, want := sortedQuotes(in), `"bar", "foo", "piyo"`; have != want {
+		t.Errorf("want: %s\nhave: %s", want, have)
+	}
+	if want := []string{"piyo", "foo", "bar"}; !slices.Equal(in, want) {
+		t.Errorf("sortedQuotes reordered its input: want %v, have %v", want, in)
 	}
 }
 
