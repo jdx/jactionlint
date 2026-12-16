@@ -485,8 +485,10 @@ impl Linter {
         let graph = cell.as_ref().and_then(|c| c.get());
         let root = project.as_ref().map(|p| p.root_dir()).unwrap_or(self.cwd());
         let root_abs = abs_path(root);
+        // The file is read against the working directory of the process, so its path is too. v2 resolves it against
+        // the working directory of the linter, which is another one when a library call sets it
         let rel = |p: &str| -> String {
-            let abs = self.abs_file_path(p);
+            let abs = abs_path(p);
             match gopath::rel_slash(&root_abs, &abs) {
                 Some(r) if !r.starts_with("..") => r,
                 _ => gopath::to_slash(p),

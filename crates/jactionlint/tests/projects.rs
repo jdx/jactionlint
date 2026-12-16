@@ -279,3 +279,24 @@ fn ignores_of_the_actions_lock_file_wait_for_it() {
     let errs = l.lint_file(&format!("{d}/.github/workflows/ci.yml"), None).unwrap();
     assert!(errs.is_empty(), "the lock file was not linted, so the entry is not unused: {errs:?}");
 }
+
+/// The path of a file in the facts is the one of the file read, resolved against the working directory of the process,
+/// whatever the working directory of the linter is.
+#[test]
+fn facts_paths_are_those_of_the_files_read() {
+    let d = repo_with("facts-paths", &[(".github/workflows/ci.yml", VALID_WORKFLOW), ("sub/.keep", "")]);
+    let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+    let file = jactionlint_config::gopath::join(&[&d, ".github", "workflows", "ci.yml"]);
+    let rel = jactionlint_config::gopath::rel(&cwd, &file).unwrap();
+    let opts = LinterOptions {
+        working_dir: jactionlint_config::gopath::join(&[&d, "sub"]),
+        config: Some(Config::default()),
+        ..Default::default()
+    };
+    let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+    for f in [rel, file] {
+        let facts = l.export_facts(std::slice::from_ref(&f), None).unwrap();
+        let paths: Vec<&str> = facts.workflows.iter().map(|w| w.path.as_str()).collect();
+        assert_eq!(paths, [".github/workflows/ci.yml"], "{f}");
+    }
+}

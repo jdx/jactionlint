@@ -109,6 +109,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   completely; v2 looks at the repository which was linted last. The Actions lock file is one of the files of a
   repository there, so an entry for it is not unused when a library call lints only the workflows, which v2
   reports.
+- **The paths of the facts.** `Linter::export_facts` resolves a relative path against the working directory of
+  the process, where the file is read; v2 resolves it against the working directory of the linter, so a library
+  call which sets another one gets the path of a file it did not read. The command line sets them to the same
+  directory.
 - **The output of git after it exits.** The deadline of the git commands which read a repository also bounds the
   reading of their output: a process which git starts (a hook, an fsmonitor) and which keeps the pipes open makes
   the command time out at the deadline, and the port falls back as for a git that did not finish. v2 reads the pipes
