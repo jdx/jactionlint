@@ -143,24 +143,17 @@ impl std::fmt::Display for Annotation {
 const MAX_FILE_COMMAND: u64 = 8 << 20;
 
 /// `readFileCommand`: reads a file that a step could write to, without following a symlink the step put in its
-/// place. A file that does not exist is empty.
+/// place or in the place of its directory (a step in a job container can replace both, since the directory of the
+/// step files is mounted into the container), and only when it is a regular file: a named pipe would block the
+/// runner. A file that does not exist is empty.
 pub fn read_file_command(path: &str) -> Result<String, String> {
-    let mut o = std::fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut f = match o.open(path) {
+    let replaced = |e: &io::Error| {
+        format!("cannot read {path} (a step replaced it?): {}", crate::util::path_error("open", path, e))
+    };
+    let mut f = match open_file_command(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => {
-            return Err(format!(
-                "cannot read {path} (a step replaced it?): {}",
-                crate::util::path_error("open", path, &e)
-            ));
-        }
+        Err(e) => return Err(replaced(&e)),
     };
     let st = f.metadata().map_err(|e| crate::util::path_error("stat", path, &e))?;
     if !st.is_file() {
@@ -172,6 +165,52 @@ pub fn read_file_command(path: &str) -> Result<String, String> {
         return Err(format!("{path} is larger than {MAX_FILE_COMMAND} bytes"));
     }
     Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Opens a file of a step: its directory without following a link, then the file in it without following a link
+/// and without blocking (the caller refuses what is not a regular file).
+#[cfg(unix)]
+fn open_file_command(path: &str) -> io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let (dir, name) = (crate::util::dir(path), crate::util::base(path));
+    let c = |s: &str| CString::new(s).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
+    let (cdir, cname) = (c(&dir)?, c(&name)?);
+    // SAFETY: a valid C string; the descriptor is owned below
+    let dfd =
+        unsafe { libc::open(cdir.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    if dfd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: dfd was just opened and is owned by nothing else
+    let dfd = unsafe { OwnedFd::from_raw_fd(dfd) };
+    // SAFETY: a valid descriptor and C string
+    let fd = unsafe {
+        libc::openat(
+            dfd.as_raw_fd(),
+            cname.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fd was just opened and is owned by nothing else
+    Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+/// Steps do not run on Windows. A reparse point is opened as itself, so the check for a regular file refuses a link.
+#[cfg(not(unix))]
+fn open_file_command(path: &str) -> io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    o.open(path)
 }
 
 /// `parseKeyValues`: parses the format of GITHUB_ENV, GITHUB_OUTPUT and GITHUB_STATE: `name=value` lines and
@@ -243,6 +282,43 @@ pub fn parse_key_values(text: &str) -> (Vec<String>, BTreeMap<String, String>, O
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// The files of a step are read without following a link in their place or in the place of their directory,
+    /// and only when they are regular files: a named pipe would block the runner.
+    #[cfg(unix)]
+    #[test]
+    fn read_file_command_refuses_links_and_pipes() {
+        let d = crate::fetch::tests::TempDir::new();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let victim = d.0.join("victim");
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("env"), "LEAK=host\n").unwrap();
+        let step = d.0.join("step-1");
+        std::fs::create_dir(&step).unwrap();
+        std::fs::write(step.join("env"), "A=1\n").unwrap();
+        assert_eq!(read_file_command(&s(&step.join("env"))).unwrap(), "A=1\n");
+        assert_eq!(read_file_command(&s(&step.join("missing"))).unwrap(), "");
+        assert_eq!(read_file_command(&s(&d.0.join("gone/env"))).unwrap(), "");
+        // a link in the place of the file
+        std::os::unix::fs::symlink(victim.join("env"), step.join("output")).unwrap();
+        let err = read_file_command(&s(&step.join("output"))).unwrap_err();
+        assert!(err.contains("a step replaced it?"), "{err}");
+        // a link in the place of the directory
+        let moved = d.0.join("step-2");
+        std::os::unix::fs::symlink(&victim, &moved).unwrap();
+        let err = read_file_command(&s(&moved.join("env"))).unwrap_err();
+        assert!(err.contains("a step replaced it?"), "{err}");
+        // a named pipe, with no writer: the read must not wait for one
+        let fifo = step.join("state");
+        let c = std::ffi::CString::new(s(&fifo)).unwrap();
+        // SAFETY: a valid C string
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = s(&fifo);
+        std::thread::spawn(move || tx.send(read_file_command(&p)).unwrap());
+        let r = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("reading a named pipe blocked");
+        assert!(r.unwrap_err().contains("is not a regular file"));
+    }
 
     /// `TestParseCommand`.
     #[test]

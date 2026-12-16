@@ -22,6 +22,7 @@ pub(super) const TESTS: &[super::Test] = &[
     ("runner_context_of_a_host_job", runner_context_of_a_host_job),
     ("unhealthy_service_is_removed", unhealthy_service_is_removed),
     ("failed_setup_stops_the_services", failed_setup_stops_the_services),
+    ("step_files_behind_links_are_not_used", step_files_behind_links_are_not_used),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -608,4 +609,45 @@ jobs:
     let rm = l.lines().find(|l| l.starts_with("rm -f -v ") && l.ends_with("-svc-cache"));
     assert!(rm.is_some(), "the service was not removed\n{l}");
     assert!(l.lines().any(|l| l.starts_with("network rm ")), "the network was not removed\n{l}");
+}
+
+/// A step in a job container can write to the directory of the step files. A link it leaves at the directory of a
+/// later step must not make the runner create that step's files in a directory of this machine, and a link it puts in
+/// the place of its own directory must not make the runner read files of this machine as its GITHUB_ENV.
+fn step_files_behind_links_are_not_used() {
+    let mut t = T::default();
+    let (bin, _) = fake_engine(&mut t);
+    let host = t.temp_dir();
+    let (planted, swapped) = (host.join("planted"), host.join("swapped"));
+    for d in [&planted, &swapped] {
+        std::fs::create_dir(d).unwrap();
+        std::fs::write(d.join("env"), "LEAK=host-secret\n").unwrap();
+    }
+    let wf = format!(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    container:
+      image: {DIGEST_IMAGE}
+    steps:
+      - run: ln -s '{}' "$(dirname "$GITHUB_ENV")/../step-2"
+      - run: |
+          d=$(dirname "$GITHUB_ENV")
+          mv "$d" "$d.old"
+          ln -s '{}' "$d"
+      - run: echo "leak=[$LEAK]"
+"#,
+        planted.display(),
+        swapped.display()
+    );
+    let dir = action_repo(&mut t, &wf, &[]);
+    let out = must_run(&dir, 0, &["--container-engine", &bin]);
+    has_all("the output", &out, &["leak=[]", "a step replaced it?"]);
+    assert!(!out.contains("host-secret"), "a file of this machine was read as GITHUB_ENV\n{out}");
+    assert_eq!(
+        std::fs::read_to_string(planted.join("env")).unwrap(),
+        "LEAK=host-secret\n",
+        "the files of a step were made in a directory of this machine\n{out}"
+    );
 }

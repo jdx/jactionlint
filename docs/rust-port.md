@@ -846,6 +846,12 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - A job whose containers fail to start removes everything it started: a service that starts but does not become
   healthy, and the network and services when the setup of the job container fails (an env value with a line break,
   an expression that does not evaluate). v2 leaves those running, with their published ports.
+- The files a step writes for the runner (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_PATH`,
+  `GITHUB_STEP_SUMMARY`) are read without following a link in the place of their directory either, and without
+  blocking on a named pipe, and a link left at the directory of a later step is removed before that step's files
+  are made. A step in a job container can write to that directory; v2 only refuses a link in the place of the file
+  itself, so such a step could have it read files of this machine as its environment or outputs, create the step
+  files in a directory of this machine, or hang on a pipe.
 
 ## Decisions
 

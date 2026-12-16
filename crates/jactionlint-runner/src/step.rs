@@ -93,6 +93,11 @@ impl JobRun {
     /// `newFileSet`.
     pub(crate) fn new_file_set(&self, n: &Label) -> Result<FileSet, String> {
         let dir = join2(&self.rd.files, &n.0.replace(' ', "-"));
+        // a step in a job container can write to rd.files and may have left a link to a directory of this machine
+        // at the path of a later step's directory: remove it rather than create the files there
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+            std::fs::remove_file(&dir).map_err(|e| crate::util::path_error("remove", &dir, &e))?;
+        }
         crate::util::mkdir_all(&dir)?;
         let f = FileSet {
             event: join2(&self.rd.files, "event.json"),
