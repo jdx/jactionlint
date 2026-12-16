@@ -218,23 +218,40 @@ pub const REPOSITORY_MARKERS: &[&str] = &[".git", ".jj"];
 /// directory, and a dangling link or a link to a directory, is skipped.
 ///
 /// The error is the one of reading the directory; v2 reports it as `could not read files in %q: open <dir>: <errno>`.
+/// Paths are text in the port, so a YAML file whose name is not valid UTF-8 (on Unix), which v2 lints, is an error of
+/// kind `InvalidData`, `"<path>": the path is not valid UTF-8`, as in the walk of a directory; other entries with such
+/// names are skipped as in v2.
 pub fn project_workflow_files(dir: &str) -> io::Result<Vec<String>> {
+    workflow_files(dir, true)
+}
+
+fn workflow_files(dir: &str, strict: bool) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
     for e in fs::read_dir(dir)? {
         let e = e?;
-        let n = e.file_name().to_string_lossy().to_string();
-        if !n.ends_with(".yml") && !n.ends_with(".yaml") {
+        let name = e.file_name();
+        let b = name.as_encoded_bytes();
+        if !b.ends_with(b".yml") && !b.ends_with(b".yaml") {
             continue;
         }
-        let path = gopath::join(&[dir, &n]);
         let ft = e.file_type()?;
         if ft.is_dir() {
             continue;
         }
-        if ft.is_symlink() && !fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
+        if ft.is_symlink() && !fs::metadata(e.path()).is_ok_and(|m| !m.is_dir()) {
             continue; // a dangling link or a link to a directory is no workflow file
         }
-        files.push(path);
+        let Some(n) = name.to_str() else {
+            if !strict {
+                continue;
+            }
+            let shown = gopath::join(&[dir, &name.to_string_lossy()]);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: the path is not valid UTF-8", go_quote(&shown)),
+            ));
+        };
+        files.push(gopath::join(&[dir, n]));
     }
     files.sort();
     Ok(files)
@@ -395,7 +412,8 @@ impl CallGraph {
         let mut queue: VecDeque<GraphNode> = VecDeque::new();
 
         let wf_dir = gopath::join(&[root, ".github", "workflows"]);
-        let files = project_workflow_files(&wf_dir).unwrap_or_default(); // a missing directory has no workflows
+        // A missing directory has no workflows; a file whose name is not UTF-8 is not in the graph
+        let files = workflow_files(&wf_dir, false).unwrap_or_default();
         for f in files {
             // The file is in wf_dir, so its path relative to the root is the one of wf_dir and its name
             let rel = gopath::clean(&format!(".github/workflows/{}", gopath::base(&f)));

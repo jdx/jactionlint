@@ -342,6 +342,30 @@ fn project_workflow_files_skips_dirs_and_links() {
     assert!(project_workflow_files(&format!("{}/missing", root.path())).is_err());
 }
 
+/// Paths are text: a workflow file whose name is not UTF-8 is an error, which v2 lints; other entries with such names
+/// are skipped as before, and the call graph skips the file.
+#[cfg(unix)]
+#[test]
+fn project_workflow_files_rejects_names_which_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = TempDir::new();
+    let dir = format!("{}/.github/workflows", root.path());
+    write_tree(root.path(), &[(".github/workflows/ci.yml", "x"), (".github/workflows/a\u{FFFD}.yml", "x")]);
+    let raw = |n: &[u8]| std::path::Path::new(&dir).join(std::ffi::OsStr::from_bytes(n));
+    // macOS does not allow such names
+    if std::fs::write(raw(b"notes\xff.txt"), "x").is_err() {
+        return;
+    }
+    std::fs::create_dir(raw(b"dir\xff.yml")).unwrap();
+    // The file of the replaced name is not linted in place of the other one, nor twice
+    assert_eq!(project_workflow_files(&dir).unwrap(), [format!("{dir}/a\u{FFFD}.yml"), format!("{dir}/ci.yml")]);
+    std::fs::write(raw(b"a\xff.yml"), "x").unwrap();
+    let err = project_workflow_files(&dir).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), format!("{}: the path is not valid UTF-8", go_quote(&format!("{dir}/a\u{FFFD}.yml"))));
+    assert_eq!(workflow_files(&dir, false).unwrap().len(), 2);
+}
+
 /// `writeActionTree`: an action.yml in each directory.
 fn write_action_tree(root: &str, dirs: &[&str]) {
     for d in dirs {

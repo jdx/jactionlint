@@ -1268,6 +1268,10 @@ fn project_rel(p: &Project, abs: &str) -> Option<String> {
 
 /// The error of reading the workflows directory, as v2 words it.
 fn workflow_dir_error(dir: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::InvalidData {
+        // A workflow file whose name is not UTF-8, as in the walk of a directory (`collect_workflow_files`)
+        return format!("could not read files in {}: {e}", go_quote(dir));
+    }
     format!("could not read files in {}: {}", go_quote(dir), gopath::path_error("open", dir, e))
 }
 
@@ -1520,6 +1524,34 @@ mod tests {
         std::fs::write(d.join(OsStr::from_bytes(b"a\xff.yml")), "on: push\n").unwrap();
         let err = collect_workflow_files(&ds).unwrap_err().to_string();
         assert!(err.ends_with(": the path is not valid UTF-8"), "{err}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A run of the repository stops at a workflow whose name is not UTF-8, with the error of the walk of a
+    /// directory, rather than lint the file of the replaced name (twice) or fail to read a file of that name
+    #[cfg(unix)]
+    #[test]
+    fn repository_run_rejects_names_which_are_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let d = temp_dir("repo-non-utf8");
+        let wf = d.join(".github").join("workflows");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        // macOS does not allow such names
+        if std::fs::write(wf.join(OsStr::from_bytes(b"a\xff.yml")), "on: push\n").is_err() {
+            std::fs::remove_dir_all(&d).unwrap();
+            return;
+        }
+        std::fs::write(wf.join("a\u{FFFD}.yml"), "on: push\n").unwrap();
+        let ds = d.to_string_lossy().into_owned();
+        let opts = LinterOptions { working_dir: ds.clone(), config: Some(Config::default()), ..Default::default() };
+        let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+        let wfs = gopath::join(&[&ds, ".github", "workflows"]);
+        let shown = gopath::join(&[&wfs, "a\u{FFFD}.yml"]);
+        let want =
+            format!("could not read files in {}: {}: the path is not valid UTF-8", go_quote(&wfs), go_quote(&shown));
+        assert_eq!(l.lint_repository("").unwrap_err().message, want);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
