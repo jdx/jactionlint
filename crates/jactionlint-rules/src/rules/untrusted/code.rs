@@ -84,10 +84,30 @@ pub fn command_runs_code(c: &Command) -> bool {
             }
         }
     }
+    if c.name == "find" && find_exec_runs_code(c) {
+        return true;
+    }
     if non_executing_command(&c.name) {
         return workspace_file_of(c).is_some();
     }
     true
+}
+
+/// `find -exec`, `-execdir`, `-ok` and `-okdir` start a program for each file found: `find pr -name '*.sh' -exec sh
+/// {} \;` runs the scripts. It runs code when the program may: one that is not known, a path, or a command that is
+/// not only reading files. v2 counts no `find`.
+fn find_exec_runs_code(c: &Command) -> bool {
+    let mut args = c.args.iter();
+    while let Some(a) = args.next() {
+        if a.dynamic() || !matches!(a.value.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+            continue;
+        }
+        let Some(prog) = args.next() else { return false };
+        if prog.dynamic() || prog.value.contains('/') || !non_executing_command(&prog.value) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `tarValued`: the short options of tar that take a value.
@@ -436,6 +456,11 @@ mod tests {
         assert!(command_runs_code(&first("apt-get install ./pkg.deb")));
         assert!(command_runs_code(&first("enable -f ./mod.so mod")));
         assert!(!command_runs_code(&first("enable -n test")));
+        assert!(command_runs_code(&first(r"find pr -name '*.sh' -exec sh {} \;")));
+        assert!(command_runs_code(&first(r"find pr -type f -execdir ./run {} +")));
+        assert!(command_runs_code(&first(r#"find pr -ok "$PROG" {} \;"#)));
+        assert!(!command_runs_code(&first(r"find pr -name '*.sh' -exec chmod +x {} \;")));
+        assert!(!command_runs_code(&first("find pr -name '*.sh'")));
         assert!(runs_from_other_dir(&first("python3 base/check.py pr"), "pr"));
         assert!(!runs_from_other_dir(&first("python3 pr/check.py"), "pr"));
     }
