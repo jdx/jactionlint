@@ -988,13 +988,11 @@ jobs:
     assert!(out.contains("after"), "output:\n{out}");
     let l = read_log(&log);
     let chown = l.lines().find(|l| l.contains("--entrypoint chown")).unwrap_or_default();
-    for want in
-        [" --network none ", " --label jactionlint=1 ", " --cap-drop=ALL ", " --security-opt no-new-privileges "]
-    {
+    for want in [" --network none ", " --label arbitre=1 ", " --cap-drop=ALL ", " --security-opt no-new-privileges "] {
         assert!(chown.contains(want), "the chown lacks {want:?}: {chown:?}\n{l}");
     }
     let name = chown.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_default();
-    assert!(name.starts_with("jactionlint-") && name.ends_with("-chown"), "the chown has no name: {chown:?}\n{l}");
+    assert!(name.starts_with("arbitre-") && name.ends_with("-chown"), "the chown has no name: {chown:?}\n{l}");
     assert!(l.lines().any(|l| l == format!("rm -f -v {name}")), "the container {name} was not removed\n{l}");
 }
 
@@ -1027,8 +1025,8 @@ fn docker_action_chown_is_restricted_in_docker() {
     let start = Instant::now();
     let out = must_run(&dir, 0, &["--container-engine", "docker", "--net", "open", "--in-place"]);
     let took = start.elapsed();
-    let prefix = format!("jactionlint-{}-", std::process::id());
-    let ps = docker(&["ps", "-a", "--filter", "label=jactionlint=1", "--format", "{{.Names}}"]).unwrap();
+    let prefix = format!("arbitre-{}-", std::process::id());
+    let ps = docker(&["ps", "-a", "--filter", "label=arbitre=1", "--format", "{{.Names}}"]).unwrap();
     let left: Vec<String> = String::from_utf8_lossy(&ps.stdout)
         .split_whitespace()
         .filter(|n| n.starts_with(&prefix) && n.ends_with("-chown"))

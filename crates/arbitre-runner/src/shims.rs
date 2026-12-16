@@ -116,14 +116,14 @@ static ARTIFACT_COUNTER: AtomicI64 = AtomicI64::new(0);
 
 /// `filepath.EvalSymlinks`, with Go's error text (and not a verbatim path on Windows).
 fn eval_symlinks(p: &str) -> Result<String, String> {
-    jactionlint_config::gopath::eval_symlinks(p).map_err(|e| path_error("lstat", p, &e))
+    arbitre_config::gopath::eval_symlinks(p).map_err(|e| path_error("lstat", p, &e))
 }
 
 /// `resolveInside`: resolves symlinks in p (relative to root) and reports an error when the result is not under root.
 /// The runner uses it before it reads or writes a path that a step could have turned into a link. The paths are
 /// those of `path/filepath` on the platform, as in v2: on Windows `\` separates too.
 pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
-    use jactionlint_config::gopath;
+    use arbitre_config::gopath;
     let p = if gopath::is_abs(p) { gopath::clean(p) } else { gopath::join(&[root, p]) };
     let real_root = eval_symlinks(root)?;
     // resolve the longest existing prefix, then append the rest

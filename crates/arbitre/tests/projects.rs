@@ -191,7 +191,7 @@ fn dependabot_file_is_linted_with_its_project() {
 const VALID_WORKFLOW: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
 
 /// A finding about an entry of "ignores", which these tests judge: the workflows may have findings of other rules.
-fn is_ignore_finding(e: &jactionlint_core::Error) -> bool {
+fn is_ignore_finding(e: &arbitre_core::Error) -> bool {
     e.id == "expired-ignore" || e.id == "unused-ignore"
 }
 
@@ -215,7 +215,7 @@ fn ignores_of_a_failed_run_are_not_reported_by_the_next() {
         &[
             (".github/workflows/ci.yml", VALID_WORKFLOW),
             (
-                ".github/jactionlint.yaml",
+                ".github/arbitre.yaml",
                 "rules:\n  expired-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: x.yml\n    expires: 2000-01-01\n",
             ),
         ],
@@ -246,7 +246,7 @@ fn shared_config_judges_ignores_with_every_repository() {
     let files: Vec<(&str, &str)> = files.iter().map(|(f, c)| (f.as_str(), *c)).collect();
     let b = repo_with("ignores-shared-b", &files);
     let cfg_dir = temp_dir("ignores-shared-config");
-    let cfg = cfg_dir.join("jactionlint.yaml");
+    let cfg = cfg_dir.join("arbitre.yaml");
     std::fs::write(
         &cfg,
         "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/workflows/extra.yml\n",
@@ -279,7 +279,7 @@ fn ignores_of_the_actions_lock_file_wait_for_it() {
             (".github/workflows/ci.yml", VALID_WORKFLOW),
             (".github/workflows/actions.lock", "version: 1\n"),
             (
-                ".github/jactionlint.yaml",
+                ".github/arbitre.yaml",
                 "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/workflows/actions.lock\n",
             ),
         ],
@@ -298,14 +298,14 @@ fn facts_paths_are_those_of_the_files_read() {
     // path from the working directory leads to
     let d = d.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(d);
     let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
-    let file = jactionlint_config::gopath::join(&[&d, ".github", "workflows", "ci.yml"]);
+    let file = arbitre_config::gopath::join(&[&d, ".github", "workflows", "ci.yml"]);
     let mut files = vec![file];
     // The target directory can still be on another volume than the working directory on Windows
-    if let Some(rel) = jactionlint_config::gopath::rel(&cwd, &files[0]) {
+    if let Some(rel) = arbitre_config::gopath::rel(&cwd, &files[0]) {
         files.push(rel);
     }
     let opts = LinterOptions {
-        working_dir: jactionlint_config::gopath::join(&[&d, "sub"]),
+        working_dir: arbitre_config::gopath::join(&[&d, "sub"]),
         config: Some(Config::default()),
         ..Default::default()
     };

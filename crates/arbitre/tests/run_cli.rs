@@ -3,7 +3,7 @@
 //! in this process, but the cache command, which works in the working directory and reads `ARBITRE_CACHE_DIR`,
 //! and so runs as the binary.
 
-// `jactionlint run`, through the binary, which needs both features
+// `arbitre run`, through the binary, which needs both features
 #![cfg(all(feature = "run", feature = "http"))]
 
 mod common;

@@ -218,11 +218,9 @@ impl JobRun {
         let (uid, gid) = uid_gid();
         if uid != 0 {
             let owner = format!("{uid}:{gid}");
-            let cname = format!("jactionlint-{}-{}-chown", std::process::id(), e.next_container_seq());
+            let cname = format!("arbitre-{}-{}-chown", std::process::id(), e.next_container_seq());
             let mut args: Vec<String> =
-                ["run", "--rm", "--label", "jactionlint=1", "--name", &cname, "--network", "none"]
-                    .map(String::from)
-                    .into();
+                ["run", "--rm", "--label", "arbitre=1", "--name", &cname, "--network", "none"].map(String::from).into();
             if !cfg.platform.is_empty() {
                 args.extend(["--platform".to_string(), cfg.platform.clone()]);
             }

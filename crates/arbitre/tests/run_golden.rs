@@ -3,7 +3,7 @@
 //! as its helper, and is skipped where v2 skipped it. `ARBITRE_UPDATE_GOLDEN=1` writes the transcripts again
 //! (review the diff: they were v2's output).
 #![cfg(unix)]
-// `jactionlint run`, through the binary, which needs both features
+// `arbitre run`, through the binary, which needs both features
 #![cfg(all(feature = "run", feature = "http"))]
 
 mod common;

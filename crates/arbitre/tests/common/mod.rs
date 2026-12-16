@@ -39,7 +39,7 @@ pub struct TempDir(pub PathBuf);
 
 impl TempDir {
     pub fn new() -> TempDir {
-        let p = std::env::temp_dir().join(unique("jactionlint-run-test-"));
+        let p = std::env::temp_dir().join(unique("arbitre-run-test-"));
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
     }

@@ -42,7 +42,7 @@ pub fn args_from_os<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Resu
         match a.into_string() {
             Ok(s) => out.push(s),
             Err(a) if i == 0 => out.push(a.to_string_lossy().into_owned()),
-            Err(a) => return Err(format!("jactionlint: the argument {a:?} is not valid UTF-8 (try --help)")),
+            Err(a) => return Err(format!("arbitre: the argument {a:?} is not valid UTF-8 (try --help)")),
         }
     }
     Ok(out)
@@ -786,10 +786,10 @@ mod tests {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         let os = |b: &[u8]| OsString::from_vec(b.to_vec());
-        assert_eq!(args_from_os([os(b"jactionlint"), os(b"ci.yml")]), Ok(vec!["jactionlint".into(), "ci.yml".into()]));
+        assert_eq!(args_from_os([os(b"arbitre"), os(b"ci.yml")]), Ok(vec!["arbitre".into(), "ci.yml".into()]));
         assert_eq!(
-            args_from_os([os(b"jactionlint"), os(b"bad\xff.yml")]),
-            Err(r#"jactionlint: the argument "bad\xFF.yml" is not valid UTF-8 (try --help)"#.to_string())
+            args_from_os([os(b"arbitre"), os(b"bad\xff.yml")]),
+            Err(r#"arbitre: the argument "bad\xFF.yml" is not valid UTF-8 (try --help)"#.to_string())
         );
         assert_eq!(args_from_os([os(b"jaction\xfflint")]), Ok(vec!["jaction\u{FFFD}lint".into()]));
     }

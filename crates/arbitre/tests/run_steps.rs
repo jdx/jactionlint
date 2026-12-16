@@ -2,7 +2,7 @@
 //! --in-place, --sandbox=off, the lint before a run, the refusal to run without the sandbox and the jobs of another
 //! OS. They run the binary, because the sandbox starts it again as its helper, and are skipped where v2 skips them.
 #![cfg(unix)]
-// `jactionlint run`, through the binary, which needs both features
+// `arbitre run`, through the binary, which needs both features
 #![cfg(all(feature = "run", feature = "http"))]
 
 mod common;

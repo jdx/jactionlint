@@ -133,19 +133,19 @@ pub(crate) fn rel(basepath: &str, targ: &str) -> Option<String> {
 /// `inDir`: whether `p` is `root` or inside it, lexically. filepath.Rel of the platform, as in v2: on Windows `\`
 /// separates too and the volumes are compared without regard to case.
 pub(crate) fn in_dir(root: &str, p: &str) -> bool {
-    jactionlint_config::gopath::rel(root, p).is_some_and(|r| !leaves_dir(&r))
+    arbitre_config::gopath::rel(root, p).is_some_and(|r| !leaves_dir(&r))
 }
 
 /// Whether a relative path, as [`rel`] or `filepath.Rel` make it, leaves the directory it is relative to: its first
 /// component is `..`. A name that only starts with two dots, such as `..foo`, is in the directory.
 pub(crate) fn leaves_dir(r: &str) -> bool {
-    let sep = jactionlint_config::gopath::SEPARATOR;
+    let sep = arbitre_config::gopath::SEPARATOR;
     r == ".." || r.starts_with("../") || r.strip_prefix("..").is_some_and(|rest| rest.starts_with(sep))
 }
 
 /// `filepath.EvalSymlinks` of a path that exists: the real path (not a verbatim one on Windows).
 pub(crate) fn eval_symlinks(p: &str) -> Option<String> {
-    jactionlint_config::gopath::eval_symlinks(p).ok()
+    arbitre_config::gopath::eval_symlinks(p).ok()
 }
 
 /// `userHome`: `os.UserHomeDir`, or "".
@@ -923,7 +923,7 @@ pub(crate) enum EntryKind {
 fn check_name(name: impl AsRef<OsStr>) -> std::io::Result<()> {
     let b = name.as_ref().as_bytes();
     if b.is_empty() || b == b"." || b == b".." || b.contains(&b'/') {
-        let q = jactionlint_core::gofmt::go_quote(&name.as_ref().to_string_lossy());
+        let q = arbitre_core::gofmt::go_quote(&name.as_ref().to_string_lossy());
         return Err(std::io::Error::other(format!("{q} is not a name in the directory")));
     }
     Ok(())
