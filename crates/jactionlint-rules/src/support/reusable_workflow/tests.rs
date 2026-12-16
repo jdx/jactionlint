@@ -305,6 +305,11 @@ fn conv_workflow_path_to_spec() {
         };
         assert_eq!(c.conv_workflow_path_to_spec(&path).as_deref(), want, "{root:?} {path}");
     }
+    // the spec is matched with `uses: ./x`, so it has `/` also where Rel gives `\`
+    if cfg!(windows) {
+        let c = LocalReusableWorkflowCache::new(p, cwd, None);
+        assert_eq!(c.conv_workflow_path_to_spec(r"dir\workflow.yaml").as_deref(), Some("./cwd/dir/workflow.yaml"));
+    }
 }
 
 /// The workflow of the source. An input without a type is an error of the syntax, which the tree keeps.

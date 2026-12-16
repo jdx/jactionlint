@@ -272,7 +272,7 @@ impl LocalReusableWorkflowCache {
         if !gopath::is_path_in_dir(root, &p) {
             return None;
         }
-        let p = gopath::rel(root, &p)?;
+        let p = gopath::rel_slash(root, &p)?;
         Some(if p.starts_with("./") { p } else { format!("./{p}") })
     }
 
