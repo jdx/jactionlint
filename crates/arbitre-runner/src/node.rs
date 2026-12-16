@@ -323,7 +323,7 @@ fn install_beneath(
         return Err("the Node.js archive has no bin/node".to_string());
     }
     // whatever the archive put at the name of the marker is removed first and never written through
-    const MARKER: &str = ".jactionlint-complete";
+    const MARKER: &str = ".arbitre-complete";
     stage.remove(MARKER);
     stage.create_file(MARKER, 0o644, true).map_err(|e| path_error("open", &stage_path.join(MARKER), &e))?;
     drop(stage);
