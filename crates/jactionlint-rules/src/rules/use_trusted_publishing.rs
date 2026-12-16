@@ -407,13 +407,10 @@ impl Scope<'_> {
     }
 }
 
-/// `filepath.IsLocal` on Unix: the path is relative and stays below the directory it is evaluated in.
+/// `filepath.IsLocal`: the path is relative and stays below the directory it is evaluated in, with the rules of the
+/// platform (on Windows `..\x`, `\x` and `C:x` are not local).
 fn is_local(p: &str) -> bool {
-    if p.is_empty() || p.starts_with('/') {
-        return false;
-    }
-    let p = if p.split('/').any(|part| part == "." || part == "..") { gopath::clean(p) } else { p.to_string() };
-    !(p == ".." || p.starts_with("../"))
+    gopath::is_local(p)
 }
 
 /// `filepath.Join` of two paths that are not empty.

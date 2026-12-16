@@ -813,3 +813,14 @@ fn package_name_like_go() {
         assert_eq!(super::package_name(src.as_bytes()).as_deref(), *want, "{src}");
     }
 }
+
+#[test]
+fn folders_outside_are_not_local() {
+    assert!(is_local("pkg"));
+    assert!(!is_local("../outside"));
+    assert!(!is_local("/abs"));
+    // filepath.IsLocal of the platform: on Windows `\` separates and a drive or a device name is not local
+    assert_eq!(is_local(r"..\outside"), !cfg!(windows));
+    assert_eq!(is_local(r"C:\pkg"), !cfg!(windows));
+    assert_eq!(is_local("NUL"), !cfg!(windows));
+}
