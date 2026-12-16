@@ -669,8 +669,11 @@ fn join_fields(s: &str) -> String {
 /// and column numbers it mentions and the path of the repository.
 pub fn normalize_baseline_message(msg: &str, root: &str) -> String {
     let mut msg = msg.to_string();
-    if root.len() > 1 {
-        msg = msg.replace(root, "<root>");
+    // Some messages contain absolute paths, in the form of the OS or with '/' (on Windows both are replaced)
+    for r in [root.to_string(), gopath::to_slash(root)] {
+        if r.len() > 1 {
+            msg = msg.replace(&r, "<root>");
+        }
     }
     let msg = LINE_REF_RE.regex().replace_all(&msg, "${1} N");
     join_fields(&msg)
@@ -1336,6 +1339,9 @@ mod tests {
             "at line N, column N in <root>/x and LINES N"
         );
         assert_eq!(normalize_baseline_message("a\tb", "/"), "a b");
+        // The '/' form of the root is replaced too, which differs from the root on Windows only (filepath.ToSlash)
+        let want = if cfg!(windows) { r"<root>/a and <root>\b" } else { r"C:/repo/a and <root>\b" };
+        assert_eq!(normalize_baseline_message(r"C:/repo/a and C:\repo\b", r"C:\repo"), want);
     }
 
     fn finding(id: &str, line: usize, msg: &str) -> Error {
