@@ -381,8 +381,8 @@ impl TemplateFormatter {
         let mut ctx = Context::new();
         ctx.insert_value("findings", Value::from(fields.iter().map(fields_value).collect::<Vec<_>>()));
         self.tera.render(TEMPLATE_NAME, &ctx).map_err(|e| match &self.go_hint {
-            Some(hint) => PrintError(format!("could not format error messages: {e}. The {hint}")),
-            None => PrintError(format!("could not format error messages: {e}")),
+            Some(hint) => PrintError(format!("could not format error messages: {e}. The {hint}"), true),
+            None => PrintError::new(format!("could not format error messages: {e}")),
         })
     }
 }

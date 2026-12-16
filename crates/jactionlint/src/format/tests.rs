@@ -116,6 +116,12 @@ fn template(format: &str, results: &[FileResult]) -> Result<String, String> {
     Ok(String::from_utf8(b).unwrap())
 }
 
+/// The error of printing two findings with a template which Tera parses but which fails while it runs
+fn print_error(format: &str) -> PrintError {
+    let p = Printer::new(format, &PrinterOptions::default()).unwrap();
+    p.print(&mut Vec::new(), &two_findings(), &RunInfo::default()).unwrap_err()
+}
+
 fn two_findings() -> Vec<FileResult> {
     let mut a = finding(1, 2, "id1", Severity::Error, "message 1");
     a.kind = "kind1".into();
@@ -292,10 +298,13 @@ fn go_templates_which_tera_parses() {
         assert!(e.starts_with("could not format error messages: "), "{t}: {e}");
         assert!(e.contains("may be a Go template of jactionlint v2"), "{t}: {e}");
         assert!(e.contains("{% for f in findings %}"), "{t}: {e}");
+        // It is a wrong --format, as a v2 template which Tera does not parse is, so the command exits with status 2
+        assert!(print_error(t).go_template(), "{t}");
     }
-    // A template which fails while it runs and does not look like v2 has no hint
+    // A template which fails while it runs and does not look like v2 has no hint, and exits with status 3
     let e = template("{{ findings[0].nope }}", &two_findings()).unwrap_err();
     assert!(!e.contains("Go template"), "{e}");
+    assert!(!print_error("{{ findings[0].nope }}").go_template());
 }
 
 #[test]
