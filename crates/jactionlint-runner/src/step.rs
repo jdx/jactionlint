@@ -90,13 +90,20 @@ pub(crate) struct Prepared {
 /// mounted into Docker actions, so a link or anything else that is not a regular file is replaced: through a link the
 /// sandbox and the mount would expose the file it leads to. v2 keeps whatever is at that path.
 fn ensure_event_file(p: &str, body: impl FnOnce() -> String) -> Result<(), String> {
-    let is_file = || std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
-    if is_file() {
+    if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
         return Ok(());
     }
-    // a `background: true` step and the next step can both get here first: the one that loses finds the file the
-    // other wrote, with the same content, as a regular file
-    crate::util::write_new_file(p, body().as_bytes(), 0o644).or_else(|e| if is_file() { Ok(()) } else { Err(e) })
+    // A `background: true` step and the next step can both get here: each writes a file of its own and renames it to
+    // the path, which replaces a link or the file of the other (with the same content) in one step, so neither sees
+    // the path missing half way
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = format!("{p}.tmp-{}-{n}", std::process::id());
+    crate::util::write_new_file(&tmp, body().as_bytes(), 0o644)?;
+    std::fs::rename(&tmp, p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        crate::util::path_error("rename", p, &e)
+    })
 }
 
 fn path_list_sep() -> char {
