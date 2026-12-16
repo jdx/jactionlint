@@ -130,6 +130,32 @@ impl JobRun {
             opts = read_options(self)?;
         }
         eng.output(ctx, &["network", "create", "--label", "jactionlint=1", &jc.network])?;
+        // From here on every error stops what was started: the network, the services and the job container.
+        match self.start_in_network(ctx, &mut jc, &prefix, spec, root_mode, opts, run_platform) {
+            Ok(()) => Ok(jc),
+            Err(err) => {
+                jc.stop(&Context::background());
+                Err(err)
+            }
+        }
+    }
+
+    /// The part of `startContainer` after the network is created: the services and the job container. They are
+    /// registered in `jc` before they are started, so that [`JobContainer::stop`] removes them whatever fails.
+    #[allow(clippy::too_many_arguments)]
+    fn start_in_network(
+        &self,
+        ctx: &Context,
+        jc: &mut JobContainer,
+        prefix: &str,
+        spec: Option<&Container>,
+        root_mode: bool,
+        opts: Vec<String>,
+        run_platform: String,
+    ) -> Result<(), String> {
+        let eng = jc.eng.clone();
+        let image = jc.image.clone();
+        let image = image.as_str();
 
         // services
         let pj = self.pj.clone();
@@ -138,18 +164,13 @@ impl JobRun {
             ids.sort();
             for id in ids {
                 let svc = &svcs[id];
-                match self.start_service(ctx, &jc, id, Some(&svc.container), &prefix) {
-                    Ok(sc) => jc.services.push(sc),
-                    Err(err) => {
-                        jc.stop(&Context::background());
-                        return Err(format!("service {id}: {err}"));
-                    }
-                }
+                self.start_service(ctx, jc, id, Some(&svc.container), prefix)
+                    .map_err(|err| format!("service {id}: {err}"))?;
             }
         }
 
         if image.is_empty() {
-            return Ok(jc);
+            return Ok(());
         }
         // the job container: the directories of the job are mounted at the same path as on this machine
         let mut mounts: Vec<(String, String)> = Vec::new();
@@ -206,10 +227,7 @@ impl JobRun {
             args.extend(["--platform".to_string(), run_platform]);
         }
         args.extend(["-w", &self.work, "--entrypoint", "tail", image, "-f", "/dev/null"].map(String::from));
-        if let Err(err) = eng.output_v(ctx, &args) {
-            jc.stop(&Context::background());
-            return Err(err);
-        }
+        eng.output_v(ctx, &args)?;
         jc.mounts = mounts;
         // A remote engine, or one in another mount namespace, cannot see the directories that were just mounted;
         // say so now instead of failing in the first step with "no such file".
@@ -217,25 +235,24 @@ impl JobRun {
         if write_new_file(&marker, b"x", 0o644).is_ok()
             && eng.output(ctx, &["exec", &jc.name, "test", "-f", &marker]).is_err()
         {
-            jc.stop(&Context::background());
             return Err(format!(
                 "the container cannot see the directories of this run ({}): the engine runs on another machine or in another file system namespace, so jactionlint cannot mount the workspace into it{}",
                 self.rd.root,
                 explain_ref("container-mount-invisible")
             ));
         }
-        Ok(jc)
+        Ok(())
     }
 
     /// `startService`: starts one entry of services: and waits until it is healthy when it has a health check.
     fn start_service(
         &self,
         ctx: &Context,
-        jc: &JobContainer,
+        jc: &mut JobContainer,
         id: &str,
         spec: Option<&Container>,
         prefix: &str,
-    ) -> Result<ServiceContainer, String> {
+    ) -> Result<(), String> {
         let cfg = self.e.cfg.clone();
         let Some((spec, img)) = spec.and_then(|s| s.image.as_ref().map(|i| (s, i))) else {
             return Err("it has no image".to_string());
@@ -243,7 +260,7 @@ impl JobRun {
         let image = self.interp(&self.env, &img.value)?;
         check_image_trust(&image, cfg.trust_images || cfg.trust_actions)?;
         jc.eng.pull(ctx, &image, &cfg.platform, &self.ctr_say())?;
-        let mut sc = ServiceContainer {
+        let sc = ServiceContainer {
             id: id.to_string(),
             name: format!("{prefix}-svc-{}", sanitize_name(id)),
             image: image.clone(),
@@ -298,18 +315,24 @@ impl JobRun {
         if let Some(c) = &spec.command {
             args.extend(crate::util::fields(&c.value).into_iter().map(str::to_string));
         }
+        // registered before it is started: jc.stop removes it when it fails to start or to become healthy
+        let name = sc.name.clone();
+        jc.services.push(sc);
         jc.eng.output_v(ctx, &args)?;
         // the ports on this machine
-        let out = jc.eng.output(ctx, &["inspect", "--format", "{{json .NetworkSettings.Ports}}", &sc.name]);
-        sc.ports.extend(parse_ports(&out.unwrap_or_default()));
+        let out = jc.eng.output(ctx, &["inspect", "--format", "{{json .NetworkSettings.Ports}}", &name]);
+        let ports = parse_ports(&out.unwrap_or_default());
+        if let Some(sc) = jc.services.last_mut() {
+            sc.ports.extend(ports);
+        }
         // wait for the health check, if the image or the options define one
-        let has = jc.eng.output(ctx, &["inspect", "--format", "{{if .State.Health}}yes{{end}}", &sc.name]);
+        let has = jc.eng.output(ctx, &["inspect", "--format", "{{if .State.Health}}yes{{end}}", &name]);
         if has.unwrap_or_default().trim() == "yes" {
             let deadline = Instant::now() + Duration::from_secs(5 * 60);
             loop {
-                let st = jc.eng.output(ctx, &["inspect", "--format", "{{.State.Health.Status}}", &sc.name]);
+                let st = jc.eng.output(ctx, &["inspect", "--format", "{{.State.Health.Status}}", &name]);
                 match st.unwrap_or_default().trim() {
-                    "healthy" => return Ok(sc),
+                    "healthy" => return Ok(()),
                     "unhealthy" => return Err("the container became unhealthy".to_string()),
                     _ => {}
                 }
@@ -319,7 +342,7 @@ impl JobRun {
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
-        Ok(sc)
+        Ok(())
     }
 }
 

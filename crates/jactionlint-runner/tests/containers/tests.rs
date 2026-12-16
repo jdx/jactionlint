@@ -20,6 +20,8 @@ pub(super) const TESTS: &[super::Test] = &[
     ("container_jobs_use_the_containers_platform", container_jobs_use_the_containers_platform),
     ("container_options_platform_wins", container_options_platform_wins),
     ("runner_context_of_a_host_job", runner_context_of_a_host_job),
+    ("unhealthy_service_is_removed", unhealthy_service_is_removed),
+    ("failed_setup_stops_the_services", failed_setup_stops_the_services),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -547,4 +549,63 @@ jobs:
     let r = format!("{}/{}", host.runner_os(), host.runner_arch());
     let want = format!("runner={r} env={r} temp=same tools=same");
     assert!(out.contains(&want), "output lacks {want:?}\n{out}");
+}
+
+/// A service that starts but does not become healthy is removed with the network.
+fn unhealthy_service_is_removed() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    t.setenv("FAKE_HEALTH", "unhealthy");
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    services:
+      pg:
+        image: postgres:16@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        options: --health-cmd pg_isready
+    steps:
+      - run: echo never
+"#;
+    let dir = action_repo(&mut t, wf, &[]);
+    let out = must_run(&dir, 1, &["--container-engine", &bin]);
+    assert!(out.contains("service pg: the container became unhealthy") && !out.contains("never"), "output:\n{out}");
+    let l = read_log(&log);
+    let rm = l.lines().find(|l| l.starts_with("rm -f -v ") && l.ends_with("-svc-pg"));
+    assert!(rm.is_some(), "the unhealthy service was not removed\n{l}");
+    assert!(l.lines().any(|l| l.starts_with("network rm ")), "the network was not removed\n{l}");
+}
+
+/// An error in the setup of the job container after the services started (an env value with a line break) stops
+/// the services and removes the network.
+fn failed_setup_stops_the_services() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    let wf = format!(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    container:
+      image: {DIGEST_IMAGE}
+      env:
+        TWO: "a\nb"
+    services:
+      cache:
+        image: redis@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    steps:
+      - run: echo never
+"#
+    );
+    let dir = action_repo(&mut t, &wf, &[]);
+    let out = must_run(&dir, 1, &["--container-engine", &bin]);
+    assert!(
+        out.contains("container env values with line breaks are not supported") && !out.contains("never"),
+        "output:\n{out}"
+    );
+    let l = read_log(&log);
+    assert!(!l.contains("--entrypoint tail"), "the job container was started\n{l}");
+    let rm = l.lines().find(|l| l.starts_with("rm -f -v ") && l.ends_with("-svc-cache"));
+    assert!(rm.is_some(), "the service was not removed\n{l}");
+    assert!(l.lines().any(|l| l.starts_with("network rm ")), "the network was not removed\n{l}");
 }

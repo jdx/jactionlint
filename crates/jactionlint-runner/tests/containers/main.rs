@@ -180,7 +180,7 @@ case "$cmd" in
     case "$fmt" in
       *Ports*) echo '{"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"49153"}],"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"49154"}]}' ;;
       *"if .State.Health"*) echo yes ;;
-      *Health.Status*) echo healthy ;;
+      *Health.Status*) echo "${FAKE_HEALTH:-healthy}" ;;
     esac ;;
   run)
     for a in "$@"; do
