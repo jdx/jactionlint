@@ -754,13 +754,15 @@ fn timed_out_docker_action_stops_in_docker() {
     let before = ours();
     let mut t = T::default();
     let _grace = KillGrace::set(Duration::from_millis(200));
+    // The timeout leaves the container time to start: `docker run` takes a second or more before the container
+    // runs (more on CI), and a step killed before that tests nothing here.
     let wf = r#"on: push
 jobs:
   j:
     runs-on: self-hosted
     steps:
       - uses: ./act
-        timeout-minutes: 0.02
+        timeout-minutes: 0.1
 "#;
     let action = format!(
         r#"name: d
@@ -775,7 +777,7 @@ runs:
     );
     let dir = action_repo(&mut t, wf, &[("act/action.yml", &action)]);
     let out = must_run(&dir, 1, &["--container-engine", "docker"]);
-    assert!(out.contains("started") && out.contains("timed out after 0.02 minutes"), "output:\n{out}");
+    assert!(out.contains("started") && out.contains("timed out after 0.1 minutes"), "output:\n{out}");
     let left: Vec<String> = ours().into_iter().filter(|id| !before.contains(id)).collect();
     for id in &left {
         let _ = docker(&["rm", "-f", "-v", id]);
