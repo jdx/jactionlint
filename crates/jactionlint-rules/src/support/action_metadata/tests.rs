@@ -470,3 +470,37 @@ fn merge_errors_in_inputs() {
     );
     assert!(decode_action_metadata(b"inputs:\n  x:\n    <<: 1\n", true).is_err());
 }
+
+/// yaml.v4 decodes the key and then the value of each field of a struct, then the mappings of its merge (`<<`) as it
+/// reaches them, checking each for keys written twice then. The errors are joined in that order; the messages are
+/// taken from v2.
+#[test]
+fn errors_in_the_order_of_v2() {
+    let err = |src: &str| decode_action_metadata(src.as_bytes(), false).err();
+    let seq = "cannot construct !!seq into string";
+    for (src, want) in [
+        ("runs:\n  using: [x]\n  ? [k]\n  : v\n  main: [y]\n", format!("line 2: {seq}; line 3: {seq}; line 5: {seq}")),
+        (
+            "runs:\n  using: [x]\n  <<: {main: [z], ? [k]: v}\n  pre: [y]\n",
+            format!("line 2: {seq}; line 4: {seq}; line 3: {seq}; line 3: {seq}"),
+        ),
+        (
+            "runs:\n  using: [x]\n  <<: {main: [z], main: [w]}\n  pre: [y]\n",
+            format!("line 2: {seq}; line 4: {seq}; line 3: mapping key \"main\" already defined at line 3"),
+        ),
+        (
+            "runs:\n  using: [x]\n  <<: [{main: [z], <<: {pre: [q]}}, {post: [r]}]\n  image: [y]\n",
+            format!("line 2: {seq}; line 4: {seq}; line 3: {seq}; line 3: {seq}; line 3: {seq}"),
+        ),
+        (
+            "runs:\n  using: [x]\n  env: {<<: {a: 1, a: 2}, b: 3}\n  image: [y]\n",
+            format!("line 2: {seq}; line 3: mapping key \"a\" already defined at line 3; line 4: {seq}"),
+        ),
+        (
+            "runs:\n  2001-01-01: x\n  using: [x]\n",
+            format!("line 2: cannot construct !!timestamp `2001-01-01` into string; line 3: {seq}"),
+        ),
+    ] {
+        assert_eq!(err(src), Some(format!("yaml: construct errors: {want}")), "{src:?}");
+    }
+}

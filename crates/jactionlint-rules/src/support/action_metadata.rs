@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
-use jactionlint_config::construct::{Any, Ctor};
+use jactionlint_config::construct::{Any, Ctor, Scalar, scalar};
 use jactionlint_config::gopath;
 use jactionlint_core::gofmt::{go_quote, go_to_lower};
 use jactionlint_workflow::uses::canon_local_uses_spec;
@@ -119,73 +119,102 @@ fn expected_mapping(what: &str, n: &Node) -> String {
     )
 }
 
-/// The fields of a mapping decoded into a Go struct or a map with string keys (`mappingStruct` and `mapping` of
-/// yaml.v4), in the order they are set: the keys of the mapping, then the keys of a merge (`<<`) which the mapping does
-/// not set.
-struct Fields<'a> {
-    fields: Vec<(String, &'a Node)>,
-    /// The error of a merge whose value is not a mapping (`failWantMap`). yaml.v4 meets it after it has decoded the
-    /// values of the fields before it, and it stops the decoding: [`Fields::finish`] records it once the caller has
-    /// decoded them, so that an earlier error which stops the decoding is the one returned.
-    merge_error: Option<String>,
+/// Decodes a mapping into a Go struct or a map with string keys (`mappingStruct` or `mapping`, and `merge`, of
+/// yaml.v4): `field` decodes the value of each field, in the order yaml.v4 decodes them, so that the errors are collected
+/// in its order. That is the key and then the value of each entry of the mapping, then the entries of its merge (`<<`)
+/// which are not set yet, each merged mapping checked for keys written twice as yaml.v4 reaches it. A merge whose value
+/// is not a mapping (or a sequence of mappings) stops the decode where yaml.v4 meets it. False for a null node or an
+/// error.
+pub(crate) fn struct_fields(
+    c: &mut Ctor,
+    n: &Node,
+    go_type: &str,
+    field: &mut dyn FnMut(&mut Ctor, &str, &Node),
+) -> bool {
+    let Some(pairs) = c.mapping(n, go_type) else { return false };
+    mapping_fields(c, &pairs, go_type, None, field);
+    true
 }
 
-impl<'a> Fields<'a> {
-    /// The fields, to be decoded in this order before [`Fields::finish`] is called.
-    fn iter(&self) -> impl Iterator<Item = (&str, &'a Node)> + '_ {
-        self.fields.iter().map(|(k, v)| (k.as_str(), *v))
-    }
-
-    /// Records the error of the merge, which stops the decoding, after the values of the fields were decoded.
-    fn finish(self, c: &mut Ctor) {
-        if let Some(e) = self.merge_error {
-            c.failed.get_or_insert(e);
-        }
-    }
-}
-
-/// The [`Fields`] of a mapping. `None` for a null node or an error.
-fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Fields<'a>> {
-    let pairs = c.mapping(n, go_type)?;
-    let mut f = Fields { fields: Vec::new(), merge_error: None };
+/// The entries of a mapping whose keys are unique. `merged` are the names of the fields set already when the mapping
+/// is merged into another (`mergedFields`): those are not set again, and the mapping adds its own.
+fn mapping_fields(
+    c: &mut Ctor,
+    pairs: &[(&Node, &Node)],
+    go_type: &str,
+    mut merged: Option<&mut Vec<String>>,
+    field: &mut dyn FnMut(&mut Ctor, &str, &Node),
+) {
     let mut merge = None;
-    for (k, v) in &pairs {
+    for &(k, v) in pairs {
+        if c.failed.is_some() {
+            return; // A `Fail` stops the decode
+        }
         if k.kind == Kind::Scalar && k.tag == "!!merge" {
-            merge = Some(*v);
+            merge = Some(v);
             continue;
         }
-        if let Some(name) = c.key(k) {
-            f.fields.push((name, v));
+        let Some(name) = c.key(k) else { continue };
+        if let Some(m) = merged.as_deref_mut() {
+            if m.contains(&name) {
+                continue;
+            }
+            m.push(name.clone());
         }
+        field(c, &name, v);
     }
-    let Some(m) = merge else { return Some(f) };
-    // The mappings of a sequence are merged one after the other, up to the first which is not a mapping
-    let items: Vec<&Node> = match m.kind {
-        Kind::Mapping => vec![m],
-        Kind::Sequence => m.content.iter().map(|x| &**x).collect(),
-        _ => {
-            f.merge_error = Some(merge_error(m));
-            return Some(f);
+    let Some(m) = merge else { return };
+    if c.failed.is_some() {
+        return;
+    }
+    // The keys of the mapping which has the merge are set already; yaml.v4 decodes them into `any`, so only a string
+    // can be the name of a field
+    let mut own;
+    let merged = match merged {
+        Some(m) => m,
+        None => {
+            own = pairs
+                .iter()
+                .filter(|(k, _)| k.kind == Kind::Scalar && matches!(scalar(k), Scalar::Str(_)))
+                .map(|(k, _)| k.value.clone())
+                .collect();
+            &mut own
         }
     };
+    // The mappings of a sequence are merged one after the other, up to the first which is not a mapping
+    let items: Vec<&Node> = match m.kind {
+        Kind::Sequence => m.content.iter().map(|x| &**x).collect(),
+        _ => vec![m],
+    };
     for mm in items {
-        if mm.kind != Kind::Mapping {
-            f.merge_error = Some(merge_error(mm));
-            break;
+        if c.failed.is_some() {
+            return;
         }
-        if let Some(more) = struct_fields(c, mm, go_type) {
-            for (k, v) in more.fields {
-                if !f.fields.iter().any(|(e, _)| *e == k) {
-                    f.fields.push((k, v));
-                }
-            }
-            if more.merge_error.is_some() {
-                f.merge_error = more.merge_error;
-                break;
-            }
-        }
+        merge_mapping(c, mm, go_type, merged, field);
     }
-    Some(f)
+}
+
+/// Merges one mapping of a merge key, or fails when the node is not a mapping.
+fn merge_mapping(
+    c: &mut Ctor,
+    m: &Node,
+    go_type: &str,
+    merged: &mut Vec<String>,
+    field: &mut dyn FnMut(&mut Ctor, &str, &Node),
+) {
+    match m.kind {
+        Kind::Mapping => {
+            if let Some(pairs) = c.mapping(m, go_type) {
+                mapping_fields(c, &pairs, go_type, Some(merged), field);
+            }
+        }
+        _ => fail(c, merge_error(m)),
+    }
+}
+
+/// `Fail`: stops the decode with the error, unless it stopped already.
+fn fail(c: &mut Ctor, e: String) {
+    c.failed.get_or_insert(e);
 }
 
 /// `failWantMap`: the error of a merge (`<<`) whose value is neither a mapping nor a sequence of mappings. It stops
@@ -211,10 +240,12 @@ fn any_slice(c: &mut Ctor, n: &Node) -> Option<Vec<Any>> {
 /// Decodes into a `map[string]any`. Like yaml.v4, the keys of a merge (`<<`) which the mapping does not set are added
 /// to the map, and a merge whose value is not a mapping (or a sequence of mappings) is an error.
 fn any_map(c: &mut Ctor, n: &Node) -> Option<Vec<(String, Any)>> {
-    let fields = struct_fields(c, n, "map[string]interface {}")?;
-    let m = fields.iter().map(|(k, v)| (k.to_string(), c.any(v))).collect();
-    fields.finish(c);
-    Some(m)
+    let mut m = Vec::new();
+    struct_fields(c, n, "map[string]interface {}", &mut |c, k, v| {
+        let v = c.any(v);
+        m.push((k.to_string(), v));
+    })
+    .then_some(m)
 }
 
 /// `ActionMetadataInputs.UnmarshalYAML`. An error is added to the constructor; the inputs are returned with the
@@ -235,25 +266,20 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetada
         // v.Decode(&m) into `actionInputMetadata`: a decode of its own, whose errors are returned as they are
         let mut d = Ctor::default();
         let (mut required, mut has_default, mut deprecation) = (false, false, String::new());
-        if let Some(fields) = struct_fields(&mut d, v, "jactionlint.actionInputMetadata") {
-            for (name, f) in fields.iter() {
-                match name {
-                    "required" => {
-                        if let Some(b) = d.bool(f) {
-                            required = b;
-                        }
-                    }
-                    "default" => {
-                        if d.string(f, "string").is_some() {
-                            has_default = true;
-                        }
-                    }
-                    "deprecationMessage" => deprecation = string_field(&mut d, f),
-                    _ => {}
+        struct_fields(&mut d, v, "jactionlint.actionInputMetadata", &mut |d, name, f| match name {
+            "required" => {
+                if let Some(b) = d.bool(f) {
+                    required = b;
                 }
             }
-            fields.finish(&mut d);
-        }
+            "default" => {
+                if d.string(f, "string").is_some() {
+                    has_default = true;
+                }
+            }
+            "deprecationMessage" => deprecation = string_field(d, f),
+            _ => {}
+        });
         // `v.Decode` returns the error which stopped it alone, which yaml.v4 reports at the node of the inputs as an
         // error of `UnmarshalYAML`; the other errors are added as they are. Either way the inputs are not set.
         if let Some(e) = d.failed {
@@ -325,38 +351,30 @@ fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetad
 }
 
 fn decode_runs(c: &mut Ctor, n: &Node, r: &mut ActionMetadataRuns) {
-    let Some(fields) = struct_fields(c, n, "jactionlint.ActionMetadataRuns") else { return };
-    for (name, v) in fields.iter() {
-        match name {
-            "using" => r.using = string_field(c, v),
-            "main" => r.main = string_field(c, v),
-            "pre" => r.pre = string_field(c, v),
-            "pre-if" => r.pre_if = string_field(c, v),
-            "post" => r.post = string_field(c, v),
-            "post-if" => r.post_if = string_field(c, v),
-            "steps" => r.steps = any_slice(c, v),
-            "image" => r.image = string_field(c, v),
-            "pre-entrypoint" => r.pre_entrypoint = string_field(c, v),
-            "entrypoint" => r.entrypoint = string_field(c, v),
-            "post-entrypoint" => r.post_entrypoint = string_field(c, v),
-            "args" => r.args = any_slice(c, v),
-            "env" => r.env = any_map(c, v),
-            _ => {}
-        }
-    }
-    fields.finish(c);
+    struct_fields(c, n, "jactionlint.ActionMetadataRuns", &mut |c, name, v| match name {
+        "using" => r.using = string_field(c, v),
+        "main" => r.main = string_field(c, v),
+        "pre" => r.pre = string_field(c, v),
+        "pre-if" => r.pre_if = string_field(c, v),
+        "post" => r.post = string_field(c, v),
+        "post-if" => r.post_if = string_field(c, v),
+        "steps" => r.steps = any_slice(c, v),
+        "image" => r.image = string_field(c, v),
+        "pre-entrypoint" => r.pre_entrypoint = string_field(c, v),
+        "entrypoint" => r.entrypoint = string_field(c, v),
+        "post-entrypoint" => r.post_entrypoint = string_field(c, v),
+        "args" => r.args = any_slice(c, v),
+        "env" => r.env = any_map(c, v),
+        _ => {}
+    });
 }
 
 fn decode_branding(c: &mut Ctor, n: &Node, b: &mut ActionMetadataBranding) {
-    let Some(fields) = struct_fields(c, n, "jactionlint.ActionMetadataBranding") else { return };
-    for (name, v) in fields.iter() {
-        match name {
-            "icon" => b.icon = string_field(c, v),
-            "color" => b.color = string_field(c, v),
-            _ => {}
-        }
-    }
-    fields.finish(c);
+    struct_fields(c, n, "jactionlint.ActionMetadataBranding", &mut |c, name, v| match name {
+        "icon" => b.icon = string_field(c, v),
+        "color" => b.color = string_field(c, v),
+        _ => {}
+    });
 }
 
 /// `yaml.Unmarshal` of action.yml into an `ActionMetadata`: the metadata, with the errors of the constructor of
@@ -373,21 +391,16 @@ fn unmarshal(b: &[u8]) -> Result<(ActionMetadata, Vec<String>), String> {
     let doc = jactionlint_yaml::load(&src).map_err(yaml_err)?;
     let mut meta = ActionMetadata::default();
     let mut c = Ctor::default();
-    if let Some(root) = doc.root.content.first()
-        && let Some(fields) = struct_fields(&mut c, root, "jactionlint.ActionMetadata")
-    {
-        for (name, v) in fields.iter() {
-            match name {
-                "name" => meta.name = string_field(&mut c, v),
-                "description" => meta.description = string_field(&mut c, v),
-                "inputs" => meta.inputs = decode_inputs(&mut c, v),
-                "outputs" => meta.outputs = decode_outputs(&mut c, v),
-                "runs" => decode_runs(&mut c, v, &mut meta.runs),
-                "branding" => decode_branding(&mut c, v, &mut meta.branding),
-                _ => {}
-            }
-        }
-        fields.finish(&mut c);
+    if let Some(root) = doc.root.content.first() {
+        struct_fields(&mut c, root, "jactionlint.ActionMetadata", &mut |c, name, v| match name {
+            "name" => meta.name = string_field(c, v),
+            "description" => meta.description = string_field(c, v),
+            "inputs" => meta.inputs = decode_inputs(c, v),
+            "outputs" => meta.outputs = decode_outputs(c, v),
+            "runs" => decode_runs(c, v, &mut meta.runs),
+            "branding" => decode_branding(c, v, &mut meta.branding),
+            _ => {}
+        });
     }
     // A merge (`<<`) that is not a mapping stops the decode, and yaml.v4 returns that error alone: the first one met
     // in the order of yaml.v4, which decodes the values of a mapping before it merges the mappings of its `<<`
