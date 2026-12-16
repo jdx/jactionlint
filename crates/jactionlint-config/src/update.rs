@@ -153,26 +153,97 @@ impl TagPattern {
     }
 }
 
-/// `expandBraces`.
+/// How deep braces may nest in a tag pattern. v2 has no limit; a group nested in this many others is an error here,
+/// so that a hostile pattern cannot exhaust the stack.
+const MAX_TAG_PATTERN_NESTING: usize = 100;
+
+/// `expandBraces`: the patterns which the braces of `p` expand to, `v{1,2}.{0,1}` giving four.
 fn expand_braces(p: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut open = None;
+    expand_braces_nested(p, 0)
+}
+
+/// A group of braces of a pattern and the text before it.
+struct BraceGroup<'a> {
+    prefix: &'a [u8],
+    parts: Vec<&'a [u8]>,
+}
+
+/// `expandBraces` of a pattern inside `depth` groups. v2 expands the first group of the pattern and recurses on the
+/// text after it; this walks the chain of groups (`prefix {parts} prefix {parts} ... tail`) in a loop, so that a
+/// pattern of many groups (`{a}{a}{a}...`) neither uses a frame of the stack per group nor copies the expanded rest
+/// again for each. It reports v2's errors in v2's order: those of finding the groups from left to right, then for each
+/// group from the last to the first those of its parts and the limit of alternatives.
+fn expand_braces_nested(p: &[u8], depth: usize) -> Result<Vec<Vec<u8>>, String> {
+    let mut groups = Vec::new();
+    let mut rest = p;
+    let tail = loop {
+        let Some(open) = first_open_brace(rest)? else { break rest };
+        let (parts, close) = brace_group(rest, open)?;
+        groups.push(BraceGroup { prefix: &rest[..open], parts });
+        rest = &rest[close + 1..];
+    };
+    if groups.is_empty() {
+        return Ok(vec![p.to_vec()]);
+    }
+    if depth >= MAX_TAG_PATTERN_NESTING {
+        return Err(format!("the braces nest more than {MAX_TAG_PATTERN_NESTING} deep"));
+    }
+
+    // The alternatives of each group, and the number of patterns of the chain after it
+    let mut alts = Vec::with_capacity(groups.len());
+    let mut after = 1;
+    for g in groups.iter().rev() {
+        let mut a = Vec::new();
+        for part in &g.parts {
+            a.extend(expand_braces_nested(part, depth + 1)?);
+        }
+        if a.len() * after > MAX_TAG_PATTERN_ALTERNATIVES {
+            return Err(format!("the braces expand to more than {MAX_TAG_PATTERN_ALTERNATIVES} patterns"));
+        }
+        after *= a.len();
+        alts.push(a);
+    }
+    alts.reverse();
+
+    // In v2's order: the alternatives of the first group vary slowest
+    let mut out: Vec<Vec<u8>> = vec![Vec::new()];
+    for (g, a) in groups.iter().zip(&alts) {
+        if let [only] = a.as_slice() {
+            for x in &mut out {
+                x.extend_from_slice(g.prefix);
+                x.extend_from_slice(only);
+            }
+        } else {
+            out = out.iter().flat_map(|x| a.iter().map(move |s| [x.as_slice(), g.prefix, s].concat())).collect();
+        }
+    }
+    for x in &mut out {
+        x.extend_from_slice(tail);
+    }
+    Ok(out)
+}
+
+/// The offset of the first `{` of the pattern which a backslash does not escape, if there is one. A `}` before it is
+/// unmatched.
+fn first_open_brace(p: &[u8]) -> Result<Option<usize>, String> {
     let mut i = 0;
     while i < p.len() {
         match p[i] {
             b'\\' => i += 1,
-            b'{' => open = Some(i),
+            b'{' => return Ok(Some(i)),
             b'}' => return Err("unmatched } in the pattern".to_string()),
             _ => {}
         }
-        if open.is_some() {
-            break;
-        }
         i += 1;
     }
-    let Some(open) = open else { return Ok(vec![p.to_vec()]) };
+    Ok(None)
+}
+
+/// The parts of the group of braces which opens at `open`, split at its commas, and the offset of its `}`.
+fn brace_group(p: &[u8], open: usize) -> Result<(Vec<&[u8]>, usize), String> {
     let mut depth = 0;
     let mut last = open + 1;
-    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut parts = Vec::new();
     let mut i = open;
     while i < p.len() {
         match p[i] {
@@ -182,29 +253,7 @@ fn expand_braces(p: &[u8]) -> Result<Vec<Vec<u8>>, String> {
                 depth -= 1;
                 if depth == 0 {
                     parts.push(&p[last..i]);
-                    let rest = expand_braces(&p[i + 1..])?;
-                    let mut subs = Vec::new();
-                    let mut total = 0;
-                    for part in &parts {
-                        let sub = expand_braces(part)?;
-                        total += sub.len();
-                        subs.push(sub);
-                    }
-                    if total * rest.len() > MAX_TAG_PATTERN_ALTERNATIVES {
-                        return Err(format!("the braces expand to more than {MAX_TAG_PATTERN_ALTERNATIVES} patterns"));
-                    }
-                    let mut out = Vec::new();
-                    for sub in subs {
-                        for s in sub {
-                            for r in &rest {
-                                let mut v = p[..open].to_vec();
-                                v.extend_from_slice(&s);
-                                v.extend_from_slice(r);
-                                out.push(v);
-                            }
-                        }
-                    }
-                    return Ok(out);
+                    return Ok((parts, i));
                 }
             }
             b',' if depth == 1 => {
@@ -274,5 +323,34 @@ mod tests {
             "invalid pattern: error parsing regexp: invalid character class range: `z-a`"
         );
         assert!(TagPattern::compile("[!a]").unwrap().matches("b"));
+    }
+
+    #[test]
+    fn brace_chains_and_nesting() {
+        // In v2's order, and with v2's errors in v2's order (a generated set of 32,441 patterns of `{},\ab` gave the
+        // same results as expandBraces)
+        let alts = |p: &str| expand_braces(p.as_bytes()).map(|v| v.into_iter().map(|a| String::from_utf8(a).unwrap()));
+        let got: Vec<String> = alts("x{a,b}y{c,{d,e}}z").unwrap().collect();
+        assert_eq!(got, ["xaycz", "xaydz", "xayez", "xbycz", "xbydz", "xbyez"]);
+        assert_eq!(alts("\\{a\\}{b,c\\,d}").unwrap().collect::<Vec<_>>(), ["\\{a\\}b", "\\{a\\}c\\,d"]);
+        assert_eq!(alts(&"{a,b}".repeat(8)).unwrap().count(), 256);
+        let too_many = "the braces expand to more than 256 patterns";
+        assert_eq!(alts(&"{a,b}".repeat(9)).unwrap_err(), too_many);
+        // The errors of finding the groups come before the limit, as v2 expands the rest first
+        assert_eq!(alts(&("{a,b}".repeat(9) + "}")).unwrap_err(), "unmatched } in the pattern");
+        assert_eq!(alts(&("{a,b}".repeat(9) + "{")).unwrap_err(), "unmatched { in the pattern");
+
+        // A long chain of groups uses neither a frame of the stack nor a copy of the rest per group
+        let n = 200_000;
+        let got: Vec<String> = alts(&"{a}".repeat(n)).unwrap().collect();
+        assert_eq!(got, ["a".repeat(n)]);
+        let p = TagPattern::compile(&("v{1,2}".to_string() + &"{.}".repeat(1000) + "*")).unwrap();
+        assert!(p.matches(&format!("v2{}x", ".".repeat(1000))));
+
+        // Nesting is bounded
+        let nested = |d: usize| "{".repeat(d) + "a" + &"}".repeat(d);
+        assert_eq!(alts(&nested(MAX_TAG_PATTERN_NESTING)).unwrap().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(alts(&nested(MAX_TAG_PATTERN_NESTING + 1)).unwrap_err(), "the braces nest more than 100 deep");
+        assert_eq!(alts(&nested(200_000)).unwrap_err(), "the braces nest more than 100 deep");
     }
 }

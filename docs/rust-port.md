@@ -42,6 +42,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   here-document nests from its `<<` operator, with the links read after the operator on its line. mvdan.cc/sh has
   no limit, and in a debug build about 130 levels, or a pipeline of 2,000 commands, overflowed the 2 MiB stack of a
   thread.
+- **Braces in update tag patterns.** A group of braces in `update.include-tags` or `update.exclude-tags` nested
+  inside more than 100 others (`{{{...}}}`) is a config error, "the braces nest more than 100 deep". v2 expands
+  braces by recursion with no limit, which in Rust would overflow the stack; a long chain of groups (`{a}{a}...`)
+  is expanded in a loop and has no limit, as in v2.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.
