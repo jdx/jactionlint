@@ -235,7 +235,13 @@ fn lint_and_print_with(format: &str) -> String {
     let dir = root().join("testdata/format").to_string_lossy().into_owned();
     let proj = Arc::new(Project::with_config(&dir, None));
     l.lint_file(&root().join(INPUT).to_string_lossy(), Some(proj)).unwrap();
-    buf.text()
+    let out = buf.text();
+    // The path shown is relative to the working directory, with the separator of the platform; the goldens have `/`,
+    // as the Go tests make it on Windows (escaped in JSON, as it is in the text and Markdown formats)
+    if cfg!(windows) {
+        return out.replace(r"testdata\\format\\", "testdata/format/").replace(r"testdata\format\", "testdata/format/");
+    }
+    out
 }
 
 /// The findings of the ported rules: what the goldens have of them is what the linter must print now, in every

@@ -156,8 +156,9 @@ fn generate_default_config_writes_the_file() {
         Linter::new(out, Output::discard(), LinterOptions { config: Some(Config::default()), ..Default::default() })
             .unwrap();
     l.generate_default_config(&d).unwrap();
-    let p = format!("{d}/.github/jactionlint.yaml");
-    assert_eq!(buf.text(), format!("Config file was generated at {p:?}\n"));
+    // filepath.Join: the separator of the platform, which %q escapes on Windows
+    let p = jactionlint_config::gopath::join(&[&d, ".github", "jactionlint.yaml"]);
+    assert_eq!(buf.text(), format!("Config file was generated at {}\n", jactionlint_core::gofmt::go_quote(&p)));
     assert_eq!(std::fs::read_to_string(p).unwrap(), jactionlint_config::default_config_file());
 }
 
