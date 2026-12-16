@@ -56,7 +56,7 @@ pub fn declared_at(root: &str, rc: &RequiredCheck) -> String {
     if p.is_empty() {
         return "\"required-checks\"".to_string(); // the config was not read from a file, so its lines mean nothing to the reader
     }
-    if let Some(r) = gopath::rel(root, &p)
+    if let Some(r) = gopath::rel_slash(root, &p)
         && !r.starts_with("..")
     {
         p = r;
@@ -67,7 +67,7 @@ pub fn declared_at(root: &str, rc: &RequiredCheck) -> String {
 /// `checkWorkflowRel`: the path of a workflow file relative to the root of the repository, or `None` when GitHub
 /// does not run the file as a workflow (it is not directly in .github/workflows).
 pub fn check_workflow_rel(root: &str, abs: &str) -> Option<String> {
-    let rel = gopath::rel(root, abs)?;
+    let rel = gopath::rel_slash(root, abs)?;
     let name = rel.strip_prefix(".github/workflows/")?;
     if name.contains('/') || !name.ends_with(".yml") && !name.ends_with(".yaml") {
         return None;
@@ -123,6 +123,16 @@ mod tests {
         assert_eq!(check_workflow_rel("/r", "/r/.github/workflows/ci.yaml.bak"), None);
         assert_eq!(check_workflow_rel("/r", "/r/.github/workflows/sub/ci.yaml"), None);
         assert_eq!(check_workflow_rel("/r", "/r/ci.yaml"), None);
+        // on Windows Rel gives `\`, and the result is still the `/` path GitHub matches
+        if cfg!(windows) {
+            assert_eq!(
+                check_workflow_rel(r"C:\r", r"C:\r\.github\workflows\ci.yaml").as_deref(),
+                Some(".github/workflows/ci.yaml")
+            );
+            assert_eq!(check_workflow_rel(r"C:\r", r"C:\r\.github\workflows\sub\ci.yaml"), None);
+            let rc = RequiredCheck { path: r"C:\r\.github\jactionlint.yaml".into(), line: 3, ..Default::default() };
+            assert_eq!(declared_at(r"C:\r", &rc), ".github/jactionlint.yaml:3");
+        }
     }
 
     #[test]

@@ -51,7 +51,7 @@ fn read_check_workflows(root: &str) -> CheckWorkflowFiles {
     // no directory, no workflows
     let files = project_workflow_files(&gopath::join(&[root, ".github", "workflows"])).unwrap_or_default();
     for f in files {
-        let Some(rel) = gopath::rel(root, &f) else { continue };
+        let Some(rel) = gopath::rel_slash(root, &f) else { continue };
         let Ok(src) = std::fs::read(&f) else { continue };
         let Ok(text) = jactionlint_yaml::decode_first_document(&src) else { continue };
         if let (Some(w), _) = jactionlint_workflow::parse(&text) {
@@ -204,5 +204,28 @@ impl Linter {
             );
         }
         results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_workflows_are_keyed_by_slash_paths() {
+        // The keys are matched with `uses: ./.github/workflows/x.yml`, so they use `/` also on Windows
+        let root = std::env::temp_dir().join(format!("jactionlint-check-workflows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let wf = root.join(".github").join("workflows");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(wf.join("ci.yml"), "on: push\njobs:\n  a:\n    uses: ./.github/workflows/r.yml\n").unwrap();
+        std::fs::write(
+            wf.join("r.yml"),
+            "on: workflow_call\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: x\n",
+        )
+        .unwrap();
+        let ws = read_check_workflows(&root.to_string_lossy());
+        assert_eq!(ws.keys().collect::<Vec<_>>(), [".github/workflows/ci.yml", ".github/workflows/r.yml"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

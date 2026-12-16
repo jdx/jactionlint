@@ -112,7 +112,9 @@ impl RuleAnonymousDefinition {
 
     /// `deriveName`: a name for the workflow from its file name, or else the ID of its only job.
     fn derive_name(&self, n: &Workflow) -> String {
-        let base = go_base(&self.path);
+        // filepath.Base(filepath.ToSlash(path)): on Windows `\` separates too
+        let path = jactionlint_config::gopath::to_slash(&self.path);
+        let base = go_base(&path);
         if !self.path.is_empty() && !base.starts_with('<') {
             let stem = &base[..base.len() - go_ext(base).len()];
             if !stem.is_empty() && stem != "." {
@@ -273,6 +275,17 @@ mod tests {
         for (what, path, src, want) in cases {
             assert_eq!(lint(path, &src), want, "{what}");
         }
+    }
+
+    #[test]
+    fn derived_name_of_a_windows_path() {
+        let src = format!("on: push\njobs:\n  a:\n{JOB}  b:\n{JOB}");
+        let w = jactionlint_workflow::parse(&src).0.unwrap();
+        let name = |path: &str| RuleAnonymousDefinition::new(path, src.as_bytes()).derive_name(&w);
+        assert_eq!(name(".github/workflows/ci-build.yaml"), "ci-build");
+        // the path shown on Windows has `\`, a name character elsewhere
+        let want = if cfg!(windows) { "ci-build" } else { r".github\workflows\ci-build" };
+        assert_eq!(name(r".github\workflows\ci-build.yaml"), want);
     }
 
     #[test]
