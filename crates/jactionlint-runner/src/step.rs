@@ -90,10 +90,13 @@ pub(crate) struct Prepared {
 /// mounted into Docker actions, so a link or anything else that is not a regular file is replaced: through a link the
 /// sandbox and the mount would expose the file it leads to. v2 keeps whatever is at that path.
 fn ensure_event_file(p: &str, body: impl FnOnce() -> String) -> Result<(), String> {
-    if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()) {
+    let is_file = || std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    if is_file() {
         return Ok(());
     }
-    crate::util::write_new_file(p, body().as_bytes(), 0o644)
+    // a `background: true` step and the next step can both get here first: the one that loses finds the file the
+    // other wrote, with the same content, as a regular file
+    crate::util::write_new_file(p, body().as_bytes(), 0o644).or_else(|e| if is_file() { Ok(()) } else { Err(e) })
 }
 
 fn path_list_sep() -> char {
@@ -697,5 +700,26 @@ mod timeout_tests {
         assert_eq!(minutes(-1.0), Duration::ZERO);
         assert_eq!(minutes(f64::NEG_INFINITY), Duration::ZERO);
         assert_eq!(minutes(f64::NAN), Duration::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod event_file_tests {
+    #[test]
+    fn steps_that_write_the_event_file_at_once_all_succeed() {
+        let d = crate::fetch::tests::TempDir::new();
+        for round in 0..50 {
+            let p = d.0.join(format!("event-{round}.json")).to_string_lossy().into_owned();
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for _ in 0..8 {
+                    s.spawn(|| {
+                        barrier.wait();
+                        super::ensure_event_file(&p, || "{}".to_owned()).unwrap();
+                    });
+                }
+            });
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), "{}");
+        }
     }
 }
