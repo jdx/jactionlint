@@ -539,6 +539,34 @@ fn decode_metadata(c: &mut Ctor, n: &Node) -> ReusableWorkflowMetadata {
     m
 }
 
+/// The value of each node of the content of `parent` as v2 reads it from the nodes as they are written, where an
+/// alias is a node of its own whose value is the name of its anchor. [`jactionlint_yaml::load`] replaces an alias by
+/// the node of its anchor, which is written before the alias: a node with an anchor which starts no later than a node
+/// written before it, in `parent` or in an earlier node of the content, is an alias.
+fn written_values(parent: &Node) -> Vec<&str> {
+    let mut last = (parent.line, parent.column);
+    parent
+        .content
+        .iter()
+        .map(|n| {
+            if n.kind == Kind::Alias {
+                // A recursive alias stays an alias node
+                return n.alias.as_str();
+            }
+            if !n.anchor.is_empty() && (n.line, n.column) <= last {
+                return n.anchor.as_str();
+            }
+            // The nodes of an alias are all written before it, so only a node written in place moves `last`
+            let mut stack = vec![&**n];
+            while let Some(m) = stack.pop() {
+                last = last.max((m.line, m.column));
+                stack.extend(m.content.iter().map(|c| &**c));
+            }
+            n.value.as_str()
+        })
+        .collect()
+}
+
 /// `parseReusableWorkflowMetadata`: the metadata of the content of a reusable workflow.
 pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMetadata, String> {
     let yaml_err = |e: jactionlint_yaml::YamlError| {
@@ -577,11 +605,10 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
         // on:
         //   workflow_call:
         Kind::Mapping => {
-            if let Some(kv) =
-                n.content.chunks(2).filter(|kv| kv.len() == 2).find(|kv| go_to_lower(&kv[0].value) == "workflow_call")
-            {
+            let written = written_values(&n);
+            if let Some(i) = (0..n.content.len() / 2).find(|i| go_to_lower(written[i * 2]) == "workflow_call") {
                 let mut c = doc_ctor.nested();
-                let v = decode_metadata(&mut c, &kv[1]);
+                let v = decode_metadata(&mut c, &n.content[i * 2 + 1]);
                 if let Some(e) = c.failed {
                     return Err(e);
                 }
@@ -592,7 +619,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
         // on: workflow_call
         Kind::Scalar if go_to_lower(&n.value) == "workflow_call" => m = Some(ReusableWorkflowMetadata::default()),
         // on: [workflow_call]
-        Kind::Sequence if n.content.iter().any(|e| go_to_lower(&e.value) == "workflow_call") => {
+        Kind::Sequence if written_values(&n).iter().any(|e| go_to_lower(e) == "workflow_call") => {
             m = Some(ReusableWorkflowMetadata::default())
         }
         _ => {}

@@ -285,6 +285,30 @@ fn unmarshal_aliased_jobs() {
     );
 }
 
+/// v2 compares the trigger names under `on:` as they are written, where an alias is a node whose value is the name of
+/// its anchor, not the value of the node it stands for. The results are taken from v2.
+#[test]
+fn unmarshal_aliased_triggers() {
+    let not_found =
+        |line: usize| format!("\"workflow_call\" event trigger is not found in \"on:\" at line {line}, column 5");
+    let inputs = |src: &str| parse(src).map(|m| m.inputs.keys().cloned().collect::<Vec<_>>());
+    assert_eq!(inputs("x: &ev workflow_call\non: [*ev]\n"), Err(not_found(2)));
+    assert_eq!(inputs("x: &workflow_call push\non: [*workflow_call]\n"), Ok(vec![]));
+    assert_eq!(inputs("x: &ev workflow_call\non: {*ev : {}}\n"), Err(not_found(2)));
+    assert_eq!(
+        inputs("x: &workflow_call push\non:\n  *workflow_call :\n    inputs:\n      a: {type: string}\n"),
+        Ok(vec!["a".to_string()])
+    );
+    // The anchor is in an earlier item
+    assert_eq!(inputs("on: [{a: &w workflow_call}, *w]\n"), Err(not_found(1)));
+    // A recursive alias
+    assert_eq!(inputs("on: &workflow_call [*workflow_call]\n"), Ok(vec![]));
+    // The node with the anchor is read as written
+    assert_eq!(inputs("on: [&w workflow_call, *w]\n"), Ok(vec![]));
+    assert_eq!(inputs("on: [push, &w workflow_call]\n"), Ok(vec![]));
+    assert_eq!(inputs("on: {&w workflow_call : {}, x: *w}\n"), Ok(vec![]));
+}
+
 /// The definitions of the inputs follow a recursive alias as yaml.v4 does. The results are taken from v2.
 #[test]
 fn unmarshal_recursive_aliases() {
