@@ -468,7 +468,15 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
 pub fn migrate_config_file(path: &str) -> Result<Vec<String>, String> {
     let b =
         gopath::read_file(path).map_err(|(_, msg)| format!("could not read config file {}: {msg}", go_quote(path)))?;
-    let src = String::from_utf8_lossy(&b);
+    // A file with a byte order mark, which can be UTF-16, is decoded as the YAML reader does. The migrated file is
+    // written in UTF-8 without one, as v2 writes it.
+    let src = if [&[0xef, 0xbb, 0xbf][..], &[0xff, 0xfe], &[0xfe, 0xff]].iter().any(|bom| b.starts_with(bom)) {
+        std::borrow::Cow::Owned(jactionlint_yaml::decode(&b).map_err(|e| {
+            format!("could not migrate config file {}: {}", go_quote(path), yaml_error(&e).replace('\n', " "))
+        })?)
+    } else {
+        String::from_utf8_lossy(&b)
+    };
     let (out, migrated) =
         migrate_config(&src).map_err(|e| format!("could not migrate config file {}: {e}", go_quote(path)))?;
     if migrated.is_empty() {
@@ -795,6 +803,23 @@ paths:
         assert_eq!(migrate_config_file(p).unwrap(), ["require-shell"]);
         assert_eq!(std::fs::read_to_string(p).unwrap(), "rules:\n  require-shell: error\n");
         assert!(migrate_config_file(p).unwrap().is_empty());
+        // UTF-16 with a byte order mark, which the config loader reads too; the file is written in UTF-8, as v2 does
+        for bom in [[0xff, 0xfe], [0xfe, 0xff]] {
+            let mut b = bom.to_vec();
+            for u in "require-shell: true\n".encode_utf16() {
+                let [lo, hi] = u.to_le_bytes();
+                b.extend(if bom[0] == 0xff { [lo, hi] } else { [hi, lo] });
+            }
+            std::fs::write(p, &b).unwrap();
+            assert!(crate::config::read_config_file(p).is_ok());
+            assert_eq!(migrate_config_file(p).unwrap(), ["require-shell"]);
+            assert_eq!(std::fs::read_to_string(p).unwrap(), "rules:\n  require-shell: error\n");
+        }
+        std::fs::write(p, b"\xef\xbb\xbfrequire-shell: true\n").unwrap();
+        assert_eq!(migrate_config_file(p).unwrap(), ["require-shell"]);
+        assert_eq!(std::fs::read_to_string(p).unwrap(), "rules:\n  require-shell: error\n");
+        std::fs::write(p, b"\xff\xfer\x00:\x00").unwrap();
+        assert!(migrate_config_file(p).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             migrate_config_message("m.yml", &["a".to_string(), "b".to_string()]),
