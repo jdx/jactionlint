@@ -189,6 +189,11 @@ fn dependabot_file_is_linted_with_its_project() {
 
 const VALID_WORKFLOW: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
 
+/// A finding about an entry of "ignores", which these tests judge: the workflows may have findings of other rules.
+fn is_ignore_finding(e: &jactionlint_core::Error) -> bool {
+    e.id == "expired-ignore" || e.id == "unused-ignore"
+}
+
 /// A repository in a temporary directory with the workflows and the files, relative to its root.
 fn repo_with(name: &str, files: &[(&str, &str)]) -> String {
     let d = temp_dir(name);
@@ -220,7 +225,7 @@ fn ignores_of_a_failed_run_are_not_reported_by_the_next() {
     let e = l.lint_files(&files, None).unwrap_err();
     assert!(e.message.contains("could not read"), "{}", e.message);
     let errs = l.lint_file(&format!("{b}/.github/workflows/ci.yml"), None).unwrap();
-    assert!(errs.is_empty(), "the expired ignore of the failed run is not reported: {errs:?}");
+    assert!(!errs.iter().any(is_ignore_finding), "the expired ignore of the failed run is not reported: {errs:?}");
     // The run of A itself still reports it
     let errs = l.lint_file(&files[0], None).unwrap();
     assert!(errs.iter().any(|e| e.id == "expired-ignore"), "{errs:?}");
@@ -252,7 +257,10 @@ fn shared_config_judges_ignores_with_every_repository() {
     paths.extend(names.iter().map(|n| format!("{b}/.github/workflows/{n}.yml")));
     for _ in 0..5 {
         let errs = l.lint_files(&paths, None).unwrap();
-        assert!(errs.is_empty(), "extra.yml of A was not linted, so the entry is not unused: {errs:?}");
+        assert!(
+            !errs.iter().any(is_ignore_finding),
+            "extra.yml of A was not linted, so the entry is not unused: {errs:?}"
+        );
     }
     // With extra.yml linted too, it is
     paths.push(format!("{a}/.github/workflows/extra.yml"));
@@ -277,7 +285,7 @@ fn ignores_of_the_actions_lock_file_wait_for_it() {
     );
     let l = Linter::new(Output::discard(), Output::discard(), LinterOptions::default()).unwrap();
     let errs = l.lint_file(&format!("{d}/.github/workflows/ci.yml"), None).unwrap();
-    assert!(errs.is_empty(), "the lock file was not linted, so the entry is not unused: {errs:?}");
+    assert!(!errs.iter().any(is_ignore_finding), "the lock file was not linted, so the entry is not unused: {errs:?}");
 }
 
 /// The path of a file in the facts is the one of the file read, resolved against the working directory of the process,
