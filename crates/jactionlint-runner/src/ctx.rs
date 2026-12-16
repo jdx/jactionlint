@@ -188,7 +188,8 @@ mod tests {
     fn cancel_and_deadline() {
         let root = Context::background();
         let a = root.child();
-        let b = a.with_timeout(Duration::from_millis(30));
+        // long enough that a slow runner doesn't reach it before the first two checks, which assert it is not done
+        let b = a.with_timeout(Duration::from_secs(1));
         assert!(!a.is_done() && !b.is_done());
         assert!(!b.wait(Duration::from_millis(1)));
         assert!(b.wait(Duration::from_secs(5)));
