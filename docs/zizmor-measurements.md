@@ -16,7 +16,7 @@ The page holds the figures of two runs and of a refresh. The first run ran on 20
 | zizmor | 1.30.1, the version that `scripts/zizmor-diff` ran and that `scripts/zizmor-diff/mapping.json` named at the time. Both name 1.33.1 now | The same version |
 | Corpus | The 24 entries of `scripts/zizmor-diff/corpus.txt`: 23 `~/src/*-arbitre` clones and `~/src/mise`. 23 existed on the machine of the run; `omapac-arbitre` did not | 1,109 local clones of public repositories. The list, the commits and the clone date are not in the repository |
 | Matching | `--line-tolerance 3` | `--line-tolerance 3` |
-| Provenance | Reproducible: run the command below on the same clones, left clean as described next, with arbitre at the commit above and zizmor 1.30.1 | Not reproducible from the repository |
+| Provenance | Reproducible: run the command below on the same clones, left clean as described next, with jactionlint at the commit above and zizmor 1.30.1 | Not reproducible from the repository |
 
 `~/src/mise` is a working clone. Its ignored directory `.claude/worktrees` holds other checkouts of the repository, and arbitre checks the composite actions in any directory of a repository, so a run on the clone adds one finding of `require-expression-wrapping` per worktree that zizmor, which honors `.gitignore`, does not report. The arbitre figures below are for a clone of the same commit without that directory; the zizmor figures do not depend on it.
 
@@ -25,15 +25,15 @@ The harness runs arbitre with the profile of `scripts/zizmor-diff/pedantic.yaml`
 The command of the 24-repository run:
 
 ```sh
-go build -o arbitre ./cmd/arbitre
+go build -o jactionlint ./cmd/jactionlint
 go run ./scripts/zizmor-diff \
-    --arbitre ./arbitre \
-    --arbitre-config scripts/zizmor-diff/pedantic.yaml \
+    --jactionlint ./jactionlint \
+    --jactionlint-config scripts/zizmor-diff/pedantic.yaml \
     --line-tolerance 3 \
     --markdown report.md --json report.json
 ```
 
-At commit `2baf2cb7` the harness runs zizmor 1.30.1 when no `--zizmor` is given, so the command repeats the run as written from a checkout of that commit. A later checkout runs the zizmor that `mise.toml` pins, which is 1.33.1 now: build arbitre at `2baf2cb7` and add `--zizmor "mise exec zizmor@1.30.1 -- zizmor"` to the command there. The first lines of the report name the zizmor version that ran.
+At commit `2baf2cb7` the harness runs zizmor 1.30.1 when no `--zizmor` is given, so the command repeats the run as written from a checkout of that commit. A later checkout runs the zizmor that `mise.toml` pins, which is 1.33.1 now: build jactionlint at `2baf2cb7` and add `--zizmor "mise exec zizmor@1.30.1 -- zizmor"` to the command there. The first lines of the report name the zizmor version that ran.
 
 To build another corpus, clone repositories into separate directories and list them in a corpus file (`--corpus-file FILE`: one directory or `label=directory` per line, `~` expands, `#` starts a comment) or pass them with `--repos DIR`. A directory that does not exist is reported as skipped. The flags are in [the harness README](https://github.com/jdx/arbitre/blob/main/scripts/zizmor-diff/README.md), and `go test ./scripts/zizmor-diff` needs neither zizmor nor the network.
 
@@ -52,7 +52,7 @@ Commits that first recorded the figures of the 1,109-repository run:
 
 ## Differential harness
 
-`mise run zizmor-diff` builds arbitre and compares it with zizmor on the repositories of the corpus file. A zizmor finding counts as also reported when arbitre reports a rule that `scripts/zizmor-diff/mapping.json` maps to the audit, in the same file, within the line tolerance. Workflow files are compared, and so is `.github/dependabot.yml` for the audits of the mapping: the other findings of zizmor outside workflows, such as those in an `action.yml`, are counted as out of scope. A rule without an entry in the mapping is always "only arbitre" in the report.
+`mise run zizmor-diff` builds jactionlint and compares it with zizmor on the repositories of the corpus file. A zizmor finding counts as also reported when arbitre reports a rule that `scripts/zizmor-diff/mapping.json` maps to the audit, in the same file, within the line tolerance. Workflow files are compared, and so is `.github/dependabot.yml` for the audits of the mapping: the other findings of zizmor outside workflows, such as those in an `action.yml`, are counted as out of scope. A rule without an entry in the mapping is always "only jactionlint" in the report.
 
 The online rules are compared separately with `--online` (arbitre runs with `--online`, zizmor without `--offline`; the environment needs `GITHUB_TOKEN` or `GH_TOKEN`). See [online checks measured](#online-checks-measured).
 
@@ -114,7 +114,7 @@ The audits `github-app`, `misfeature`, `overprovisioned-secrets`, `secrets-inher
 - `cache-poisoning` has two tallies that differ on purpose: the harness row (1,038 findings, 278 missed) compares the whole pedantic run with a tolerance of 3 lines, while the investigation (1,041 findings, 288 not reported) runs zizmor with its auditor persona, enables only this rule in arbitre and matches on file and line.
 - The online rules are not part of these totals.
 - The surplus of arbitre is not reviewed as a whole. Two groups were: 2 `artipacked` findings (checkouts that zizmor reports at the first line of the step) and 14 `unpinned-images` findings (10 that zizmor reports at the `container:` line of the same job, and 4 of the option `pedantic` for a computed matrix image, which zizmor does not report).
-- Rules of arbitre that have no zizmor audit are "only arbitre" in the report: `require-shell`, `require-expression-wrapping`, `mutable-runner-label`, `missing-timeout`, `pipeline-without-pipefail`, `unknown-runner-label`, `checkout-static-credentials`, `workflow-secret-scope`, `unverified-download`, `shellcheck`, `max-run-lines`, `continue-on-error`, `concurrency-cancels-release`, `unused-job-output` and `unused-needs`. `secrets-outside-env` and `self-hosted-runner` are audits of the auditor persona of zizmor and appear in the same list because the harness runs zizmor with `--persona pedantic`. Mapped rules also report surplus findings (`undocumented-permissions`, `concurrency-limits`, `template-injection`, `cache-poisoning`, `artipacked`, `bot-conditions`, `unpinned-tools`).
+- Rules of arbitre that have no zizmor audit are "only jactionlint" in the report: `require-shell`, `require-expression-wrapping`, `mutable-runner-label`, `missing-timeout`, `pipeline-without-pipefail`, `unknown-runner-label`, `checkout-static-credentials`, `workflow-secret-scope`, `unverified-download`, `shellcheck`, `max-run-lines`, `continue-on-error`, `concurrency-cancels-release`, `unused-job-output` and `unused-needs`. `secrets-outside-env` and `self-hosted-runner` are audits of the auditor persona of zizmor and appear in the same list because the harness runs zizmor with `--persona pedantic`. Mapped rules also report surplus findings (`undocumented-permissions`, `concurrency-limits`, `template-injection`, `cache-poisoning`, `artipacked`, `bot-conditions`, `unpinned-tools`).
 
 Known causes of differences between the tools, on the 1,109-repository run:
 
@@ -124,7 +124,7 @@ Known causes of differences between the tools, on the 1,109-repository run:
 
 ### Refresh on smaller corpora
 
-`mise run zizmor-diff` was run again after the pull requests of 2026-10-13 merged, with arbitre at commit `ea0ac90a`, zizmor 1.30.1 (the pinned version), the `pedantic` profile of `scripts/zizmor-diff/pedantic.yaml` and `--line-tolerance 3`, the settings of the 24-repository run. The 1,109 repositories were not on the machine, so the run used the corpora that were. The figures were recorded by commit `6c37517a` (#267). They are subsets, not the 1,109 repositories, and whether they are part of them is not known, so their percentages are not comparable with the 92.8% above. Corpora A and C are not in the repository.
+`mise run zizmor-diff` was run again after the pull requests of 2026-10-13 merged, with jactionlint at commit `ea0ac90a`, zizmor 1.30.1 (the pinned version), the `pedantic` profile of `scripts/zizmor-diff/pedantic.yaml` and `--line-tolerance 3`, the settings of the 24-repository run. The 1,109 repositories were not on the machine, so the run used the corpora that were. The figures were recorded by commit `6c37517a` (#267). They are subsets, not the 1,109 repositories, and whether they are part of them is not known, so their percentages are not comparable with the 92.8% above. Corpora A and C are not in the repository.
 
 - **A**: 379 clones of public repositories (4,246 workflow files, the `.github` directories only). 86 have no workflow file and zizmor fails on 6 (exit status 1), so 287 repositories are counted.
 - **B**: the repositories of `scripts/zizmor-diff/corpus.txt` (23 of the 24 listed; the harness reports the missing one as skipped). It is the corpus of [the 24-repository run](#the-24-repository-run), and the figures are the same.
@@ -160,7 +160,7 @@ The audits with misses on A and C (B has `excessive-permissions` 35, `artipacked
 
 On both A and C these audits have findings and no misses: `unpinned-uses`, `self-repository`, `secrets-inherit`, `misfeature`, `github-app`, `superfluous-actions` and `unsound-ternary` (and `overprovisioned-secrets` on A). Every audit not listed has no finding in that run. The harness reported no unmapped audit: by the record, the 41 audits whose documentation anchor is in the zizmor 1.30.1 binary all have an entry in `mapping.json`.
 
-What changed since the 1,109-repository run: to say why, the same three runs were repeated with arbitre built from `b1ac9f23`, the commit of that run (the harness did not change between the two). Three mapped audits have other misses, each by one change:
+What changed since the 1,109-repository run: to say why, the same three runs were repeated with jactionlint built from `b1ac9f23`, the commit of that run (the harness did not change between the two). Three mapped audits have other misses, each by one change:
 
 - `concurrency-limits`: 574 to 47 misses on A and 281 to 37 on C (B had none). The cause is #266, which reports a workflow that only a schedule or a manual run starts with the option `pedantic`, which the `pedantic` profile of the harness turns on. That is the group that the 1,109-repository run counted as 1,363 of its 1,440 misses (see [misses by cause](#misses-by-cause)). The 47 and 37 that are left were not sorted by cause.
 - `superfluous-actions`: 17 to 0 misses on A and 6 to 0 on C (B had none). The cause is #271: a `runs-on:` expression that the repository resolves is judged, so the job is no longer taken for self-hosted. The same 6 misses before the change are on the same repositories (`astral-sh/uv`, `denoland/deno`).

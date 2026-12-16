@@ -1,9 +1,9 @@
 # fix-corpus
 
 > [!NOTE]
-> **Not ported to Rust yet.** fix-corpus was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Until then, copy the checkouts, run `arbitre --fix` twice in each, and check that the second run changes nothing and that no rule reports more findings than before. The order in which fixes claim the text is now `fix_rank` in [crates/arbitre-fix/src/engine.rs](../../crates/arbitre-fix/src/engine.rs). The rest of this page describes the tool of v2, which a v2 checkout still runs.
+> **Not ported to Rust yet.** fix-corpus was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Until then, copy the checkouts, run `arbitre --fix` twice in each, and check that the second run changes nothing and that no rule reports more findings than before. The order in which fixes claim the text is now `fix_rank` in [crates/arbitre-fix/src/engine.rs](../../crates/arbitre-fix/src/engine.rs). The rest of this page describes the tool of v2, which a v2 checkout still runs. v2 named the linter jactionlint, so the commands, flags and report below keep that name; to fix with arbitre, pass its executable with `-jactionlint`.
 
-fix-corpus checks that `arbitre --fix` is safe on real workflows. It applies the fixes to a copy of each repository's `.github` directory and reports whether the result is still valid YAML, stable on a second run and free of new findings. The repositories themselves are never modified.
+fix-corpus checks that `jactionlint --fix` is safe on real workflows. It applies the fixes to a copy of each repository's `.github` directory and reports whether the result is still valid YAML, stable on a second run and free of new findings. The repositories themselves are never modified.
 
 ## When to run it
 
@@ -13,8 +13,8 @@ No CI job and no hk step runs it, because the corpus is a set of repositories th
 
 ## Prerequisites
 
-- Go, and a built arbitre (see Usage). `mise run fix-corpus` builds it for you.
-- Repositories to fix: directories with a `.github` directory. Without arguments the tool reads the maintainer's checkouts, `~/src/*-arbitre` and `~/src/mise`. Pass your own directories as arguments.
+- Go, and a built jactionlint (see Usage). `mise run fix-corpus` builds it for you.
+- Repositories to fix: directories with a `.github` directory. Without arguments the tool reads the maintainer's checkouts, `~/src/*-jactionlint` and `~/src/mise`. Pass your own directories as arguments.
 - zizmor, unless you pass `-no-zizmor`. The tool resolves the version pinned in this repository's `mise.toml` before it enters each corpus repository, then runs that executable there. The first run might need network access to install zizmor.
 
 ## Usage
@@ -25,17 +25,17 @@ Run the tool from the repository root, because the default config path is relati
 mise run fix-corpus
 ```
 
-The task builds arbitre and uses the default corpus. To choose repositories and options, build the binary and run the tool directly:
+The task builds jactionlint and uses the default corpus. To choose repositories and options, build the binary and run the tool directly:
 
 ```sh
-go build -o arbitre ./cmd/arbitre
-go run ./scripts/fix-corpus -arbitre ./arbitre -no-zizmor ~/src/my-repository ~/src/other-repository
+go build -o jactionlint ./cmd/jactionlint
+go run ./scripts/fix-corpus -jactionlint ./jactionlint -no-zizmor ~/src/my-repository ~/src/other-repository
 ```
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `-arbitre EXE` | The arbitre executable. | `arbitre` from `PATH` |
-| `-config FILE` | The config file that arbitre uses for every repository. | `scripts/fix-corpus/config.yaml` |
+| `-jactionlint EXE` | The jactionlint executable. | `jactionlint` from `PATH` |
+| `-config FILE` | The config file that jactionlint uses for every repository. | `scripts/fix-corpus/config.yaml` |
 | `-zizmor CMD` | The command that runs zizmor. The tool splits it at spaces, so it cannot hold quotes. | the version pinned in this repository's mise config |
 | `-no-zizmor` | Skips check 4, the comparison with zizmor. | off |
 | `-unsafe` | Applies the unsafe fixes too (`--fix=unsafe`). | off |
@@ -51,14 +51,14 @@ The positional arguments are the repository directories. The report is Markdown 
 
 ## What it checks
 
-For each repository the tool copies `.github/` to a scratch directory and follows symbolic links to files. It deletes the repository's own `.github/arbitre.yaml` and `.github/arbitre.yml`, because a repository config hides findings, and it creates an empty `.git` directory so that the copy counts as a repository. It counts the findings of arbitre (`--format jsonl`, per rule) and of zizmor (`--offline --persona pedantic`, per audit), runs `--fix` and checks:
+For each repository the tool copies `.github/` to a scratch directory and follows symbolic links to files. It deletes the repository's own `.github/jactionlint.yaml` and `.github/jactionlint.yml`, because a repository config hides findings, and it creates an empty `.git` directory so that the copy counts as a repository. It counts the findings of jactionlint (`--format jsonl`, per rule) and of zizmor (`--offline --persona pedantic`, per audit), runs `--fix` and checks:
 
 1. Every YAML file is still valid YAML.
 2. A second `--fix` changes no file and applies no fix, and `--diff` prints nothing.
-3. The number of findings does not go up for any arbitre rule.
+3. The number of findings does not go up for any jactionlint rule.
 4. The number of findings does not go up for any zizmor audit.
 
-It also records a problem when arbitre refuses a fix or fails to converge (it prints `error:` lines for those), when `--fix` exits with status 3 or more, and when a step fails: the copy, a lint run or a zizmor run. Each of these is a problem in the report, and one problem in any repository makes the exit status 1. A problem is a failed check of this tool, not a finding of arbitre.
+It also records a problem when jactionlint refuses a fix or fails to converge (it prints `error:` lines for those), when `--fix` exits with status 3 or more, and when a step fails: the copy, a lint run or a zizmor run. Each of these is a problem in the report, and one problem in any repository makes the exit status 1. A problem is a failed check of this tool, not a finding of jactionlint.
 
 The tool lints with [config.yaml](./config.yaml), which sets these keys:
 
@@ -77,19 +77,19 @@ The `pedantic` profile turns on as many rules with a fixer as possible. The fix 
 
 The tool prints a Markdown report with these parts:
 
-- A table with a row per repository: YAML files, files changed, fixes applied, the findings of arbitre and zizmor before and after, and the result `ok`, `N problem(s)` or `skipped: reason`.
+- A table with a row per repository: YAML files, files changed, fixes applied, the findings of jactionlint and zizmor before and after, and the result `ok`, `N problem(s)` or `skipped: reason`.
 - A table of the fixes by rule, with the findings before and after.
 - A table of the zizmor findings by audit, when there are any.
 - A section `Problems in LABEL (DIRECTORY)` for each repository with problems.
 
-The label of a repository is its directory name without a `-arbitre` suffix.
+The label of a repository is its directory name without a `-jactionlint` suffix.
 
 ## Pitfalls
 
 - The tool copies only `.github`. A fix in a file outside it, such as an `action.yml` at the repository root, is not exercised.
 - A directory without `.github`, a path that does not exist and a repository without YAML files under `.github` are skipped, not failed. Check the `skipped` rows of the report, because a misspelled path makes the tool pass without testing anything.
 - A zizmor run that fails counts as a problem of that repository. When the run before the fix fails, the tool drops the comparison with zizmor for that repository.
-- A repository that has its own arbitre config is tested with `config.yaml`, not with its own, so that as many fixers as possible run.
+- A repository that has its own jactionlint config is tested with `config.yaml`, not with its own, so that as many fixers as possible run.
 - After a run with problems, the temporary directory `fix-corpus-*` stays in the system temporary directory, and the report does not print its path. Use `-keep DIR` when you want to inspect the fixed copies.
 
 ## Tests
