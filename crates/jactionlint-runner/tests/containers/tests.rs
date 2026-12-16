@@ -858,6 +858,32 @@ runs:
     assert!(left.is_empty(), "a container of the action is left: {left:?}\n{out}");
 }
 
+/// The images of Docker actions (`jactionlint-action:<hash>`) that a test builds with Docker, which are removed when
+/// the test is done: their tag hashes the path of the action, a temporary directory, so no later run uses them.
+struct BuiltImages(Vec<String>);
+
+impl BuiltImages {
+    fn new() -> BuiltImages {
+        BuiltImages(Self::list())
+    }
+
+    fn list() -> Vec<String> {
+        let out = Command::new("docker")
+            .args(["images", "--filter", "reference=jactionlint-action", "--format", "{{.Repository}}:{{.Tag}}"])
+            .output();
+        out.map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().map(String::from).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for BuiltImages {
+    fn drop(&mut self) {
+        for img in Self::list().iter().filter(|i| !self.0.contains(i)) {
+            let _ = Command::new("docker").args(["rmi", img]).output();
+        }
+    }
+}
+
 /// Whether the tests run as root, for whom a Docker action needs no `chown` after it.
 fn runs_as_root() -> bool {
     #[cfg(unix)]
@@ -939,6 +965,7 @@ fn docker_action_chown_is_restricted_in_docker() {
     }
     let mut t = T::default();
     let _timeout = ChownTimeout::set(Duration::from_secs(5));
+    let _images = BuiltImages::new();
     let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n      - uses: ./act\n";
     let action = "name: d\nruns:\n  using: docker\n  image: Dockerfile\n  entrypoint: /bin/true\n";
     let dockerfile = format!("FROM {IMAGE}\nCOPY chown.sh /usr/local/bin/chown\n");
