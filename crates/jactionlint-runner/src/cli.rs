@@ -733,8 +733,43 @@ extern "C" fn on_signal(_: libc::c_int) {
     SIGNALED.store(true, Ordering::SeqCst);
 }
 
-/// `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`: a context that ends on SIGINT or SIGTERM, until the
-/// guard is dropped.
+/// The type of a handler of `SetConsoleCtrlHandler`.
+#[cfg(windows)]
+type ConsoleHandler = unsafe extern "system" fn(u32) -> i32;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: Option<ConsoleHandler>, add: i32) -> i32;
+}
+
+/// What Go turns into its signals on Windows: Ctrl+C and Ctrl+Break are `os.Interrupt`, and the closing of the
+/// console, a logoff and a shutdown are SIGTERM, for which Go's handler then blocks, so that the program has the time
+/// Windows leaves it before it ends the process.
+#[cfg(windows)]
+unsafe extern "system" fn on_console_ctrl(kind: u32) -> i32 {
+    const CTRL_C_EVENT: u32 = 0;
+    const CTRL_BREAK_EVENT: u32 = 1;
+    const CTRL_CLOSE_EVENT: u32 = 2;
+    const CTRL_LOGOFF_EVENT: u32 = 5;
+    const CTRL_SHUTDOWN_EVENT: u32 = 6;
+    match kind {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT => {
+            SIGNALED.store(true, Ordering::SeqCst);
+            1
+        }
+        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
+            SIGNALED.store(true, Ordering::SeqCst);
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// `signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`: a context that ends on SIGINT or SIGTERM (on Windows,
+/// on the console events that Go turns into them), until the guard is dropped.
 struct SignalGuard {
     stop: Arc<AtomicBool>,
     #[cfg(unix)]
@@ -749,6 +784,11 @@ fn notify_context(ctx: &Context) -> SignalGuard {
         let h = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
         // SAFETY: the handler only stores to an atomic
         unsafe { [libc::signal(libc::SIGINT, h), libc::signal(libc::SIGTERM, h)] }
+    };
+    #[cfg(windows)]
+    // SAFETY: the handler only stores to an atomic, or sleeps
+    unsafe {
+        SetConsoleCtrlHandler(Some(on_console_ctrl), 1)
     };
     let (c, s) = (ctx.clone(), stop.clone());
     std::thread::spawn(move || {
@@ -776,6 +816,11 @@ impl Drop for SignalGuard {
             libc::signal(libc::SIGINT, self.old[0]);
             libc::signal(libc::SIGTERM, self.old[1]);
         }
+        #[cfg(windows)]
+        // SAFETY: removes the handler that notify_context added
+        unsafe {
+            SetConsoleCtrlHandler(Some(on_console_ctrl), 0)
+        };
     }
 }
 
@@ -1128,6 +1173,25 @@ fn check_sandbox(stdout: &Out, stderr: &Out) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ctrl+C and Ctrl+Break in the console cancel the run, as SIGINT does on Unix: before, nothing handled them on
+    /// Windows, so the process ended without the cancellation of the run, its post steps or the removal of its
+    /// containers. The handler is called directly, since a real event reaches every process of the console.
+    #[cfg(windows)]
+    #[test]
+    fn console_ctrl_cancels_the_run() {
+        for kind in [0, 1] {
+            let ctx = Context::background().child();
+            let guard = notify_context(&ctx);
+            // SAFETY: the handler only stores to an atomic for these events
+            assert_eq!(unsafe { on_console_ctrl(kind) }, 1);
+            assert!(ctx.wait(Duration::from_secs(10)), "event {kind} did not cancel the run");
+            drop(guard);
+        }
+        // other events are left to the next handler
+        // SAFETY: as above
+        assert_eq!(unsafe { on_console_ctrl(4) }, 0);
+    }
 
     #[test]
     fn sizes() {
