@@ -7,6 +7,7 @@
 //! - [`render_yaml_value`] renders a whole new scalar value, plain when that reads back as the same string.
 //! - [`SiteIndex::at`] finds out how the scalar at a byte offset of a source is written.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use jactionlint_yaml::{Kind, NodeRef, Style};
@@ -203,6 +204,8 @@ pub struct SiteIndex {
     /// The start and the end of the extent of each scalar in document order, which is the order of their offsets,
     /// with its style and whether it is in a flow collection.
     scalars: Vec<ScalarExtent>,
+    /// The extents of the nodes which an alias repeats elsewhere: the nodes with an anchor which an alias names.
+    shared: Vec<(usize, usize)>,
     ok: bool,
 }
 
@@ -217,7 +220,7 @@ struct ScalarExtent {
 impl SiteIndex {
     /// `newYAMLSiteIndex`: parses the source. The result answers None for everything when the source does not parse.
     pub fn new(src: &[u8]) -> SiteIndex {
-        let mut x = SiteIndex { src: src.to_vec(), scalars: Vec::new(), ok: false };
+        let mut x = SiteIndex { src: src.to_vec(), scalars: Vec::new(), shared: Vec::new(), ok: false };
         let Ok(docs) = parse_yaml_docs(src) else { return x };
         let Some(t) = NodeTable::new(src, &docs) else { return x };
         x.ok = true;
@@ -232,7 +235,36 @@ impl SiteIndex {
                 ScalarExtent { start, end, style: n.style, in_flow: t.in_flow[&id(n)] }
             })
             .collect();
+        let mut aliased: HashSet<&str> = HashSet::new();
+        let mut anchored: Vec<&NodeRef> = Vec::new();
+        fn walk<'n>(n: &'n NodeRef, aliased: &mut HashSet<&'n str>, anchored: &mut Vec<&'n NodeRef>) {
+            if n.kind == Kind::Alias {
+                aliased.insert(&n.value);
+                return;
+            }
+            if !n.anchor.is_empty() {
+                anchored.push(n);
+            }
+            for c in &n.content {
+                walk(c, aliased, anchored);
+            }
+        }
+        for d in &docs {
+            walk(&d.root, &mut aliased, &mut anchored);
+        }
+        x.shared = anchored
+            .into_iter()
+            .filter(|n| aliased.contains(n.anchor.as_str()))
+            .map(|n| t.extent(id(n), id(n)))
+            .collect();
         x
+    }
+
+    /// Whether the offset is inside a node which an alias repeats elsewhere (`&name` there and `*name` somewhere
+    /// else), so that an edit there changes every place which uses the node. True when the source does not parse.
+    /// Not in v2.
+    pub fn shared(&self, off: usize) -> bool {
+        !self.ok || self.shared.iter().any(|&(start, end)| start <= off && off < end)
     }
 
     /// `at`.

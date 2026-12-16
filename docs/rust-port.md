@@ -108,6 +108,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   followed by `=`, `+=`, `[` or `:=`, or written without `$`, as after `read` or `export`) in place of the expression:
   not a variable of the step's `env:` set from it, not the variable of `${{ env.NAME }}`, and not a default variable
   such as `GITHUB_HEAD_REF`. It defines a new variable instead (`ISSUE_TITLE_2`, `ENV_NAME`, `HEAD_REF`).
+- **The template-injection fix and aliases.** v2 edits a step's `env:` and script where they are written, also when
+  an alias repeats them elsewhere: for a step with `env: &shared`, its safe fix adds `ISSUE_TITLE` to the mapping,
+  and a later step with `env: *shared` and `echo "${ISSUE_TITLE:-keep}"` then prints the issue title. The same
+  happens when the step's `env:` is the alias, or when the step or its job has the anchor. The port makes no fix when
+  an edit falls inside a node with an anchor that an alias names, and says why (`unsupported-shape`); an anchor
+  elsewhere in the file does not matter.
 - **The missing-permissions fix and `parallel:`.** v2 decides whether "contents: read" is enough from the actions of
   a job's direct steps only, so an unknown action inside a `parallel:` group still gets a safe fix; the port looks at
   the steps of the groups too, and such an action makes the fix unsafe.

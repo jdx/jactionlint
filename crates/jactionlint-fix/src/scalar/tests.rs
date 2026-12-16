@@ -197,3 +197,19 @@ fn crlf_on_the_last_line_without_break() {
     let s = yaml_site_at(src, src.len() - 1);
     assert!(s.is_some_and(|s| s.context == YamlContext::BlockScalar && s.crlf), "site {s:?}");
 }
+
+/// [`SiteIndex::shared`]: the extent of a node with an anchor that an alias names, from its `&`, is shared; an anchor
+/// which no alias names, and the places outside the node, are not.
+#[test]
+fn shared_nodes() {
+    let src = "steps:\n  - env: &shared\n      A: 1\n    run: x\n  - env: *shared\n    run: &unused y\n";
+    let x = SiteIndex::new(src.as_bytes());
+    let at = |t: &str| src.find(t).unwrap();
+    assert!(x.shared(at("&shared")));
+    assert!(x.shared(at("      A: 1")), "the start of the line of the first key is inside the mapping");
+    assert!(x.shared(at("A: 1")));
+    assert!(!x.shared(at("run: x") + 5), "the value of another key is outside");
+    assert!(!x.shared(at("*shared")), "the alias itself is not the shared node");
+    assert!(!x.shared(at("y\n")), "an anchor which no alias names shares nothing");
+    assert!(SiteIndex::new(b"a: [").shared(0), "a source which does not parse is shared");
+}

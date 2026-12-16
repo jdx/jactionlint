@@ -227,6 +227,15 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
             };
             edits.push(ins);
         }
+        // An edit inside a node which an alias repeats (the env: or the script of this step, the step, or its job
+        // with an anchor that an alias names) would change the other places too, which the check of the fix does not
+        // see: the alias itself does not change. Not in v2.
+        if edits.iter().any(|e| idx.sites().shared(e.start)) {
+            for &st in &starts {
+                plan.why(st, NoFixCode::UnsupportedShape, "the step shares its script or its env: with another place of the workflow through a YAML anchor and alias, and the fix would change that place too. pass the value in the env: of the step by hand");
+            }
+            continue;
+        }
         let description = if starts.len() > 1 {
             format!("Pass {} expressions through environment variables", starts.len())
         } else {

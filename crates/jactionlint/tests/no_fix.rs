@@ -363,6 +363,73 @@ fn no_fix_shell_reasons() {
     }
 }
 
+/// A fix of a step whose env:, script, step or job is shared with another place through a YAML anchor and an alias
+/// would change that place too (a variable added to a shared env: reaches the other step), so there is none. An
+/// anchor elsewhere does not stop the fix. Not in v2, which fixed these.
+#[test]
+fn no_fix_shared_through_an_alias() {
+    const HEAD: &str = "on: issues\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n";
+    const RUN: &str = "echo \"${{ github.event.issue.title }}\"";
+    // The reason, or "" for a fix
+    const SHARED: &str = "YAML anchor and alias";
+    let tests = [
+        (
+            "env with an anchor",
+            format!(
+                "      - env: &shared\n          A: 1\n        run: {RUN}\n      - env: *shared\n        run: echo \"${{ISSUE_TITLE:-keep}}\"\n"
+            ),
+            SHARED,
+        ),
+        (
+            "env is an alias",
+            format!(
+                "      - env: &shared\n          A: 1\n        run: echo \"${{ISSUE_TITLE:-keep}}\"\n      - env: *shared\n        run: {RUN}\n"
+            ),
+            SHARED,
+        ),
+        (
+            "script with an anchor",
+            format!("      - run: &s |\n          {RUN}\n      - env:\n          A: 1\n        run: *s\n"),
+            // The anchor is where the scalar starts, so v2 did not fix it either
+            "position of the expression in the file is not exact",
+        ),
+        (
+            "step with an anchor",
+            format!("      - &step\n        run: {RUN}\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - *step\n"),
+            SHARED,
+        ),
+        (
+            "anchor elsewhere",
+            format!(
+                "      - run: {RUN}\n      - env: &other\n          A: 1\n        run: echo hi\n      - env: *other\n        run: echo hi\n"
+            ),
+            "",
+        ),
+        (
+            "anchor elsewhere, env of the step",
+            format!(
+                "      - env:\n          B: 1\n        run: {RUN}\n      - env: &other\n          A: 1\n        run: echo hi\n      - env: *other\n        run: echo hi\n"
+            ),
+            "",
+        ),
+    ];
+    for (name, steps, want) in tests {
+        let src = format!("{HEAD}{steps}");
+        let errs = lint(config("profile: pedantic\n"), &src);
+        let found: Vec<&Error> = errs.iter().filter(|e| e.id == "template-injection").collect();
+        assert!(!found.is_empty(), "{name}: no finding: {errs:?}");
+        for e in found {
+            if want.is_empty() {
+                assert!(e.fix.is_some(), "{name}: want a fix: {e:?}");
+                continue;
+            }
+            assert!(e.fix.is_none(), "{name}: want no fix: {:?}", e.fix);
+            let n = e.no_fix.as_ref().unwrap_or_else(|| panic!("{name}: no reason: {e:?}"));
+            assert!(n.code == NoFixCode::UnsupportedShape && n.reason.contains(want), "{name}: reason {:?}", n.reason);
+        }
+    }
+}
+
 // no_fix_format_test.go
 
 /// `noFixGoldenConfig`: the rules whose findings have no applicable fix for a different reason each: a missing option
