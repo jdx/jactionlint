@@ -64,7 +64,7 @@ fn option_messages() {
     // an option whose second character is not ASCII is refused, as in v2, whose w[:2] cuts bytes
     assert_eq!(
         parse_options("-é", false).unwrap_err(),
-        "the container option -é is not on the list of options that jactionlint passes through (--unsafe-container-options allows any option)"
+        "the container option -é is not on the list of options that arbitre passes through (--unsafe-container-options allows any option)"
     );
     assert!(parse_options("-éx=1", false).unwrap_err().contains("-éx is not on the list"));
 }

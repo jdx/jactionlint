@@ -391,10 +391,7 @@ fn download_marker_is_not_written_through_a_link() {
         (h(archive::TYPE_REG, format!("{top}/action.yml"), String::new(), 1), b"x"),
         (h(archive::TYPE_DIR, format!("{top}/x/"), String::new(), 0), b""),
         (h(archive::TYPE_SYMLINK, format!("{top}/x/up"), "..".into(), 0), b""),
-        (
-            h(archive::TYPE_SYMLINK, format!("{top}/.jactionlint-complete"), format!("x/up/../{other}/action.yml"), 0),
-            b"",
-        ),
+        (h(archive::TYPE_SYMLINK, format!("{top}/.arbitre-complete"), format!("x/up/../{other}/action.yml"), 0), b""),
     ]);
     let (sha2, tb) = (sha.clone(), tarball.clone());
     let srv = TestServer::new(move |r| match r.path.as_str() {
@@ -406,24 +403,24 @@ fn download_marker_is_not_written_through_a_link() {
     let victim = state.0.join("actions/owner/repo").join(&other);
     fs::create_dir_all(&victim).unwrap();
     fs::write(victim.join("action.yml"), "runs:\n  using: composite\n").unwrap();
-    fs::write(victim.join(".jactionlint-complete"), "").unwrap();
+    fs::write(victim.join(".arbitre-complete"), "").unwrap();
     let (dir, _) = fetch_repo_with(&Context::background(), &state.0, "owner", "repo", &sha, "").unwrap();
     assert_eq!(fs::read_to_string(victim.join("action.yml")).unwrap(), "runs:\n  using: composite\n");
-    let m = fs::symlink_metadata(dir.join(".jactionlint-complete")).unwrap();
+    let m = fs::symlink_metadata(dir.join(".arbitre-complete")).unwrap();
     assert!(m.is_file(), "the marker is not a plain file");
 
     // a marker that the archive brings as a plain file is replaced, not an error
     let d = TempDir::new();
-    fs::write(d.0.join(".jactionlint-complete"), "x").unwrap();
+    fs::write(d.0.join(".arbitre-complete"), "x").unwrap();
     write_marker(&d.0).unwrap();
-    assert_eq!(fs::read_to_string(d.0.join(".jactionlint-complete")).unwrap(), "");
+    assert_eq!(fs::read_to_string(d.0.join(".arbitre-complete")).unwrap(), "");
     // and one that is a link inside the download is not written through
     fs::write(d.0.join("action.yml"), "x").unwrap();
-    fs::remove_file(d.0.join(".jactionlint-complete")).unwrap();
-    std::os::unix::fs::symlink("action.yml", d.0.join(".jactionlint-complete")).unwrap();
+    fs::remove_file(d.0.join(".arbitre-complete")).unwrap();
+    std::os::unix::fs::symlink("action.yml", d.0.join(".arbitre-complete")).unwrap();
     write_marker(&d.0).unwrap();
     assert_eq!(fs::read_to_string(d.0.join("action.yml")).unwrap(), "x");
-    assert!(fs::symlink_metadata(d.0.join(".jactionlint-complete")).unwrap().is_file());
+    assert!(fs::symlink_metadata(d.0.join(".arbitre-complete")).unwrap().is_file());
 }
 
 /// The limits on the number of entries and their size.
