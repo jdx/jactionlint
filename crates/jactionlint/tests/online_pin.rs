@@ -313,6 +313,8 @@ fn pin_fixes() {
         ("an abbreviated sha", w("uses: actions/checkout@abc1234".into()), String::new()),
         ("a dynamic ref", w("uses: actions/checkout@${{ matrix.ref }}".into()), String::new()),
         ("a flow mapping", w("{uses: actions/checkout@v4, name: x}".into()), String::new()),
+        // The tag is "v4#v4", which YAML reads as one plain value: it is not resolved as "v4" with a comment
+        ("a tag with # in it", w("uses: actions/checkout@v4#v4".into()), String::new()),
     ];
     for (name, step, want) in tests {
         let src = workflow_with(&[&step]);

@@ -58,9 +58,13 @@ fn value_bounds(line: &[u8], off: usize) -> Result<(usize, usize, usize, u8), Pi
         };
         return Ok((start, start + i, start + i + 1, quote));
     }
+    // A plain value ends at white space. A `#` starts a comment only after white space (or at the start, where there
+    // is no value): `a@v1#x` is one value, as YAML reads it. v2 stops at every `#`.
     let mut end = off;
-    while end < line.len() && !matches!(line[end], b' ' | b'\t' | b'#') {
-        end += 1;
+    if line.get(off) != Some(&b'#') {
+        while end < line.len() && !matches!(line[end], b' ' | b'\t') {
+            end += 1;
+        }
     }
     Ok((off, end, end, 0))
 }
@@ -179,5 +183,11 @@ mod tests {
             scan_uses_value(src, s[2], 16).unwrap_err().to_string(),
             "the value \"a/b@v1}\" is not a plain action reference"
         );
+        // A `#` without white space before it is part of a plain value, as YAML reads it
+        let v = scan_uses_value(b"uses: o/r@v1#v1 # c", 0, 7).unwrap();
+        assert_eq!((v.spec.as_str(), v.value_end, v.token_end), ("o/r@v1#v1", 15, 15));
+        let v = scan_uses_value(b"uses: o/r@v1\t# c", 0, 7).unwrap();
+        assert_eq!(v.spec, "o/r@v1");
+        assert_eq!(scan_value(b"image: a:1#b", 0, 8).unwrap().text, "a:1#b");
     }
 }
