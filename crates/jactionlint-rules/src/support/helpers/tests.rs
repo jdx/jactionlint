@@ -15,6 +15,8 @@ fn texts() {
     assert_eq!(sanitize_expressions_in_script("plain"), "plain");
     assert!(is_copilot_setup_steps(".github/workflows/Copilot-Setup-Steps.YML"));
     assert!(!is_copilot_setup_steps(".github/workflows/ci.yml"));
+    // the path shown on Windows has `\`, a name character elsewhere
+    assert_eq!(is_copilot_setup_steps(r".github\workflows\copilot-setup-steps.yml"), cfg!(windows));
 }
 
 #[test]

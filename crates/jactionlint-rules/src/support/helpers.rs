@@ -93,6 +93,8 @@ pub fn only_workflow_call(w: &Workflow) -> bool {
 /// `isCopilotSetupSteps` (rule_anonymous_definition.go): the path is the workflow that prepares the environment of
 /// the Copilot coding agent.
 pub fn is_copilot_setup_steps(path: &str) -> bool {
+    // filepath.Base(filepath.ToSlash(path)): on Windows `\` separates too
+    let path = jactionlint_config::gopath::to_slash(path);
     let base = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     matches!(go_to_lower(base).as_str(), "copilot-setup-steps.yml" | "copilot-setup-steps.yaml")
 }
