@@ -14,7 +14,7 @@ use crate::explain::explain_ref;
 use crate::job::JobRun;
 use crate::platform::{Platform, option_platform, parse_platform};
 use crate::sandbox::{Net, POLICY_VERSION, Policy};
-use crate::util::{join2, mkdir_all, write_file};
+use crate::util::{join2, mkdir_all, write_file, write_new_file};
 
 /// `jobContainer`: the container a job runs its steps in (container: of the job, or --container) with the services
 /// next to it. The container is its own boundary: steps inside it get the hardening of the container, not the
@@ -214,7 +214,7 @@ impl JobRun {
         // A remote engine, or one in another mount namespace, cannot see the directories that were just mounted;
         // say so now instead of failing in the first step with "no such file".
         let marker = join2(&self.rd.temp, ".jactionlint-mount-check");
-        if write_file(&marker, b"x", 0o644).is_ok()
+        if write_new_file(&marker, b"x", 0o644).is_ok()
             && eng.output(ctx, &["exec", &jc.name, "test", "-f", &marker]).is_err()
         {
             jc.stop(&Context::background());

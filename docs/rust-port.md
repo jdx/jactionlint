@@ -842,6 +842,7 @@ Differences from v2 in the runner, on purpose or unavoidable:
   without following a link: whatever an earlier step left at that path in `RUNNER_TEMP`, or in the directory of the
   step files that a job container mounts, is removed and the file is created anew. v2 writes through such a link,
   so a step could have the runner overwrite a file of this machine that the sandbox keeps from it.
+  The same goes for the env files of containers and the file that checks that a job container sees its mounts.
 
 ## Decisions
 

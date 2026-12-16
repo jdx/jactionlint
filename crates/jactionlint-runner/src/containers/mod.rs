@@ -463,7 +463,8 @@ pub fn env_args(dir: &str, name: &str, env: &[String]) -> Result<(Vec<String>, V
     }
     if !b.is_empty() {
         let p = join2(dir, name);
-        crate::util::write_file(&p, b.as_bytes(), 0o600)?;
+        // the directory is mounted into the job container, so a step may have left a link at this path
+        crate::util::write_new_file(&p, b.as_bytes(), 0o600)?;
         args.splice(0..0, ["--env-file".to_string(), p]);
     }
     Ok((args, client_env))

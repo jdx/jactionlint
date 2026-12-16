@@ -196,6 +196,17 @@ fn env_files() {
     let (args, client) = env_args(&d, "y.env", &["M=a\nb".to_string()]).unwrap();
     assert_eq!((args, client), (vec!["-e".to_string(), "M".to_string()], vec!["M=a\nb".to_string()]));
     assert!(!std::path::Path::new(&format!("{d}/y.env")).exists());
+    // a link that a step in the container left at the path is replaced, not written through
+    #[cfg(unix)]
+    {
+        let victim = dir.join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        std::fs::remove_file(&p).unwrap();
+        std::os::unix::fs::symlink(&victim, &p).unwrap();
+        env_args(&d, "x.env", &["A=1".to_string()]).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "A=1\n");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
