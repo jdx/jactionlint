@@ -302,16 +302,9 @@ fn shim_upload_artifact(
         return Some((StepResult::of("success", ""), Some(eff)));
     }
     let dest = join2(&e.artifacts_dir(), name);
-    {
-        let _g = lock(&e.shared.artifacts);
-        if std::fs::metadata(&dest).is_ok() {
-            if !equal_fold(input(inputs, "overwrite"), "true") {
-                let note =
-                    format!("an artifact named {} already exists (pass overwrite: true to replace it)", go_quote(name));
-                return Some((StepResult::of("failure", note), Some(eff)));
-            }
-            let _ = std::fs::remove_dir_all(&dest);
-        }
+    let overwrite = equal_fold(input(inputs, "overwrite"), "true");
+    if let Err(note) = reserve_artifact(&e.shared.artifacts, &dest, name, overwrite) {
+        return Some((StepResult::of("failure", note), Some(eff)));
     }
     // The paths are relative to the least common directory of the files, like the real action.
     let common = common_dir(&files);
@@ -341,6 +334,25 @@ fn shim_upload_artifact(
     eff.outputs.insert("artifact-id".into(), id.to_string());
     eff.outputs.insert("artifact-url".into(), format!("file://{dest}"));
     Some((StepResult::of("success", ""), Some(eff)))
+}
+
+/// Takes the directory of an artifact for an upload: an artifact of the same name is refused, or removed with
+/// `overwrite`, and the directory is made before the lock of the run is released, so that a parallel job that
+/// uploads the same name sees it at once. v2 makes it only when it copies the first file, so two parallel uploads
+/// could both pass the check and merge their files.
+fn reserve_artifact(l: &std::sync::Mutex<()>, dest: &str, name: &str, overwrite: bool) -> Result<(), String> {
+    let _g = lock(l);
+    if std::fs::metadata(dest).is_ok() {
+        if !overwrite {
+            return Err(format!(
+                "an artifact named {} already exists (pass overwrite: true to replace it)",
+                go_quote(name)
+            ));
+        }
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    crate::util::create_dir_all(dir(dest)).map_err(|e| path_error("mkdir", &dir(dest), &e))?;
+    std::fs::create_dir(dest).map_err(|e| path_error("mkdir", dest, &e))
 }
 
 /// `commonDir`: the deepest directory (slash separated) that holds all the files; "" for the root.

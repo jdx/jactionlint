@@ -35,6 +35,24 @@ fn common_dir_of_files() {
     assert_eq!(common_dir(&s(&["a/c.txt"])), "a");
 }
 
+/// The first upload of a name takes its directory at once: a parallel upload of the same name is refused before
+/// either has copied a file, or replaces it with overwrite.
+#[test]
+fn artifact_names_are_reserved() {
+    let t = TempDir::new();
+    let dest = join2(&join2(&real(&t), "artifacts"), "dist");
+    let l = std::sync::Mutex::new(());
+    reserve_artifact(&l, &dest, "dist", false).unwrap();
+    assert!(std::fs::metadata(&dest).unwrap().is_dir());
+    assert_eq!(
+        reserve_artifact(&l, &dest, "dist", false).unwrap_err(),
+        "an artifact named \"dist\" already exists (pass overwrite: true to replace it)"
+    );
+    write(&dest, "a.txt", "first");
+    reserve_artifact(&l, &dest, "dist", true).unwrap();
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0, "overwrite kept the files of the first upload");
+}
+
 #[test]
 fn rel_to_the_workspace() {
     assert_eq!(rel("/w", "./dist/a"), "dist/a");

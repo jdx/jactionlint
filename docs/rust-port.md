@@ -860,6 +860,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   jactionlint, so a workflow could read a token of the user that it was never given.
 - The upload-artifact shim refuses the artifact names `.` and `..`. In v2 they name the directory of the artifacts
   or the run directory itself, which `overwrite: true` deletes.
+- The upload-artifact shim makes the directory of the artifact in the same step as its check of the name, so of two
+  parallel jobs that upload the same name, the second is refused (or replaces the first with `overwrite: true`).
+  v2 makes it when it copies the first file, so both could pass the check and merge their files.
 - The script of a `run:` step and the files of a step (`GITHUB_ENV` and the others, the event file) are written
   without following a link: whatever an earlier step left at that path in `RUNNER_TEMP`, or in the directory of the
   step files that a job container mounts, is removed and the file is created anew. v2 writes through such a link,
