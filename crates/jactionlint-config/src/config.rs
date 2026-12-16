@@ -385,10 +385,11 @@ pub fn parse_config(b: &[u8]) -> Result<Config, String> {
 }
 
 /// The message of a syntax error of yaml.v4, as `yaml.Unmarshal` returns it. jactionlint-yaml does not tell the
-/// stage and the context of the error, so they are left out (see docs/rust-port.md).
-fn yaml_error_message(e: &jactionlint_yaml::YamlError) -> String {
+/// stage and the context of a syntax error, so they are left out (see docs/rust-port.md). An error without a
+/// position is one of decoding the bytes, which yaml.v4 reports from its reader with v2's words.
+pub(crate) fn yaml_error_message(e: &jactionlint_yaml::YamlError) -> String {
     if e.line == 0 {
-        return format!("yaml: {}", e.message);
+        return format!("go-yaml load error in reader at <unknown position>: {}", e.message);
     }
     format!("go-yaml load error at L{}.C{}: {}", e.line, e.column, e.message)
 }

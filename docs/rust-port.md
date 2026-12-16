@@ -73,6 +73,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   replaces `rules: *r` with a mapping of the new entries alone, dropping the rules of the anchor; the port does that
   for an alias of an empty mapping, the only one a valid config can have there, and refuses an alias of a mapping
   with entries or a rule ID written as an alias in a block "rules" rather than write the entries in the wrong place.
+  It also refuses a top-level key written as an alias (`*k : true`), whose lines it cannot tell, and a file whose
+  bytes after the first document do not decode, which it would keep as they are; v2 writes the first document alone.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).

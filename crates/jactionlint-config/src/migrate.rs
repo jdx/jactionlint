@@ -8,7 +8,7 @@
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_yaml::{Kind, Node, Style};
 
-use crate::config::{OptionValue, RuleConfig, parse_config_inner};
+use crate::config::{OptionValue, RuleConfig, parse_config_inner, yaml_error_message};
 use crate::construct::Ctor;
 use crate::gopath;
 use crate::ignores::{ignore_target_end, is_comment_or_blank};
@@ -54,14 +54,6 @@ fn rule_config_text(rc: &RuleConfig) -> String {
 fn format_float_f(f: f64) -> String {
     let s = format!("{f}");
     if s.contains(['e', 'E']) { format!("{f:.0}") } else { s }
-}
-
-fn yaml_error(e: &jactionlint_yaml::YamlError) -> String {
-    if e.line == 0 {
-        format!("yaml: {}", e.message)
-    } else {
-        format!("go-yaml load error at L{}.C{}: {}", e.line, e.column, e.message)
-    }
 }
 
 /// The 0-based index of the first of the comment lines right above the line (no blank line between), which yaml.v4
@@ -254,11 +246,39 @@ fn line_comment(line: &str, from: usize) -> Option<&str> {
     None
 }
 
+/// For each key of the top-level mapping, whether it is an alias (`*k : true`). The tree of the port has the node
+/// of the anchor in place of an alias, so the line of such a key is the one of its anchor, elsewhere in the file.
+/// yaml.v4 keeps the alias, whose value is the name of the anchor, so v2 neither removes it nor takes it for "rules"
+/// or "profile". An alias is the same node as its anchor, which comes first in the file: a key is an alias when its
+/// node was seen before it.
+fn alias_keys(pairs: &[(&Node, &Node)]) -> Vec<bool> {
+    use std::collections::HashSet;
+    fn visit(n: &Node, seen: &mut HashSet<*const Node>) {
+        // The nodes of an alias were all seen with its anchor
+        if !n.anchor.is_empty() && !seen.insert(n as *const Node) {
+            return;
+        }
+        for c in &n.content {
+            visit(c, seen);
+        }
+    }
+    let mut seen = HashSet::new();
+    pairs
+        .iter()
+        .map(|(k, v)| {
+            let alias = !k.anchor.is_empty() && seen.contains(&(*k as *const Node));
+            visit(k, &mut seen);
+            visit(v, &mut seen);
+            alias
+        })
+        .collect()
+}
+
 /// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
 pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     parse_config_inner(src.as_bytes())?;
-    let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error(&e).replace('\n', " "))?;
+    let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let Some(top) = doc.root.content.first().filter(|n| n.kind == Kind::Mapping) else {
         return Ok((src.to_string(), Vec::new()));
     };
@@ -269,10 +289,12 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     let entries = legacy.entries()?;
 
     let pairs: Vec<(&Node, &Node)> = top.content.chunks(2).filter(|p| p.len() == 2).map(|p| (&*p[0], &*p[1])).collect();
+    let alias_keys = alias_keys(&pairs);
     // An alias ("profile: *p") is an alias node in yaml.v4, which v2 does not migrate; the tree of the port has the
     // node of its anchor there, which starts before the key
-    let profile_value = pairs.iter().find_map(|(k, v)| {
-        (k.value == "profile"
+    let profile_value = pairs.iter().zip(&alias_keys).find_map(|((k, v), alias)| {
+        (!alias
+            && k.value == "profile"
             && v.kind == Kind::Scalar
             && (v.line, v.column) > (k.line, k.column)
             && (v.value == DEPRECATED_PROFILE_STRICT || v.value == DEPRECATED_PROFILE_ALL))
@@ -283,6 +305,13 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     }
     if top.style == Style::Flow {
         return Err("could not migrate the config: write its top-level mapping in block style".to_string());
+    }
+    // The text of such a key is not where its node says, so the lines around it cannot be edited
+    if let Some(((k, _), _)) = pairs.iter().zip(&alias_keys).find(|(_, alias)| **alias) {
+        return Err(format!(
+            "could not migrate the config: the top-level key *{} is an alias; write the key in place of the alias",
+            k.anchor
+        ));
     }
 
     let split = split_lines(src);
@@ -503,15 +532,18 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
 pub fn migrate_config_file(path: &str) -> Result<Vec<String>, String> {
     let b =
         gopath::read_file(path).map_err(|(_, msg)| format!("could not read config file {}: {msg}", go_quote(path)))?;
-    // A file with a byte order mark, which can be UTF-16, is decoded as the YAML reader does. The migrated file is
-    // written in UTF-8 without one, as v2 writes it.
-    let src = if [&[0xef, 0xbb, 0xbf][..], &[0xff, 0xfe], &[0xfe, 0xff]].iter().any(|bom| b.starts_with(bom)) {
-        std::borrow::Cow::Owned(jactionlint_yaml::decode(&b).map_err(|e| {
-            format!("could not migrate config file {}: {}", go_quote(path), yaml_error(&e).replace('\n', " "))
-        })?)
-    } else {
-        String::from_utf8_lossy(&b)
-    };
+    // v2 parses the file first: bytes which do not decode in what yaml.v4 reads of it are its error, with v2's message
+    parse_config_inner(&b).map_err(|e| format!("could not migrate config file {}: {e}", go_quote(path)))?;
+    // The port keeps the rest of the file as it is, so the bytes after the first document must decode too; v2 writes
+    // the first document alone. A file with a byte order mark, which can be UTF-16, is decoded as the YAML reader
+    // does, and written in UTF-8 without one, as v2 writes it.
+    let src = jactionlint_yaml::decode(&b).map_err(|e| {
+        format!(
+            "could not migrate config file {}: the text after its first YAML document cannot be kept as it is: {}",
+            go_quote(path),
+            yaml_error_message(&e).replace('\n', " ")
+        )
+    })?;
     let (out, migrated) =
         migrate_config(&src).map_err(|e| format!("could not migrate config file {}: {e}", go_quote(path)))?;
     if migrated.is_empty() {
@@ -810,6 +842,33 @@ paths:
         let (out, migrated) = migrate_config("config-variables: [&p all]\nprofile: *p\nrequire-shell: true\n").unwrap();
         assert_eq!(migrated, ["require-shell"]);
         assert_eq!(out, "config-variables: [&p all]\nprofile: *p\nrules:\n  require-shell: error\n");
+        // Nor is a key which is an alias of "profile": yaml.v4 keeps the alias, which v2 does not take for "profile"
+        let src = "config-variables: [&p profile]\n*p : strict\n";
+        assert_eq!(migrate_config(src).unwrap(), (src.to_string(), Vec::new()));
+    }
+
+    /// A top-level key which is an alias ("*k : true") is the node of its anchor in the tree of the port, whose line
+    /// is elsewhere in the file: the migration would remove or edit the lines of the anchor. It is refused.
+    #[test]
+    fn aliased_top_level_keys() {
+        for src in [
+            // a deprecated key: its lines are not those of the anchor
+            "paths:\n  a/**: {ignore: [&k require-shell]}\n*k : true\n",
+            // the key after a deprecated one: where the deprecated one ends is not known
+            "paths:\n  a/**: {ignore: [&k self-hosted-runner]}\ntimeout-minutes: {\n  max: 45\n}\n*k : {}\n",
+            // "rules": the entries would go after the anchor
+            "paths:\n  a/**: {ignore: [&r rules]}\nrequire-shell: true\n*r :\n  unpinned-uses: warn\n",
+        ] {
+            let e = match migrate_config(src) {
+                Err(e) => e,
+                Ok(r) => panic!("{src:?}: {r:?}"),
+            };
+            assert!(e.contains("is an alias; write the key in place of the alias"), "{src:?}: {e}");
+        }
+        // A key with an anchor is not an alias
+        let (out, migrated) = migrate_config("&k paths: {}\nrequire-shell: true\n").unwrap();
+        assert_eq!(migrated, ["require-shell"]);
+        assert_eq!(out, "&k paths: {}\nrules:\n  require-shell: error\n");
     }
 
     /// "rules: *r" is an alias node in yaml.v4; the tree of the port has the node of the anchor there, whose text is
@@ -901,6 +960,32 @@ paths:
         assert_eq!(std::fs::read_to_string(p).unwrap(), "rules:\n  require-shell: error\n");
         std::fs::write(p, b"\xff\xfer\x00:\x00").unwrap();
         assert!(migrate_config_file(p).is_err());
+        // Bytes which do not decode in the first document are the error of v2, and the file is left as it is
+        let bad = b"require-shell: true\nprofile: strict\n\xff\n";
+        std::fs::write(p, bad).unwrap();
+        assert_eq!(
+            migrate_config_file(p).unwrap_err(),
+            format!(
+                "could not migrate config file {}: go-yaml load error in reader at <unknown position>: invalid leading \
+                 UTF-8 octet (value: 255)",
+                go_quote(p)
+            )
+        );
+        assert_eq!(std::fs::read(p).unwrap(), bad);
+        // Bytes which do not decode after the first document, which the parser does not read: the port keeps that
+        // text as it is, so it refuses to write it rather than replace the bytes
+        let mut bad = b"require-shell: true\n---\n".to_vec();
+        bad.extend(b"a: 1\n".repeat(200));
+        bad.extend(b"\xff\n");
+        std::fs::write(p, &bad).unwrap();
+        assert!(crate::config::read_config_file(p).is_ok());
+        let e = migrate_config_file(p).unwrap_err();
+        assert!(e.contains("the text after its first YAML document cannot be kept as it is"), "{e}");
+        assert!(
+            e.ends_with("go-yaml load error in reader at <unknown position>: invalid leading UTF-8 octet (value: 255)"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read(p).unwrap(), bad);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             migrate_config_message("m.yml", &["a".to_string(), "b".to_string()]),
