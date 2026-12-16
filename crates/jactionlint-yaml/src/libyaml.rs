@@ -141,6 +141,9 @@ pub(crate) enum EventType {
 pub(crate) struct Event {
     pub typ: EventType,
     pub start: Mark,
+    /// Where the node ends: after the last character of a scalar, or at the start of the line after a block scalar.
+    /// The start for an event which is not a scalar.
+    pub end: Mark,
     /// The anchor of a node, or the name of an alias.
     pub anchor: String,
     /// The full tag (`tag:yaml.org,2002:str`, `!foo`), or empty.
@@ -156,6 +159,7 @@ impl Event {
         Event {
             typ,
             start,
+            end: start,
             anchor: String::new(),
             tag: String::new(),
             value: String::new(),
@@ -1830,6 +1834,7 @@ impl<'a> Parser<'a> {
                 self.pop_state();
                 let t = self.skip_token();
                 let mut e = event(EventType::Scalar, anchor, tag);
+                e.end = t.end;
                 e.value = t.value;
                 e.style = t.style;
                 Ok(e)
