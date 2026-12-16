@@ -879,6 +879,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   directory the step can write. The sandbox grants a path where its links lead, and v2 follows such a link, so a
   step could replace `package.json` of the workspace with a link and have the next step read any file of this
   machine.
+- `--net=none` and `--net=proxy` restrict containers too: the network of a job is created `--internal` and a Docker
+  action outside a job container runs with `--network none`; with `--net=proxy` a note says that containers have no
+  network, since they cannot reach the proxy. v2 gives containers the network whatever `--net` says.
 - A job whose containers fail to start removes everything it started: a service that starts but does not become
   healthy, and the network and services when the setup of the job container fails (an env value with a line break,
   an expression that does not evaluate). v2 leaves those running, with their published ports.

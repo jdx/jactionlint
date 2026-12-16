@@ -408,6 +408,18 @@ fn check_env_value(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the containers of a job are cut off from the network, because `--net` restricts the network of the steps
+/// (v2 gives containers the network whatever `--net` says). The job network is then created `--internal`, so that
+/// its containers reach each other and nothing else, and a Docker action outside a job container gets
+/// `--network none`. The proxy of `--net=proxy` listens on the loopback of this machine, which containers cannot
+/// reach, so in that mode they have no network either, and are told so with [`PROXY_NOTE`].
+pub(crate) fn no_network(net: crate::sandbox::Net) -> bool {
+    net != crate::sandbox::Net::Open
+}
+
+/// The note of a job or a Docker action whose containers have no network under `--net=proxy`.
+pub(crate) const PROXY_NOTE: &str = "--net=proxy: containers have no network, they cannot reach the proxy";
+
 /// `hardening`: the arguments every container of jactionlint gets: no capability beyond what a root userland needs,
 /// no new privileges, no privileged mode, no host network, no Docker socket, only the mounts jactionlint adds.
 pub fn hardening() -> Vec<String> {

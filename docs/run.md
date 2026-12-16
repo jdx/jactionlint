@@ -226,6 +226,8 @@ jactionlint run ci --net=proxy --allow-net registry.example.com,cdn.example.com
 
 `--learn` is how to move from `open` to `proxy`: it prints the ready-to-paste `--allow-net` list. `--net=none` denies internet sockets altogether; unix sockets keep working.
 
+Containers follow `--net=none` and `--net=proxy` too. The network of a job is created `--internal`, so the job container, its services and its Docker actions reach each other and nothing else, and a Docker action outside a job container runs with `--network none`. The proxy listens on this machine's loopback, which containers cannot reach, so with `--net=proxy` they have no network at all. Building the image of a Docker action from its Dockerfile is not restricted: it sees only the files of the action.
+
 ## Isolation
 
 Third-party actions and the scripts of the repository under test run as you, so they could read `~/.ssh`, `~/.aws` or your cloud credentials, write outside the repository, or send files away. `jactionlint run` therefore runs every step in a sandbox that the operating system enforces, and it refuses to run a step when it cannot apply the sandbox. There is no container engine and no image to pull.

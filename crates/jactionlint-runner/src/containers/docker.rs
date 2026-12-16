@@ -6,7 +6,7 @@ use jactionlint_expr::eval::{Env, Value};
 use jactionlint_workflow::ast::Step;
 use sha2::{Digest, Sha256};
 
-use super::{check_image_trust, env_args, environ, hardening, remap_env, uid_gid};
+use super::{PROXY_NOTE, check_image_trust, env_args, environ, hardening, no_network, remap_env, uid_gid};
 use crate::action::{ActionMeta, ResolvedAction, input_env};
 use crate::ctx::Context;
 use crate::job::{JobRun, StepResult};
@@ -144,6 +144,11 @@ impl JobRun {
             ["run", "--rm", "--init", "--label", "jactionlint=1", "--workdir", CTR_WORKSPACE].map(String::from).into();
         if let Some(c) = &self.ctr {
             run.extend(["--network".to_string(), c.network.clone()]);
+        } else if no_network(cfg.net) {
+            run.extend(["--network".to_string(), "none".to_string()]);
+            if cfg.net == Net::Proxy {
+                say(PROXY_NOTE);
+            }
         }
         if !cfg.platform.is_empty() {
             run.extend(["--platform".to_string(), cfg.platform.clone()]);

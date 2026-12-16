@@ -23,6 +23,7 @@ pub(super) const TESTS: &[super::Test] = &[
     ("unhealthy_service_is_removed", unhealthy_service_is_removed),
     ("failed_setup_stops_the_services", failed_setup_stops_the_services),
     ("step_files_behind_links_are_not_used", step_files_behind_links_are_not_used),
+    ("net_restricts_containers", net_restricts_containers),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -650,4 +651,37 @@ jobs:
         "LEAK=host-secret\n",
         "the files of a step were made in a directory of this machine\n{out}"
     );
+}
+
+/// `--net=none` and `--net=proxy` restrict containers too: the job network is internal, so its containers reach each
+/// other and nothing else, and a Docker action outside a job container has no network. With `--net=open` they keep
+/// the network.
+fn net_restricts_containers() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    let wf = format!(
+        r#"on: push
+jobs:
+  c:
+    runs-on: self-hosted
+    container: {DIGEST_IMAGE}
+    steps:
+      - run: echo in the container
+  d:
+    runs-on: self-hosted
+    steps:
+      - uses: docker://alpine@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+"#
+    );
+    let dir = action_repo(&mut t, &wf, &[]);
+    for (net, restricted) in [("none", true), ("proxy", true), ("open", false)] {
+        let _ = std::fs::remove_file(&log);
+        let out = must_run(&dir, 0, &["--container-engine", &bin, "--net", net]);
+        let l = read_log(&log);
+        let create = l.lines().find(|l| l.starts_with("network create ")).unwrap_or_default();
+        let action = l.lines().find(|l| l.starts_with("run --rm --init ")).unwrap_or_default();
+        assert_eq!(create.contains(" --internal "), restricted, "--net={net}: {create:?}\n{l}");
+        assert_eq!(action.contains(" --network none "), restricted, "--net={net}: {action:?}\n{l}");
+        assert_eq!(out.contains("containers have no network"), net == "proxy", "--net={net}:\n{out}");
+    }
 }

@@ -8,7 +8,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use jactionlint_expr::eval::Value;
 use jactionlint_workflow::ast::Container;
 
-use super::{CtrEngine, check_image_trust, env_args, environ, hardening, parse_options, uid_gid};
+use super::{
+    CtrEngine, PROXY_NOTE, check_image_trust, env_args, environ, hardening, no_network, parse_options, uid_gid,
+};
 use crate::ctx::Context;
 use crate::engine::sanitize_name;
 use crate::explain::explain_ref;
@@ -130,7 +132,15 @@ impl JobRun {
             run_platform = want;
             opts = read_options(self)?;
         }
-        eng.output(ctx, &["network", "create", "--label", "jactionlint=1", &jc.network])?;
+        let mut create = vec!["network", "create", "--label", "jactionlint=1"];
+        if no_network(cfg.net) {
+            create.push("--internal");
+            if cfg.net == Net::Proxy {
+                self.ctr_say()(PROXY_NOTE);
+            }
+        }
+        create.push(&jc.network);
+        eng.output(ctx, &create)?;
         // From here on every error stops what was started: the network, the services and the job container.
         match self.start_in_network(ctx, &mut jc, &prefix, spec, root_mode, opts, run_platform) {
             Ok(()) => Ok(jc),
