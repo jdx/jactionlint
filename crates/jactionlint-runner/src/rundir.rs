@@ -359,8 +359,6 @@ pub(crate) fn copy_entry(src: &str, dst: &str) -> io::Result<()> {
             use std::os::unix::fs::PermissionsExt;
             st.permissions().mode() & 0o777
         };
-        #[cfg(not(unix))]
-        let mode = 0o644;
         if clone_file(src, dst).is_ok() {
             #[cfg(unix)]
             {
@@ -431,6 +429,7 @@ fn short_hash(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::process::Command;
 
     fn temp_dir(tag: &str) -> String {

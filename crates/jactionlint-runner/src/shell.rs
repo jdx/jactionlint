@@ -72,17 +72,14 @@ pub fn on_path(path: &[String], name: &str) -> bool {
 /// Whether the file exists and can be executed (`exec.LookPath` of a path with a slash).
 pub(crate) fn is_executable(p: &str) -> bool {
     let Ok(m) = std::fs::metadata(p) else { return false };
-    if m.is_dir() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o111 != 0
+        !m.is_dir() && m.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        !m.is_dir()
     }
 }
 

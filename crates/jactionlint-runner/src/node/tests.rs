@@ -1,15 +1,20 @@
 //! `TestNodeInstallChecksum` of actions_test.go, and the pure functions of node.go.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
 use crate::archive::{GzWriter, Header, TarWriter};
-use crate::fetch::tests::{TempDir, TestServer};
+use crate::fetch::tests::TempDir;
+#[cfg(unix)]
+use crate::fetch::tests::TestServer;
+#[cfg(unix)]
 use crate::platform::host_platform;
 
 /// `node_version_of`, tried again while Linux refuses to run the script a test has just written ("text file busy"):
 /// another test thread that forks in between holds the written file open until its child execs.
+#[cfg(unix)]
 fn node_version_of(bin: &Path) -> Result<String, String> {
     for _ in 0..100 {
         match super::node_version_of(bin) {
@@ -22,8 +27,10 @@ fn node_version_of(bin: &Path) -> Result<String, String> {
     super::node_version_of(bin)
 }
 
+#[cfg(unix)]
 struct Dist(#[allow(dead_code)] MutexGuard<'static, ()>);
 
+#[cfg(unix)]
 impl Dist {
     fn set(url: &str) -> Dist {
         static L: Mutex<()> = Mutex::new(());
@@ -33,6 +40,7 @@ impl Dist {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Dist {
     fn drop(&mut self) {
         set_node_dist(None);
