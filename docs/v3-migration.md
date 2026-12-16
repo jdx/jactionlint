@@ -199,7 +199,6 @@ v3 behaves like v2 on every workflow of the tests and on a corpus of 1,503 real 
 - `--migrate-config` edits the text of the config file: it removes the deprecated keys with the comments right above them and writes their entries into `rules`, and keeps the blank lines, the quotes and the indentation of the other keys. v2 wrote the whole document again. A config file whose top-level mapping is in flow style (`{...}`) is an error.
 - An alias (`*a`) in `actions.lock` is read as the node it names. v2 reported that the entry had the wrong shape. `gh actions-lock` writes no aliases.
 - The cron schedules of `on.schedule` are computed in the local time zone, as in v2, from the zone files of the system. A zone that only Go's bundled database has is accepted but computed in UTC.
-- `git` runs without a timeout for `--changed-since` and `unmatched-paths-filter`, where v2 stopped it after 60 and 30 seconds.
 - On Windows, a program is looked up on `PATH` with the extensions of `PATHEXT` only, and the `^~~~` indicator under a character of ambiguous width can be shorter than in v2 on a CJK console.
 - `jactionlint run`: where v2 printed or wrote the keys of a map in a random order (the inputs of a dispatch, the outputs of a job, the env file of a container), v3 uses the order of the file or sorts them. The cache shim stores its archives without compressing them, so the sizes in its messages differ; an archive saved by either version restores with the other. A step name cut at 77 bytes shows a split letter as `�`.
 

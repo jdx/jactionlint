@@ -223,7 +223,6 @@ v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of
     names the key of a finding or the key whose value it is in. v2 quotes the whole key in each message: 10,000
     zero width spaces in a 30 KB key (60 KB of YAML) made about 1 GB of messages.
 - **The external tools** (step 9):
-  - `--changed-since` runs git without the 60 second timeout of v2, as `git_read_command` does.
   - When shellcheck prints something which is not its JSON, the error quotes the parser's message, which is serde's
     (`expected value at line 1 column 1`) where v2 has the text of `encoding/json`
     (`invalid character 'x' looking for beginning of value`); the rest of the message and its `stdout=` are v2's.
