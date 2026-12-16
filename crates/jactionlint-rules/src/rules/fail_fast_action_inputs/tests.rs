@@ -341,3 +341,18 @@ fn fix_fail_fast_action_inputs_no_fix() {
     let errs = r.base.take_errs();
     assert!(errs.len() == 1 && errs[0].fix.is_none() && errs[0].no_fix.is_none(), "{errs:?}");
 }
+
+/// The input would reach every place that repeats the `with:` of the step through an alias, so the fix is refused for
+/// a `with:` with an anchor that an alias names. Not in v2.
+#[test]
+fn fix_fail_fast_action_inputs_shared_with() {
+    let src = "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with: &w\n          path: dist\n      - uses: actions/upload-artifact@v4\n        with: *w\n";
+    let errs = lint_errs(FAIL_FAST_CONFIG, src);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    for e in &errs {
+        assert!(e.fix.is_none(), "{e:?}");
+        let why = e.no_fix.as_ref().unwrap();
+        assert_eq!(why.code, jactionlint_core::NoFixCode::UnsupportedShape);
+    }
+    assert!(errs[0].no_fix.as_ref().unwrap().reason.contains("YAML anchor and alias"), "{errs:?}");
+}

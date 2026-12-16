@@ -355,3 +355,67 @@ fn artipacked_fix_is_verified() {
     assert!(errs[1].fix.is_some() && errs[1].no_fix.is_none(), "{errs:?}");
     assert!(errs.iter().all(|e| e.kind == "artipacked"));
 }
+
+/// A fix that edits a node which an alias repeats elsewhere (the `with:` of the step, the step, or the steps of its
+/// job, with an anchor that an alias names) would change the other place too: the other checkout would lose its
+/// credential, which a later push of its job needs. There is no fix then, and an anchor elsewhere does not matter.
+/// Not in v2, which fixed these.
+#[test]
+fn artipacked_fix_leaves_a_shared_node_alone() {
+    const SHARED: &str = "YAML anchor and alias";
+    const HEAD: &str = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n";
+    const PUSHER: &str = "  b:\n    runs-on: ubuntu-latest\n    steps:\n";
+    let tests: &[(&str, String, &str)] = &[
+        (
+            "with: with an anchor",
+            format!(
+                "{HEAD}      - uses: actions/checkout@v4\n        with: &shared\n          fetch-depth: 0\n{PUSHER}      - uses: actions/checkout@v4\n        with: *shared\n      - run: git push\n"
+            ),
+            SHARED,
+        ),
+        (
+            "flow with: with an anchor",
+            format!(
+                "{HEAD}      - uses: actions/checkout@v4\n        with: &shared {{fetch-depth: 0}}\n{PUSHER}      - uses: actions/checkout@v4\n        with: *shared\n      - run: git push\n"
+            ),
+            // flow_mapping_edit already refuses a flow mapping with an anchor
+            "not written in a way",
+        ),
+        (
+            "step with an anchor",
+            format!(
+                "{HEAD}      - &co\n        uses: actions/checkout@v4\n{PUSHER}      - *co\n      - run: git push\n"
+            ),
+            SHARED,
+        ),
+        (
+            "steps with an anchor",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: &steps\n      - uses: actions/checkout@v4\n  b:\n    runs-on: ubuntu-latest\n    steps: *steps\n".to_string(),
+            SHARED,
+        ),
+        (
+            "anchor elsewhere",
+            format!(
+                "{HEAD}      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n{PUSHER}      - uses: actions/checkout@v4\n        with: &other\n          persist-credentials: true\n      - uses: actions/checkout@v4\n        with: *other\n      - run: git push\n"
+            ),
+            "",
+        ),
+    ];
+    for (name, src, want) in tests {
+        let errs = lint_errs("rules:\n  artipacked: error\n", src);
+        assert!(!errs.is_empty(), "{name}: no finding");
+        for e in &errs {
+            if want.is_empty() {
+                assert!(e.fix.is_some(), "{name}: want a fix: {e:?}");
+                continue;
+            }
+            assert!(e.fix.is_none(), "{name}: want no fix: {:?}", e.fix);
+            let n = e.no_fix.as_ref().unwrap_or_else(|| panic!("{name}: no reason: {e:?}"));
+            assert!(
+                n.code == jactionlint_core::NoFixCode::UnsupportedShape && n.reason.contains(want),
+                "{name}: reason {:?}",
+                n.reason
+            );
+        }
+    }
+}

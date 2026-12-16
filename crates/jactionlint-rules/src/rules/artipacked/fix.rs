@@ -7,7 +7,7 @@
 //! when the workflow is done: the file must still be YAML with the input in the same step. A fix which does not hold
 //! is dropped for the reason of the rule.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_fix::engine::apply_edits;
@@ -56,6 +56,37 @@ pub(crate) fn follow_path(n: &NodeRef, path: &[usize]) -> Option<NodeRef> {
         n = n.content.get(i)?.clone();
     }
     Some(n)
+}
+
+/// The names of the anchors which an alias of the tree names.
+pub(crate) fn aliased_anchors(n: &NodeRef, into: &mut HashSet<String>) {
+    if n.kind == Kind::Alias {
+        into.insert(n.value.clone());
+        return;
+    }
+    for c in &n.content {
+        aliased_anchors(c, into);
+    }
+}
+
+/// Whether the fix of the step at `path` would edit a node which an alias repeats elsewhere: the step, a node above it
+/// (its job, the steps of the job) or its `with:` has an anchor that an alias names (a `with:` which is an alias is
+/// refused by [`with_input_edit`]). The edit would then change the other place too, which the check of the fix does
+/// not see, since the alias itself does not change. Not in v2.
+pub(crate) fn step_is_shared(root: &NodeRef, path: &[usize], aliased: &HashSet<String>) -> bool {
+    let named = |n: &NodeRef| !n.anchor.is_empty() && aliased.contains(&n.anchor);
+    let mut n = root;
+    if named(n) {
+        return true;
+    }
+    for &i in path {
+        let Some(c) = n.content.get(i) else { return false };
+        if named(c) {
+            return true;
+        }
+        n = c;
+    }
+    mapping_entry(n, "with").is_some_and(|(_, w)| named(w))
 }
 
 /// `persistCredentialsFlowEdit`: the edit which puts the entry first in the flow mapping, in front of its first key,
@@ -167,6 +198,8 @@ pub(crate) struct InputFixer {
     doc: Option<Document>,
     bad: bool,
     steps: Option<StepMappings>,
+    /// The anchors which an alias names.
+    aliased: Option<HashSet<String>>,
     pending: Vec<Pending>,
     /// The reason of a finding whose step the fix does not edit.
     reason: &'static str,
@@ -181,6 +214,7 @@ impl InputFixer {
             doc: None,
             bad: false,
             steps: None,
+            aliased: None,
             pending: Vec::new(),
             reason,
         }
@@ -207,11 +241,11 @@ impl InputFixer {
     ) {
         match self.edit(a, key, value) {
             None => base.report_id(id, pos, msg),
-            Some(None) => {
+            Some(Err(why)) => {
                 base.report_id(id, pos, msg);
-                base.no_fix_last(self.no_fix());
+                base.no_fix_last(why);
             }
-            Some(Some((edit, path))) => {
+            Some(Ok((edit, path))) => {
                 let fix = Fix { description, unsafe_, edits: vec![edit.clone()] };
                 base.report_with_fix(id, pos, msg, Some(fix));
                 let err = base.errs().len() - 1;
@@ -220,10 +254,9 @@ impl InputFixer {
         }
     }
 
-    /// The edit of the fix and the path of the step, `Some(None)` when the fix does not edit the step and `None` when
+    /// The edit of the fix and the path of the step, the reason when the fix does not edit the step, and `None` when
     /// there is no source.
-    #[allow(clippy::option_option)]
-    fn edit(&mut self, a: &ExecAction, key: &str, value: &str) -> Option<Option<(TextEdit, Vec<usize>)>> {
+    fn edit(&mut self, a: &ExecAction, key: &str, value: &str) -> Option<Result<(TextEdit, Vec<usize>), NoFix>> {
         let src = self.src.as_ref()?;
         let idx = self.idx.get_or_insert_with(|| SourceIndex::new(src));
         if self.doc.is_none() && !self.bad {
@@ -232,13 +265,30 @@ impl InputFixer {
                 Err(_) => self.bad = true,
             }
         }
-        let Some(doc) = self.doc.as_ref().filter(|_| !self.bad) else { return Some(None) };
+        let Some(doc) = self.doc.as_ref().filter(|_| !self.bad) else { return Some(Err(self.no_fix())) };
         let steps = self.steps.get_or_insert_with(|| {
             let mut m = StepMappings::new();
             index_step_mappings(&doc.root, &mut Vec::new(), &mut m);
             m
         });
-        Some(with_input_edit(steps, src, idx, a, key, value))
+        let Some((edit, path)) = with_input_edit(steps, src, idx, a, key, value) else {
+            return Some(Err(self.no_fix()));
+        };
+        let aliased = self.aliased.get_or_insert_with(|| {
+            let mut m = HashSet::new();
+            aliased_anchors(&doc.root, &mut m);
+            m
+        });
+        if step_is_shared(&doc.root, &path, aliased) {
+            return Some(Err(NoFix {
+                code: NoFixCode::UnsupportedShape,
+                reason: format!(
+                    "the step shares its with: or itself with another place of the workflow through a YAML anchor and alias, and the fix would change that place too. add {key}: {value} under with: by hand"
+                ),
+                option: String::new(),
+            }));
+        }
+        Some(Ok((edit, path)))
     }
 
     /// `VisitWorkflowPost`: verifies the fixes: the file must still be YAML with the input in the same step. The fixes

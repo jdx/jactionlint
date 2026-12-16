@@ -114,6 +114,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   happens when the step's `env:` is the alias, or when the step or its job has the anchor. The port makes no fix when
   an edit falls inside a node with an anchor that an alias names, and says why (`unsupported-shape`); an anchor
   elsewhere in the file does not matter.
+- **The fixes that add an input under `with:` and aliases.** v2 adds `persist-credentials: false` (artipacked) or the
+  input of fail-fast-action-inputs to the `with:` of a step where it is written, also when an alias repeats that
+  mapping elsewhere: for a checkout with `with: &shared`, its safe fix also turned off the credential of a checkout
+  with `with: *shared` in a job that pushes. The same happens when the step, or the steps of its job, have the
+  anchor. The port makes no fix then, and says why (`unsupported-shape`); an anchor elsewhere in the file does not
+  matter.
 - **The missing-permissions fix and `parallel:`.** v2 decides whether "contents: read" is enough from the actions of
   a job's direct steps only, so an unknown action inside a `parallel:` group still gets a safe fix; the port looks at
   the steps of the groups too, and such an action makes the fix unsafe.
