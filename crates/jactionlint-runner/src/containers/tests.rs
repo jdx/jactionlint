@@ -363,3 +363,47 @@ fn node_on_host_path_stays_on_the_host() {
     assert_eq!(got.unwrap(), cached, "container job: want the tool cache's");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A `chown` that outlives its deadline does not use up the time of the removals: the services, the job container
+/// and the network are still removed, each with a deadline of its own.
+#[cfg(unix)]
+#[test]
+fn stop_removes_after_a_hung_chown() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("jactionlint-stop-{}", crate::fetch::random_suffix()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (bin, log) = (root.join("engine"), root.join("log"));
+    let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\nif [ \"$1\" = exec ]; then exec sleep 30; fi\n", log.display());
+    std::fs::write(&bin, body).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let svc = |id: &str| ServiceContainer {
+        id: id.into(),
+        name: format!("jactionlint-1-1-svc-{id}"),
+        image: "redis".into(),
+        ports: BTreeMap::new(),
+    };
+    let mut jc = container(vec![svc("a"), svc("b")]);
+    jc.eng = Arc::new(CtrEngine { bin: bin.to_string_lossy().into_owned(), kind: "docker".into() });
+    jc.mounts = vec![(root.to_string_lossy().into_owned(), "/w".into())];
+
+    let start = std::time::Instant::now();
+    // with one deadline shared by all, the chown would use it up and no removal would start
+    jc.stop_within(&Context::background(), std::time::Duration::from_secs(1));
+    assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
+    let got = std::fs::read_to_string(&log).unwrap();
+    let mut want = vec![
+        "rm -f -v jactionlint-1-1-svc-a",
+        "rm -f -v jactionlint-1-1-svc-b",
+        "rm -f -v jactionlint-1-1-job",
+        "network rm jactionlint-1-1-net",
+    ];
+    if super::uid_gid().0 != 0 {
+        want.insert(0, "exec jactionlint-1-1-job chown -R");
+    }
+    let lines: Vec<&str> = got.lines().collect();
+    assert_eq!(lines.len(), want.len(), "{got}");
+    for (l, w) in lines.iter().zip(&want) {
+        assert!(l.starts_with(w), "{l:?} is not {w:?}\n{got}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

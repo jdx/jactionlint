@@ -57,6 +57,10 @@ impl Drop for StopGuard {
     }
 }
 
+/// How long [`JobContainer::stop`] waits for each engine command: the `chown` of the mounted directories, the
+/// removal of each container and that of the network.
+const STOP_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// `hostPortFlag`.
 const HOST_PORT_FLAG: &str = "127.0.0.1:";
 
@@ -392,7 +396,18 @@ pub fn parse_ports(js: &str) -> BTreeMap<String, String> {
 impl JobContainer {
     /// `stop`: removes the containers and the network, and gives the files back to the user first.
     pub fn stop(&self, ctx: &Context) {
-        let ctx = ctx.with_timeout(Duration::from_secs(60));
+        self.stop_within(ctx, STOP_TIMEOUT);
+    }
+
+    /// [`stop`](Self::stop) with `limit` for each engine command. Every command has a deadline of its own, so that a
+    /// `chown` that hangs or takes long on a large workspace, or a removal that does, cannot leave the containers
+    /// after it running. v2 shares one minute between them all.
+    pub(crate) fn stop_within(&self, ctx: &Context, limit: Duration) {
+        let run = |args: &[&str]| {
+            let c = ctx.with_timeout(limit);
+            let _ = self.eng.output(&c, args);
+            c.cancel();
+        };
         // files made by root in the mounted directories would otherwise stay owned by root
         if self.in_container {
             let (uid, gid) = uid_gid();
@@ -401,17 +416,16 @@ impl JobContainer {
                 let uidgid = format!("{uid}:{gid}");
                 let mut args = vec!["exec", &self.name, "chown", "-R", &uidgid];
                 args.extend(dirs);
-                let _ = self.eng.output(&ctx, &args);
+                run(&args);
             }
         }
         for s in &self.services {
-            let _ = self.eng.output(&ctx, &["rm", "-f", "-v", &s.name]);
+            run(&["rm", "-f", "-v", &s.name]);
         }
         if self.in_container {
-            let _ = self.eng.output(&ctx, &["rm", "-f", "-v", &self.name]);
+            run(&["rm", "-f", "-v", &self.name]);
         }
-        let _ = self.eng.output(&ctx, &["network", "rm", &self.network]);
-        ctx.cancel();
+        run(&["network", "rm", &self.network]);
     }
 
     /// `jobContext`: the job.container and job.services contexts.
