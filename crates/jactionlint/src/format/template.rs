@@ -17,9 +17,10 @@
 //! | `{{range $k := allKinds}}` | `{% for k in allKinds() %}`, kinds with `name` and `description` |
 //!
 //! A template of v2 does not work: [`go_template_hint`] recognizes one which Tera does not parse, or which fails while
-//! it runs, and the error says how to write it in Tera.
+//! it runs because of a tag of v2 (`{{ end }}`), and the error says how to write it in Tera.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -94,9 +95,10 @@ const GO_ACTIONS: &[&str] = &["range", "end", "if", "else", "with", "define", "t
 /// The words of Tera which can follow a name in an expression.
 const TERA_WORDS: &[&str] = &["and", "or", "not", "in", "is", "if", "else", "as"];
 
-/// The text of the `{{ }}` tags of the template, with their string literals emptied. The text of `{% raw %}`
-/// blocks and of `{# #}` comments is not looked at, as Tera's lexer skips it, nor the text of `{% %}` statements.
-fn tags(s: &str) -> Vec<String> {
+/// The `{{ }}` tags of the template: the byte range of each tag in `s`, from `{{` to `}}`, and the text between them
+/// with its string literals emptied. The text of `{% raw %}` blocks and of `{# #}` comments is not looked at, as
+/// Tera's lexer skips it, nor the text of `{% %}` statements.
+fn tags(s: &str) -> Vec<(Range<usize>, String)> {
     let mut out = Vec::new();
     let mut rest = s;
     while let Some(i) = rest.find('{') {
@@ -139,6 +141,7 @@ fn tags(s: &str) -> Vec<String> {
             rest = &at[1..];
             continue;
         }
+        let start = s.len() - at.len();
         let body = &at[2..];
         let mut tag = String::new();
         let mut quote: Option<char> = None;
@@ -166,8 +169,9 @@ fn tags(s: &str) -> Vec<String> {
                 }
             }
         }
-        out.push(tag);
-        rest = &body[end.min(body.len())..];
+        let end = end.min(body.len());
+        out.push((start..start + 2 + end, tag));
+        rest = &body[end..];
     }
     out
 }
@@ -220,70 +224,93 @@ fn is_ident(c: char) -> bool {
 /// does. It is asked only about a format which Tera does not parse, or whose template fails while it runs, so that
 /// a valid Tera template which looks a little like Go (`{{ block.name }}`, `{% set end = 1 %}{{ end }}`) works.
 pub fn go_template_hint(format: &str) -> Option<String> {
-    for tag in tags(format) {
-        let t = tag.strip_prefix('-').unwrap_or(&tag);
-        let t = t.strip_suffix('-').unwrap_or(t).trim();
-        if t.starts_with("/*") {
-            return Some(format!("{{{{{t}}}}} is a comment of Go templates"));
+    go_template_tags(format).into_iter().next().map(|h| h.why)
+}
+
+/// A `{{ }}` tag of the format which looks like a Go template of v2.
+struct GoTag {
+    /// The byte range of the tag in the format, from `{{` to `}}`
+    range: Range<usize>,
+    /// Why it looks like Go
+    why: String,
+    /// The name which Tera reads as a variable where v2 has an action or a function, as `end` in `{{end}}` and
+    /// `getVersion` in `{{getVersion}}`. Tera parses such a tag, and it fails while it runs when the name is not
+    /// defined. `None` when the tag looks like Go for another reason.
+    name: Option<String>,
+}
+
+/// The tags of the format which look like a Go template of v2, in the order of the format.
+fn go_template_tags(format: &str) -> Vec<GoTag> {
+    tags(format)
+        .into_iter()
+        .filter_map(|(range, tag)| go_tag(&tag).map(|(why, name)| GoTag { range, why, name }))
+        .collect()
+}
+
+/// Why the text of a tag looks like Go, and the name which Tera reads as a variable in it if there is one.
+fn go_tag(tag: &str) -> Option<(String, Option<String>)> {
+    let t = tag.strip_prefix('-').unwrap_or(tag);
+    let t = t.strip_suffix('-').unwrap_or(t).trim();
+    if t.starts_with("/*") {
+        return Some((format!("{{{{{t}}}}} is a comment of Go templates"), None));
+    }
+    if t.contains('$') {
+        return Some(("a Go template names a variable with $".to_string(), None));
+    }
+    // A dot which does not follow a name, a parenthesis or a bracket is the value of Go's `.` (`{{.Message}}`).
+    // Tera's optional chaining `f.fix?.description` and its spread `[...a]` and `{...m}` are not, and Go has
+    // neither `?` nor `...`.
+    let mut prev: Option<char> = None;
+    let mut chars = t.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if t[i..].starts_with("...") {
+            chars.nth(1);
+            prev = Some('.');
+            continue;
         }
-        if t.contains('$') {
-            return Some("a Go template names a variable with $".to_string());
+        if c == '.' && !prev.is_some_and(|p| is_ident(p) || matches!(p, ')' | ']' | '"' | '?')) {
+            return Some(("a Go template refers to the value with a dot, as in {{.Message}}".to_string(), None));
         }
-        // A dot which does not follow a name, a parenthesis or a bracket is the value of Go's `.` (`{{.Message}}`).
-        // Tera's optional chaining `f.fix?.description` and its spread `[...a]` and `{...m}` are not, and Go has
-        // neither `?` nor `...`.
-        let mut prev: Option<char> = None;
-        let mut chars = t.char_indices();
-        while let Some((i, c)) = chars.next() {
-            if t[i..].starts_with("...") {
-                chars.nth(1);
-                prev = Some('.');
-                continue;
-            }
-            if c == '.' && !prev.is_some_and(|p| is_ident(p) || matches!(p, ')' | ']' | '"' | '?')) {
-                return Some("a Go template refers to the value with a dot, as in {{.Message}}".to_string());
-            }
-            if !c.is_whitespace() || prev.is_none() {
-                prev = Some(c);
-            } else {
-                prev = Some(' ');
-            }
+        if !c.is_whitespace() || prev.is_none() {
+            prev = Some(c);
+        } else {
+            prev = Some(' ');
         }
-        let first: String = t.chars().take_while(|&c| is_ident(c)).collect();
-        let after = t[first.len()..].trim_start();
-        // An action stands alone (`{{end}}`) or takes a pipeline after a space (`{{if $x}}`). A name followed by
-        // anything else is a Tera variable of that name (`{{ block.name }}`, `{{ range | length }}`).
-        let next: String = after.chars().take_while(|&c| is_ident(c)).collect();
-        let action_args = after.len() < t.len() - first.len()
-            && after.starts_with(|c: char| is_ident(c) || matches!(c, '"' | '\'' | '`' | '$' | '.' | '('))
-            && !TERA_WORDS.contains(&next.as_str());
-        if GO_ACTIONS.contains(&first.as_str())
-            && (after.is_empty() || action_args)
-            && !(first == "range" && after.starts_with('('))
+    }
+    let first: String = t.chars().take_while(|&c| is_ident(c)).collect();
+    let after = t[first.len()..].trim_start();
+    // An action stands alone (`{{end}}`) or takes a pipeline after a space (`{{if $x}}`). A name followed by
+    // anything else is a Tera variable of that name (`{{ block.name }}`, `{{ range | length }}`).
+    let next: String = after.chars().take_while(|&c| is_ident(c)).collect();
+    let action_args = after.len() < t.len() - first.len()
+        && after.starts_with(|c: char| is_ident(c) || matches!(c, '"' | '\'' | '`' | '$' | '.' | '('))
+        && !TERA_WORDS.contains(&next.as_str());
+    if GO_ACTIONS.contains(&first.as_str())
+        && (after.is_empty() || action_args)
+        && !(first == "range" && after.starts_with('('))
+    {
+        return Some((format!("{{{{{first}}}}} is an action of Go templates"), Some(first)));
+    }
+    if ["getVersion", "allRules", "allKinds"].contains(&first.as_str()) && !after.starts_with('(') {
+        return Some((format!("{first} is called without parentheses"), Some(first)));
+    }
+    // A function which takes its arguments after a space: `{{json .}}`, `{{x | printf "%q"}}`
+    for segment in t.split('|') {
+        let s = segment.trim();
+        let word: String = s.chars().take_while(|&c| is_ident(c)).collect();
+        if !GO_FUNCTIONS.contains(&word.as_str()) {
+            continue;
+        }
+        let arg = &s[word.len()..];
+        if !arg.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let arg = arg.trim_start();
+        let next: String = arg.chars().take_while(|&c| is_ident(c)).collect();
+        if arg.starts_with(|c: char| is_ident(c) || matches!(c, '"' | '\'' | '`' | '('))
+            && !TERA_WORDS.contains(&next.as_str())
         {
-            return Some(format!("{{{{{first}}}}} is an action of Go templates"));
-        }
-        if ["getVersion", "allRules", "allKinds"].contains(&first.as_str()) && !after.starts_with('(') {
-            return Some(format!("{first} is called without parentheses"));
-        }
-        // A function which takes its arguments after a space: `{{json .}}`, `{{x | printf "%q"}}`
-        for segment in t.split('|') {
-            let s = segment.trim();
-            let word: String = s.chars().take_while(|&c| is_ident(c)).collect();
-            if !GO_FUNCTIONS.contains(&word.as_str()) {
-                continue;
-            }
-            let arg = &s[word.len()..];
-            if !arg.starts_with(char::is_whitespace) {
-                continue;
-            }
-            let arg = arg.trim_start();
-            let next: String = arg.chars().take_while(|&c| is_ident(c)).collect();
-            if arg.starts_with(|c: char| is_ident(c) || matches!(c, '"' | '\'' | '`' | '('))
-                && !TERA_WORDS.contains(&next.as_str())
-            {
-                return Some(format!("{word} takes its arguments after a space, as a function of Go templates"));
-            }
+            return Some((format!("{word} takes its arguments after a space, as a function of Go templates"), None));
         }
     }
     None
@@ -296,8 +323,10 @@ type Kinds = Arc<Mutex<BTreeMap<String, String>>>;
 pub struct TemplateFormatter {
     tera: Tera,
     kinds: Kinds,
-    /// The message about a v2 template, for a template which looks like one but which Tera parses
-    go_hint: Option<String>,
+    /// The quoted format, for the message about a v2 template
+    quoted: String,
+    /// The tags which look like v2 but which Tera parses, reading a name as a variable (`{{ end }}`)
+    go_tags: Vec<GoTag>,
 }
 
 impl std::fmt::Debug for TemplateFormatter {
@@ -344,7 +373,8 @@ impl TemplateFormatter {
                 .collect::<Vec<_>>()
         });
         // A template of v2 is told apart only when Tera does not parse it: a valid Tera template is never refused
-        let go_hint = go_template_hint(&src);
+        let go_tags = go_template_tags(&src);
+        let go_hint = go_tags.first().map(|t| t.why.clone());
         if let Err(e) = tera.add_raw_template(TEMPLATE_NAME, &src) {
             if let Some(why) = go_hint {
                 return Err(FormatError::go_template(format!(
@@ -359,14 +389,8 @@ impl TemplateFormatter {
             )));
         }
         // One which Tera parses but which fails while it runs (`{{ end }}`, `{{ getVersion | json }}`) may be one too
-        let go_hint = go_hint.map(|why| {
-            format!(
-                "template {} may be a Go template of jactionlint v2, which v3 does not read: {why}. {}",
-                go_quote(format),
-                go_template_help()
-            )
-        });
-        Ok(TemplateFormatter { tera, kinds, go_hint })
+        let go_tags = go_tags.into_iter().filter(|t| t.name.is_some()).collect();
+        Ok(TemplateFormatter { tera, kinds, quoted: go_quote(format), go_tags })
     }
 
     /// `RegisterRule`: adds the kind of a rule to the ones of `allKinds()`. A kind which is there already keeps its
@@ -376,14 +400,43 @@ impl TemplateFormatter {
         k.entry(name.to_string()).or_insert_with(|| description.to_string());
     }
 
-    /// `Print`: renders the template with the findings.
+    /// `Print`: renders the template with the findings. A failure is a v2 template in `--format` only when it comes
+    /// from a tag which looks like v2 because its name is not defined; any other failure exits with status 3, as a
+    /// template which fails while it runs does in v2.
     pub fn print(&self, fields: &[TemplateFields]) -> Result<String, PrintError> {
         let mut ctx = Context::new();
         ctx.insert_value("findings", Value::from(fields.iter().map(fields_value).collect::<Vec<_>>()));
-        self.tera.render(TEMPLATE_NAME, &ctx).map_err(|e| match &self.go_hint {
-            Some(hint) => PrintError(format!("could not format error messages: {e}. The {hint}"), true),
+        self.tera.render(TEMPLATE_NAME, &ctx).map_err(|e| match self.go_cause(&e, &ctx) {
+            Some(tag) => PrintError(
+                format!(
+                    "could not format error messages: {e}. The template {} may be a Go template of jactionlint v2, \
+                     which v3 does not read: {}. {}",
+                    self.quoted,
+                    tag.why,
+                    go_template_help()
+                ),
+                true,
+            ),
             None => PrintError::new(format!("could not format error messages: {e}")),
         })
+    }
+
+    /// The tag which looks like v2 that made the run fail with `err`, if one did: the error points into the tag, and
+    /// the run fails otherwise once the name of the tag is defined. A tag whose name the template defines itself
+    /// (`{% set end = 1 %}{{ end.x }}`) fails the same way then, as the template's own variable hides the one of the
+    /// context, so its failure is not one of v2.
+    fn go_cause(&self, err: &tera::Error, ctx: &Context) -> Option<&GoTag> {
+        let tera::ErrorKind::RenderingError(report) = err.kind() else {
+            return None;
+        };
+        let at = report.span().range.clone();
+        let tag = self.go_tags.iter().find(|t| t.range.start <= at.start && at.end <= t.range.end)?;
+        let mut ctx = ctx.clone();
+        ctx.insert_value(tag.name.clone()?, Value::none());
+        match self.tera.render(TEMPLATE_NAME, &ctx) {
+            Err(again) if again.kind() == err.kind() => None,
+            _ => Some(tag),
+        }
     }
 }
 

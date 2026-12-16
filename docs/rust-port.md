@@ -48,7 +48,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   template which has at least one {{ }} or {% %} placeholder". A v2 template (`{{range`, `{{.Field}}`, `{{json .}}`,
   `$x`, a function with its arguments after a space) which Tera does not parse is refused with a message that shows
   the Tera version of a v2 template; a valid Tera template is never refused for looking like one (`{{ block.name }}`),
-  and when one which Tera parses fails while it runs (`{{ end }}`), its error carries the same message. The unit
+  and when one which Tera parses fails while it runs because of such a tag (`{{ end }}`, where `end` is not
+  defined), its error carries the same message and the command exits with status 2. Any other failure of a template
+  while it runs exits with status 3, as in v2, even when another tag looks like v2. The unit
   tests of `jactionlint::format` list the templates of docs/output.md with their Tera versions, which print the same
   bytes as v2.
 

@@ -156,8 +156,9 @@ impl fmt::Display for FormatError {
 impl std::error::Error for FormatError {}
 
 /// A failure while printing: a template which fails while it runs, or a write error. The second field is set when
-/// the template which failed looks like a Go template of v2: that is a wrong `--format`, for which the command exits
-/// with status 2 as it does for a v2 template which Tera does not parse, not 3.
+/// the failure comes from a tag of the template which looks like a Go template of v2 (`{{ end }}`): that is a wrong
+/// `--format`, for which the command exits with status 2 as it does for a v2 template which Tera does not parse.
+/// Any other failure of a template exits with status 3, as in v2, even when another tag looks like v2.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrintError(pub String, pub bool);
 

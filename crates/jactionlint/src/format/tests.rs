@@ -293,7 +293,17 @@ fn tera_names_like_go_actions() {
 #[test]
 fn go_templates_which_tera_parses() {
     // These parse as Tera but name what is not there; the error of the run says they may be v2 templates
-    for t in ["{{ end }}", "{{ allKinds }}", "{{ getVersion | json }}", "{{if}}"] {
+    for t in [
+        "{{ end }}",
+        "{{ allKinds }}",
+        "{{ getVersion | json }}",
+        "{{if}}",
+        "{{ else }}",
+        "{{ allKinds[0].nope }}",
+        "{% for f in findings %}{{ allKinds | first }}{% endfor %}",
+        // The first failure is the v2 tag
+        "{{ end }}{{ findings[0].nope }}",
+    ] {
         let e = template(t, &two_findings()).unwrap_err();
         assert!(e.starts_with("could not format error messages: "), "{t}: {e}");
         assert!(e.contains("may be a Go template of jactionlint v2"), "{t}: {e}");
@@ -305,6 +315,21 @@ fn go_templates_which_tera_parses() {
     let e = template("{{ findings[0].nope }}", &two_findings()).unwrap_err();
     assert!(!e.contains("Go template"), "{e}");
     assert!(!print_error("{{ findings[0].nope }}").go_template());
+    // Neither does one which looks like v2 but fails for another reason: elsewhere, or in a tag whose name the
+    // template defines itself
+    for t in [
+        "{% set end = \"e\" %}{{ end }}{{ findings[0].nope }}",
+        "{% set getVersion = \"v\" %}{{ getVersion | json }}{{ findings[0].nope }}",
+        "{{ findings[0].nope }}{{ end }}",
+        "{% set allKinds = allKinds() %}{{ allKinds[0].nope }}",
+        "{% for getVersion in findings %}{{ getVersion.nope }}{% endfor %}",
+        "{% set allRules = 1 %}{{ allRules | length }}",
+    ] {
+        let e = template(t, &two_findings()).unwrap_err();
+        assert!(e.starts_with("could not format error messages: "), "{t}: {e}");
+        assert!(!e.contains("Go template"), "{t}: {e}");
+        assert!(!print_error(t).go_template(), "{t}");
+    }
 }
 
 #[test]
