@@ -3,8 +3,11 @@
 //! collected errors as `yaml: construct errors: line 1: cannot construct !!str `abc` into bool; line 3: ...`, so
 //! the port follows the same rules and names the Go types in the messages.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use jactionlint_core::gofmt::{go_format_float, go_parse_float, go_quote};
-use jactionlint_yaml::{Kind, Node};
+use jactionlint_yaml::{Kind, Node, NodeRef};
 
 /// The Go value of a scalar (`resolve` in resolver.go).
 #[derive(Debug, Clone, PartialEq)]
@@ -106,9 +109,77 @@ pub struct Ctor {
     pub errors: Vec<String>,
     /// The error which stopped the decode (`Fail`), which yaml.v4 returns alone instead of the collected errors.
     pub failed: Option<String>,
+    /// The node of the anchor of each recursive alias of the document, by the address of the [`Kind::Alias`] node
+    /// which stands for it (see [`Ctor::for_document`]).
+    anchors: Rc<HashMap<*const Node, NodeRef>>,
+    /// The recursive aliases whose nodes are being decoded (`aliases` of the `Constructor`).
+    expanding: Vec<*const Node>,
 }
 
 impl Ctor {
+    /// A constructor for the nodes of the document whose root node is given, which follows its recursive aliases as
+    /// yaml.v4 does. [`jactionlint_yaml::load`] replaces every other alias by the node of its anchor already; an
+    /// alias inside the node of its own anchor stays a [`Kind::Alias`] node, which a constructor without the
+    /// document cannot follow.
+    pub fn for_document(root: &NodeRef) -> Ctor {
+        let mut anchors = HashMap::new();
+        // The anchor of a recursive alias is the closest node around it with the name of the anchor, where the alias is
+        // written: the first time the walk in the order of the document meets it. A node met again (it is the node of
+        // an alias) is not walked again, so that the walk stays linear.
+        let mut seen = std::collections::HashSet::new();
+        let mut around: Vec<NodeRef> = Vec::new();
+        let mut todo: Vec<(NodeRef, usize)> = vec![(root.clone(), 0)];
+        while let Some((n, depth)) = todo.pop() {
+            if !seen.insert(Rc::as_ptr(&n)) {
+                continue;
+            }
+            around.truncate(depth);
+            if n.kind == Kind::Alias {
+                if let Some(a) = around.iter().rev().find(|a| a.anchor == n.alias) {
+                    anchors.insert(Rc::as_ptr(&n), a.clone());
+                }
+                continue;
+            }
+            todo.extend(n.content.iter().rev().map(|c| (c.clone(), depth + 1)));
+            around.push(n);
+        }
+        Ctor { anchors: Rc::new(anchors), ..Ctor::default() }
+    }
+
+    /// A constructor for another decode of nodes of the same document (`yaml.Node.Decode`): its errors and the
+    /// aliases it follows are its own.
+    pub fn nested(&self) -> Ctor {
+        Ctor { anchors: self.anchors.clone(), ..Ctor::default() }
+    }
+
+    /// The node of the anchor of a recursive alias, when the constructor knows the document.
+    pub fn alias_target(&self, n: &Node) -> Option<NodeRef> {
+        self.anchors.get(&(n as *const Node)).cloned()
+    }
+
+    /// `alias`: decodes the node of the anchor of a recursive alias with `decode`. Decoding the alias again inside
+    /// that node stops the decode (a `Fail`, see [`Ctor::failed`]), as does an alias the constructor cannot follow.
+    /// `None` when it stopped, which it does at once after an earlier stop, so that a decode never goes round in a
+    /// loop.
+    pub fn alias<R>(&mut self, n: &Node, decode: impl FnOnce(&mut Ctor, &Node) -> R) -> Option<R> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let key = n as *const Node;
+        let target = self.alias_target(n).filter(|_| !self.expanding.contains(&key));
+        let Some(target) = target else {
+            self.failed = Some(format!(
+                "go-yaml load error in composer at L{}.C{}: anchor '{}' value contains itself",
+                n.line, n.column, n.alias
+            ));
+            return None;
+        };
+        self.expanding.push(key);
+        let r = decode(self, &target);
+        self.expanding.pop();
+        Some(r)
+    }
+
     /// `tagError`: `line N: cannot construct !!str `abc` into bool`.
     pub fn type_error(&mut self, n: &Node, go_type: &str) {
         let tag = tag_of(n);
@@ -159,6 +230,9 @@ impl Ctor {
 
     /// Decodes into a Go `string` (or a type based on it). `None` when the node is null or the value is an error.
     pub fn string(&mut self, n: &Node, go_type: &str) -> Option<String> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.string(t, go_type)).flatten();
+        }
         if n.kind != Kind::Scalar {
             self.type_error(n, go_type);
             return None;
@@ -175,6 +249,9 @@ impl Ctor {
 
     /// Decodes into a Go `bool`.
     pub fn bool(&mut self, n: &Node) -> Option<bool> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.bool(t)).flatten();
+        }
         if n.kind != Kind::Scalar {
             self.type_error(n, "bool");
             return None;
@@ -199,6 +276,9 @@ impl Ctor {
 
     /// Decodes into a Go `int`.
     pub fn int(&mut self, n: &Node) -> Option<i64> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.int(t)).flatten();
+        }
         if n.kind != Kind::Scalar {
             self.type_error(n, "int");
             return None;
@@ -220,6 +300,9 @@ impl Ctor {
 
     /// Decodes into a Go `float64`.
     pub fn float(&mut self, n: &Node) -> Option<f64> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.float(t)).flatten();
+        }
         if n.kind != Kind::Scalar {
             self.type_error(n, "float64");
             return None;
@@ -238,6 +321,9 @@ impl Ctor {
 
     /// Decodes into a `time.Duration`, in nanoseconds.
     pub fn duration(&mut self, n: &Node) -> Option<i64> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.duration(t)).flatten();
+        }
         if n.kind != Kind::Scalar {
             self.type_error(n, "time.Duration");
             return None;
@@ -265,6 +351,9 @@ impl Ctor {
     /// Decodes into a `[]string`. `None` when the node is null or not a sequence. An item which is an error is left
     /// out, as yaml.v4 does.
     pub fn strings(&mut self, n: &Node) -> Option<Vec<String>> {
+        if n.kind == Kind::Alias {
+            return self.alias(n, |c, t| c.strings(t)).flatten();
+        }
         match n.kind {
             Kind::Sequence => Some(n.content.iter().filter_map(|c| self.string(c, "string")).collect()),
             Kind::Scalar if n.is_null() => None,
@@ -436,7 +525,11 @@ impl Ctor {
     /// Decodes into `any`. Like yaml.v4, a mapping whose keys are all strings is a `map[string]any`, and the
     /// mappings of a merge key (`<<: {a: 1}`, `<<: [*a, *b]`) add their entries to the mapping which has it.
     pub fn any(&mut self, n: &Node) -> Any {
+        if self.failed.is_some() {
+            return Any::Null;
+        }
         match n.kind {
+            Kind::Alias => self.alias(n, |c, t| c.any(t)).unwrap_or(Any::Null),
             Kind::Sequence => Any::Seq(n.content.iter().map(|c| self.any(c)).collect()),
             Kind::Mapping => {
                 let string_keys = n
@@ -515,20 +608,26 @@ impl Ctor {
             });
             false
         };
+        // A recursive alias in the merge is followed: its node is a mapping which contains the alias, so decoding it
+        // stops when it meets the alias again
+        let merge_one = |c: &mut Ctor, m: &Node, out: &mut Vec<(Any, Any)>| match m.kind {
+            Kind::Mapping => c.mapping_entries(m, string_keys, out, true),
+            Kind::Alias => match c.alias_target(m) {
+                Some(t) if t.kind != Kind::Mapping => want_map(c, &t),
+                _ => c.alias(m, |c, t| c.mapping_entries(t, string_keys, out, true)).unwrap_or(false),
+            },
+            _ => want_map(c, m),
+        };
         match merge.kind {
-            Kind::Mapping => self.mapping_entries(merge, string_keys, out, true),
             Kind::Sequence => {
                 for m in &merge.content {
-                    if m.kind != Kind::Mapping {
-                        return want_map(self, m);
-                    }
-                    if !self.mapping_entries(m, string_keys, out, true) {
+                    if !merge_one(self, m, out) {
                         return false;
                     }
                 }
                 true
             }
-            _ => want_map(self, merge),
+            _ => merge_one(self, merge, out),
         }
     }
 }

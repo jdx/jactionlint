@@ -131,6 +131,9 @@ pub(crate) fn struct_fields(
     go_type: &str,
     field: &mut dyn FnMut(&mut Ctor, &str, &Node),
 ) -> bool {
+    if n.kind == Kind::Alias {
+        return c.alias(n, |c, t| struct_fields(c, t, go_type, field)).unwrap_or(false);
+    }
     let Some(pairs) = c.mapping(n, go_type) else { return false };
     mapping_fields(c, &pairs, go_type, None, field);
     true
@@ -208,6 +211,13 @@ fn merge_mapping(
                 mapping_fields(c, &pairs, go_type, Some(merged), field);
             }
         }
+        // A recursive alias: its node is checked first, then decoded, which fails when it meets the alias again
+        Kind::Alias => match c.alias_target(m) {
+            Some(t) if t.kind != Kind::Mapping => fail(c, merge_error(&t)),
+            _ => {
+                c.alias(m, |c, t| merge_mapping(c, t, go_type, merged, field));
+            }
+        },
         _ => fail(c, merge_error(m)),
     }
 }
@@ -215,6 +225,13 @@ fn merge_mapping(
 /// `Fail`: stops the decode with the error, unless it stopped already.
 fn fail(c: &mut Ctor, e: String) {
     c.failed.get_or_insert(e);
+}
+
+/// The value of an entry of a mapping is an alias. [`jactionlint_yaml::load`] replaces an alias by the node of its
+/// anchor, which is written before the key, while a value written where it is starts after its key. v2 reads some
+/// nodes as they are written, where an alias is a node of its own, without content.
+pub(crate) fn is_alias_value(k: &Node, v: &Node) -> bool {
+    (v.line, v.column) <= (k.line, k.column)
 }
 
 /// `failWantMap`: the error of a merge (`<<`) whose value is neither a mapping nor a sequence of mappings. It stops
@@ -233,6 +250,9 @@ fn string_field(c: &mut Ctor, n: &Node) -> String {
 
 /// Decodes into a `[]any`.
 fn any_slice(c: &mut Ctor, n: &Node) -> Option<Vec<Any>> {
+    if n.kind == Kind::Alias {
+        return c.alias(n, any_slice).flatten();
+    }
     let items = c.sequence(n, "[]interface {}")?;
     Some(items.iter().map(|i| c.any(i)).collect())
 }
@@ -251,6 +271,9 @@ fn any_map(c: &mut Ctor, n: &Node) -> Option<Vec<(String, Any)>> {
 /// `ActionMetadataInputs.UnmarshalYAML`. An error is added to the constructor; the inputs are returned with the
 /// error about an unexpected key, which does not stop the decoding.
 fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetadataInput>> {
+    if n.kind == Kind::Alias {
+        return c.alias(n, decode_inputs).flatten();
+    }
     if n.is_null() {
         return None;
     }
@@ -264,7 +287,7 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetada
         let (k, v) = (&p[0].value, &*p[1]);
 
         // v.Decode(&m) into `actionInputMetadata`: a decode of its own, whose errors are returned as they are
-        let mut d = Ctor::default();
+        let mut d = c.nested();
         let (mut required, mut has_default, mut deprecation) = (false, false, String::new());
         struct_fields(&mut d, v, "jactionlint.actionInputMetadata", &mut |d, name, f| match name {
             "required" => {
@@ -297,9 +320,10 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetada
             return None;
         }
 
-        // The value of `deprecationMessage: ` is null, so whether the key exists is told from the keys
+        // The value of `deprecationMessage: ` is null, so whether the key exists is told from the keys. v2 reads the
+        // keys of the node as it is written: an alias has none
         let mut dep = false;
-        if v.kind == Kind::Mapping {
+        if v.kind == Kind::Mapping && !is_alias_value(&p[0], v) {
             for kv in v.content.iter().step_by(2) {
                 match kv.value.as_str() {
                     "deprecationMessage" => dep = true,
@@ -331,6 +355,9 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetada
 
 /// `ActionMetadataOutputs.UnmarshalYAML`.
 fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ActionMetadataOutput>> {
+    if n.kind == Kind::Alias {
+        return c.alias(n, decode_outputs).flatten();
+    }
     if n.is_null() {
         return None;
     }
@@ -390,7 +417,7 @@ fn unmarshal(b: &[u8]) -> Result<(ActionMetadata, Vec<String>), String> {
     let src = jactionlint_yaml::decode_first_document(b).map_err(yaml_err)?;
     let doc = jactionlint_yaml::load(&src).map_err(yaml_err)?;
     let mut meta = ActionMetadata::default();
-    let mut c = Ctor::default();
+    let mut c = Ctor::for_document(&doc.root);
     if let Some(root) = doc.root.content.first() {
         struct_fields(&mut c, root, "jactionlint.ActionMetadata", &mut |c, name, v| match name {
             "name" => meta.name = string_field(c, v),
@@ -402,8 +429,9 @@ fn unmarshal(b: &[u8]) -> Result<(ActionMetadata, Vec<String>), String> {
             _ => {}
         });
     }
-    // A merge (`<<`) that is not a mapping stops the decode, and yaml.v4 returns that error alone: the first one met
-    // in the order of yaml.v4, which decodes the values of a mapping before it merges the mappings of its `<<`
+    // A merge (`<<`) that is not a mapping, or an alias inside the node of its own anchor, stops the decode, and
+    // yaml.v4 returns that error alone: the first one met in the order of yaml.v4, which decodes the values of a
+    // mapping before it merges the mappings of its `<<`
     if let Some(e) = c.failed {
         return Ok((meta, vec![e]));
     }

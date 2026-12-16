@@ -504,3 +504,75 @@ fn errors_in_the_order_of_v2() {
         assert_eq!(err(src), Some(format!("yaml: construct errors: {want}")), "{src:?}");
     }
 }
+
+/// An alias inside the node of its own anchor is followed as yaml.v4 follows it: decoding the node again into a value
+/// which contains the alias stops the decode, while a value which does not reach the alias again (a string, or a
+/// field which the struct does not have) is decoded or reported as any other. The messages are taken from v2.
+#[test]
+fn recursive_aliases_like_v2() {
+    let err = |src: &str| decode_action_metadata(src.as_bytes(), false).err();
+    let itself = |l: usize, c: usize, a: &str| {
+        Some(format!("go-yaml load error in composer at L{l}.C{c}: anchor '{a}' value contains itself"))
+    };
+    for (src, want) in [
+        ("runs: {using: composite, steps: &s [*s]}\n", itself(1, 37, "s")),
+        ("runs:\n  using: docker\n  image: x\n  args: &a [1, *a]\n", itself(4, 16, "a")),
+        ("runs:\n  using: docker\n  image: x\n  env: &e {X: *e}\n", itself(4, 15, "e")),
+        (
+            "runs:\n  using: composite\n  steps: &s\n    - run: echo\n      shell: bash\n      with: *s\n",
+            itself(6, 13, "s"),
+        ),
+        ("runs:\n  using: docker\n  image: x\n  env: &e {<<: *e}\n", itself(4, 16, "e")),
+        ("runs:\n  using: docker\n  image: x\n  env: &e {<<: [*e]}\n", itself(4, 17, "e")),
+        ("runs: &r\n  <<: *r\n  using: x\n", itself(2, 7, "r")),
+        ("runs: &r\n  using: composite\n  steps: [*r]\n", itself(3, 11, "r")),
+        // The first error which stops the decode is the one returned
+        ("runs: {using: composite, steps: &s [*s], args: [1], env: {<<: 3}}\n", itself(1, 37, "s")),
+        (
+            "runs: {using: composite, env: {<<: 3}, steps: &s [*s]}\n",
+            Some(
+                "go-yaml load error in constructor at L1.C36: map merge requires map or sequence of maps as the value"
+                    .to_string(),
+            ),
+        ),
+        // A string does not contain the alias: the node of the anchor is the wrong type
+        ("runs: &r\n  using: *r\n", Some("line 1: cannot construct !!map into string".to_string())),
+        ("name: &n [*n]\n", Some("line 1: cannot construct !!seq into string".to_string())),
+        ("branding: &b\n  icon: [*b]\n", Some("line 2: cannot construct !!seq into string".to_string())),
+        ("inputs:\n  a: &i\n    required: *i\n", Some("line 2: cannot construct !!map into bool".to_string())),
+        // The definition of an input is decoded on its own, and its error is reported at the inputs
+        ("inputs:\n  a: &i {<<: *i}\n", Some(format!("line 2: {}", itself(2, 14, "i").unwrap_or_default()))),
+        // Not decoded: the alias is not met again
+        ("unknown: &u [*u]\nname: x\n", None),
+        ("inputs: &i\n  a: *i\n", None),
+    ] {
+        assert_eq!(err(src), want, "{src:?}");
+    }
+
+    // Nested anchors whose aliases lead from one to the other stop at the first alias met again, at once
+    let n = 200;
+    let mut src = "runs:\n  using: composite\n  steps: ".to_string();
+    for i in 0..n {
+        src.push_str(&format!("&a{i} ["));
+    }
+    src.push_str(&(0..n).map(|i| format!("*a{i}")).collect::<Vec<_>>().join(", "));
+    src.push_str(&"]".repeat(n));
+    src.push('\n');
+    let col = src.lines().nth(2).and_then(|l| l.find("*a0")).unwrap_or_default() + 1;
+    assert_eq!(err(&src), itself(3, col, "a0"));
+}
+
+/// v2 reads the keys of the definition of an input from the node as it is written, and an alias has none: it is not
+/// checked for unexpected keys and is not deprecated, though its values are decoded. The values are taken from v2.
+#[test]
+fn aliased_input_definitions() {
+    let m = decode_action_metadata(b"x: &d {foo: bar}\ninputs:\n  a: *d\n", false).unwrap();
+    assert_eq!(m.input("a"), Some(&input("a", false, false, "")));
+    let m = decode_action_metadata(b"inputs:\n  a: &d {deprecationMessage: x}\n  b: *d\n", false).unwrap();
+    assert_eq!(m.input("a"), Some(&input("a", false, true, "x")));
+    assert_eq!(m.input("b"), Some(&input("b", false, false, "x")));
+    assert_eq!(
+        decode_action_metadata(b"inputs: &i\n  a: {}\n  b: {<<: *i}\n", false).err().as_deref(),
+        Some("line 1: unexpected key \"<<\" for definition of input \"b\"")
+    );
+}
