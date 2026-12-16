@@ -403,6 +403,29 @@ fn reports_references_it_cannot_edit() {
     }
 }
 
+/// A `uses:` whose value is an alias of an `env:` entry cannot be edited without changing the variable too, so it is
+/// reported as not checked, where v2 skips it and `--check` passes.
+#[test]
+fn reports_an_alias_it_cannot_edit() {
+    let src = "on: push\nenv:\n  REF: &ref example/action@v1.3.0\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: *ref\n";
+    let (res, after, out) = run_update(standard_client(), src, opts(UpdateMode::Apply), "");
+    assert_eq!((after.as_str(), res.violations), (src, 1));
+    assert!(out.contains("ci.yaml:8:15:"), "{out}");
+    assert!(out.contains("the value is an alias of a value which is not a uses:"), "{out}");
+}
+
+/// A `uses:` value or a step reached again through an alias is updated once, where it is written. A value with an
+/// anchor is reported once as one which cannot be edited, as in v2.
+#[test]
+fn updates_an_aliased_reference_once() {
+    let src = "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - &step\n        uses: &ref example/action@v1.3.0\n      - uses: *ref\n  b:\n    runs-on: x\n    steps:\n      - *step\n  c:\n    runs-on: x\n    steps: &steps\n      - uses: example/action@v1.3.0\n  d:\n    runs-on: x\n    steps: *steps\n";
+    let (res, after, out) = run_update(standard_client(), src, opts(UpdateMode::Apply), "");
+    assert_eq!(after, src.replacen("@v1.3.0\n  d", "@v1.5.0\n  d", 1), "{out}");
+    assert_eq!((res.updates, res.violations), (1, 1), "{out}");
+    assert_eq!(out.matches("[update-unverified]").count(), 1, "{out}");
+    assert!(out.contains("ci.yaml:7:15:"), "{out}");
+}
+
 #[test]
 fn stops_on_an_unusable_changed_since() {
     let dir = repository("");

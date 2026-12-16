@@ -4,6 +4,7 @@
 //! for. The tag patterns of the policy (update_glob.go) are `jactionlint_config::update::TagPattern`.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,7 +21,7 @@ use jactionlint_rules::support::pin_version::{has_v_prefix, specific_version_tag
 use jactionlint_rules::support::popular::comment_version_at;
 use jactionlint_rules::support::scan::{UsesValueOnLine, line_starts, scan_uses_value};
 use jactionlint_workflow::uses::{RefKind, UsesKind, UsesRef, is_semver_tag};
-use jactionlint_yaml::{Kind, NodeRef, Style};
+use jactionlint_yaml::{Kind, Node, NodeRef, Style};
 
 use super::pin::pin_comment_version;
 use super::{LintError, Linter, workflow_dir_error};
@@ -263,6 +264,8 @@ struct UpdateSite<'a> {
     /// The text after the "#" that follows the value, and the byte offset of that text in the file.
     comment: String,
     comment_at: usize,
+    /// The value is an alias of a value which is not a `uses:` (see [`find_update_sites`]).
+    alias: bool,
 }
 
 /// `updateOutcome`.
@@ -546,33 +549,119 @@ fn apply_update_edits(src: &[u8], edits: &[TextEdit]) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
-/// The value of the key of a mapping (`value` of `findUpdateSites`).
-fn map_value<'n>(n: Option<&'n NodeRef>, key: &str) -> Option<&'n NodeRef> {
-    let n = n?;
-    if n.kind != Kind::Mapping {
-        return None;
+/// The anchored node of each alias of a tree which keeps the aliases as nodes: the node of the last anchor of its name
+/// before it, as yaml.v4 links the `Alias` of an alias node.
+fn alias_targets(root: &NodeRef) -> HashMap<*const Node, NodeRef> {
+    fn walk(n: &NodeRef, anchors: &mut HashMap<String, NodeRef>, out: &mut HashMap<*const Node, NodeRef>) {
+        if n.kind == Kind::Alias {
+            if let Some(t) = anchors.get(&n.alias) {
+                out.insert(Rc::as_ptr(n), t.clone());
+            }
+            return;
+        }
+        if !n.anchor.is_empty() {
+            anchors.insert(n.anchor.clone(), n.clone());
+        }
+        for c in &n.content {
+            walk(c, anchors, out);
+        }
     }
-    n.content.chunks(2).find(|kv| kv.len() == 2 && kv[0].value == key).map(|kv| &kv[1])
+    let mut out = HashMap::new();
+    walk(root, &mut HashMap::new(), &mut out);
+    out
+}
+
+/// Reads the tree of `findUpdateSites` with its aliases resolved: a step, a list of steps or a `uses:` value may be an
+/// alias of a node written elsewhere in the file. v2 reads only the nodes as written.
+struct Resolver {
+    targets: HashMap<*const Node, NodeRef>,
+}
+
+impl Resolver {
+    /// The node, or the anchored node of an alias.
+    fn resolve<'n>(&'n self, n: &'n NodeRef) -> &'n NodeRef {
+        if n.kind == Kind::Alias { self.targets.get(&Rc::as_ptr(n)).unwrap_or(n) } else { n }
+    }
+
+    /// The value of the key of a mapping (`value` of `findUpdateSites`), as written (an alias stays an alias).
+    fn map_value<'n>(&'n self, n: Option<&'n NodeRef>, key: &str) -> Option<&'n NodeRef> {
+        let n = self.resolve(n?);
+        if n.kind != Kind::Mapping {
+            return None;
+        }
+        n.content.chunks(2).find(|kv| kv.len() == 2 && kv[0].value == key).map(|kv| &kv[1])
+    }
 }
 
 /// `findUpdateSites`: the `uses:` of the jobs (reusable workflows) and of the steps of jobs and composite actions. A
 /// `uses` key anywhere else, such as an input in `with:`, is data and is not touched.
+///
+/// A value reached twice through aliases (a step shared with `*step`, or `uses: *ref` of the value of another
+/// `uses:`) is one site, edited where it is written. A `uses:` whose value is an alias of a value which is not itself
+/// a `uses:` (such as an entry of `env:`) cannot be edited without changing the other users of the anchor, so it is a
+/// site which is reported as not checked. v2 skips both kinds of aliases.
 fn find_update_sites(src: &[u8]) -> Result<Vec<UpdateSite<'_>>, String> {
     let doc = jactionlint_fix::verify::parse_yaml_first(src)
         .map_err(|e| format!("could not parse the YAML: {}", jactionlint_fix::verify::yaml_error_text(&e)))?;
-    let starts = line_starts(src);
-    let mut sites = Vec::new();
+    let rv = Resolver { targets: alias_targets(&doc.root) };
+    let mut n: Option<&NodeRef> = Some(&doc.root);
+    if doc.root.kind == Kind::Document {
+        n = doc.root.content.first();
+    }
+
+    // The `uses:` values in the order of the file, each with the alias it was written as
+    let mut found: Vec<(NodeRef, Option<NodeRef>)> = Vec::new();
+    let mut seen_seqs = HashSet::new();
     let mut add = |v: Option<&NodeRef>| {
-        let Some(v) = v else { return };
-        if v.kind != Kind::Scalar || v.line < 1 || v.line > starts.len() {
-            return;
+        if let Some(v) = v {
+            let r = rv.resolve(v);
+            found.push((r.clone(), (v.kind == Kind::Alias && r.kind != Kind::Alias).then(|| v.clone())));
+        }
+    };
+    if let Some(jobs) = rv.map_value(n, "jobs").map(|j| rv.resolve(j))
+        && jobs.kind == Kind::Mapping
+    {
+        for job in jobs.content.iter().skip(1).step_by(2) {
+            add(rv.map_value(Some(job), "uses"));
+            for_steps(&rv, rv.map_value(Some(job), "steps"), &mut seen_seqs, &mut add);
+        }
+    }
+    for_steps(&rv, rv.map_value(rv.map_value(n, "runs"), "steps"), &mut seen_seqs, &mut add);
+
+    let direct: HashSet<*const Node> = found.iter().filter(|(_, a)| a.is_none()).map(|(v, _)| Rc::as_ptr(v)).collect();
+    let starts = line_starts(src);
+    let mut done = HashSet::new();
+    let mut sites = Vec::new();
+    for (v, alias) in found {
+        if v.kind != Kind::Scalar {
+            continue;
+        }
+        if let Some(a) = alias {
+            if direct.contains(&Rc::as_ptr(&v)) || !done.insert((a.line, a.column)) {
+                continue; // Edited where the anchor is written
+            }
+            sites.push(UpdateSite {
+                line: a.line,
+                col: a.column,
+                line_start: 0,
+                v: None,
+                spec: v.value.clone(),
+                r: UsesRef::parse(v.value.trim()),
+                comment: String::new(),
+                comment_at: 0,
+                alias: true,
+            });
+            continue;
+        }
+        if v.line < 1 || v.line > starts.len() || !done.insert((v.line, v.column)) {
+            continue;
         }
         if let Some(s) = new_update_site(src, starts[v.line - 1], v.line, v.column)
             && s.spec == v.value
             && !matches!(v.style, Style::Literal | Style::Folded)
         {
             sites.push(s);
-            return;
+            continue;
         }
         // Written over several lines, as a block scalar, or with an escape: the reference is real but the line cannot
         // be edited
@@ -585,33 +674,27 @@ fn find_update_sites(src: &[u8]) -> Result<Vec<UpdateSite<'_>>, String> {
             r: UsesRef::parse(v.value.trim()),
             comment: String::new(),
             comment_at: 0,
+            alias: false,
         });
-    };
-    let mut n: Option<&NodeRef> = Some(&doc.root);
-    if doc.root.kind == Kind::Document {
-        n = doc.root.content.first();
     }
-    if let Some(jobs) = map_value(n, "jobs")
-        && jobs.kind == Kind::Mapping
-    {
-        for job in jobs.content.iter().skip(1).step_by(2) {
-            add(map_value(Some(job), "uses"));
-            for_steps(map_value(Some(job), "steps"), &mut add);
-        }
-    }
-    for_steps(map_value(map_value(n, "runs"), "steps"), &mut add);
     Ok(sites)
 }
 
-/// The `uses:` of each step of a sequence, and of the steps of its `parallel:` groups, which v2 does not read.
-fn for_steps(seq: Option<&NodeRef>, add: &mut dyn FnMut(Option<&NodeRef>)) {
-    let Some(seq) = seq else { return };
-    if seq.kind != Kind::Sequence {
+/// The `uses:` of each step of a sequence, and of the steps of its `parallel:` groups, which v2 does not read. A
+/// sequence reached again through an alias is read once.
+fn for_steps<'n>(
+    rv: &'n Resolver,
+    seq: Option<&'n NodeRef>,
+    seen: &mut HashSet<*const Node>,
+    add: &mut dyn FnMut(Option<&'n NodeRef>),
+) {
+    let Some(seq) = seq.map(|s| rv.resolve(s)) else { return };
+    if seq.kind != Kind::Sequence || !seen.insert(Rc::as_ptr(seq)) {
         return;
     }
     for step in &seq.content {
-        add(map_value(Some(step), "uses"));
-        for_steps(map_value(Some(step), "parallel"), add);
+        add(rv.map_value(Some(step), "uses"));
+        for_steps(rv, rv.map_value(Some(step), "parallel"), seen, add);
     }
 }
 
@@ -634,6 +717,7 @@ fn new_update_site(src: &[u8], line_start: usize, line: usize, col: usize) -> Op
         v: Some(v),
         comment,
         comment_at,
+        alias: false,
     })
 }
 
@@ -775,6 +859,11 @@ impl Updater<'_> {
                 }
                 _ => {}
             }
+        }
+        if s.alias {
+            return Some(Outcome::unverified(format!(
+                "{name}: the value is an alias of a value which is not a uses:, so it cannot be edited and was not checked: check it by hand"
+            )));
         }
         let Some(v) = &s.v else {
             return Some(Outcome::unverified(format!(
@@ -1405,6 +1494,27 @@ mod tests {
         assert_eq!(&src[sites[1].comment_at..sites[1].comment_at + 7], b" v1.2.3");
         let action = b"runs:\n  using: composite\n  steps:\n    - uses: o/r@v1\n";
         assert_eq!(find_update_sites(action).unwrap().len(), 1);
+    }
+
+    /// Aliases are resolved: a site reached twice is listed once, at the node as written, and an alias of a value
+    /// which is not a `uses:` is a site of its own which cannot be edited. A recursive alias ends.
+    #[test]
+    fn sites_through_aliases() {
+        let src = b"on: push\nenv:\n  R: &r o/e@v1\njobs:\n  a:\n    runs-on: x\n    steps: &s\n      - &step\n        uses: &u o/a@v1\n      - uses: *u\n      - uses: *r\n      - *step\n      - parallel: *s\n  b:\n    uses: *r\n";
+        let got: Vec<(usize, usize, String, bool, bool)> = find_update_sites(src)
+            .unwrap()
+            .iter()
+            .map(|s| (s.line, s.col, s.spec.clone(), s.v.is_some(), s.alias))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                // A value with an anchor starts at the anchor, so it is not edited in place, as in v2
+                (9, 15, "o/a@v1".to_string(), false, false),
+                (11, 15, "o/e@v1".to_string(), false, true),
+                (15, 11, "o/e@v1".to_string(), false, true),
+            ]
+        );
     }
 
     /// The actions of the steps of `parallel:` groups, nested too, are update sites, where v2 skips them.

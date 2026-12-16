@@ -106,6 +106,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   the steps of the groups too, and such an action makes the fix unsafe.
 - **`update` and `parallel:`.** v2 reads the `uses:` of a job's direct steps only, so `update --check` and
   `--apply` miss an action used inside a `parallel:` group; the port walks the steps of the groups too.
+- **`update` and aliases.** v2 reads the `uses:` values as written, so `update --check` passes over a step, a list
+  of steps or a `uses:` value written as an alias (`- *step`, `steps: *steps`, `uses: *ref`). The port resolves the
+  aliases: a value reached again through an alias is checked (and edited) once, where it is written, and a `uses:`
+  which is an alias of a value that is not a `uses:` (such as an `env:` entry) is reported as `update-unverified`,
+  since editing the anchor would change the other users of the value too.
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
 - **Unused and expired entries of "ignores".** Each run of a `Linter` starts with no state about the entries: v2
