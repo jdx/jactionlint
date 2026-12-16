@@ -265,14 +265,14 @@ impl Linter {
             ..Default::default()
         };
         if path != gopath::join(&[&root, DEFAULT_BASELINE_FILE]) {
-            res.config_value = gopath::rel(&root, &path).unwrap_or_else(|| path.clone());
+            res.config_value = gopath::rel_slash(&root, &path).unwrap_or_else(|| gopath::to_slash(&path));
         }
         if let Some(cfg) = self.config_for(project.as_ref()) {
             res.applied = baseline_configured(Some(&cfg), &root, &path);
             if !cfg.path.is_empty() {
-                res.config_file = cfg.path.clone();
+                res.config_file = gopath::to_slash(&cfg.path);
                 if let Some(p) = &project
-                    && let Some(rel) = gopath::rel(p.root_dir(), &cfg.path)
+                    && let Some(rel) = gopath::rel_slash(p.root_dir(), &cfg.path)
                     && !rel.starts_with("..")
                 {
                     res.config_file = rel;

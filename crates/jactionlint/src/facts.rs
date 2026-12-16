@@ -446,7 +446,7 @@ fn action_facts(file: &str, src: &[u8], graph: Option<&CallGraph>) -> ActionFact
         f.steps = step_facts(runs.steps.as_ref());
     }
     if let Some(g) = graph {
-        let callers = g.callers_of(&gopath::dir(file)); // the directory of the action file
+        let callers = g.callers_of(&gopath::slash_dir(file)); // the directory of the action file
         f.called_by = Some(ActionCalledByFacts {
             known: callers.known(),
             callers: callers
@@ -487,9 +487,9 @@ impl Linter {
         let root_abs = abs_path(root);
         let rel = |p: &str| -> String {
             let abs = self.abs_file_path(p);
-            match gopath::rel(&root_abs, &abs) {
+            match gopath::rel_slash(&root_abs, &abs) {
                 Some(r) if !r.starts_with("..") => r,
-                _ => p.to_string(),
+                _ => gopath::to_slash(p),
             }
         };
 

@@ -926,7 +926,7 @@ impl Linter {
             let rel = project_rel(p, &self.abs_file_path(path));
             if is_action {
                 if let (Some(a), Some(rel)) = (w.action.as_mut(), &rel) {
-                    a.callers = Some(g.callers_of(&gopath::dir(rel)));
+                    a.callers = Some(g.callers_of(&gopath::slash_dir(rel)));
                 }
             } else if let Some(rel) = &rel {
                 w.inherited_secrets = g.all_callers_inherit_secrets(rel);
@@ -1249,8 +1249,7 @@ struct IgnoreContext {
 
 /// The path of the file relative to the root of the project with `/`, or `None` when it is outside.
 fn project_rel(p: &Project, abs: &str) -> Option<String> {
-    let rel = gopath::rel(&crate::project::abs_path(p.root_dir()), abs)?;
-    if rel == ".." || rel.starts_with("../") { None } else { Some(rel) }
+    gopath::rel_slash_inside(&crate::project::abs_path(p.root_dir()), abs)
 }
 
 /// The error of reading the workflows directory, as v2 words it.
@@ -1323,12 +1322,83 @@ pub fn collect_workflow_files(dir: &str) -> Result<Vec<String>, LintError> {
         Ok(())
     }
     let mut files = Vec::new();
-    walk(dir, &mut files).map_err(|e| {
-        LintError::new(format!("could not read files in {}: {}", go_quote(dir), gopath::path_error("lstat", dir, &e)))
-    })?;
+    // filepath.Walk lstats the root: a link to a directory given as the root is a file, and is not walked
+    std::fs::symlink_metadata(dir)
+        .and_then(|m| {
+            if m.is_dir() {
+                walk(dir, &mut files)
+            } else {
+                if dir.ends_with(".yml") || dir.ends_with(".yaml") {
+                    files.push(dir.to_string());
+                }
+                Ok(())
+            }
+        })
+        .map_err(|e| {
+            LintError::new(format!(
+                "could not read files in {}: {}",
+                go_quote(dir),
+                gopath::path_error("lstat", dir, &e)
+            ))
+        })?;
     files.sort();
     if files.is_empty() {
         return Err(LintError::new(format!("no YAML file was found in {}", go_quote(dir))));
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh directory under the temporary directory, removed by the test.
+    #[cfg(unix)]
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("jactionlint-linter-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn project_rel_uses_slashes() {
+        // The keys of the call graph use `/`; on Windows Rel gives `\`, which must not reach them
+        let root = if cfg!(windows) { r"C:\repo" } else { "/repo" };
+        let p = Project::with_config(root, None);
+        let wf = gopath::join(&[root, ".github", "workflows", "ci.yml"]);
+        assert_eq!(project_rel(&p, &wf).as_deref(), Some(".github/workflows/ci.yml"));
+        let action = gopath::join(&[root, ".github", "actions", "a", "action.yml"]);
+        let rel = project_rel(&p, &action).unwrap();
+        assert_eq!(gopath::slash_dir(&rel), ".github/actions/a");
+        // outside the project
+        let outside = gopath::join(&[root, "..", "other", "ci.yml"]);
+        assert_eq!(project_rel(&p, &outside), None);
+        assert_eq!(project_rel(&p, &gopath::dir(root)), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_is_not_walked() {
+        // filepath.Walk lstats the root, so a link to a directory is a file and nothing is found in it
+        let d = temp_dir("symlink-root");
+        let real = d.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("ci.yml"), "on: push\n").unwrap();
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let real_s = real.to_string_lossy().into_owned();
+        let link_s = link.to_string_lossy().into_owned();
+        assert_eq!(collect_workflow_files(&real_s).unwrap(), [gopath::join(&[&real_s, "ci.yml"])]);
+        let err = collect_workflow_files(&link_s).unwrap_err();
+        assert_eq!(err.to_string(), format!("no YAML file was found in {}", go_quote(&link_s)));
+        // a link to a YAML file given as the root is the one file, as filepath.Walk calls back for it
+        let file_link = d.join("link.yml");
+        std::os::unix::fs::symlink(real.join("ci.yml"), &file_link).unwrap();
+        let file_link_s = file_link.to_string_lossy().into_owned();
+        assert_eq!(collect_workflow_files(&file_link_s).unwrap(), std::slice::from_ref(&file_link_s));
+        let missing = d.join("missing").to_string_lossy().into_owned();
+        assert!(collect_workflow_files(&missing).unwrap_err().to_string().contains("lstat"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

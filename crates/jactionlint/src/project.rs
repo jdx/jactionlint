@@ -150,7 +150,7 @@ pub fn is_actions_lock_path(p: &str) -> bool {
 
 /// `path.Dir` of Go, for slash-separated paths.
 fn go_path_dir(p: &str) -> String {
-    gopath::dir(p)
+    gopath::slash_dir(p)
 }
 
 #[cfg(test)]
@@ -162,6 +162,9 @@ mod tests {
         assert!(is_dependabot_path("/repo/.github/dependabot.yml"));
         assert!(is_dependabot_path("dependabot.yaml"));
         assert!(!is_dependabot_path("/repo/ci/dependabot.yml"));
+        // path.Dir on the `/` form, on every platform (filepath.Dir would turn it back into `\` on Windows)
+        assert!(is_dependabot_path(r"C:\repo\.github\dependabot.yml"));
+        assert!(!is_dependabot_path(r"C:\repo\ci\dependabot.yml"));
         assert!(is_actions_lock_path("/r/.github/workflows/actions.lock"));
         assert!(!is_actions_lock_path("/r/workflows/actions.lock"));
     }
