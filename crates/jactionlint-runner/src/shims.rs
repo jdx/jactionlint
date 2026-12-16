@@ -473,14 +473,13 @@ fn shim_download_artifact(
         Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
     };
     let want = input(inputs, "name");
-    let mut ents: Vec<(String, bool)> = std::fs::read_dir(&root)
-        .map(|rd| {
-            rd.filter_map(|e| e.ok())
-                .map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir())))
-                .collect()
-        })
-        .unwrap_or_default();
-    ents.sort();
+    // With --in-place the steps can write the run directory, which lies in the checkout: the artifacts are listed
+    // and read from it one name at a time, without following a link.
+    let base = &e.cfg.root;
+    let ents = match artifact_entries(base, &root) {
+        Ok(v) => v,
+        Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
+    };
     let mut names = Vec::new();
     for (nm, is_dir) in ents {
         if !is_dir {
@@ -502,7 +501,7 @@ fn shim_download_artifact(
     let merge = equal_fold(input(inputs, "merge-multiple"), "true");
     for nm in &names {
         let out = if want.is_empty() && !merge { join2(&dest, nm) } else { dest.clone() };
-        if let Err(err) = copy_dir(&join2(&root, nm), &out, &jr.work) {
+        if let Err(err) = copy_artifact(base, &root, nm, &out, &jr.work) {
             return Some((StepResult::of("failure", err), Some(eff)));
         }
     }
@@ -511,26 +510,107 @@ fn shim_download_artifact(
     Some((StepResult::of("success", ""), Some(eff)))
 }
 
-/// `copyDir`: copies the files of src into dst, refusing to write through a link that leads out of the root.
-fn copy_dir(src: &str, dst: &str, root: &str) -> Result<(), String> {
-    let real_root = eval_symlinks(root)?;
-    walk_dir(src, &mut |p, ft, err| {
-        if let Some(err) = err {
-            let op = if ft.is_some() { "open" } else { "lstat" };
-            return Err(path_error(op, p, err));
+/// Opens `rel` (a name, or "" for the directory itself) of the directory of the artifacts, `root`, from `base` (the
+/// checkout) one name at a time without following a link, so that a link that a step put in the run directory (which
+/// it can write with `--in-place`) in the place of the directory of the artifacts, of one of its parents or of an
+/// artifact makes the download fail instead of reading a directory of this machine.
+#[cfg(unix)]
+fn open_artifacts(base: &str, root: &str, rel: &str) -> std::io::Result<crate::util::BeneathDir> {
+    let Some(r) = filepath_rel(base, root).filter(|r| !r.starts_with("..")) else {
+        return Err(std::io::Error::other(format!("{root} is not under {base}")));
+    };
+    crate::util::BeneathDir::open(base, &join2(&r, rel), false)
+}
+
+/// The names in the directory of the artifacts, `root` under `base`, sorted, and whether each is a directory (a link
+/// is not); none when the directory does not exist. v2 lists it by name, through a link in its path.
+fn artifact_entries(base: &str, root: &str) -> Result<Vec<(String, bool)>, String> {
+    #[cfg(unix)]
+    {
+        let d = match open_artifacts(base, root, "") {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(path_error("open", root, &e)),
+        };
+        let ents = d.entries().map_err(|e| path_error("open", root, &e))?;
+        Ok(ents.into_iter().map(|(n, k)| (n, k == crate::util::EntryKind::Dir)).collect())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = base;
+        let mut ents: Vec<(String, bool)> = std::fs::read_dir(root)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        ents.sort();
+        Ok(ents)
+    }
+}
+
+/// `copyDir` of the artifact `name` of the directory of the artifacts, `root` under `base`: copies its files into
+/// `dst`, refusing to write through a link that leads out of `work`. On Unix the artifact is read through directory
+/// handles opened from `base` one name at a time without following a link, so a link in the run directory (put there
+/// by a step with `--in-place`) makes the download fail instead of copying files of this machine into the workspace.
+/// Links in the artifact are left out, as the upload leaves them out. v2 reads the artifact by name, through such
+/// links.
+fn copy_artifact(base: &str, root: &str, name: &str, dst: &str, work: &str) -> Result<(), String> {
+    let src = join2(root, name);
+    let real_root = eval_symlinks(work)?;
+    #[cfg(unix)]
+    {
+        let d = open_artifacts(base, root, name).map_err(|e| path_error("open", &src, &e))?;
+        copy_tree(&d, &src, dst, work, &real_root)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = base;
+        walk_dir(&src, &mut |p, ft, err| {
+            if let Some(err) = err {
+                let op = if ft.is_some() { "open" } else { "lstat" };
+                return Err(path_error(op, p, err));
+            }
+            let Some(ft) = ft else { return Ok(()) };
+            let r = filepath_rel(&src, p).unwrap_or_else(|| ".".to_string());
+            let real = resolve_inside(work, &join2(dst, &r))?;
+            if ft.is_dir() {
+                return make_dir_beneath(&real_root, &real);
+            }
+            if ft.is_symlink() {
+                return Ok(());
+            }
+            let input = std::fs::File::open(p).map_err(|e| path_error("open", p, &e))?;
+            copy_file(input, p, &real_root, &real)
+        })
+    }
+}
+
+/// The walk of [`copy_artifact`] on Unix: makes `dst` (checked to stay under `work`) and copies into it the
+/// regular files and directories of `src` (shown as `shown` in errors), in lexical order. Links, named pipes and
+/// devices are left out.
+#[cfg(unix)]
+fn copy_tree(src: &crate::util::BeneathDir, shown: &str, dst: &str, work: &str, real_root: &str) -> Result<(), String> {
+    use crate::util::EntryKind;
+    make_dir_beneath(real_root, &resolve_inside(work, dst)?)?;
+    let ents = src.entries().map_err(|e| path_error("open", shown, &e))?;
+    for (name, kind) in ents {
+        let (p, target) = (join2(shown, &name), join2(dst, &name));
+        match kind {
+            EntryKind::Dir => {
+                let sub = src.open_dir(&name).map_err(|e| path_error("open", &p, &e))?;
+                copy_tree(&sub, &p, &target, work, real_root)?;
+            }
+            EntryKind::File => {
+                let real = resolve_inside(work, &target)?;
+                let input = src.open_file(&name).map_err(|e| path_error("open", &p, &e))?;
+                copy_file(input, &p, real_root, &real)?;
+            }
+            EntryKind::Other => {}
         }
-        let Some(ft) = ft else { return Ok(()) };
-        let r = filepath_rel(src, p).unwrap_or_else(|| ".".to_string());
-        let target = join2(dst, &r);
-        let real = resolve_inside(root, &target)?;
-        if ft.is_dir() {
-            return make_dir_beneath(&real_root, &real);
-        }
-        if ft.is_symlink() {
-            return Ok(());
-        }
-        copy_file(p, &real_root, &real)
-    })
+    }
+    Ok(())
 }
 
 /// The directory part of `copyDir`: `os.MkdirAll` of `real`, a path under `real_root` that [`resolve_inside`]
@@ -549,12 +629,11 @@ fn make_dir_beneath(real_root: &str, real: &str) -> Result<(), String> {
     }
 }
 
-/// The file part of `copyDir`: the permissions of the source with the owner's write bit, for a new file. On Unix
-/// the file is opened under `real_root` one name at a time and without following a link, so a link that a step put
-/// in the place of the file or of one of its directories after the check makes the copy fail instead of writing a
-/// file of this machine. v2 opens the path by name, through such a link.
-fn copy_file(src: &str, real_root: &str, dst: &str) -> Result<(), String> {
-    let mut input = std::fs::File::open(src).map_err(|e| path_error("open", src, &e))?;
+/// The file part of `copyDir`: copies `input` (the file `src`) to `dst` with the permissions of the source and the
+/// owner's write bit, for a new file. On Unix `dst` is opened under `real_root` one name at a time and without
+/// following a link, so a link that a step put in the place of the file or of one of its directories after the check
+/// makes the copy fail instead of writing a file of this machine. v2 opens the path by name, through such a link.
+fn copy_file(mut input: std::fs::File, src: &str, real_root: &str, dst: &str) -> Result<(), String> {
     #[cfg(unix)]
     let mut out = {
         use std::os::unix::fs::PermissionsExt;

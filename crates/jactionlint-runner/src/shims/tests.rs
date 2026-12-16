@@ -304,22 +304,23 @@ fn artifact_copy_does_not_follow_a_link_planted_after_the_check() {
     write(&outside, "secret", "keep");
     std::fs::create_dir_all(&w).unwrap();
     let src = join2(&root, "src/f.txt");
+    let open = |p: &str| std::fs::File::open(p).unwrap();
     let secret = || std::fs::read_to_string(join2(&outside, "secret")).unwrap();
     // the directory was checked, then became a link out
     std::os::unix::fs::symlink(&outside, join2(&w, "dl")).unwrap();
-    assert!(copy_file(&src, &w, &join2(&w, "dl/secret")).is_err());
+    assert!(copy_file(open(&src), &src, &w, &join2(&w, "dl/secret")).is_err());
     assert_eq!(secret(), "keep", "the copy went through a link in the place of its directory");
     assert!(make_dir_beneath(&w, &join2(&w, "dl/sub")).is_err());
     assert!(!std::path::Path::new(&join2(&outside, "sub")).exists(), "a directory was made through a link");
     // the file was checked, then became a link out
     std::os::unix::fs::symlink(join2(&outside, "secret"), join2(&w, "f.txt")).unwrap();
-    assert!(copy_file(&src, &w, &join2(&w, "f.txt")).is_err());
+    assert!(copy_file(open(&src), &src, &w, &join2(&w, "f.txt")).is_err());
     assert_eq!(secret(), "keep", "the copy went through a link in the place of its file");
     // a regular file is replaced, and the directories of a new one are made
     write(&w, "g.txt", "an older and longer content");
-    copy_file(&src, &w, &join2(&w, "g.txt")).unwrap();
+    copy_file(open(&src), &src, &w, &join2(&w, "g.txt")).unwrap();
     assert_eq!(std::fs::read_to_string(join2(&w, "g.txt")).unwrap(), "artifact");
-    copy_file(&src, &w, &join2(&w, "new/dir/h.txt")).unwrap();
+    copy_file(open(&src), &src, &w, &join2(&w, "new/dir/h.txt")).unwrap();
     assert_eq!(std::fs::read_to_string(join2(&w, "new/dir/h.txt")).unwrap(), "artifact");
     make_dir_beneath(&w, &join2(&w, "made/here")).unwrap();
     assert!(std::fs::metadata(join2(&w, "made/here")).unwrap().is_dir());
@@ -407,6 +408,58 @@ fn upload_does_not_write_through_a_link_in_the_run_directory() {
     reserve_artifact(&l, &root, &dest, "dist", true).unwrap();
     assert!(std::fs::symlink_metadata(&dest).unwrap().is_dir());
     assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "overwrite followed a link");
+}
+
+/// With `--in-place` a step can write the run directory, so the directory of the artifacts, or an artifact or a
+/// directory in one, may be a link to a directory of this machine when a download starts: the download fails or
+/// leaves the link out, and copies nothing of what the link leads to into the workspace.
+#[cfg(unix)]
+#[test]
+fn download_does_not_read_through_a_link_in_the_run_directory() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, home, run) = (join2(&root, "w"), join2(&root, "home"), join2(&root, "run"));
+    write(&home, ".ssh/id_rsa", "s3cret");
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&run).unwrap();
+    let art = join2(&run, "artifacts");
+    let nothing_copied = || assert_eq!(std::fs::read_dir(&w).unwrap().count(), 0, "the download copied files");
+    // the directory of the artifacts is a link to the home of this machine
+    std::os::unix::fs::symlink(&home, &art).unwrap();
+    let err = artifact_entries(&root, &art).unwrap_err();
+    assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
+    let err = copy_artifact(&root, &art, ".ssh", &join2(&w, "dl"), &w).unwrap_err();
+    assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
+    nothing_copied();
+    // so is the run directory above it
+    std::fs::remove_file(&art).unwrap();
+    std::fs::rename(&run, join2(&root, "run.old")).unwrap();
+    std::os::unix::fs::symlink(&home, &run).unwrap();
+    let err = artifact_entries(&root, &join2(&run, ".ssh")).unwrap_err();
+    assert!(err.contains("run in its path is a symbolic link"), "{err}");
+    assert!(copy_artifact(&root, &run, ".ssh", &join2(&w, "dl"), &w).is_err());
+    nothing_copied();
+    std::fs::remove_file(&run).unwrap();
+    std::fs::rename(join2(&root, "run.old"), &run).unwrap();
+    // an artifact that is a link is not listed as one, and is not read when it is named
+    write(&art, "a/f", "artifact");
+    std::os::unix::fs::symlink(join2(&home, ".ssh"), join2(&art, "keys")).unwrap();
+    assert_eq!(artifact_entries(&root, &art).unwrap(), vec![("a".to_string(), true), ("keys".to_string(), false)]);
+    let err = copy_artifact(&root, &art, "keys", &join2(&w, "dl"), &w).unwrap_err();
+    assert!(err.contains("keys in its path is a symbolic link"), "{err}");
+    nothing_copied();
+    // a directory or file of an artifact that is a link is left out; the rest is copied
+    std::os::unix::fs::symlink(join2(&home, ".ssh"), join2(&art, "a/ssh")).unwrap();
+    std::os::unix::fs::symlink(join2(&home, ".ssh/id_rsa"), join2(&art, "a/id_rsa")).unwrap();
+    copy_artifact(&root, &art, "a", &join2(&w, "dl"), &w).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w, "dl/f")).unwrap(), "artifact");
+    let mut got: Vec<String> =
+        std::fs::read_dir(join2(&w, "dl")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    got.sort();
+    assert_eq!(got, vec!["f"], "the download copied a link or what it leads to");
+    // a missing directory of the artifacts holds no artifact
+    std::fs::remove_dir_all(&art).unwrap();
+    assert!(artifact_entries(&root, &art).unwrap().is_empty());
 }
 
 /// The same for a cache restore: the directory of an entry was checked, then became a link out of the workspace.

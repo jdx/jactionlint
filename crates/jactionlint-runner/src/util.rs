@@ -317,33 +317,7 @@ impl BeneathDir {
         }
         // SAFETY: sub was just opened and is owned by nothing else
         let sub = BeneathDir(unsafe { OwnedFd::from_raw_fd(sub) });
-        let mut names = Vec::new();
-        {
-            // SAFETY: dup of a valid descriptor; fdopendir takes the copy, which closedir closes
-            let d = unsafe { libc::dup(sub.0.as_raw_fd()) };
-            if d < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            let dp = unsafe { libc::fdopendir(d) };
-            if dp.is_null() {
-                let e = std::io::Error::last_os_error();
-                unsafe { libc::close(d) };
-                return Err(e);
-            }
-            loop {
-                // SAFETY: dp is an open directory stream; the entry is read before the next call
-                let ent = unsafe { libc::readdir(dp) };
-                if ent.is_null() {
-                    break;
-                }
-                let n = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
-                if n.to_bytes() != b"." && n.to_bytes() != b".." {
-                    names.push(n.to_owned());
-                }
-            }
-            // SAFETY: dp is open and not used after
-            unsafe { libc::closedir(dp) };
-        }
+        let names = sub.names()?;
         for n in &names {
             sub.remove_all_c(n)?;
         }
@@ -358,6 +332,86 @@ impl BeneathDir {
         Ok(())
     }
 
+    /// The names in the directory, without `.` and `..`, in the order the directory gives them.
+    fn names(&self) -> std::io::Result<Vec<std::ffi::CString>> {
+        use std::os::fd::AsRawFd;
+        let mut names = Vec::new();
+        // SAFETY: dup of a valid descriptor; fdopendir takes the copy, which closedir closes
+        let d = unsafe { libc::dup(self.0.as_raw_fd()) };
+        if d < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let dp = unsafe { libc::fdopendir(d) };
+        if dp.is_null() {
+            let e = std::io::Error::last_os_error();
+            unsafe { libc::close(d) };
+            return Err(e);
+        }
+        // the copy shares the offset of the descriptor, which an earlier listing left at the end
+        // SAFETY: dp is an open directory stream
+        unsafe { libc::rewinddir(dp) };
+        loop {
+            // SAFETY: dp is an open directory stream; the entry is read before the next call
+            let ent = unsafe { libc::readdir(dp) };
+            if ent.is_null() {
+                break;
+            }
+            let n = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
+            if n.to_bytes() != b"." && n.to_bytes() != b".." {
+                names.push(n.to_owned());
+            }
+        }
+        // SAFETY: dp is open and not used after
+        unsafe { libc::closedir(dp) };
+        Ok(names)
+    }
+
+    /// The entries of the directory, sorted by name, with their kind; a link is not followed, so it is
+    /// [`EntryKind::Other`]. A name that is gone by the time it is looked at is left out.
+    pub(crate) fn entries(&self) -> std::io::Result<Vec<(String, EntryKind)>> {
+        use std::os::fd::AsRawFd;
+        let mut v = Vec::new();
+        for c in self.names()? {
+            let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: a valid descriptor, C string and buffer; the result is checked
+            if unsafe { libc::fstatat(self.0.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0
+            {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    continue;
+                }
+                return Err(e);
+            }
+            // SAFETY: fstatat filled it
+            let mode = unsafe { st.assume_init() }.st_mode & libc::S_IFMT;
+            let kind = match mode {
+                libc::S_IFDIR => EntryKind::Dir,
+                libc::S_IFREG => EntryKind::File,
+                _ => EntryKind::Other,
+            };
+            v.push((c.to_string_lossy().into_owned(), kind));
+        }
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(v)
+    }
+
+    /// Opens the directory `name` of the directory, which must be a directory and not a link.
+    pub(crate) fn open_dir(&self, name: &str) -> std::io::Result<BeneathDir> {
+        self.subdir(name, false)
+    }
+
+    /// Opens the regular file `name` of the directory for reading, without following a link and without blocking on
+    /// a named pipe. Whatever is not a regular file is refused.
+    pub(crate) fn open_file(&self, name: &str) -> std::io::Result<std::fs::File> {
+        check_name(name)?;
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let f = std::fs::File::from(open_at(Some(&self.0), name, flags, 0)?);
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        Ok(f)
+    }
+
     /// Makes the link `name` in the directory, which leads to `target`.
     pub(crate) fn symlink(&self, target: &str, name: &str) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;
@@ -369,6 +423,16 @@ impl BeneathDir {
         }
         Ok(())
     }
+}
+
+/// What [`BeneathDir::entries`] says an entry is.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntryKind {
+    Dir,
+    File,
+    /// A link, a named pipe, a socket or a device.
+    Other,
 }
 
 #[cfg(unix)]
