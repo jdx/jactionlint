@@ -101,6 +101,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   because its result is not valid YAML reads `go-yaml load error at L20.C1: <problem>`, without the stage and the
   context of libyaml, as for config files. The findings of actions.lock which a prune fix belongs to are matched after
   the ignores by rule, position and message, where v2 compares pointers.
+- **The template-injection fix and the variables of the script.** v2 chooses the shell variable which replaces an
+  expression from the `env:` blocks only, so with `ISSUE_TITLE=local` in the script, its safe fix of
+  `echo "${{ github.event.issue.title }}"` reads `${ISSUE_TITLE}`, which by then holds `local`. The port takes none of
+  the names in the script for a new variable, and does not read a variable which the script may assign (a word
+  followed by `=`, `+=`, `[` or `:=`, or written without `$`, as after `read` or `export`) in place of the expression:
+  not a variable of the step's `env:` set from it, not the variable of `${{ env.NAME }}`, and not a default variable
+  such as `GITHUB_HEAD_REF`. It defines a new variable instead (`ISSUE_TITLE_2`, `ENV_NAME`, `HEAD_REF`).
 - **The missing-permissions fix and `parallel:`.** v2 decides whether "contents: read" is enough from the actions of
   a job's direct steps only, so an unknown action inside a `parallel:` group still gets a safe fix; the port looks at
   the steps of the groups too, and such an action makes the fix unsafe.

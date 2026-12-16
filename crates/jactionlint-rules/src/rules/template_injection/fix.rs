@@ -128,7 +128,10 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
         return plan;
     }
 
-    let mut taken: HashSet<String> = HashSet::new();
+    // A variable which the script may assign is not read in place of an expression: it may hold another value by then.
+    // A new variable takes none of the names in the script. v2 looks at the env: blocks only.
+    let names = script_names(&s.value, &spans);
+    let mut taken: HashSet<String> = names.words.clone();
     for e in [step.env.as_ref(), ctx.job.and_then(|j| j.env.as_ref()), ctx.wf.and_then(|w| w.env.as_ref())] {
         for v in e.and_then(|e| e.vars.as_ref()).into_iter().flat_map(|v| v.values()) {
             taken.insert(go_to_lower(&v.name.value));
@@ -146,10 +149,12 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
             if c.place.unsafe_.is_empty() == unsafe_ {
                 continue;
             }
-            let name = if let Some(v) = default_env_var(ctx.job, &c.path.join(".")) {
+            let default =
+                default_env_var(ctx.job, &c.path.join(".")).filter(|v| !names.written.contains(&go_to_lower(v)));
+            let name = if let Some(v) = default {
                 // The runner sets the variable for every step.
                 v.to_string()
-            } else if c.path[0] == "env" && c.path.len() == 2 {
+            } else if c.path[0] == "env" && c.path.len() == 2 && !names.written.contains(&go_to_lower(&c.path[1])) {
                 // The variable exists already: the shell can read it directly.
                 // The expression is not case-sensitive, the shell is: the variable is the key as it is written in the
                 // env: which wins, and a fix which cannot be exact (another level spells it differently) is not made.
@@ -165,6 +170,9 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
                     Some(n) => n.clone(),
                     None => {
                         let mut name = reuse_env_name(step.env.as_ref(), &key);
+                        if names.written.contains(&go_to_lower(&name)) {
+                            name.clear();
+                        }
                         if name.is_empty() {
                             name = unique_env_name(&env_name_for(&c.path), &mut taken);
                             new_var.insert(
@@ -319,6 +327,49 @@ fn is_set_from(v: &EnvVar, lower_text: &str) -> bool {
     t.len() >= 5 && t.starts_with("${{") && t.ends_with("}}") && t[3..t.len() - 2].trim_matches(go_space) == lower_text
 }
 
+/// The names in a script outside of its expressions, in lower case.
+#[derive(Debug, Default, PartialEq)]
+struct ScriptNames {
+    /// Every word which could be the name of a variable.
+    words: HashSet<String>,
+    /// The words which the script may assign: a word followed by `=`, `+=`, `[` or `:=` (`A=1`, `${A:=1}`), and a
+    /// word which is not read with `$` (`read A`, `for A in`, `export A`, `printf -v A`, `(( A++ ))`). It errs on the
+    /// side of a name being assigned: a word of a command or of a comment counts too.
+    written: HashSet<String>,
+}
+
+fn script_names(script: &str, spans: &[ExprSpan]) -> ScriptNames {
+    let mut b = script.as_bytes().to_vec();
+    for sp in spans {
+        let end = sp.end.min(b.len());
+        b[sp.start.min(end)..end].fill(b' ');
+    }
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut names = ScriptNames::default();
+    let mut i = 0;
+    while i < b.len() {
+        if !(b[i].is_ascii_alphabetic() || b[i] == b'_') || (i > 0 && ident(b[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < b.len() && ident(b[j]) {
+            j += 1;
+        }
+        let word = go_to_lower(&String::from_utf8_lossy(&b[i..j]));
+        let (before, after) = (&b[..i], &b[j..]);
+        let read =
+            before.ends_with(b"$") || before.ends_with(b"${") || before.ends_with(b"${#") || before.ends_with(b"${!");
+        let assigned = [&b"="[..], b"+=", b"[", b":="].iter().any(|p| after.starts_with(p));
+        if !read || assigned {
+            names.written.insert(word.clone());
+        }
+        names.words.insert(word);
+        i = j;
+    }
+    names
+}
+
 /// `uniqueEnvName`.
 fn unique_env_name(base: &str, taken: &mut HashSet<String>) -> String {
     let mut name = base.to_string();
@@ -409,4 +460,25 @@ fn env_insertion(input: &TiFixInput<'_>, env: Option<&Env>, vars: &[&str]) -> Op
     // The last line has no terminator
     let at = idx.src.len();
     Some(TextEdit { start: at, end: at, new_text: format!("{nl}{}", text.strip_suffix(nl).unwrap_or(&text)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jactionlint_workflow::ast::Pos;
+
+    #[test]
+    fn names_the_script_may_assign() {
+        let script = "A=1; B+=x; C[0]=y; read -r D; echo \"$E ${F} ${#G} ${H:=z}\" ${{ env.I }}";
+        let s = Str { value: script.to_string(), pos: Pos { line: 1, col: 1 }, ..Default::default() };
+        let names = script_names(script, &scan_exprs(&s));
+        let mut written: Vec<&str> = names.written.iter().map(String::as_str).collect();
+        written.sort();
+        // Bare words count as assigned (x, y, z, the commands): the check errs on the side of a name being taken
+        assert_eq!(written, ["a", "b", "c", "d", "echo", "h", "r", "read", "x", "y", "z"]);
+        for w in ["e", "f", "g"] {
+            assert!(names.words.contains(w), "{w}");
+        }
+        assert!(!names.words.contains("i"), "the expression is not part of the script");
+    }
 }

@@ -761,6 +761,32 @@ fn template_injection_fixes() {
             "      - run: '[[ \"${{ github.head_ref }}\" == main ]] && echo hi'\n",
             "      - run: '[[ \"${GITHUB_HEAD_REF}\" == main ]] && echo hi'\n",
         ),
+        // A variable which the script assigns may hold another value where the expression was: it is neither made
+        // nor reused nor read in place of the expression (v2 looks at the env: blocks only)
+        (
+            "a new name the script assigns",
+            "      - run: |\n          ISSUE_TITLE=local\n          echo \"${{ github.event.issue.title }}\"\n",
+            "      - run: |\n          ISSUE_TITLE=local\n          echo \"${ISSUE_TITLE_2}\"\n        env:\n          ISSUE_TITLE_2: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "a variable of the step the script assigns",
+            "      - run: |\n          read -r T\n          echo \"${{ github.event.issue.title }}\"\n        env:\n          T: ${{ github.event.issue.title }}\n",
+            "      - run: |\n          read -r T\n          echo \"${ISSUE_TITLE}\"\n        env:\n          ISSUE_TITLE: ${{ github.event.issue.title }}\n          T: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "an env variable the script assigns",
+            "      - run: |\n          TITLE=x\n          echo \"${{ env.TITLE }}\"\n        env:\n          TITLE: ${{ github.event.issue.title }}\n",
+            "      - run: |\n          TITLE=x\n          echo \"${ENV_TITLE}\"\n        env:\n          ENV_TITLE: ${{ env.TITLE }}\n          TITLE: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "a default variable the script assigns",
+            "      - run: |\n          export GITHUB_HEAD_REF=x\n          echo \"${{ github.head_ref }}\"\n",
+            "      - run: |\n          export GITHUB_HEAD_REF=x\n          echo \"${HEAD_REF}\"\n        env:\n          HEAD_REF: ${{ github.head_ref }}\n",
+            "",
+        ),
     ];
     for &(name, step, safe, unsafe_) in tests {
         let src = ti_workflow(step);
