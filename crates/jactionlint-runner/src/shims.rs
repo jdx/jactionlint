@@ -144,14 +144,16 @@ pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
     Ok(full)
 }
 
-/// `rel`: a path of a pattern relative to the workspace, when it is an absolute path inside it.
+/// `rel`: a path of a pattern relative to the workspace, when it is an absolute path inside it, with `/` (filepath.Rel
+/// and filepath.ToSlash of the platform: on Windows an absolute path has a volume, and `\` separates too).
 fn rel(work: &str, p: &str) -> String {
+    use jactionlint_config::gopath;
     let p = p.strip_prefix("./").unwrap_or(p);
-    if is_abs(p)
-        && let Some(r) = filepath_rel(work, p)
+    if gopath::is_abs(p)
+        && let Some(r) = gopath::rel(work, p)
         && !r.starts_with("..")
     {
-        return r;
+        return gopath::to_slash(&r);
     }
     p.to_string()
 }

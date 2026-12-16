@@ -21,8 +21,14 @@ fn write(root: &str, rel: &str, body: &str) {
     std::fs::write(p, body).unwrap();
 }
 
+/// The real path of the directory (`filepath.EvalSymlinks`). On Windows `canonicalize` returns a verbatim path
+/// (`\\?\C:\...`), in which `/` does not separate; the drive path it names is the same directory.
 fn real(t: &TempDir) -> String {
-    std::fs::canonicalize(&t.0).unwrap().to_string_lossy().into_owned()
+    let r = std::fs::canonicalize(&t.0).unwrap().to_string_lossy().into_owned();
+    match r.strip_prefix(r"\\?\") {
+        Some(drive) if cfg!(windows) && drive.as_bytes().get(1) == Some(&b':') => drive.to_string(),
+        _ => r,
+    }
 }
 
 #[test]
@@ -55,10 +61,14 @@ fn artifact_names_are_reserved() {
 
 #[test]
 fn rel_to_the_workspace() {
-    assert_eq!(rel("/w", "./dist/a"), "dist/a");
-    assert_eq!(rel("/w", "/w/dist"), "dist");
-    assert_eq!(rel("/w", "/other/dist"), "/other/dist");
-    assert_eq!(rel("/w", "dist/**"), "dist/**");
+    // An absolute path has a volume on Windows, and the result has `/` there too
+    let (w, other) = if cfg!(windows) { (r"C:\w", r"C:\other\dist") } else { ("/w", "/other/dist") };
+    let sep = jactionlint_config::gopath::SEPARATOR;
+    assert_eq!(rel(w, "./dist/a"), "dist/a");
+    assert_eq!(rel(w, &format!("{w}{sep}dist")), "dist");
+    assert_eq!(rel(w, &format!("{w}{sep}dist{sep}a")), "dist/a");
+    assert_eq!(rel(w, other), other);
+    assert_eq!(rel(w, "dist/**"), "dist/**");
 }
 
 #[cfg(unix)]

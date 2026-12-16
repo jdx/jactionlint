@@ -213,8 +213,10 @@ pub(crate) fn fmt_float(f: f64) -> String {
 
 /// `relPath`: the path relative to the root with slashes, or the path as it is when it is not under the root.
 pub(crate) fn relpath(root: &str, p: &str) -> String {
-    match rel(root, p) {
-        Some(r) if !r.starts_with("..") => r,
+    // filepath.Rel of the platform, then filepath.ToSlash: on Windows `\` separates too and the volumes are compared
+    // without regard to case
+    match jactionlint_config::gopath::rel(root, p) {
+        Some(r) if !r.starts_with("..") => jactionlint_config::gopath::to_slash(&r),
         _ => p.to_string(),
     }
 }
@@ -239,6 +241,18 @@ mod tests {
         assert!(in_dir("/a", "/a"));
         assert!(!in_dir("/a", "/ab"));
         assert!(!in_dir("/a/b", "/a"));
+    }
+
+    #[test]
+    fn relpath_has_slashes() {
+        // A native path under the root, as a user passes it (`run --list C:\repo\.github\workflows\ci.yml`)
+        let (root, outside) = if cfg!(windows) { (r"C:\repo", r"C:\other\ci.yml") } else { ("/repo", "/other/ci.yml") };
+        let sep = jactionlint_config::gopath::SEPARATOR;
+        assert_eq!(relpath(root, &format!("{root}{sep}.github{sep}workflows{sep}ci.yml")), ".github/workflows/ci.yml");
+        assert_eq!(relpath(root, &format!("{root}/.github/workflows/ci.yml")), ".github/workflows/ci.yml");
+        assert_eq!(relpath(root, root), ".");
+        assert_eq!(relpath(root, outside), outside);
+        assert_eq!(relpath(root, "relative/ci.yml"), "relative/ci.yml");
     }
 
     #[cfg(unix)]
