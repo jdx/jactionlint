@@ -382,6 +382,25 @@ fn changed_since_command() {
     assert!(status == 3 && stderr.contains("git does not know the revision \"main\""), "{status}: {stderr}");
 }
 
+/// A git found through a relative directory of PATH is not run, by `--changed-since` or by the other reads of the
+/// repository: v2's lookup refuses it (`exec.ErrDot`) as git missing, so a checkout cannot run its own git.
+#[cfg(unix)]
+#[test]
+fn changed_since_does_not_run_a_git_relative_to_the_current_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(dir) = new_changed_repo("changed_relative_git") else { return };
+    let marker = dir.join("relative-git-ran");
+    let fake = dir.join("bin/git");
+    write(&dir, "bin/git", &format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()));
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = std::ffi::OsString::from("bin:");
+    path.push(path_env());
+    let (status, _, stderr) =
+        run(Path::new(&path), Some(&dir), &["--shellcheck=", "--pyflakes=", "--changed-since", "main"]);
+    assert!(!marker.exists(), "the git of the checkout ran: {status}: {stderr}");
+    assert!(status == 3 && stderr.contains("git does not know the revision \"main\""), "{status}: {stderr}");
+}
+
 fn run_without_git(dir: &Path) -> (i32, String, String) {
     let empty = empty_path("changed_no_git");
     run(&empty, Some(dir), &["--shellcheck=", "--pyflakes=", "--changed-since", "main"])

@@ -180,6 +180,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
     process ends first; v2 sorts them the same way.
   - On Windows, `exec.LookPath` accepts a command found in the current directory when `PATH` has the same file at an
     absolute path, which it checks with `os.SameFile`; the port compares the canonical paths of the two files.
+  - git is looked up as `exec.Command` looks it up in v2, so one found relative to the current directory is not run
+    and counts as missing. On Unix the lookup of git checks the permission bits of the file, where Go asks the system
+    (`eaccess`), which can differ for an ACL or a file system mounted `noexec`.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).

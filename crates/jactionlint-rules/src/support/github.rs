@@ -87,7 +87,8 @@ fn github_repository_from_git(root: &str) -> String {
         Ok(m) if !m.is_dir() => {}
         _ => return String::new(),
     }
-    let Ok(out) = jactionlint_workflow::git::git_read_command(root, ["config", "--get", "remote.origin.url"]).output()
+    let Ok(out) = jactionlint_workflow::git::git_read_command(root, ["config", "--get", "remote.origin.url"])
+        .and_then(|mut c| c.output())
     else {
         return String::new();
     };

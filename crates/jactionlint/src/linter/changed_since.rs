@@ -214,7 +214,9 @@ impl Linter {
 
 /// `gitOutput`: runs git in the directory and returns its standard output.
 fn git_output(root: &str, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = match git_read_command(root, args).output() {
+    // A git found relative to the current directory is not run, and is missing as in v2 (`exec.ErrDot` is an
+    // `*exec.Error`, as a missing git is): the lookup of `git_read_command` refuses it with `NotFound`
+    let out = match git_read_command(root, args).and_then(|mut c| c.output()) {
         Ok(o) => o,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err("--changed-since needs git, which was not found".to_string());
