@@ -74,13 +74,24 @@ pub fn validate_pattern(s: &str) -> bool {
 /// `MatchUnvalidated`: whether the path matches the pattern. A malformed pattern matches nothing it cannot read.
 pub fn match_unvalidated(pattern: &str, name: &str) -> bool {
     let name = name.as_bytes();
-    let mut work = vec![Match { pattern: pattern.as_bytes().to_vec(), bt: [-1; 4], pat_idx: 0, name_idx: 0 }];
-    while let Some(m) = work.pop() {
+    let mut work: Vec<Group> = Vec::new();
+    let mut m = Match { pattern: pattern.as_bytes().to_vec(), bt: [-1; 4], pat_idx: 0, name_idx: 0 };
+    loop {
         if do_match(m, name, &mut work) {
             return true;
         }
+        m = loop {
+            let Some(group) = work.last_mut() else { return false };
+            let next = group.alts.next_pattern();
+            let (bt, pat_idx, name_idx) = (group.bt, group.alts.before, group.name_idx);
+            if group.alts.is_done() {
+                work.pop();
+            }
+            if let Some(pattern) = next {
+                break Match { pattern, bt, pat_idx, name_idx };
+            }
+        };
     }
-    false
 }
 
 const SEP: char = '/';
@@ -94,17 +105,67 @@ struct Match {
     name_idx: usize,
 }
 
-/// `doMatchWithSeparator`. doublestar recurses into each alternative of a `{...}` and matches when one of them does;
-/// this pushes them on `work`, last first, for [`match_unvalidated`] to try in the same order, and returns false, so
-/// that a pattern of thousands of groups does not overflow the stack.
-fn do_match(m: Match, name: &[u8], work: &mut Vec<Match>) -> bool {
+/// An entry of the work list of [`match_unvalidated`]: the alternatives of a `{...}` not tried yet, with the
+/// backtracking points and the name offset of the call that met the group.
+struct Group {
+    alts: Alts,
+    bt: [isize; 4],
+    name_idx: usize,
+}
+
+/// The alternatives of the `{...}` at `pattern[before..=closing]` from `next` on, made one at a time like doublestar
+/// does, so that a group of thousands of alternatives costs one copy of the pattern at a time, not one each.
+struct Alts {
+    pattern: Vec<u8>,
+    before: usize,
+    closing: usize,
+    /// The start of the next alternative, or `None` when all have been made.
+    next: Option<usize>,
+}
+
+impl Alts {
+    /// The alternatives of the group that opens at `pattern[before]`, or `None` when it is not closed.
+    fn new(pattern: Vec<u8>, before: usize) -> Option<Alts> {
+        let closing = index_matched_closing_alt(&pattern[before + 1..])? + before + 1;
+        Some(Alts { pattern, before, closing, next: Some(before + 1) })
+    }
+
+    fn is_done(&self) -> bool {
+        self.next.is_none()
+    }
+
+    /// The pattern with the group replaced by its next alternative.
+    fn next_pattern(&mut self) -> Option<Vec<u8>> {
+        let start = self.next?;
+        let end = match index_next_alt(&self.pattern[start..self.closing]) {
+            Some(comma) => {
+                self.next = Some(start + comma + 1);
+                start + comma
+            }
+            None => {
+                self.next = None;
+                self.closing
+            }
+        };
+        let mut p = Vec::with_capacity(self.pattern.len());
+        p.extend_from_slice(&self.pattern[..self.before]);
+        p.extend_from_slice(&self.pattern[start..end]);
+        p.extend_from_slice(&self.pattern[self.closing + 1..]);
+        Some(p)
+    }
+}
+
+/// `doMatchWithSeparator`. doublestar recurses into each alternative of a `{...}` in turn and matches when one of them
+/// does; this pushes the group on `work`, for [`match_unvalidated`] to try its alternatives in the same order, and
+/// returns false, so that a pattern of thousands of groups does not overflow the stack.
+fn do_match(m: Match, name: &[u8], work: &mut Vec<Group>) -> bool {
     let Match {
-        pattern,
+        pattern: buf,
         bt: [mut ds_pat_bt, mut ds_name_bt, mut star_pat_bt, mut star_name_bt],
         mut pat_idx,
         mut name_idx,
     } = m;
-    let pattern = &pattern[..];
+    let pattern = &buf[..];
     let pat_len = pattern.len();
     let name_len = name.len();
     let mut start_of_segment = true;
@@ -203,22 +264,9 @@ fn do_match(m: Match, name: &[u8], work: &mut Vec<Match>) -> bool {
                     }
                 }
                 b'{' => {
-                    let before = pat_idx;
-                    pat_idx += 1;
-                    let Some(closing) = index_matched_closing_alt(&pattern[pat_idx..]) else { return false };
-                    let closing = closing + pat_idx;
                     let bt = [ds_pat_bt, ds_name_bt, star_pat_bt, star_name_bt];
-                    let mut alts = Vec::new();
-                    while let Some(comma) = index_next_alt(&pattern[pat_idx..closing]) {
-                        let comma = comma + pat_idx;
-                        alts.push(pat_idx..comma);
-                        pat_idx = comma + 1;
-                    }
-                    alts.push(pat_idx..closing);
-                    for alt in alts.into_iter().rev() {
-                        let pattern = splice(pattern, before, &pattern[alt], closing);
-                        work.push(Match { pattern, bt, pat_idx: before, name_idx });
-                    }
+                    let Some(alts) = Alts::new(buf, pat_idx) else { return false };
+                    work.push(Group { alts, bt, name_idx });
                     return false;
                 }
                 c => {
@@ -271,28 +319,32 @@ fn do_match(m: Match, name: &[u8], work: &mut Vec<Match>) -> bool {
     is_zero_length_pattern(&pattern[pat_idx.min(pat_len)..])
 }
 
-/// The pattern with `pattern[before..=closing]` (a `{...}`) replaced by one of its alternatives.
-fn splice(pattern: &[u8], before: usize, alt: &[u8], closing: usize) -> Vec<u8> {
-    let mut p = Vec::with_capacity(pattern.len());
-    p.extend_from_slice(&pattern[..before]);
-    p.extend_from_slice(alt);
-    p.extend_from_slice(&pattern[closing + 1..]);
-    p
-}
-
 /// `isZeroLengthPattern`, with the alternatives of a leading `{...}` tried from a list instead of by recursion.
 fn is_zero_length_pattern(pattern: &[u8]) -> bool {
-    let mut work = vec![pattern.to_vec()];
-    while let Some(p) = work.pop() {
-        if is_zero_length_pattern_one(&p, &mut work) {
+    let mut work: Vec<Alts> = Vec::new();
+    let mut pattern = pattern.to_vec();
+    loop {
+        if is_zero_length_pattern_one(&pattern) {
             return true;
         }
+        if pattern.first() == Some(&b'{') {
+            work.extend(Alts::new(pattern, 0));
+        }
+        pattern = loop {
+            let Some(alts) = work.last_mut() else { return false };
+            let next = alts.next_pattern();
+            if alts.is_done() {
+                work.pop();
+            }
+            if let Some(p) = next {
+                break p;
+            }
+        };
     }
-    false
 }
 
-/// One call of `isZeroLengthPattern`: the alternatives of a leading `{...}` go on `work`, last first.
-fn is_zero_length_pattern_one(pattern: &[u8], work: &mut Vec<Vec<u8>>) -> bool {
+/// One call of `isZeroLengthPattern` but for a leading `{...}`, whose alternatives [`is_zero_length_pattern`] tries.
+fn is_zero_length_pattern_one(pattern: &[u8]) -> bool {
     let sep = b'/';
     match pattern.len() {
         0 => return true,
@@ -303,23 +355,6 @@ fn is_zero_length_pattern_one(pattern: &[u8], work: &mut Vec<Vec<u8>>) -> bool {
         }
         4 if &pattern[1..3] == b"**" && pattern[0] == sep && pattern[3] == sep => return true,
         _ => {}
-    }
-    if pattern[0] == b'{' {
-        let Some(closing) = index_matched_closing_alt(&pattern[1..]) else { return false };
-        let closing = closing + 1;
-        let mut pat_idx = 1;
-        let mut alts = Vec::new();
-        while let Some(comma) = index_next_alt(&pattern[pat_idx..closing]) {
-            let comma = comma + pat_idx;
-            alts.push(pat_idx..comma);
-            pat_idx = comma + 1;
-        }
-        alts.push(pat_idx..closing);
-        for alt in alts.into_iter().rev() {
-            let mut p = pattern[alt].to_vec();
-            p.extend_from_slice(&pattern[closing + 1..]);
-            work.push(p);
-        }
     }
     false
 }
@@ -509,5 +544,27 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// doublestar makes the alternatives of a group one at a time and stops at the first that matches: a group of
+    /// thousands of alternatives before a long rest of the pattern must not hold a copy of the pattern for each.
+    #[test]
+    fn many_alternatives_made_one_at_a_time() {
+        let rest = "x".repeat(10_000);
+        let p = format!("{{{}}}{rest}", ",".repeat(10_000));
+        let mut work = Vec::new();
+        let m = Match { pattern: p.clone().into_bytes(), bt: [-1; 4], pat_idx: 0, name_idx: 0 };
+        assert!(!do_match(m, rest.as_bytes(), &mut work));
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].alts.next, Some(1));
+        assert!(match_unvalidated(&p, &rest));
+        // The last alternative is still tried
+        let p = format!("{{{}y}}{rest}", ",".repeat(10_000));
+        assert!(match_unvalidated(&p, &format!("y{rest}")));
+        assert!(!match_unvalidated(&p, &format!("z{rest}")));
+        // and so are those of a group with nothing left of the path
+        let p = format!("{rest}{{{}a,**}}", "a,".repeat(10_000));
+        assert!(match_unvalidated(&p, &rest));
+        assert!(!match_unvalidated(&format!("{rest}{{{}a,b}}", "a,".repeat(10_000)), &rest));
     }
 }
