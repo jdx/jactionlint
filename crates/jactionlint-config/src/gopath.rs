@@ -71,6 +71,29 @@ pub fn is_path_in_dir(dir: &str, path: &str) -> bool {
     }
 }
 
+/// `filepath.ToSlash(filepath.Rel(base, target))`: the relative path with `/` on every platform. Repository-relative
+/// paths which are keys or are compared with `/`-separated references (call graphs, `uses: ./x`, lock files) are made
+/// with this, while the paths shown to users keep the separator of the platform, as v2 shows them.
+pub fn rel_slash(base: &str, target: &str) -> Option<String> {
+    imp::rel_slash(base, target, WINDOWS)
+}
+
+/// [`rel_slash`] when `target` is `base` or inside it: `None` when it is outside (`..` or below it) or cannot be made
+/// relative.
+pub fn rel_slash_inside(base: &str, target: &str) -> Option<String> {
+    imp::rel_slash_inside(base, target, WINDOWS)
+}
+
+/// `path.Dir`: the directory of a `/`-separated path, the same on every platform.
+pub fn slash_dir(p: &str) -> String {
+    imp::dir(p, false)
+}
+
+/// `path.Clean`: a `/`-separated path cleaned, the same on every platform.
+pub fn slash_clean(p: &str) -> String {
+    imp::clean(p, false)
+}
+
 /// The functions of `internal/filepathlite` and `path/filepath`, for Unix (`win` false) or Windows (`win` true).
 mod imp {
     use jactionlint_core::gofmt::go_equal_fold;
@@ -401,6 +424,21 @@ mod imp {
         }
         Some(targ[t0..].to_string())
     }
+
+    /// `ToSlash`.
+    pub(super) fn to_slash(p: &str, win: bool) -> String {
+        if win { p.replace('\\', "/") } else { p.to_string() }
+    }
+
+    /// `ToSlash(Rel(base, target))`.
+    pub(super) fn rel_slash(base: &str, target: &str, win: bool) -> Option<String> {
+        rel(base, target, win).map(|r| to_slash(&r, win))
+    }
+
+    /// [`rel_slash`] when the target is not outside the base.
+    pub(super) fn rel_slash_inside(base: &str, target: &str, win: bool) -> Option<String> {
+        rel_slash(base, target, win).filter(|r| r != ".." && !r.starts_with("../"))
+    }
 }
 
 /// `os.UserHomeDir`: `%USERPROFILE%` on Windows, `$HOME` elsewhere. `None` when it is not set or empty.
@@ -536,6 +574,40 @@ mod tests {
         assert_eq!(imp::clean(r"a\..\b", false), r"a\..\b");
         assert!(!imp::is_abs(r"C:\x", false));
         assert_eq!(imp::dir(r"C:\a\b", false), ".");
+    }
+
+    #[test]
+    fn slash_paths() {
+        // Windows: Rel gives `\`, the keys use `/`
+        let w = true;
+        assert_eq!(imp::to_slash(r".github\workflows\ci.yml", w), ".github/workflows/ci.yml");
+        assert_eq!(
+            imp::rel_slash(r"C:\repo", r"C:\repo\.github\workflows\ci.yml", w),
+            Some(".github/workflows/ci.yml".to_string())
+        );
+        assert_eq!(
+            imp::rel_slash(r"C:\repo", "C:/repo/.github/workflows/ci.yml", w),
+            Some(".github/workflows/ci.yml".to_string())
+        );
+        assert_eq!(imp::rel_slash_inside(r"C:\repo", r"C:\repo\a\action.yml", w), Some("a/action.yml".to_string()));
+        assert_eq!(imp::rel_slash_inside(r"C:\repo", r"C:\repo", w), Some(".".to_string()));
+        assert_eq!(imp::rel_slash_inside(r"C:\repo", r"C:\other\ci.yml", w), None);
+        assert_eq!(imp::rel_slash_inside(r"C:\repo\sub", r"C:\repo", w), None);
+        assert_eq!(imp::rel_slash_inside(r"C:\repo", r"D:\repo\ci.yml", w), None);
+        // `..x` is a name, not a parent
+        assert_eq!(imp::rel_slash_inside(r"C:\repo", r"C:\repo\..x\ci.yml", w), Some("..x/ci.yml".to_string()));
+        // Unix: a backslash is a character of a name and stays
+        let u = false;
+        assert_eq!(imp::to_slash(r"a\b", u), r"a\b");
+        assert_eq!(imp::rel_slash("/repo", "/repo/a/b.yml", u), Some("a/b.yml".to_string()));
+        assert_eq!(imp::rel_slash_inside("/repo", "/other/b.yml", u), None);
+        assert_eq!(imp::rel_slash_inside("/repo", r"/repo/..\b.yml", u), Some(r"..\b.yml".to_string()));
+        assert_eq!(rel_slash_inside("/repo", "/repo/x/y.yml"), Some("x/y.yml".to_string()));
+        // path.Dir and path.Clean split on `/` only, on every platform
+        assert_eq!(slash_dir("/repo/.github/dependabot.yml"), "/repo/.github");
+        assert_eq!(slash_dir(".github/actions/a/action.yml"), ".github/actions/a");
+        assert_eq!(slash_dir("action.yml"), ".");
+        assert_eq!(slash_clean("./a//b/../c/"), "a/c");
     }
 
     #[test]
