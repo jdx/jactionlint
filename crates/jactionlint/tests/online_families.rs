@@ -225,14 +225,19 @@ impl GitHubClient for Fake {
     }
 }
 
-/// GITHUB_REPOSITORY is read by the environment gates of every file linted with the online checks: the tests which
-/// set it run one at a time.
-static REPOSITORY_ENV: Mutex<()> = Mutex::new(());
+/// The tests of this binary run one at a time, each holding the guard of [`serial`] for its whole run: some set
+/// GITHUB_REPOSITORY, which the environment gates of every file linted with the online checks read, and the
+/// environment must not change while another thread may read it (to run git, or in a library).
+static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Sets GITHUB_REPOSITORY (removes it for "") for the time of the guard.
-fn with_repository(v: &str) -> std::sync::MutexGuard<'static, ()> {
-    let g = REPOSITORY_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: the tests of this binary which read or write the variable hold the lock
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sets GITHUB_REPOSITORY (removes it for ""). The test calling it holds the guard of [`serial`].
+fn set_repository(v: &str) {
+    assert!(SERIAL.try_lock().is_err(), "set_repository outside of a test that holds serial()");
+    // SAFETY: every test of this binary holds the guard of `serial`, so no other thread reads the environment
     unsafe {
         if v.is_empty() {
             std::env::remove_var("GITHUB_REPOSITORY");
@@ -240,7 +245,6 @@ fn with_repository(v: &str) -> std::sync::MutexGuard<'static, ()> {
             std::env::set_var("GITHUB_REPOSITORY", v);
         }
     }
-    g
 }
 
 fn parse(src: &str) -> Config {
@@ -422,6 +426,7 @@ fn private() -> GitHubRepo {
 /// The environment of the job decides when it has required reviewers, and is only a name when it has none.
 #[test]
 fn environment_gate_requests() {
+    let _serial = serial();
     struct Case {
         name: &'static str,
         env: &'static str,
@@ -490,7 +495,7 @@ fn environment_gate_requests() {
             requests: vec![],
         },
     ];
-    let _g = with_repository("o/r");
+    set_repository("o/r");
     for tc in cases {
         let f = environment_fake(&tc.envs, &tc.repos);
         let repo = online_project("env", &ENVIRONMENT_WORKFLOW.replace("ENVIRONMENT", tc.env), ENVIRONMENT_CONFIG);
@@ -511,7 +516,8 @@ fn environment_gate_requests() {
 /// Without the online checks nothing is asked, and the environment is trusted.
 #[test]
 fn environment_is_trusted_without_online() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     let f = environment_fake(&[("o/r/release", Ok(false))], &[]);
     let repo =
         online_project("env-offline", &ENVIRONMENT_WORKFLOW.replace("ENVIRONMENT", "release"), ENVIRONMENT_CONFIG);
@@ -522,7 +528,8 @@ fn environment_is_trusted_without_online() {
 /// The repository comes from the remote "origin" of the clone when GITHUB_REPOSITORY is not set.
 #[test]
 fn environment_repository_from_the_remote() {
-    let _g = with_repository("");
+    let _serial = serial();
+    set_repository("");
     let f = environment_fake(&[("acme/widgets/release", Ok(false))], &[]);
     let repo =
         online_project("env-remote", &ENVIRONMENT_WORKFLOW.replace("ENVIRONMENT", "release"), ENVIRONMENT_CONFIG);
@@ -539,7 +546,8 @@ fn environment_repository_from_the_remote() {
 /// Without a known repository the environment is trusted and nothing is asked.
 #[test]
 fn environment_without_repository_is_trusted() {
-    let _g = with_repository("");
+    let _serial = serial();
+    set_repository("");
     let f = environment_fake(&[], &[]);
     let repo =
         online_project("env-norepo", &ENVIRONMENT_WORKFLOW.replace("ENVIRONMENT", "release"), ENVIRONMENT_CONFIG);
@@ -550,6 +558,7 @@ fn environment_without_repository_is_trusted() {
 /// A client which cannot look up environments leaves them trusted without counting a skipped lookup.
 #[test]
 fn environment_gate_client_without_lookup() {
+    let _serial = serial();
     let c = Arc::new(Fake { err: Some(GhError::msg("x")), ..Fake::new() });
     let sess = OnlineSession::new(c, SessionOptions::default());
     let r = sess.environment_gate("o", "r", "release");
@@ -566,7 +575,8 @@ fn environment_gate_client_without_lookup() {
 /// A job which a condition guards is not looked up: nothing is asked when the environment would not decide.
 #[test]
 fn environment_is_not_looked_up_for_a_guarded_agent() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     let f = environment_fake(&[("o/r/release", Err(forbidden()))], &[]);
     let wf = "on: issue_comment
 jobs:
@@ -623,7 +633,8 @@ jobs:
 /// reviewers decide, and only an environment which is no gate brings the finding back.
 #[test]
 fn environment_gate_for_the_opt_out_of_the_checkout_protection() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     for wf in [OPT_OUT_WORKFLOW, CALLEE_OPT_OUT_WORKFLOW] {
         for (name, answer, online, finding, skipped) in [
             ("required reviewers", Some(Ok(true)), true, false, 0),
@@ -654,7 +665,8 @@ fn environment_gate_for_the_opt_out_of_the_checkout_protection() {
 /// environment does not fail --online=strict there.
 #[test]
 fn environment_gate_of_a_callee_without_the_opt_out_is_not_looked_up() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     let f = environment_fake(&[("o/r/release", Err(forbidden()))], &[]);
     let wf = CALLEE_OPT_OUT_WORKFLOW.replacen("          allow-unsafe-pr-checkout: true\n", "", 1);
     assert_ne!(wf, CALLEE_OPT_OUT_WORKFLOW);
@@ -666,7 +678,8 @@ fn environment_gate_of_a_callee_without_the_opt_out_is_not_looked_up() {
 /// A needed job that holds the job back decides before the environment of the job is asked about, as in a workflow.
 #[test]
 fn environment_gate_of_a_callee_behind_a_needed_job_is_not_looked_up() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     let f = environment_fake(&[("o/r/release", Err(forbidden()))], &[]);
     let wf = CALLEE_OPT_OUT_WORKFLOW.replacen(
         "  deploy:\n",
@@ -704,7 +717,8 @@ jobs:
 /// environment has no required reviewers: the same answer as for the environment of the job itself.
 #[test]
 fn environment_of_needed_job() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     for (name, reviewers, online, finding) in
         [("reviewers", true, true, false), ("no reviewers", false, true, true), ("offline", false, false, false)]
     {
@@ -745,7 +759,8 @@ runs:
 /// the job would be: only when the online checks do not find that the environment has no required reviewers.
 #[test]
 fn environment_of_calling_job() {
-    let _g = with_repository("o/r");
+    let _serial = serial();
+    set_repository("o/r");
     for (name, reviewers, finding) in [("reviewers", true, false), ("no reviewers", false, true)] {
         let f = environment_fake(&[("o/r/release", Ok(reviewers))], &[]);
         let repo = online_project("env-caller", ENVIRONMENT_CALLER_WORKFLOW, ENVIRONMENT_CONFIG);
@@ -779,6 +794,7 @@ runs:
 
 #[test]
 fn remote_action_inputs_are_checked_at_the_pinned_ref() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("o/tool@v1:action.yml", REMOTE_COMPOSITE)]));
     let (errs, l) = lint_remote(
         &c,
@@ -798,6 +814,7 @@ fn remote_action_inputs_are_checked_at_the_pinned_ref() {
 
 #[test]
 fn remote_action_lookup_tries_action_yaml_and_subdirectories() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[
         ("o/tool@v1:sub/dir/action.yaml", REMOTE_COMPOSITE),
         ("o/tool@v1:action.yaml", REMOTE_COMPOSITE),
@@ -818,6 +835,7 @@ fn remote_action_lookup_tries_action_yaml_and_subdirectories() {
 
 #[test]
 fn remote_action_is_not_looked_up_when_there_is_nothing_to_check_against() {
+    let _serial = serial();
     let sha = "a".repeat(40);
     let popular_pinned = format!("uses: actions/checkout@{sha} # v4.2.2");
     for uses in [
@@ -843,6 +861,7 @@ fn remote_action_is_not_looked_up_when_there_is_nothing_to_check_against() {
 /// Nothing is reported when the metadata cannot be read, whatever the reason, and the other findings stay.
 #[test]
 fn remote_action_reports_nothing_when_the_metadata_is_unknown() {
+    let _serial = serial();
     let steps = [
         "uses: o/tool@v1\n        with:\n          typo: z",
         "uses: actions/checkout@v4\n        with:\n          typo: z",
@@ -870,6 +889,7 @@ fn remote_action_reports_nothing_when_the_metadata_is_unknown() {
 
 #[test]
 fn remote_action_honors_the_allow_and_deny_lists() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("corp/tool@v1:action.yml", REMOTE_COMPOSITE)]));
     let opts = OnlineOptions { deny: Some(vec!["corp/*".to_string()]), ..Default::default() };
     let l = online_linter(c.clone(), Some(remote_metadata_config()), opts, Output::discard());
@@ -885,6 +905,7 @@ fn remote_action_honors_the_allow_and_deny_lists() {
 /// A client which cannot read files makes the lookup unavailable, which is neither a finding nor a skipped lookup.
 #[test]
 fn remote_action_needs_a_client_which_reads_files() {
+    let _serial = serial();
     let c = Arc::new(Fake { inner: Some(online_fixture_client()), ..Fake::new() });
     let (errs, l) = lint_remote(&c, &workflow_with(&["uses: o/tool@v1\n        with:\n          typo: z"]));
     assert!(errs.is_empty() && l.online_skipped() == 0 && c.total() == 0, "{} {}", messages(&errs), c.total());
@@ -896,6 +917,7 @@ fn remote_action_needs_a_client_which_reads_files() {
 /// of one repository do not add up to what the session takes for an outage of the API.
 #[test]
 fn remote_action_failure_of_a_repository_is_not_repeated() {
+    let _serial = serial();
     let c = Arc::new(Fake::failing_files(GhError::status(500, "")));
     let (_, l) = lint_remote(
         &c,
@@ -913,6 +935,7 @@ fn remote_action_failure_of_a_repository_is_not_repeated() {
 
 #[test]
 fn remote_action_outputs_are_typed_only_when_they_are_known() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[
         ("o/composite@v1:action.yml", REMOTE_COMPOSITE),
         (
@@ -952,6 +975,7 @@ fn remote_action_outputs_are_typed_only_when_they_are_known() {
 /// Every rule which needs the metadata shares one lookup, and the same commit in another case is the same lookup.
 #[test]
 fn remote_action_lookup_is_shared_by_the_rules() {
+    let _serial = serial();
     let sha = "ab".repeat(20);
     let c = Arc::new(Fake::files(&[(&format!("o/tool@{sha}:action.yml"), REMOTE_COMPOSITE)]));
     let src = workflow_with(&[
@@ -966,6 +990,7 @@ fn remote_action_lookup_is_shared_by_the_rules() {
 
 #[test]
 fn session_remote_action_is_concurrency_safe() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("o/tool@v1:action.yml", REMOTE_COMPOSITE)]));
     let s = Arc::new(OnlineSession::new(c.clone(), SessionOptions::default()));
     std::thread::scope(|sc| {
@@ -984,6 +1009,7 @@ fn session_remote_action_is_concurrency_safe() {
 /// In the cache mode a ref which is not in the cache says nothing about the other refs of the repository.
 #[test]
 fn remote_action_not_cached_does_not_skip_the_other_refs() {
+    let _serial = serial();
     let mut f = Fake::files(&[("o/tool@v2:action.yml", REMOTE_COMPOSITE)]);
     f.err_for.insert("o/tool@v1:action.yml".into(), GhError::with("o/tool", Sentinel::NotCached));
     let s = OnlineSession::new(Arc::new(f), SessionOptions::default());
@@ -996,6 +1022,7 @@ fn remote_action_not_cached_does_not_skip_the_other_refs() {
 /// that the failures of one repository do not add up to an outage of the API.
 #[test]
 fn remote_action_failure_of_a_repository_is_known_to_concurrent_lookups() {
+    let _serial = serial();
     let mut f = Fake::failing_files(GhError::status(500, ""));
     f.err = None;
     for i in 0..16 {
@@ -1020,6 +1047,7 @@ fn remote_action_failure_of_a_repository_is_known_to_concurrent_lookups() {
 /// entry of the data set, as the action rule reads it. The outputs of the step must not ask either.
 #[test]
 fn popular_action_pinned_to_a_commit_is_not_read() {
+    let _serial = serial();
     let sha = "a".repeat(40);
     for (uses, want) in [
         ("actions/checkout@v4".to_string(), 0),
@@ -1046,6 +1074,7 @@ const REMOTE_TEST_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 #[test]
 fn command_remote_action_is_checked() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[
         ("corp/tool@v1:action.yml", REMOTE_COMPOSITE),
         (&format!("corp/tool@{REMOTE_TEST_SHA}:action.yml"), REMOTE_COMPOSITE),
@@ -1081,6 +1110,7 @@ fn command_remote_action_is_checked() {
 /// strict turns into a failure, and a deny list which leaves it alone.
 #[test]
 fn command_remote_action_which_cannot_be_read_is_skipped() {
+    let _serial = serial();
     let wf = workflow_with(&["uses: corp/tool@v1\n        with:\n          typo: x", "run: echo hi"]);
     for (name, f) in [
         ("not found", Fake::files(&[])),
@@ -1127,6 +1157,7 @@ fn command_remote_action_which_cannot_be_read_is_skipped() {
 
 #[test]
 fn command_remote_reusable_workflow_is_checked() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[
         ("corp/w@v1:.github/workflows/ci.yml", REMOTE_CALLEE),
         (&format!("corp/w@{REMOTE_TEST_SHA}:.github/workflows/ci.yml"), REMOTE_CALLEE),
@@ -1183,6 +1214,7 @@ jobs:
 
 #[test]
 fn remote_workflow_call_is_checked_at_the_pinned_ref() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("o/w@v1:.github/workflows/ci.yml", REMOTE_CALLEE)]));
     let src = jobs_with(&[
         "  a:\n    uses: o/w/.github/workflows/ci.yml@v1\n",
@@ -1212,6 +1244,7 @@ fn remote_workflow_call_is_checked_at_the_pinned_ref() {
 
 #[test]
 fn remote_workflow_outputs_of_needs_are_typed() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("o/w@v1:.github/workflows/ci.yml", REMOTE_CALLEE)]));
     let src = jobs_with(&[
         "  call:\n    uses: o/w/.github/workflows/ci.yml@v1\n    with:\n      name: x\n    secrets: inherit\n",
@@ -1228,6 +1261,7 @@ fn remote_workflow_outputs_of_needs_are_typed() {
 
 #[test]
 fn remote_workflow_is_not_looked_up_when_there_is_nothing_to_check_against() {
+    let _serial = serial();
     for uses in [
         "./.github/workflows/ci.yml",
         "$/.github/workflows/ci.yml",
@@ -1250,6 +1284,7 @@ fn remote_workflow_is_not_looked_up_when_there_is_nothing_to_check_against() {
 /// Nothing is reported when the workflow is not known, whatever the reason.
 #[test]
 fn remote_workflow_reports_nothing_when_it_is_unknown() {
+    let _serial = serial();
     let src = jobs_with(&[
         "  a:\n    uses: o/w/.github/workflows/ci.yml@v1\n    with:\n      typo: x\n    secrets:\n      typo: x\n",
         "  b:\n    needs: a\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ needs.a.outputs.anything }}\n",
@@ -1272,6 +1307,7 @@ fn remote_workflow_reports_nothing_when_it_is_unknown() {
 
 #[test]
 fn remote_workflow_honors_the_allow_and_deny_lists() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[("corp/w@v1:.github/workflows/ci.yml", REMOTE_CALLEE)]));
     let opts = OnlineOptions { deny: Some(vec!["corp/*".to_string()]), ..Default::default() };
     let l = online_linter(c.clone(), Some(remote_metadata_config()), opts, Output::discard());
@@ -1286,6 +1322,7 @@ fn remote_workflow_honors_the_allow_and_deny_lists() {
 /// The same workflow at two refs are two files: a commit can add an input which the tag lacks.
 #[test]
 fn remote_workflow_is_read_per_ref() {
+    let _serial = serial();
     let c = Arc::new(Fake::files(&[
         ("o/w@v1:.github/workflows/ci.yml", "on:\n  workflow_call:\n    inputs:\n      a: {}\n"),
         ("o/w@v2:.github/workflows/ci.yml", "on:\n  workflow_call:\n    inputs:\n      b:\n        required: true\n"),
@@ -1321,6 +1358,7 @@ fn unpinned(errs: &[Error]) -> Vec<String> {
 
 #[test]
 fn immutable_release_requests() {
+    let _serial = serial();
     let f = Arc::new(Fake {
         releases: HashMap::from([
             ("o/r/v1.2.3".into(), Ok(true)),
@@ -1373,6 +1411,7 @@ fn immutable_release_requests() {
 /// Without --online the policy is hash-pin, and nothing is asked.
 #[test]
 fn immutable_release_policy_offline_is_hash_pin() {
+    let _serial = serial();
     let f = Arc::new(Fake { releases: HashMap::from([("o/r/v1.2.3".into(), Ok(true))]), ..Fake::api() });
     let repo = online_project("immutable-offline", &workflow_with(&["uses: o/r@v1.2.3"]), IMMUTABLE_CONFIG);
     let (errs, _) = run(&repo, &f, false);
@@ -1383,6 +1422,7 @@ fn immutable_release_policy_offline_is_hash_pin() {
 /// A failed lookup keeps the finding and is counted as skipped.
 #[test]
 fn immutable_release_failed_lookup_is_skipped() {
+    let _serial = serial();
     let f = Arc::new(Fake { releases: HashMap::from([("o/r/v1.2.3".into(), Err(forbidden()))]), ..Fake::api() });
     let repo = online_project("immutable-failed", &workflow_with(&["uses: o/r@v1.2.3"]), IMMUTABLE_CONFIG);
     let (errs, l) = run(&repo, &f, true);
@@ -1394,6 +1434,7 @@ fn immutable_release_failed_lookup_is_skipped() {
 /// Other policies and other values are not affected.
 #[test]
 fn immutable_release_only_for_its_policy() {
+    let _serial = serial();
     let f = Arc::new(Fake::api());
     let cfg = "rules:\n  unpinned-uses:\n    level: error\n    policies:\n      o/*: ref-pin\n";
     let repo = online_project("immutable-policy", &workflow_with(&["uses: o/r@v1.2.3", "uses: x/y@v1"]), cfg);
@@ -1405,6 +1446,7 @@ fn immutable_release_only_for_its_policy() {
 /// A client which cannot look up releases keeps the finding, and counts nothing.
 #[test]
 fn immutable_release_without_lookup() {
+    let _serial = serial();
     let f = Arc::new(Fake { err: Some(GhError::with("x", Sentinel::NotFound)), ..Fake::new() });
     let (errs, l) = lint_online(&f, parse(IMMUTABLE_CONFIG), &workflow_with(&["uses: o/r@v1.2.3"]));
     assert!(has_id(&errs, "unpinned-uses"), "{:?}", line_ids(&errs));
