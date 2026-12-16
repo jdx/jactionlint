@@ -531,7 +531,7 @@ jactionlint --profile correctness --format '{% for f in findings %}{{ f.filepath
 .github\workflows\ci.yaml|.github\workflows\ci.yaml|.github\workflows\ci.yaml|
 ```
 
-A template that does not parse exits with status 2. A template that parses but fails while it runs, for example by naming a variable that does not exist, exits with status 3.
+A template that does not parse exits with status 2. A template that parses but fails while it runs, for example by naming a variable that does not exist, exits with status 3, unless it looks like a v2 template (`{{ end }}`, `{{ getVersion | json }}`): that is refused with status 2, like a v2 template that does not parse.
 
 ### Example: Markdown
 
