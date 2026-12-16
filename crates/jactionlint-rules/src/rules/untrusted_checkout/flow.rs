@@ -322,9 +322,9 @@ fn path_join(a: &str, b: &str) -> String {
     if a.is_empty() { b.to_string() } else { format!("{a}/{b}") }
 }
 
-/// `path.Clean`.
+/// `path.Clean`: `/` on every platform, so that a `cd ..` out of the project is seen on Windows too.
 fn path_clean(p: &str) -> String {
-    gopath::clean(p)
+    gopath::slash_clean(p)
 }
 
 /// `gitCheckoutVerbs`: the git commands that put a revision in the working tree. A "fetch" is not one: it only
@@ -797,6 +797,21 @@ pub fn env_descs(env: Option<&Env>, into: &mut HashMap<String, String>, pred: im
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_of_cd() {
+        let cwd = |script: &str, dir: &str| {
+            let s = runscript::analyze(&format!("{script}\ngit checkout x\n"), "").unwrap();
+            let t = RevTaint::new(&s, HashMap::new(), Pred::Value);
+            t.cwd_at(dir, s.commands.last().unwrap().loc.offset)
+        };
+        assert_eq!(cwd("cd a/b\ncd ..", "").as_deref(), Some("a"));
+        assert_eq!(cwd("cd ./a/", "sub").as_deref(), Some("sub/a"));
+        assert_eq!(cwd("cd a\ncd ..", "").as_deref(), Some(""));
+        // out of the project
+        assert_eq!(cwd("cd a\ncd ../../x", ""), None);
+        assert_eq!(cwd("cd ..", ""), None);
+    }
 
     #[test]
     fn pull_refs() {
