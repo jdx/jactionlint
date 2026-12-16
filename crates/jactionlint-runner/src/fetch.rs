@@ -303,11 +303,16 @@ pub(crate) fn random_suffix() -> String {
     u32::from_le_bytes(b).to_string()
 }
 
-/// `os.MkdirTemp(dir, prefix + "*")`.
+/// `os.MkdirTemp(dir, prefix + "*")`: the directory has the mode 0o700, so that no other user reads what goes into
+/// it (an action fetched with a token, which keeps the mode once it is moved into the cache).
 pub(crate) fn mkdir_temp(dir: &Path, prefix: &str) -> Result<PathBuf, String> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     loop {
         let p = dir.join(format!("{prefix}{}", random_suffix()));
-        match fs::create_dir(&p) {
+        match b.create(&p) {
             Ok(()) => return Ok(p),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(path_error("mkdir", &p, &e)),

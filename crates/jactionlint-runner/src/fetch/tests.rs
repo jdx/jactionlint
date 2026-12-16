@@ -378,3 +378,19 @@ fn publish_keeps_a_finished_install() {
     let left: Vec<_> = fs::read_dir(root.join("owner/repo")).unwrap().collect();
     assert_eq!(left.len(), 1, "{left:?}");
 }
+
+/// Like `os.MkdirTemp`, the directory of a download (and so the install it becomes) is only the user's, whatever the
+/// umask: an action fetched with a token may be private.
+#[cfg(unix)]
+#[test]
+fn mkdir_temp_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempDir::new();
+    let t = mkdir_temp(&root.0, ".incoming-").unwrap();
+    assert!(t.file_name().unwrap().to_str().unwrap().starts_with(".incoming-"), "{t:?}");
+    assert_eq!(fs::metadata(&t).unwrap().permissions().mode() & 0o777, 0o700);
+    let dir = root.0.join("owner/repo").join("a".repeat(40));
+    fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    assert_eq!(publish(&t, &dir, &root.0), Ok(false));
+    assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+}
