@@ -755,6 +755,54 @@ fn v1_upload_of_another_scope() {
     assert_eq!(http("POST", &url, main.token(), br#"{"size":4}"#, &[]).0, 204);
 }
 
+/// Sends a request whose body ends before its Content-Length (more than the 1 KiB that tiny_http reads at once) and
+/// returns the status of the answer.
+fn truncated_request(method: &str, url: &str, token: &str, hdr: &[(&str, &str)]) -> u16 {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, target) = rest.split_at(rest.find('/').unwrap());
+    let mut conn = TcpStream::connect(host).unwrap();
+    let mut req =
+        format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: 4096\r\n");
+    if !token.is_empty() {
+        req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    for (k, v) in hdr {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    conn.write_all(req.as_bytes()).unwrap();
+    conn.write_all(&[b'x'; 2000]).unwrap();
+    conn.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut raw = Vec::new();
+    conn.read_to_end(&mut raw).unwrap();
+    let head = String::from_utf8_lossy(&raw);
+    head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or_else(|| panic!("no HTTP answer: {head:?}"))
+}
+
+/// A blob, a block or a chunk whose body ends before its Content-Length is an error, as in net/http, not a success
+/// with the part that arrived.
+#[test]
+fn truncated_bodies_fail() {
+    let (svc, st, _dir) = new_service(false);
+    let up = rpc(&svc, "CreateCacheEntry", json!({"key": "blob", "version": "v"}))["signedUploadUrl"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(truncated_request("PUT", &up, "", &[("x-ms-blob-type", "BlockBlob")]), 500, "Put Blob");
+    assert_eq!(truncated_request("PUT", &format!("{up}&comp=block&blockid=AAA%3D"), "", &[]), 500, "Put Block");
+
+    let base = format!("{}/_apis/artifactcache/", svc.origin());
+    let (code, b, _) =
+        http("POST", &format!("{base}caches"), svc.token(), br#"{"key":"v1","version":"v","cacheSize":4096}"#, &[]);
+    assert_eq!(code, 201, "reserve: {}", String::from_utf8_lossy(&b));
+    let id = serde_json::from_slice::<Json>(&b).unwrap()["cacheId"].as_i64().unwrap();
+    let hdr = [("Content-Type", "application/octet-stream"), ("Content-Range", "bytes 0-4095/*")];
+    assert_eq!(truncated_request("PATCH", &format!("{base}caches/{id}"), svc.token(), &hdr), 500, "v1 chunk");
+    let (c, b, _) = http("POST", &format!("{base}caches/{id}"), svc.token(), br#"{"size":2000}"#, &[]);
+    assert_eq!(c, 400, "a commit of the part of a chunk: {}", String::from_utf8_lossy(&b));
+    assert!(st.pending(id).is_some());
+}
+
 /// The directories of the store are 0755 whatever the umask lets through, as v2 makes them, so that other users
 /// cannot replace the index or an archive.
 #[cfg(unix)]

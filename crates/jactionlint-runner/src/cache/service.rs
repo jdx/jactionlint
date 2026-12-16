@@ -216,6 +216,30 @@ impl Req {
     }
 }
 
+/// The body of a request, which ends with an error when the connection ends before the `Content-Length` it declared,
+/// as a body of net/http does (`io.ErrUnexpectedEOF`). tiny_http ends such a body as if it were complete, so a
+/// truncated blob or chunk would be saved and acknowledged.
+struct FullBody<'a> {
+    r: &'a mut dyn Read,
+    left: Option<u64>,
+}
+
+impl Read for FullBody<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() || self.left == Some(0) {
+            return Ok(0);
+        }
+        let n = self.r.read(buf)?;
+        if let Some(left) = &mut self.left {
+            if n == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "unexpected EOF"));
+            }
+            *left = left.saturating_sub(n as u64);
+        }
+        Ok(n)
+    }
+}
+
 /// An answer: the status, the headers and the body.
 struct Answer {
     status: u16,
@@ -352,8 +376,10 @@ impl Inner {
         let (path, query) = parse_target(request.url());
         let r = Req { method: request.method().clone(), path, query, headers: request.headers().to_vec() };
         self.logf(&format!("cache service: {} {}", r.method, r.path));
+        let declared = request.body_length();
         let answer = {
-            let body = request.as_reader();
+            let body = &mut FullBody { r: request.as_reader(), left: declared.map(|n| n as u64) };
+            let body: &mut dyn Read = body;
             if r.path.starts_with("/twirp/") {
                 self.twirp(&r, body)
             } else if r.path.starts_with("/_apis/artifactcache/") {
