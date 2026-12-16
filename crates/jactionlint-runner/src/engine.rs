@@ -520,7 +520,7 @@ impl Engine {
                     local.clone(),
                 );
                 move || {
-                    let cr = e.run_cell(&cell_ctx, &pj, &c, i, total, &env, slot);
+                    let cr = e.run_cell(&cell_ctx, &pj, &c, i, total, (fail_fast, max_parallel), &env, slot);
                     if fail_fast && cr.bad() {
                         cell_ctx.cancel();
                     }

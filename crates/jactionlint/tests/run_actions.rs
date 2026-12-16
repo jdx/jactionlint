@@ -480,6 +480,34 @@ jobs:
     assert!(seq >= Duration::from_secs(4), "sequential run took only {seq:?}");
 }
 
+/// The strategy context holds the fail-fast and max-parallel of the job, the settings its cells run with, and their
+/// defaults (true, and the number of cells) when the job has none.
+#[test]
+fn strategy_context_has_the_settings_of_the_job() {
+    let wf = r#"on: push
+jobs:
+  set:
+    runs-on: self-hosted
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        n: [1, 2, 3]
+    steps:
+      - run: echo "set ${{ matrix.n }} ${{ strategy.fail-fast }} ${{ strategy.max-parallel }} ${{ strategy.job-total }}"
+  unset:
+    runs-on: self-hosted
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: echo "unset ${{ matrix.n }} ${{ strategy.fail-fast }} ${{ strategy.max-parallel }}"
+"#;
+    let Some(r) = action_repo(wf, &[]) else { return };
+    let out = r.must_run(0, &[]);
+    assert_has(&out, &["set 1 false 1 3", "set 3 false 1 3", "unset 1 true 2", "unset 2 true 2"], "output");
+}
+
 /// `TestParallelFailFastAndMaxParallel`.
 #[test]
 fn parallel_fail_fast_and_max_parallel() {

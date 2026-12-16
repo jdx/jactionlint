@@ -832,6 +832,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
   timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
   went on running, with the workspace mounted and the network, while the later steps ran.
+- The `strategy` context holds the `fail-fast` and `max-parallel` of the job, the settings its cells run with (true
+  and the number of cells when the job sets none). v2 gives every job `true` and the number of cells.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
 - `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that

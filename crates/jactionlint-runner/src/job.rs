@@ -99,7 +99,8 @@ pub(crate) struct JobRun {
 }
 
 impl Engine {
-    /// `runCell`.
+    /// `runCell`. `(fail_fast, max_parallel)` are the settings the cells of the job run with, which the strategy
+    /// context holds; v2 gives it `true` and the number of cells, whatever the job says.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_cell(
         self: &Arc<Engine>,
@@ -108,6 +109,7 @@ impl Engine {
         cell: &Arc<Cell>,
         idx: usize,
         total: usize,
+        (fail_fast, max_parallel): (bool, usize),
         base: &Env,
         slot: usize,
     ) -> JobResult {
@@ -118,10 +120,10 @@ impl Engine {
         env.contexts.insert(
             "strategy".into(),
             Value::object_from([
-                ("fail-fast", Value::Bool(true)),
+                ("fail-fast", Value::Bool(fail_fast)),
                 ("job-index", Value::Number(idx as f64)),
                 ("job-total", Value::Number(total as f64)),
-                ("max-parallel", Value::Number(total as f64)),
+                ("max-parallel", Value::Number(max_parallel as f64)),
             ]),
         );
         env.contexts.insert("job".into(), Value::object_from([("status", "success")]));
