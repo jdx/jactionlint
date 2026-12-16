@@ -728,3 +728,122 @@ fn rule_options_of_all_rules_have_valid_defaults() {
         }
     }
 }
+
+/// A recursive alias (an alias inside the node of its own anchor) is decoded as yaml.v4 decodes it: the node of its
+/// anchor is decoded in its place, and meeting the alias again inside it stops the decode. The messages are v2's.
+#[test]
+fn recursive_aliases() {
+    for (src, want) in [
+        (
+            "self-hosted-runner: &s\n  labels: *s\n",
+            Some("yaml: construct errors: line 1: cannot construct !!map into []string"),
+        ),
+        ("config-variables: &v [*v]\n", Some("yaml: construct errors: line 1: cannot construct !!seq into string")),
+        (
+            "config-variables: &v [a, {b: *v}]\n",
+            Some("yaml: construct errors: line 1: cannot construct !!map into string"),
+        ),
+        (
+            "paths:\n  \"**/*.yml\":\n    ignore: &i [*i]\n",
+            Some("yaml: construct errors: line 3: yaml: \"ignore\" items must be strings at line 3, column 17"),
+        ),
+        (
+            "rules:\n  shellcheck: &x\n    y: [*x]\n",
+            Some(
+                "unknown key \"y\" in the options of rule \"shellcheck\" at line 3, column 5. available keys are \"level\"",
+            ),
+        ),
+        ("online:\n  timeout: &t [*t]\n", Some("yaml: construct errors: line 2: cannot construct !!map into bool")),
+        (
+            "rules:\n  deprecated-commands:\n    level: error\n    x: &a [*a]\n",
+            Some(
+                "unknown key \"x\" in the options of rule \"deprecated-commands\" at line 4, column 5. available keys are \"level\"",
+            ),
+        ),
+        (
+            "rules:\n  shellcheck:\n    level: error\n    enable: &a [*a]\n",
+            Some(
+                "unknown key \"enable\" in the options of rule \"shellcheck\" at line 4, column 5. available keys are \"level\"",
+            ),
+        ),
+        (
+            "fix:\n  rules: &f [*f]\n",
+            Some(
+                "unknown rule ID \"f\" in \"fix.rules\" at line 2, column 14. see https://jactionlint.jdx.dev/rules for all rule IDs",
+            ),
+        ),
+        (
+            "self-hosted-runner:\n  labels: &l [a, *l]\n",
+            Some("yaml: construct errors: line 2: cannot construct !!seq into string"),
+        ),
+        (
+            "config-variables: &v [a]\nconfig-secrets: [*v]\n",
+            Some("yaml: construct errors: line 1: cannot construct !!seq into string"),
+        ),
+        ("profile: &p [*p]\n", Some("yaml: construct errors: line 1: cannot construct !!seq into jactionlint.Profile")),
+        (
+            "paths: &p\n  ignore: *p\n",
+            Some("go-yaml load error in composer at L2.C11: anchor 'p' value contains itself"),
+        ),
+        ("paths: &p\n  \"**/*.yml\": *p\n", None),
+        (
+            "rules:\n  deprecated-commands: &r\n    level: *r\n",
+            Some(
+                "yaml: construct errors: line 2: \"level\" must be one of \"off\", \"info\", \"warn\" and \"error\" at line 3, column 12",
+            ),
+        ),
+        (
+            "rules:\n  shellcheck:\n    level: error\n    shell: &s [*s]\n",
+            Some(
+                "unknown key \"shell\" in the options of rule \"shellcheck\" at line 4, column 5. available keys are \"level\"",
+            ),
+        ),
+        (
+            "ignores: &i [*i]\n",
+            Some("yaml: construct errors: line 1: yaml: an item of \"ignores\" must be a mapping at line 1, column 10"),
+        ),
+        (
+            "required-checks: &r [*r]\n",
+            Some(
+                "yaml: construct errors: line 1: an item of \"required-checks\" must be a mapping at line 1, column 18",
+            ),
+        ),
+        (
+            "required-actions: &r [*r]\n",
+            Some("yaml: construct errors: line 1: cannot construct !!seq into jactionlint.RequiredActionRule"),
+        ),
+        (
+            "update: &u\n  include-tags: *u\n",
+            Some(
+                "yaml: construct errors: line 1: yaml: the tag patterns must be a string or a list of strings at line 1, column 9",
+            ),
+        ),
+        (
+            "paths:\n  \"**/*.yml\": &p\n    ignore: *p\n",
+            Some("yaml: construct errors: line 2: yaml: \"ignore\" must be a sequence node at line 2, column 15"),
+        ),
+        (
+            "timeout-minutes: &t\n  max: *t\n",
+            Some("yaml: construct errors: line 1: cannot construct !!map into float64"),
+        ),
+        (
+            "fix: &f\n  rules: *f\n",
+            Some(
+                "unknown rule ID \"rules\" in \"fix.rules\" at line 2, column 3. see https://jactionlint.jdx.dev/rules for all rule IDs",
+            ),
+        ),
+        (
+            "online-options: &o\n  allow: *o\n",
+            Some("yaml: construct errors: line 1: cannot construct !!map into []string"),
+        ),
+        ("shellcheck: &s\n  args: [*s]\n", Some("yaml: construct errors: line 1: cannot construct !!map into string")),
+        (
+            "rules: &r\n  shellcheck: *r\n",
+            Some(
+                "yaml: construct errors: line 1: go-yaml load error in composer at L2.C15: anchor 'r' value contains itself",
+            ),
+        ),
+    ] {
+        assert_eq!(parse_config(src.as_bytes()).err().as_deref(), want, "{src:?}");
+    }
+}

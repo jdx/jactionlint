@@ -180,6 +180,12 @@ impl Ctor {
         Some(r)
     }
 
+    /// Decodes the node with `decode`, or the node of its anchor with [`Ctor::alias`] when it is a recursive alias:
+    /// yaml.v4 follows an alias before it looks at the type it decodes into, `UnmarshalYAML` methods included.
+    pub fn follow<R: Default>(&mut self, n: &Node, decode: impl FnOnce(&mut Ctor, &Node) -> R) -> R {
+        if n.kind == Kind::Alias { self.alias(n, decode).unwrap_or_default() } else { decode(self, n) }
+    }
+
     /// `tagError`: `line N: cannot construct !!str `abc` into bool`.
     pub fn type_error(&mut self, n: &Node, go_type: &str) {
         let tag = tag_of(n);
@@ -202,8 +208,12 @@ impl Ctor {
         self.errors.push(format!("line {}: {msg}", n.line));
     }
 
-    /// The message of `*LoadErrors` when anything failed.
+    /// The error which stopped the decode, which yaml.v4 returns alone, or else the message of `*LoadErrors` when
+    /// anything failed.
     pub fn result(self) -> Result<(), String> {
+        if let Some(e) = self.failed {
+            return Err(e);
+        }
         if self.errors.is_empty() { Ok(()) } else { Err(format!("yaml: construct errors: {}", self.errors.join("; "))) }
     }
 

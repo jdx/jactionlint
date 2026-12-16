@@ -33,8 +33,8 @@ impl UpdateConfig {
             match key.as_str() {
                 "cooldown-days" => into.cooldown_days = c.int(v).or((!null).then_some(0)),
                 "freeze" => into.freeze = c.bool(v).or((!null).then_some(false)),
-                "include-tags" => into.include_tags = decode_tag_patterns(c, v),
-                "exclude-tags" => into.exclude_tags = decode_tag_patterns(c, v),
+                "include-tags" => into.include_tags = c.follow(v, decode_tag_patterns),
+                "exclude-tags" => into.exclude_tags = c.follow(v, decode_tag_patterns),
                 "exclude-prereleases" => into.exclude_prereleases = c.bool(v).or((!null).then_some(false)),
                 "require-immutable-releases" => {
                     into.require_immutable_releases = c.bool(v).or((!null).then_some(false))

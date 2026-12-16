@@ -351,42 +351,47 @@ pub(crate) fn decode_legacy(c: &mut Ctor, root: &Node, l: &mut LegacyConfig) {
     let Some(pairs) = c.mapping(root, "jactionlint.legacyConfig") else { return };
     for (k, v) in pairs {
         let Some(key) = c.key(k) else { continue };
-        let null = v.is_null();
-        if let Some((name, _)) = LEGACY_BOOL_KEYS.iter().find(|(name, _)| *name == key) {
-            match c.bool(v) {
-                Some(b) => {
-                    l.bools.insert(name, b);
-                }
-                None if null => {
-                    l.bools.remove(name);
-                }
-                None => {
-                    l.bools.insert(name, false);
-                }
+        c.follow(v, |c, v| decode_legacy_field(c, &key, v, l));
+    }
+}
+
+/// Decodes the value of a key of the deprecated configuration.
+fn decode_legacy_field(c: &mut Ctor, key: &str, v: &Node, l: &mut LegacyConfig) {
+    let null = v.is_null();
+    if let Some((name, _)) = LEGACY_BOOL_KEYS.iter().find(|(name, _)| *name == key) {
+        match c.bool(v) {
+            Some(b) => {
+                l.bools.insert(name, b);
             }
-            continue;
+            None if null => {
+                l.bools.remove(name);
+            }
+            None => {
+                l.bools.insert(name, false);
+            }
         }
-        match key.as_str() {
-            "max-run-lines" => l.max_run_lines = c.int(v).or((!null).then_some(0)),
-            "timeout-minutes" => {
-                if null {
-                    l.timeout_minutes = None;
-                    continue;
-                }
-                let mut t = (None, 0.0);
-                if let Some(ps) = c.mapping(v, LEGACY_TIMEOUT_MINUTES_GO_TYPE) {
-                    for (tk, tv) in ps {
-                        match c.key(tk).as_deref() {
-                            Some("required") => t.0 = c.bool(tv).or((!tv.is_null()).then_some(false)),
-                            Some("max") => t.1 = c.float(tv).unwrap_or(0.0),
-                            _ => {}
-                        }
+        return;
+    }
+    match key {
+        "max-run-lines" => l.max_run_lines = c.int(v).or((!null).then_some(0)),
+        "timeout-minutes" => {
+            if null {
+                l.timeout_minutes = None;
+                return;
+            }
+            let mut t = (None, 0.0);
+            if let Some(ps) = c.mapping(v, LEGACY_TIMEOUT_MINUTES_GO_TYPE) {
+                for (tk, tv) in ps {
+                    match c.key(tk).as_deref() {
+                        Some("required") => t.0 = c.bool(tv).or((!tv.is_null()).then_some(false)),
+                        Some("max") => t.1 = c.float(tv).unwrap_or(0.0),
+                        _ => {}
                     }
                 }
-                l.timeout_minutes = Some(t);
             }
-            _ => {}
+            l.timeout_minutes = Some(t);
         }
+        _ => {}
     }
 }
 
@@ -534,8 +539,9 @@ fn check_items(v: &Node, place: &str, allowed: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// `validateConfigKeys`: the unknown keys of the configuration. Values of a wrong type are left to the decoder.
-pub(crate) fn validate_config_keys(root: &Node) -> Result<(), String> {
+/// `validateConfigKeys`: the unknown keys of the configuration. Values of a wrong type are left to the decoder. `doc`
+/// knows the anchors of the recursive aliases of the document.
+pub(crate) fn validate_config_keys(root: &Node, doc: &Ctor) -> Result<(), String> {
     for (k, v) in mapping_pairs(root) {
         if !CONFIG_TOP_KEYS.contains(&k.value.as_str()) {
             return Err(unknown_key_error(k, "the configuration", CONFIG_TOP_KEYS));
@@ -545,15 +551,18 @@ pub(crate) fn validate_config_keys(root: &Node) -> Result<(), String> {
             "fix" => {
                 check_keys(v, "\"fix\"", FIX_CONFIG_KEYS)?;
                 for (_, fv) in mapping_pairs(v) {
-                    // The aliases are resolved by the YAML layer
-                    for id in &fv.content {
-                        if lookup_rule(&id.value).is_none() {
+                    // The aliases are resolved by the YAML layer, but for one inside the node of its own anchor, which
+                    // v2 resolves here, and whose value as an item is its name
+                    let target = doc.alias_target(fv);
+                    for id in &target.as_deref().unwrap_or(fv).content {
+                        let value = if id.kind == Kind::Alias { &id.alias } else { &id.value };
+                        if lookup_rule(value).is_none() {
                             return Err(format!(
                                 "unknown rule ID {} in \"fix.rules\" at line {}, column {}{}",
-                                go_quote(&id.value),
+                                go_quote(value),
                                 id.line,
                                 id.column,
-                                suggest_rule_id(&id.value)
+                                suggest_rule_id(value)
                             ));
                         }
                     }

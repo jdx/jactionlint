@@ -305,7 +305,7 @@ pub fn migrate_config(input: &str) -> Result<(String, Vec<String>), String> {
         return Ok((input.to_string(), Vec::new()));
     };
     let mut legacy = LegacyConfig::default();
-    let mut ctor = Ctor::default();
+    let mut ctor = Ctor::for_document(&doc.root);
     decode_legacy(&mut ctor, top, &mut legacy);
     ctor.result().map_err(|e| e.replace('\n', " "))?;
     let entries = legacy.entries()?;
