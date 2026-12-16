@@ -278,14 +278,20 @@ impl Started {
             let (ctx, finished) = (ctx.clone(), finished.clone());
             spawn_thread("sandbox-cancel", move || watch(&ctx, pid, || finished.load(Ordering::SeqCst)))
         };
-        let reason = status();
-        let st = match watcher {
-            Ok(_) => self.child.wait(),
-            // Without a thread to watch the context, this one does it while it polls the command.
+        let (st, reason) = match watcher {
+            Ok(_) => {
+                let reason = status();
+                (self.child.wait(), reason)
+            }
+            // Without a thread to watch the context, this one does it while it polls the command, and asks for the
+            // status only once the command has ended: `status` can block until then (the Linux helper reports only
+            // when it starts the command or exits), and a deadline must not wait for it. The status of a command
+            // that has ended is all written, so it no longer blocks.
             Err(_) => {
                 let child = &mut self.child;
                 watch(ctx, pid, || !matches!(child.try_wait(), Ok(None)));
-                child.wait()
+                let st = child.wait();
+                (st, status())
             }
         };
         finished.store(true, Ordering::SeqCst);
@@ -510,6 +516,40 @@ mod tests {
         FAIL_THREAD.with(|n| n.set(None));
         assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    }
+
+    /// Without the thread that watches the context, a deadline still ends a command whose sandbox has not reported
+    /// its start: the status of the Linux helper only comes when the helper starts the command or exits, and a helper
+    /// that hangs must not hold the run past its deadline.
+    #[test]
+    fn failed_watcher_start_cancels_before_the_status() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        let (mut r, w) = io::pipe().unwrap();
+        let fd = w.as_raw_fd();
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "exec sleep 5"]);
+        set_process_group(&mut cmd);
+        // SAFETY: fcntl is async-signal-safe; the child keeps the write end, as the helper keeps its status pipe
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::fcntl(fd, libc::F_SETFD, 0);
+                Ok(())
+            });
+        }
+        let mut started = Started::spawn(&mut cmd, Io::default()).unwrap();
+        drop(w);
+        let ctx = Context::background().with_timeout(Duration::from_millis(100));
+        FAIL_THREAD.with(|n| n.set(Some("sandbox-cancel")));
+        let start = Instant::now();
+        let st = started.wait(&ctx, move || {
+            let mut b = String::new();
+            let _ = r.read_to_string(&mut b);
+            b
+        });
+        FAIL_THREAD.with(|n| n.set(None));
+        assert_eq!(exit_status(st.map(|(s, _)| s)).unwrap(), 128 + libc::SIGTERM);
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }
 
     /// A policy's `env` is the whole environment of the command, even when it is empty: the command inherits nothing
