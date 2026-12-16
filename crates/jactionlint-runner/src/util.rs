@@ -98,17 +98,19 @@ pub(crate) fn rel(basepath: &str, targ: &str) -> Option<String> {
     Some(out.join("/"))
 }
 
-/// `inDir`: whether `p` is `root` or inside it, lexically.
+/// `inDir`: whether `p` is `root` or inside it, lexically. filepath.Rel of the platform, as in v2: on Windows `\`
+/// separates too and the volumes are compared without regard to case.
 pub(crate) fn in_dir(root: &str, p: &str) -> bool {
-    match rel(root, p) {
-        Some(r) => r != ".." && !r.starts_with("../"),
+    use jactionlint_config::gopath;
+    match gopath::rel(root, p) {
+        Some(r) => r != ".." && !r.starts_with(&format!("..{}", gopath::SEPARATOR)),
         None => false,
     }
 }
 
-/// `filepath.EvalSymlinks` of a path that exists: the real path.
+/// `filepath.EvalSymlinks` of a path that exists: the real path (not a verbatim one on Windows).
 pub(crate) fn eval_symlinks(p: &str) -> Option<String> {
-    std::fs::canonicalize(p).ok().map(|r| r.to_string_lossy().into_owned())
+    jactionlint_config::gopath::eval_symlinks(p).ok()
 }
 
 /// `userHome`: `os.UserHomeDir`, or "".

@@ -19,9 +19,7 @@ use crate::job::{JobRun, StepResult};
 use crate::printer::Label;
 use crate::rundir::copy_entry;
 use crate::step::{Effects, Emit, github_str};
-use crate::util::{
-    base, clean, dir, equal_fold, in_dir, is_abs, join2, lower, os_text, path_error, rel as filepath_rel, trim_space,
-};
+use crate::util::{dir, equal_fold, in_dir, join2, lower, os_text, path_error, rel as filepath_rel, trim_space};
 
 /// `shim`: runs a step in place of an action. None (Go's `handled == false`) when it cannot do what the inputs ask,
 /// and then the real action runs.
@@ -113,31 +111,33 @@ fn short_sha(s: &str) -> &str {
 /// `artifactCounter`.
 static ARTIFACT_COUNTER: AtomicI64 = AtomicI64::new(0);
 
-/// `filepath.EvalSymlinks`, with Go's error text.
+/// `filepath.EvalSymlinks`, with Go's error text (and not a verbatim path on Windows).
 fn eval_symlinks(p: &str) -> Result<String, String> {
-    std::fs::canonicalize(p).map(|r| r.to_string_lossy().into_owned()).map_err(|e| path_error("lstat", p, &e))
+    jactionlint_config::gopath::eval_symlinks(p).map_err(|e| path_error("lstat", p, &e))
 }
 
 /// `resolveInside`: resolves symlinks in p (relative to root) and reports an error when the result is not under root.
-/// The runner uses it before it reads or writes a path that a step could have turned into a link.
+/// The runner uses it before it reads or writes a path that a step could have turned into a link. The paths are
+/// those of `path/filepath` on the platform, as in v2: on Windows `\` separates too.
 pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
-    let p = if is_abs(p) { clean(p) } else { join2(root, p) };
+    use jactionlint_config::gopath;
+    let p = if gopath::is_abs(p) { gopath::clean(p) } else { gopath::join(&[root, p]) };
     let real_root = eval_symlinks(root)?;
     // resolve the longest existing prefix, then append the rest
-    let (mut existing, mut rest) = (p.clone(), String::new());
+    let mut existing = p.clone();
     loop {
         if std::fs::symlink_metadata(&existing).is_ok() {
             break;
         }
-        let parent = dir(&existing);
+        let parent = gopath::dir(&existing);
         if parent == existing {
             break;
         }
-        rest = join2(&base(&existing), &rest);
         existing = parent;
     }
+    let rest = gopath::rel(&existing, &p).unwrap_or_default();
     let real_existing = eval_symlinks(&existing)?;
-    let full = join2(&real_existing, &rest);
+    let full = gopath::join(&[&real_existing, &rest]);
     if !in_dir(&real_root, &full) {
         return Err(format!("{p} resolves outside the workspace (a symlink?)"));
     }
@@ -496,7 +496,7 @@ fn copy_file(src: &str, real_root: &str, dst: &str) -> Result<(), String> {
         let mode = input.metadata().map(|m| m.permissions().mode() & 0o777).unwrap_or(0) | 0o600;
         let Some(r) = filepath_rel(real_root, dst) else { return Err(format!("{dst} is not under {real_root}")) };
         crate::util::BeneathDir::open(real_root, &dir(&r), true)
-            .and_then(|d| d.create_file(&base(&r), mode, false))
+            .and_then(|d| d.create_file(&crate::util::base(&r), mode, false))
             .map_err(|e| path_error("open", dst, &e))?
     };
     #[cfg(not(unix))]
