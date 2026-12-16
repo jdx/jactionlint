@@ -272,6 +272,70 @@ jobs:
     assert!(escaped.is_err(), "the probe of node ran outside the sandbox and wrote {escaped:?}\n{out}");
 }
 
+/// The timeout-minutes of a step that uses a JavaScript action bounds the whole step, as for a composite action: the
+/// pre and main scripts together, and the check of the version of node before them. Here pre and main each stay
+/// below the timeout, and the version check of the second action hangs.
+#[test]
+fn node_action_step_timeout() {
+    let _serial = one_at_a_time();
+    let Some(r) = action_repo(
+        "",
+        &[
+            ("act/action.yml", "name: n\nruns:\n  using: node20\n  pre: pre.js\n  main: main.js\n"),
+            ("stuck/action.yml", "name: s\nruns:\n  using: node20\n  main: main.js\n"),
+        ],
+    ) else {
+        return;
+    };
+    r.set_workflow(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - run: |
+          mkdir fakebin
+          cat > fakebin/node <<'EOF'
+          #!/bin/sh
+          if [ "$1" = --version ]; then
+            if [ -n "$STUCK" ]; then sleep 30; fi
+            echo v20.0.0
+          else
+            sleep 1
+            echo "the fake node ran ${1##*/}"
+          fi
+          EOF
+          chmod +x fakebin/node
+          echo "$PWD/fakebin" >> "$GITHUB_PATH"
+      - id: slow
+        uses: ./act
+        timeout-minutes: 0.025
+      - id: stuck
+        if: always()
+        uses: ./stuck
+        env:
+          STUCK: "1"
+        timeout-minutes: 0.02
+      - if: always()
+        run: echo "outcomes=${{ steps.slow.outcome }}/${{ steps.stuck.outcome }}"
+"#,
+    );
+    let start = Instant::now();
+    let out = r.must_run(1, &[]);
+    assert_has(
+        &out,
+        &[
+            "the fake node ran pre.js",
+            "timed out after 0.025 minutes",
+            "timed out after 0.02 minutes",
+            "outcomes=failure/failure",
+        ],
+        "output",
+    );
+    assert!(!out.contains("the fake node ran main.js"), "main went on past the timeout of the step:\n{out}");
+    assert!(start.elapsed() < Duration::from_secs(25), "{:?}\n{out}", start.elapsed());
+}
+
 /// `TestReusableWorkflow`.
 #[test]
 fn reusable_workflow() {

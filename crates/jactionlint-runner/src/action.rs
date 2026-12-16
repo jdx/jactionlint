@@ -602,7 +602,8 @@ impl JobRun {
                 }
                 let mut extra_read = vec![ra.dir.clone()];
                 extra_read.extend(probe_files(&[&ra.dir], &jr.step_writable()));
-                jr.launch(lab, Some(step), &pr, vec![bin, file], &jr.work, &extra_read, em.clone(), cx)
+                // no step: `cx` carries the deadline of the whole step already, which launch would start afresh
+                jr.launch(lab, None, &pr, vec![bin, file], &jr.work, &extra_read, em.clone(), cx)
             };
 
         let run = |jr: &mut JobRun,
@@ -638,8 +639,23 @@ impl JobRun {
             (res, true)
         };
 
+        // The timeout-minutes of the step bounds the step as a whole, as for a composite action: the check of the
+        // version of node, the pre script and the main script together. v2 starts a new one for pre and for main.
+        let timeout = crate::step::step_timeout(step);
+        let sctx = if timeout > std::time::Duration::ZERO { ctx.with_timeout(timeout) } else { ctx.clone() };
+        let timed_out = |res: StepResult| {
+            if timeout > std::time::Duration::ZERO
+                && sctx.err() == Some(crate::ctx::CtxError::DeadlineExceeded)
+                && !ctx.is_done()
+            {
+                let note = format!("timed out after {} minutes", eval::format_number(timeout.as_secs_f64() / 60.0));
+                return StepResult::of("failure", note);
+            }
+            res
+        };
         if !meta.pre.is_empty() {
-            let (res, ran) = run(self, &meta.pre, &meta.pre_if, "always()", n, emit, ctx, &mut state, &mut merged);
+            let (res, ran) = run(self, &meta.pre, &meta.pre_if, "always()", n, emit, &sctx, &mut state, &mut merged);
+            let res = if ran { timed_out(res) } else { res };
             if ran && res.outcome != "success" {
                 return (res, merged);
             }
@@ -647,7 +663,8 @@ impl JobRun {
         if meta.main.is_empty() {
             return (StepResult::of("failure", "the action has no runs.main"), merged);
         }
-        let (res, _) = run(self, &meta.main, "", "always()", n, emit, ctx, &mut state, &mut merged);
+        let (res, _) = run(self, &meta.main, "", "always()", n, emit, &sctx, &mut state, &mut merged);
+        let res = timed_out(res);
         // the post step is scheduled whether or not main succeeded, as the runner does, when main started
         if !meta.post.is_empty() {
             lock(&self.shared).posts.push(PostStep {
