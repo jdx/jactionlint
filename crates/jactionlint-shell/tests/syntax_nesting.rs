@@ -122,3 +122,25 @@ fn long_pipelines_are_an_error() {
         }
     });
 }
+
+/// The body of a here-document is read after the newline, where the blocks and links around its operator have
+/// closed, but it goes in the tree under the operator, so it nests from the operator's depth.
+#[test]
+fn here_document_bodies_nest_from_their_operator() {
+    fn body(n: usize) -> String {
+        format!("\n{}a{}\nEOF\n", "$(".repeat(n), ")".repeat(n))
+    }
+    type Shape = (&'static str, fn(usize) -> String, usize);
+    let shapes: &[Shape] = &[
+        ("in if", |n| format!("{}cat <<EOF{}{}", "if a; then ".repeat(n), "; fi".repeat(n), body(n)), 30),
+        ("in substitutions", |n| format!("{}cat <<EOF{}{}", "echo $(".repeat(n), ")".repeat(n), body(n)), 20),
+        ("before and in a block", |n| format!("{{ cat <<EOF{}; }}{}", " && a".repeat(8 * n), body(n)), 30),
+        ("in a pipe", |n| format!("{}cat <<EOF{}", "a | ".repeat(8 * n), body(n)), 30),
+    ];
+    on_small_stack(move || {
+        for &(name, make, min) in shapes {
+            // Each half of 40 levels is within the limit, both together are not.
+            check_shape(name, &make, 40, min);
+        }
+    });
+}

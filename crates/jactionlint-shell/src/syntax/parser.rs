@@ -188,6 +188,10 @@ pub(crate) struct PendingHdoc {
     id: usize,
     op: RedirOperator,
     pos: Pos,
+    /// [`Parser::nesting`] and [`Parser::links`] at the operator: the body is attached under the redirect, so it
+    /// nests as deep as the operator does, with the links of chains read after it, which wrap it.
+    nesting: usize,
+    links: usize,
 }
 
 /// The list of pending here-documents, a Go slice: truncating it and appending again overwrites the elements in
@@ -277,6 +281,8 @@ pub(crate) struct Parser<'a> {
     /// The depth of the deepest node, in units of [`NESTING_CHAIN`], of the tree which the innermost chain has read
     /// so far, with the links which wrap it: see [`Parser::chain`].
     pub(crate) peak: usize,
+    /// How many links of chains the parser has read, in units of [`NESTING_CHAIN`]: see [`PendingHdoc::nesting`].
+    links: usize,
 }
 
 /// How deep a script can nest: statements in statements, words in words, and arithmetic and test expressions in
@@ -353,6 +359,7 @@ impl<'a> Parser<'a> {
             lit_bs: Vec::new(),
             nesting: 0,
             peak: 0,
+            links: 0,
         }
     }
 
@@ -392,6 +399,7 @@ impl<'a> Parser<'a> {
             return false;
         }
         self.peak += NESTING_CHAIN;
+        self.links += NESTING_CHAIN;
         self.deeper(NESTING_CHAIN)
     }
 
@@ -459,12 +467,18 @@ impl<'a> Parser<'a> {
             if i > 0 && self.r == rune_of('\n') {
                 self.rune();
             }
+            // The body is read after the newline, where the blocks and substitutions around the operator have
+            // closed, but it goes in the tree under the operator: it nests from there, and the links read since may
+            // have wrapped the operator (or not: counting them all errs on the safe side).
+            let saved = self.nesting;
+            self.nesting = self.nesting.max(r.nesting + (self.links - r.links));
             let body = if quoted {
                 self.quoted_hdoc_word()
             } else {
                 self.next();
                 self.get_word()
             };
+            self.nesting = saved;
             self.hdoc_bodies[r.id] = body;
             if let Some(Some(stop)) = self.hdoc_stops.last() {
                 let text = format!("unclosed here-document {}", q(&super::lexer::lossy(stop)));
@@ -1368,7 +1382,7 @@ impl<'a> Parser<'a> {
                 let id = self.hdoc_bodies.len();
                 self.hdoc_bodies.push(None);
                 self.hdoc_words.push((Vec::new(), false));
-                self.heredocs.push(PendingHdoc { id, op, pos: r.pos() });
+                self.heredocs.push(PendingHdoc { id, op, pos: r.pos(), nesting: self.nesting, links: self.links });
                 r.hdoc_id = id;
                 let word = self.follow_word_tok(op.token(), op_pos);
                 if let Some(w) = &word {

@@ -38,7 +38,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   blocks, `if`, `time`, `coproc` and substitutions, words in words, arithmetic and `[[ ]]` expressions) is a parse
   error, "the script is nested too deeply"; a chain of `&&`, `||`, `|`, `elif` or arithmetic operators counts a
   level for every 8 links. A link of `&&`, `||`, `|` or a left-associative arithmetic operator also makes everything
-  before it in the chain deeper, so chains wrapped in chains (`{ a && a; } && a`, `1*1+1`) add up. mvdan.cc/sh has
+  before it in the chain deeper, so chains wrapped in chains (`{ a && a; } && a`, `1*1+1`) add up. The body of a
+  here-document nests from its `<<` operator, with the links read after the operator on its line. mvdan.cc/sh has
   no limit, and in a debug build about 130 levels, or a pipeline of 2,000 commands, overflowed the 2 MiB stack of a
   thread.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
