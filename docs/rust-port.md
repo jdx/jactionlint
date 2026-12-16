@@ -107,7 +107,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   the names in the script for a new variable, and does not read a variable which the script may assign (a word
   followed by `=`, `+=`, `[` or `:=`, or written without `$`, as after `read` or `export`) in place of the expression:
   not a variable of the step's `env:` set from it, not the variable of `${{ env.NAME }}`, and not a default variable
-  such as `GITHUB_HEAD_REF`. It defines a new variable instead (`ISSUE_TITLE_2`, `ENV_NAME`, `HEAD_REF`).
+  such as `GITHUB_HEAD_REF`. It defines a new variable instead (`ISSUE_TITLE_2`, `ENV_NAME`, `HEAD_REF`). For
+  `${{ env.NAME }}` it does so only when the step's `env:` does not set `NAME`: a value of an `env:` cannot read the
+  other variables of it, so the new variable would read the `NAME` of the job or the workflow. Then it makes no fix and
+  says why (`needs-judgment`).
 - **The template-injection fix and aliases.** v2 edits a step's `env:` and script where they are written, also when
   an alias repeats them elsewhere: for a step with `env: &shared`, its safe fix adds `ISSUE_TITLE` to the mapping,
   and a later step with `env: *shared` and `echo "${ISSUE_TITLE:-keep}"` then prints the issue title. The same

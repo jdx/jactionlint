@@ -775,10 +775,18 @@ fn template_injection_fixes() {
             "      - run: |\n          read -r T\n          echo \"${ISSUE_TITLE}\"\n        env:\n          ISSUE_TITLE: ${{ github.event.issue.title }}\n          T: ${{ github.event.issue.title }}\n",
             "",
         ),
+        // ${{ env.TITLE }} in a new variable of the step's env: would not read the TITLE of that env:, which the
+        // script reads
         (
-            "an env variable the script assigns",
+            "an env variable of the step the script assigns",
             "      - run: |\n          TITLE=x\n          echo \"${{ env.TITLE }}\"\n        env:\n          TITLE: ${{ github.event.issue.title }}\n",
-            "      - run: |\n          TITLE=x\n          echo \"${ENV_TITLE}\"\n        env:\n          ENV_TITLE: ${{ env.TITLE }}\n          TITLE: ${{ github.event.issue.title }}\n",
+            "      - run: |\n          TITLE=x\n          echo \"${{ env.TITLE }}\"\n        env:\n          TITLE: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "an env variable of the step the script assigns, set from another one",
+            "      - run: |\n          TITLE=x\n          echo \"${{ env.TITLE }}\"\n        env:\n          T2: ${{ env.TITLE }}\n          TITLE: ${{ github.event.issue.title }}\n",
+            "      - run: |\n          TITLE=x\n          echo \"${{ env.TITLE }}\"\n        env:\n          T2: ${{ env.TITLE }}\n          TITLE: ${{ github.event.issue.title }}\n",
             "",
         ),
         (
@@ -803,6 +811,39 @@ fn template_injection_fixes() {
             assert!(e.fix.is_none(), "{name}: a fix remains after fixing: {e:?}");
             assert_ne!(e.kind, "syntax-check", "{name}: fixed workflow does not parse: {e:?}");
         }
+    }
+}
+
+/// A value of the step's `env:` cannot read the other variables of that `env:`: `${{ env.TITLE }}` moved into a new
+/// variable there reads the `TITLE` of the job. The fix moves it when only the job sets `TITLE`, and says why it does
+/// not when the step sets it too.
+#[test]
+fn template_injection_fix_of_an_env_variable_the_script_assigns() {
+    let job = |step_env: &str, script: &str| {
+        format!(
+            "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    env:\n      TITLE: ${{{{ github.event.issue.title }}}}\n    steps:\n      - run: |\n          TITLE=x\n          {script}\n{step_env}"
+        )
+    };
+    let src = job("", "echo \"${{ env.TITLE }}\"");
+    let (out, _) = fix_all(Some(ti_config()), &src, FixMode::Safe);
+    assert_eq!(out, job("        env:\n          ENV_TITLE: ${{ env.TITLE }}\n", "echo \"${ENV_TITLE}\""));
+
+    let step_env = "        env:\n          TITLE: ${{ github.event.issue.body }}\n";
+    let src = job(step_env, "echo \"${{ env.TITLE }}\"");
+    for mode in [FixMode::Safe, FixMode::Unsafe] {
+        let (out, _) = fix_all(Some(ti_config()), &src, mode);
+        assert_eq!(out, src, "the step sets TITLE");
+    }
+    let left: Vec<_> = lint_with_config(Some(ti_config()), &src)
+        .into_iter()
+        .filter(|e| e.id == "template-injection" && e.message.contains("env.TITLE"))
+        .collect();
+    assert!(!left.is_empty(), "the expression is not reported");
+    for e in left {
+        assert!(
+            e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::NeedsJudgment),
+            "the expression has a fix or no reason: {e:?}"
+        );
     }
 }
 

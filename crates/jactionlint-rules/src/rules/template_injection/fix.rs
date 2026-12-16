@@ -164,6 +164,12 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
                     continue;
                 }
                 name
+            } else if c.path[0] == "env" && step_env_may_set(step.env.as_ref(), &c.path) {
+                // A value of the step's env: cannot read the other variables of that env:, so the expression moved
+                // there reads the variable of the job or the workflow, not the one of the step that the script sees.
+                // Not in v2, which reads the variable of the shell even when the script assigns it.
+                plan.why(c.span.start, NoFixCode::NeedsJudgment, "the script assigns the variable of the env context that the expression reads, and the env: of the step sets it, where a new variable could not read it. read the value into a variable of another name at the start of the script by hand");
+                continue;
             } else {
                 let key = go_to_lower(&c.text);
                 match defined.get(&key) {
@@ -247,6 +253,20 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
         }
     }
     plan
+}
+
+/// The `env:` of the step sets, or may set, a variable that the reference to the env context (`env` or `env.NAME`)
+/// reads. The values of an `env:` read the env context of the level above it, without the variables of that `env:`.
+fn step_env_may_set(env: Option<&Env>, path: &[String]) -> bool {
+    let Some(env) = env else { return false };
+    if env.dynamic() {
+        return true;
+    }
+    let vars = env.vars.as_ref();
+    match path.get(1) {
+        Some(name) => vars.is_some_and(|v| v.contains_key(&go_to_lower(name))),
+        None => vars.is_some_and(|v| !v.is_empty()),
+    }
 }
 
 /// `envKeySpelling`: the key of the env: entry which defines the variable for the step, spelled as it is written, or
