@@ -1,6 +1,6 @@
 [package]
 name = "jactionlint-wasm"
-# Never published: it is the playground of the documentation site, built by `mise run docs:wasm-rust`
+# Never published: it is the playground of the documentation site, built by `mise run docs:wasm`
 version = "0.0.0"
 publish = false
 description = "The playground of jactionlint: the linter compiled to WebAssembly"

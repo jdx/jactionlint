@@ -62,7 +62,7 @@ Find the row of your change, run its commands and commit the files that they rew
 | A runner label, its provider or its retirement | Edit `crates/jactionlint-data/src/runner_labels_data.rs`, then `cargo test -p jactionlint-data` | Nothing is generated |
 | Check or refresh the upstream runner schemas | `mise run schema-pin [COMMIT]` followed by `cargo test -p jactionlint --test schema_conformance` | `testdata/schema/runner/`. Dispatch `schema-pin.yaml` manually if you want it to open a pull request. |
 | `man/jactionlint.1.ronn` | `mise run man` | `man/jactionlint.1`, which git ignores: see [Build the manual](../CONTRIBUTING.md#build-the-manual) |
-| The Rust code of the playground (`crates/jactionlint-wasm`) | `mise run docs:wasm` and `mise run docs:test` | `docs/public/playground-rust/`, which git ignores, and the playground tests |
+| The Rust code of the playground (`crates/jactionlint-wasm`) | `mise run docs:wasm` and `mise run docs:test` | `docs/public/playground/`, which git ignores, and the playground tests |
 | `scripts/download-jactionlint.bash` | `./scripts/test-download-jactionlint.bash` | Nothing: the test downloads real releases. The workflow `download.yaml` runs it on three operating systems. |
 | A workflow or `.github/dependabot.yml` of this repository | `hk check --all -S jactionlint` | The check that the files pass the default profile |
 
@@ -75,7 +75,7 @@ These files have no README of their own.
 | `action.bash` | The step of the action `jdx/jactionlint` (`action.yml`) that builds the command line from the `JACTIONLINT_*` environment variables and runs jactionlint. The workflow `action.yaml` tests it. |
 | `binary-to-wheel.py` | Puts a release binary into a Python wheel for PyPI, in the layout of the wheels of v2. The `wheels` job of `release-v3.yaml` runs it: see [Wheels and PyPI](../CONTRIBUTING.md#wheels-and-pypi). |
 | `build-man.bash` | Builds `man/jactionlint.1` from `man/jactionlint.1.ronn`: `mise run man`. [Build the manual](../CONTRIBUTING.md#build-the-manual) has the details, including why it stops in a git worktree. |
-| `build-wasm-rust.bash` | Builds the playground from `crates/jactionlint-wasm` for `wasm32-unknown-unknown` and writes the module and its wasm-bindgen glue into `docs/public/playground-rust/`. `mise run docs:wasm` runs it, and the tasks `docs:dev`, `docs:build` and `docs:test` depend on it. |
+| `build-wasm.bash` | Builds the playground from `crates/jactionlint-wasm` for `wasm32-unknown-unknown` and writes the module and its wasm-bindgen glue into `docs/public/playground/`. `mise run docs:wasm` runs it, and the tasks `docs:dev`, `docs:build` and `docs:test` depend on it. |
 | `download-jactionlint.bash` | The download script for users: `bash scripts/download-jactionlint.bash [[VERSION] DIR]` puts the `jactionlint` executable of a release into `DIR` (default: the current directory). The environment variables `JACTIONLINT_REPO` and `JACTIONLINT_NAME` choose another repository and executable name. `JACTIONLINT_TOKEN` sets a GitHub token for the download request. The release updates its default version after each release and runs it as a check. |
 | `homebrew-cask.bash` | Writes the Homebrew cask `Casks/jactionlint.rb` of a release from its checksums file: `bash scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS`. The release runs it. |
 | `test-download-jactionlint.bash` | The test of the download script, which downloads real releases. The workflow `download.yaml` runs it. |

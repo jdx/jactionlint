@@ -1,9 +1,9 @@
 //! The playground of jactionlint: the linter compiled to WebAssembly (`wasm32-unknown-unknown`), with the JavaScript
-//! glue of wasm-bindgen. It is the Rust counterpart of playground/main.go, which builds the Go playground of v2; the
-//! page loads one or the other (docs/.vitepress/theme/playground/wasm.ts).
+//! glue of wasm-bindgen. It replaces playground/main.go, which built the Go playground of v2; the page loads it in
+//! docs/.vitepress/theme/playground/wasm.ts.
 //!
-//! `mise run docs:wasm-rust` builds it into docs/public/playground-rust. The page calls [`lint`] with the text of the
-//! editor and gets the findings as JSON, the fields of `encodeErrorAsMap` in main.go.
+//! `mise run docs:wasm` builds it into docs/public/playground. The page calls [`lint`] with the text of the editor
+//! and gets the findings as JSON, the fields of `encodeErrorAsMap` in the main.go of v2.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
