@@ -269,7 +269,9 @@ fn repository_mode_finds_dependabot() {
         let root = dependabot_project(&format!("dependabot-repo-{name}"), &[(name, BROKEN)], "");
         let (errs, out) = lint_repo(&root, LinterOptions::default());
         assert_eq!(errs.len(), 1, "{errs:?}");
-        let want = format!(".github/{name}");
+        // The path relative to the working directory, with the separator of the OS as v2 prints it
+        // (`filepath.Join(".github", name)` in the Go test)
+        let want = Path::new(".github").join(name).to_string_lossy().into_owned();
         let e = &errs[0];
         assert!(e.filepath == want && e.id == "dependabot-syntax" && e.line == 7 && e.column == 7, "{e:?}");
         assert!(out.contains(&format!("{want}:7:7: unexpected key \"dayy\"")), "{out}");
@@ -360,7 +362,12 @@ fn ignores() {
 fn text_output() {
     let root = dependabot_project("dependabot-text", &[("dependabot.yml", BROKEN)], "");
     let (_, out) = lint_repo(&root, LinterOptions::default());
-    let want = ".github/dependabot.yml:7:7: unexpected key \"dayy\" for \"schedule\" section. expected one of \"cronjob\", \"day\", \"interval\", \"time\", \"timezone\" [dependabot-syntax]\n  |\n7 |       dayy: monday\n  |       ^~~~~\n";
+    // `.github\dependabot.yml` on Windows, as v2 prints it
+    let file = Path::new(".github").join("dependabot.yml");
+    let want = format!(
+        "{}:7:7: unexpected key \"dayy\" for \"schedule\" section. expected one of \"cronjob\", \"day\", \"interval\", \"time\", \"timezone\" [dependabot-syntax]\n  |\n7 |       dayy: monday\n  |       ^~~~~\n",
+        file.display()
+    );
     assert_eq!(out, want);
 }
 
