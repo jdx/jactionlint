@@ -786,6 +786,20 @@ mod tests {
         assert_eq!(remaining(&src), [10]);
     }
 
+    /// A byte order mark before the first key does not hide it: the comment on a trigger still covers `on`, as in
+    /// v2, whose YAML reader skips the mark.
+    #[test]
+    fn byte_order_mark() {
+        let src = "on:\n  pull_request_target: # zizmor: ignore[dangerous-triggers]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi # zizmor: ignore[template-injection]\n";
+        let scopes = |src: &str| -> Vec<Vec<ZizmorScope>> {
+            parse_zizmor_ignores(src).into_iter().map(|(ig, _)| ig.scopes).collect()
+        };
+        let want = scopes(src);
+        assert_eq!(want[0].len(), 1);
+        assert_eq!((want[0][0].start, want[0][0].end), (1, 2));
+        assert_eq!(scopes(&format!("\u{feff}{src}")), want);
+    }
+
     #[test]
     fn multi_line_region() {
         let ig = InlineIgnore { comment_line: 4, ..Default::default() };

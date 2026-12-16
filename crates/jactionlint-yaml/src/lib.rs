@@ -408,8 +408,11 @@ pub fn decode_first_document(b: &[u8]) -> Result<String, YamlError> {
     Ok(text)
 }
 
-/// [`load`] with the parser of yaml.v4.
+/// [`load`] with the parser of yaml.v4. A byte order mark at the start is no part of the text: yaml.v4's reader
+/// skips it before the scanner reads, without moving the marks. [`decode`] drops it too, but callers which read the
+/// raw text of a file (the zizmor ignores) keep it.
 fn load_reading(src: &str) -> Result<Document, YamlError> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let chars: Vec<char> = src.chars().collect();
     compose(&mut libyaml::Parser::new(&chars))
 }
@@ -1249,6 +1252,18 @@ d: e
             let want = load(without).err().map(|e| (e.message, e.line, e.column));
             assert_eq!(got, want, "{with_tab:?}");
         }
+    }
+
+    /// A byte order mark at the start is skipped as yaml.v4's reader skips it, without moving the positions.
+    #[test]
+    fn byte_order_mark() {
+        let d = load("\u{feff}on: push\njobs: {}\n").unwrap();
+        let keys: Vec<(&str, usize, usize)> =
+            d.root.content[0].content.iter().step_by(2).map(|n| (n.value.as_str(), n.line, n.column)).collect();
+        assert_eq!(keys, [("on", 1, 1), ("jobs", 2, 1)]);
+        let with = load("\u{feff}a: [b\n").unwrap_err();
+        let without = load("a: [b\n").unwrap_err();
+        assert_eq!((with.message, with.line, with.column), (without.message, without.line, without.column));
     }
 
     /// A tab which only separates tokens is no part of any value.
