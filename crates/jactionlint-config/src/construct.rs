@@ -104,6 +104,8 @@ fn tag_of(n: &Node) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct Ctor {
     pub errors: Vec<String>,
+    /// The error which stopped the decode (`Fail`), which yaml.v4 returns alone instead of the collected errors.
+    pub failed: Option<String>,
 }
 
 impl Ctor {
@@ -430,30 +432,32 @@ pub(crate) enum Any {
 }
 
 impl Ctor {
-    /// Decodes into `any`. Like yaml.v4, a mapping whose keys are all strings is a `map[string]any`.
+    /// Decodes into `any`. Like yaml.v4, a mapping whose keys are all strings is a `map[string]any`, and the
+    /// mappings of a merge key (`<<: {a: 1}`, `<<: [*a, *b]`) add their entries to the mapping which has it.
     pub fn any(&mut self, n: &Node) -> Any {
         match n.kind {
             Kind::Sequence => Any::Seq(n.content.iter().map(|c| self.any(c)).collect()),
             Kind::Mapping => {
-                if !self.unique_keys(n) {
+                let string_keys = n
+                    .content
+                    .chunks(2)
+                    .filter(|p| p.len() == 2)
+                    .all(|p| p[0].kind == Kind::Scalar && matches!(p[0].tag.as_str(), "!!str" | "!!merge" | ""));
+                let mut m: Vec<(Any, Any)> = Vec::new();
+                if !self.mapping_entries(n, string_keys, &mut m, false) {
                     return Any::Null;
                 }
-                let pairs: Vec<_> = n.content.chunks(2).filter(|p| p.len() == 2).collect();
-                let string_keys = pairs
-                    .iter()
-                    .all(|p| p[0].kind == Kind::Scalar && matches!(p[0].tag.as_str(), "!!str" | "!!merge" | ""));
                 if string_keys {
-                    let mut m: Vec<(String, Any)> = Vec::new();
-                    for p in pairs {
-                        let v = self.any(&p[1]);
-                        match m.iter_mut().find(|(k, _)| *k == p[0].value) {
-                            Some(e) => e.1 = v,
-                            None => m.push((p[0].value.clone(), v)),
-                        }
-                    }
-                    Any::StrMap(m)
+                    Any::StrMap(
+                        m.into_iter()
+                            .map(|(k, v)| match k {
+                                Any::Str(k) => (k, v),
+                                k => (k.go_v(), v),
+                            })
+                            .collect(),
+                    )
                 } else {
-                    Any::NonStrMap(pairs.iter().map(|p| (self.any(&p[0]), self.any(&p[1]))).collect())
+                    Any::NonStrMap(m)
                 }
             }
             _ => match scalar(n) {
@@ -465,6 +469,65 @@ impl Ctor {
                 Scalar::Str(s) => Any::Str(s),
                 Scalar::Timestamp(s) => Any::Timestamp(s),
             },
+        }
+    }
+}
+
+impl Ctor {
+    /// The key of an entry of a mapping decoded into `any`: the text of a scalar in a `map[string]any`.
+    fn any_key(&mut self, k: &Node, string_keys: bool) -> Any {
+        if string_keys && k.kind == Kind::Scalar { Any::Str(k.value.clone()) } else { self.any(k) }
+    }
+
+    /// `mapping` and `merge` of yaml.v4 for a mapping decoded into `any`: adds the entries of the mapping to `out`,
+    /// then those of the mappings of its merge key. When `merging`, a key already in `out` keeps its value, so the
+    /// keys of the mapping which has the merge key and the mappings merged first win. False when the keys of the
+    /// mapping are not unique or the decode failed.
+    fn mapping_entries(&mut self, n: &Node, string_keys: bool, out: &mut Vec<(Any, Any)>, merging: bool) -> bool {
+        if !self.unique_keys(n) {
+            return false;
+        }
+        let mut merge = None;
+        for p in n.content.chunks(2).filter(|p| p.len() == 2) {
+            if p[0].kind == Kind::Scalar && p[0].tag == "!!merge" {
+                merge = Some(&*p[1]);
+                continue;
+            }
+            let k = self.any_key(&p[0], string_keys);
+            let i = out.iter().position(|(e, _)| *e == k);
+            if merging && i.is_some() {
+                continue;
+            }
+            let v = self.any(&p[1]);
+            match i {
+                Some(i) => out[i].1 = v,
+                None => out.push((k, v)),
+            }
+        }
+        let Some(merge) = merge else { return self.failed.is_none() };
+        let want_map = |c: &mut Ctor, m: &Node| {
+            c.failed.get_or_insert_with(|| {
+                format!(
+                    "go-yaml load error in constructor at L{}.C{}: map merge requires map or sequence of maps as the value",
+                    m.line, m.column
+                )
+            });
+            false
+        };
+        match merge.kind {
+            Kind::Mapping => self.mapping_entries(merge, string_keys, out, true),
+            Kind::Sequence => {
+                for m in &merge.content {
+                    if m.kind != Kind::Mapping {
+                        return want_map(self, m);
+                    }
+                    if !self.mapping_entries(m, string_keys, out, true) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => want_map(self, merge),
         }
     }
 }

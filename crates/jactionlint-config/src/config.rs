@@ -228,10 +228,16 @@ impl RuleConfig {
                         }
                         continue;
                     }
+                    // `v.Decode(&val)`: the error which stopped it is located at the rule, and the errors it
+                    // collected are added to those of the config
                     let mut inner = Ctor::default();
                     let val = inner.any(v);
-                    if let Err(e) = inner.result() {
+                    if let Some(e) = inner.failed {
                         c.custom_error(n, e);
+                        return RuleConfig::default();
+                    }
+                    if !inner.errors.is_empty() {
+                        c.errors.extend(inner.errors);
                         return RuleConfig::default();
                     }
                     match out.raw.iter_mut().find(|(name, _)| *name == k.value) {

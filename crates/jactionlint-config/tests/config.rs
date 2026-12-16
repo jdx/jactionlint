@@ -78,6 +78,51 @@ fn parse_errors() {
     }
 }
 
+/// The values of the options are decoded into `any`, where yaml.v4 expands merge keys
+#[test]
+fn merge_keys_in_rule_options() {
+    let policies = |src: &str| match parse_config(src.as_bytes()).map(|c| c.rule_option("unpinned-uses", "policies")) {
+        Ok(Some(OptionValue::StringMap(m))) => Ok(m.into_iter().collect::<Vec<_>>()),
+        Ok(v) => panic!("{src:?}: {v:?}"),
+        Err(e) => Err(e),
+    };
+    let pairs = |p: &[(&str, &str)]| p.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    for (src, want) in [
+        ("rules: {unpinned-uses: {policies: {<<: {\"actions/*\": any}}}}\n", &[("actions/*", "any")][..]),
+        // the keys of the mapping and of the mappings merged first win
+        (
+            "rules:\n  unpinned-uses:\n    policies:\n      \"x/*\": any\n      <<: [{\"x/*\": ref-pin, \"y/*\": any}, {\"y/*\": ref-pin, \"z/*\": hash-pin}]\n",
+            &[("x/*", "any"), ("y/*", "any"), ("z/*", "hash-pin")],
+        ),
+        ("rules: {unpinned-uses: {policies: {<<: {<<: {\"a/*\": any}, \"a/*\": ref-pin}}}}\n", &[("a/*", "ref-pin")]),
+        ("rules: {unpinned-uses: {policies: {!!merge m: {\"a/*\": any}}}}\n", &[("a/*", "any")]),
+        ("rules: {unpinned-uses: {policies: {<<: {1: any}}}}\n", &[("1", "any")]),
+    ] {
+        assert_eq!(policies(src), Ok(pairs(want)), "{src:?}");
+    }
+    for (src, want) in [
+        (
+            "rules: {unpinned-uses: {policies: {<<: 1}}}\n",
+            "yaml: construct errors: line 1: go-yaml load error in constructor at L1.C40: map merge requires map or sequence of maps as the value",
+        ),
+        (
+            "rules: {unpinned-uses: {policies: {<<: [1]}}}\n",
+            "yaml: construct errors: line 1: go-yaml load error in constructor at L1.C41: map merge requires map or sequence of maps as the value",
+        ),
+        (
+            "rules: {unpinned-uses: {policies: {<<: {\"a/*\": any}, <<: {\"b/*\": any}}}}\n",
+            "yaml: construct errors: line 1: mapping key \"<<\" already defined at line 1",
+        ),
+        // a quoted "<<" is a string
+        (
+            "rules: {unpinned-uses: {policies: {\"<<\": {\"a/*\": any}}}}\n",
+            "invalid value map[<<:map[a/*:any]] for option \"policies\" of rule \"unpinned-uses\" in \"rules\": the value of \"<<\" must be a string",
+        ),
+    ] {
+        assert_eq!(policies(src), Err(want.to_string()), "{src:?}");
+    }
+}
+
 #[test]
 fn assume_default_permissions() {
     assert_eq!(must("").assume_default_permissions, None);
