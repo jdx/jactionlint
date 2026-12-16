@@ -821,6 +821,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
   cancellation of the job.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
+- `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that
+  a step made with `mkfifo` blocked the run for ever, outside the timeout of the job.
 - Fetching actions and the network proxy check for cancellation between requests and reads, not during one. The
   status texts of HTTP errors are the standard reason phrases, and the texts of the errors of reqwest and serde are
   their own. The proxy passes on the bytes a client sends right after `CONNECT`, closes the connection after a

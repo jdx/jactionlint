@@ -41,7 +41,7 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
     }
     let mut all = Sha256::new();
     for f in &matched {
-        let Ok(mut fh) = std::fs::File::open(crate::util::join2(root, f)) else { continue };
+        let Some(mut fh) = open_regular(&crate::util::join2(root, f)) else { continue };
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
         let mut failed = false;
@@ -65,7 +65,7 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
 }
 
 /// Calls `f` with the slash-separated path of each regular file under the directory, in lexical order like
-/// `filepath.WalkDir`, skipping `.git` directories, symbolic links and what cannot be read.
+/// `filepath.WalkDir`, skipping `.git` directories, symbolic links, special files and what cannot be read.
 fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
     let dir = if rel.is_empty() { root.to_string() } else { crate::util::join2(root, rel) };
     let Ok(rd) = std::fs::read_dir(&dir) else { return };
@@ -81,12 +81,26 @@ fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
                 continue;
             }
             walk(root, &r, f);
-        } else if ft.is_symlink() {
-            continue;
-        } else {
+        } else if ft.is_file() {
+            // Only regular files: a named pipe a step made would block the read for ever, outside the
+            // cancellation of the job, and a device such as /dev/zero would never end (v2 reads them).
             f(&r);
         }
     }
+}
+
+/// Opens a file for reading only if it is a regular file. On Unix the open does not block and does not follow a
+/// symbolic link, so a named pipe put in the place of a file after the walk is skipped too.
+fn open_regular(path: &str) -> Option<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let fh = o.open(path).ok()?;
+    fh.metadata().ok()?.is_file().then_some(fh)
 }
 
 /// `hex.EncodeToString`.
@@ -123,6 +137,28 @@ mod tests {
         only.update(sum("two"));
         assert_eq!(hash_files(&d, &p(&["**/go.sum", "!a/**"])), Ok(hex(&only.finalize())), "negation");
         assert_eq!(hash_files(&d, &p(&["**/nothing"])), Ok(String::new()), "no match");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A named pipe under the workspace is not hashed: opening it would wait for ever for a writer.
+    #[cfg(unix)]
+    #[test]
+    fn test_hash_files_skips_fifo() {
+        let dir = std::env::temp_dir().join(format!("jal-hash-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "one").unwrap();
+        let fifo = std::ffi::CString::new(dir.join("pipe").to_string_lossy().into_owned()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let d = dir.to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(hash_files(&d, &["**".to_string()])));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("hashFiles blocked on a named pipe");
+        let mut want = Sha256::new();
+        want.update(Sha256::digest(b"one"));
+        assert_eq!(got, Ok(hex(&want.finalize())));
+        // The open itself refuses a pipe, for one put in the place of a file after the walk.
+        assert!(open_regular(&dir.join("pipe").to_string_lossy()).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
