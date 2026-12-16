@@ -360,10 +360,18 @@ static RE_SCRIPT_CHECKS_USER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("getCollaboratorPermissionLevel|getMembershipForUserInOrg|checkMembershipForUser|checkCollaborator|getMembershipForUser|getTeamMembershipForUserInOrg").unwrap()
 });
 
+static RE_PROCESS_EXIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"process\.exit\s*\(([^)]*)\)").unwrap());
+
+/// The script calls `process.exit` with a status that may not be 0. `process.exit(0)` and `process.exit()` end the
+/// step with success, so the job goes on. v2 counts any `process.exit`.
+fn exits_with_failure(script: &str) -> bool {
+    RE_PROCESS_EXIT.captures_iter(script).any(|c| !matches!(c[1].trim_matches(go_space), "" | "0"))
+}
+
 /// `isPermissionGate`: the step stops the job unless the user who started it, the author of the comment, has the
 /// right to write: an action that checks the permission and fails (not with `continue-on-error`, not with an option
 /// that turns the failure off), or a `github-script` that checks the permission or the membership of the user and
-/// throws. The step must always run.
+/// throws, fails or exits with a status that is not 0. The step must always run.
 pub fn is_permission_gate(s: &Step) -> bool {
     let Some(Exec::Action(e)) = &s.exec else { return false };
     if s.if_.is_some() || s.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
@@ -405,7 +413,7 @@ pub fn is_permission_gate(s: &Step) -> bool {
             if !RE_SCRIPT_CHECKS_USER.is_match(script) {
                 return false;
             }
-            script.contains("throw ") || script.contains("setFailed") || script.contains("process.exit")
+            script.contains("throw ") || script.contains("setFailed") || exits_with_failure(script)
         }
         _ => false,
     }

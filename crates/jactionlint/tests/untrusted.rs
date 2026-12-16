@@ -139,8 +139,8 @@ fn a_utf16_local_action_is_read() {
     assert_eq!(found, [(6, 15)], "{errs:?}");
 }
 
-/// `find` from above a checkout or a download in a subdirectory runs what it finds there, and an inline `awk` program
-/// that starts commands runs code. v2 counts neither (see "v3 differs from v2" in docs/rust-port.md).
+/// `find` from above a checkout or a download in a subdirectory runs what it finds there, and an inline `awk` or `sed`
+/// program that starts commands runs code. v2 counts neither (see "v3 differs from v2" in docs/rust-port.md).
 #[test]
 fn find_and_awk_run_code() {
     let lint = |cfg: &str, src: &str| -> Vec<String> {
@@ -160,6 +160,10 @@ fn find_and_awk_run_code() {
     assert_eq!(found(checkout("", r"find . -name '*.sh' -exec env sh {} \;")), ["8"]);
     assert_eq!(found(checkout("", r#"awk 'BEGIN { system("sh ./payload.sh") }'"#)), ["8"]);
     assert_eq!(found(checkout("", r"awk '{ print $1 }' data.txt")), [""; 0]);
+    assert_eq!(found(checkout("          path: pr\n", r#"awk 'BEGIN { system("sh pr/payload.sh") }'"#)), ["8"]);
+    assert_eq!(found(checkout("", "sed -n '1e sh ./payload.sh' input.txt")), ["8"]);
+    assert_eq!(found(checkout("", "sed -i 's/e/E/' input.txt")), [""; 0]);
+    assert_eq!(found(checkout("          path: pr\n", r"cd base && find . -exec sh {} \;")), [""; 0]);
 
     let artifact = |run: &str| {
         let src = format!(
@@ -169,4 +173,54 @@ fn find_and_awk_run_code() {
     };
     assert_eq!(found(artifact(r"find . -name '*.sh' -exec sh {} \;")), ["9"]);
     assert_eq!(found(artifact(r"find base -name '*.sh' -exec sh {} \;")), [""; 0]);
+}
+
+/// A step that validates the artifact holds back a later use only when it runs whenever that use runs and its failure
+/// stops the job first. v2 takes any step that validates for a check (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_check_of_an_artifact_must_run() {
+    let lint = |check: &str, use_if: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        if: github.event.workflow_run.conclusion == 'success'\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: sha256sum -c pr/checksums\n{check}      - run: bash pr/run.sh\n{use_if}"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_001, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    // the check always runs and stops the job
+    assert_eq!(lint("", ""), [""; 0]);
+    assert_eq!(lint("        if: success()\n", ""), [""; 0]);
+    assert_eq!(lint("        if: ${{ github.event.workflow_run.conclusion == 'success' }}\n", ""), [""; 0]);
+    assert_eq!(lint("        if: matrix.os == 'linux'\n", "        if: matrix.os == 'linux'\n"), [""; 0]);
+    // it may be skipped, it does not stop the job, or the use runs after its failure
+    assert_eq!(lint("        if: false\n", ""), ["9"]);
+    assert_eq!(lint("        if: matrix.os == 'linux'\n", ""), ["9"]);
+    assert_eq!(lint("        continue-on-error: true\n", ""), ["9"]);
+    assert_eq!(lint("", "        if: always()\n"), ["9"]);
+}
+
+/// A `github-script` that checks the permission of the user is a gate when it throws, fails or exits with a status
+/// that is not 0, not when it exits with success. v2 takes any `process.exit` (see "v3 differs from v2" in
+/// docs/rust-port.md).
+#[test]
+fn a_permission_check_that_exits_with_success_is_no_gate() {
+    let lint = |exit: &str| -> Vec<String> {
+        let src = format!(
+            "on: issue_comment\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/github-script@v7\n        with:\n          script: |\n            const {{ data }} = await github.rest.repos.getCollaboratorPermissionLevel({{ owner: context.repo.owner, repo: context.repo.repo, username: context.actor }});\n            if (!['admin', 'write'].includes(data.permission)) {{ {exit} }}\n      - id: pr\n        uses: xt0rted/pull-request-comment-branch@v3\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ steps.pr.outputs.head_sha }}}}\n      - run: make\n"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-checkout: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_002, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-checkout]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(lint("process.exit(1);"), [""; 0]);
+    assert_eq!(lint("process.exit(code);"), [""; 0]);
+    assert_eq!(lint("process.exit(0);"), ["15"]);
+    assert_eq!(lint("process.exit();"), ["15"]);
+    assert_eq!(lint("process.exit( 0 );"), ["15"]);
 }

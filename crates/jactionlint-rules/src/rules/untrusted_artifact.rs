@@ -3,11 +3,12 @@
 
 use jactionlint_core::gofmt::{go_quote, go_to_lower};
 use jactionlint_shell::runscript::Command;
-use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Workflow, contains_expression};
+use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, contains_expression};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
 use super::untrusted::code::{
-    command_runs_code, command_touches, find_runs_code_from, normalize_dir, step_workdir, under_dir, word_is_under,
+    ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
+    step_workdir, under_dir, word_is_under,
 };
 use super::untrusted::conditions::{condition_is_guard, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
@@ -17,7 +18,7 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::environment_gate::{EnvironmentGates, no_gate};
 use crate::support::helpers::refs_read;
 use crate::support::posture::{action_input, flatten_steps};
-use crate::support::refs::{expr_refs, webhook_events};
+use crate::support::refs::{calls_status_function, condition_exprs, expr_refs, webhook_events};
 use crate::support::run_context::analyze_run;
 
 /// `RuleUntrustedArtifact`: `workflow_run` workflows that download an artifact of the run that triggered them and
@@ -109,9 +110,15 @@ impl Pass for RuleUntrustedArtifact {
             if script_validates(s) {
                 continue;
             }
+            let mut checks = Vec::new();
             for later in &steps[i + 1..] {
                 if script_validates(later) {
-                    break; // everything from here on may rely on the check
+                    checks.push(later);
+                    continue;
+                }
+                // the steps from here on may rely on a check that runs before them and stops the job when it fails
+                if checks.iter().any(|c| check_holds(c, s, later)) {
+                    continue;
                 }
                 if condition_is_guard(later.if_.as_ref()) {
                     continue; // a step a maintainer has to allow does not use the artifact on its own
@@ -140,6 +147,32 @@ impl Pass for RuleUntrustedArtifact {
 }
 
 use super::untrusted::code::script_validates;
+
+/// The step `check`, which validates data, protects the later step `used` from the artifact of the download step `dl`:
+/// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
+/// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used`; it stops
+/// the job when it fails unless `continue-on-error` is set; and `used` is skipped after a failure unless its
+/// condition calls `always()`, `failure()` or `cancelled()`. v2 takes any step that validates for a check.
+fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
+    if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
+        return false;
+    }
+    if let Some(u) = &used.if_ {
+        let (exprs, ok) = condition_exprs(Some(u));
+        if ok && calls_status_function(&exprs, false) {
+            return false;
+        }
+    }
+    let Some(cond) = &check.if_ else { return true };
+    let norm = |s: &Str| {
+        let v = s.value.trim_matches(go_space);
+        let v = v.strip_prefix("${{").and_then(|v| v.strip_suffix("}}")).unwrap_or(v);
+        go_to_lower(&v.chars().filter(|c| !go_space(*c)).collect::<String>())
+    };
+    let c = norm(cond);
+    matches!(c.as_str(), "success()" | "always()" | "!cancelled()")
+        || [dl, used].iter().any(|s| s.if_.as_ref().is_some_and(|i| norm(i) == c))
+}
 
 /// `downloadOf`: the download of artifacts from another run that the step makes.
 fn download_of(s: &Step) -> Option<ArtifactDownload> {
@@ -306,12 +339,19 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
     let script = &analyzed.script;
     let under = |c: &Command| dl.prefixes.iter().any(|p| command_touches(c, p));
     let wd = step_workdir(s);
-    // find runs what it finds below where it looks, so it need not name the directory
-    let runs_from = |c: &Command| {
-        if c.name == "find" { dl.prefixes.iter().any(|p| find_runs_code_from(c, p, &wd)) } else { under(c) }
+    // find runs what it finds below where it looks, so it need not name the directory, and an inline program names it
+    // in the commands it starts
+    let runs_from = |c: &Command, dirs: &[String]| {
+        if c.name == "find" {
+            dl.prefixes.iter().any(|p| find_runs_code_from(c, p, dirs))
+        } else {
+            under(c) || dl.prefixes.iter().any(|p| inline_runs_code_from(c, p, dirs))
+        }
     };
     let mut in_dir = dl.prefixes.iter().any(|p| under_dir(&wd, p));
+    let mut cwd = ScriptDir::new(&wd);
     for c in &script.commands {
+        cwd.follow(c);
         if c.name == "cd" || c.name == "pushd" {
             if let Some(p0) = c.positional.first()
                 && dl.prefixes.iter().any(|p| word_is_under(Some(p0), p))
@@ -323,7 +363,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
         if is_extraction(c) && (dl.raw || under(c) || in_dir) {
             return Some(format!("extracts it with {}", go_quote(&c.name)));
         }
-        if command_runs_code(c) && (in_dir || runs_from(c)) {
+        if command_runs_code(c) && (in_dir || runs_from(c, cwd.dirs())) {
             return Some(format!("runs it with {}", go_quote(&c.name)));
         }
     }

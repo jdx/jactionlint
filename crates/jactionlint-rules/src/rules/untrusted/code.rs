@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use jactionlint_shell::runscript::{Command, Word};
+use jactionlint_shell::runscript::{Command, Word, analyze};
 use jactionlint_workflow::ast::{Exec, Step};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
@@ -88,7 +88,7 @@ pub fn command_runs_code(c: &Command) -> bool {
         return true;
     }
     if non_executing_command(&c.name) {
-        return workspace_file_of(c).is_some() || awk_starts_commands(c);
+        return workspace_file_of(c).is_some() || inline_commands(c).is_some();
     }
     true
 }
@@ -136,9 +136,9 @@ fn find_programs(c: &Command, found: Option<&str>) -> Vec<FindProgram> {
 
 /// `find` runs code of the directory: a program it starts may run code, and is given files of the directory or names
 /// it. The files are of the directory when `find` looks in it or above it (`find . -exec sh {} \;` from the workspace
-/// reaches the scripts of `pr`). `wd` is the working directory of the step. Not in v2.
-pub fn find_runs_code_from(c: &Command, dir: &str, wd: &str) -> bool {
-    let reaches = find_reaches(c, dir, wd);
+/// reaches the scripts of `pr`). `dirs` are the directories the command may run in, see [`ScriptDir`]. Not in v2.
+pub fn find_runs_code_from(c: &Command, dir: &str, dirs: &[String]) -> bool {
+    let reaches = find_reaches(c, dir, dirs);
     let found = reaches.then(|| format!("{dir}/{{}}"));
     find_programs(c, found.as_deref()).iter().any(|p| {
         if !command_runs_code(&p.command) {
@@ -147,17 +147,125 @@ pub fn find_runs_code_from(c: &Command, dir: &str, wd: &str) -> bool {
         if reaches && p.in_file_dir {
             return true; // it runs in the directory
         }
-        if let Some(f) = workspace_file_of(&p.command) {
-            return word_is_under(Some(&f), dir);
-        }
-        command_touches(&p.command, dir) && !runs_from_other_dir(&p.command, dir)
+        names_code_of(&p.command, dir, dirs)
     })
+}
+
+/// The command, which runs code, runs code of the directory `dir` (not the root of the workspace) without running in
+/// it: `find` reaches it, the file of an option that runs a file is in it (`sed -f pr/x.sed`), a word names it and the
+/// command is not an interpreter that runs a script from elsewhere (`python3 base/check.py pr`), or a command that an
+/// inline program starts does one of these (`awk 'BEGIN { system("sh pr/run.sh") }'`). `dirs` are the directories
+/// the command may run in, see [`ScriptDir`].
+pub fn names_code_of(c: &Command, dir: &str, dirs: &[String]) -> bool {
+    if c.name == "find" {
+        return find_runs_code_from(c, dir, dirs);
+    }
+    if let Some(f) = workspace_file_of(c) {
+        // the file of the option is what runs: data of the checkout in the arguments is not
+        return word_is_under(Some(&f), dir);
+    }
+    (command_touches(c, dir) && !runs_from_other_dir(c, dir)) || inline_runs_code_from(c, dir, dirs)
+}
+
+/// A command that an inline `awk` or `sed` program starts runs code of the directory `dir`, read like a command of
+/// the script (see [`names_code_of`]). Not in v2.
+pub fn inline_runs_code_from(c: &Command, dir: &str, dirs: &[String]) -> bool {
+    inline_commands(c).unwrap_or_default().iter().any(|text| {
+        analyze(text, "")
+            .is_ok_and(|s| s.commands.iter().any(|ic| command_runs_code(ic) && names_code_of(ic, dir, dirs)))
+    })
+}
+
+/// The path of a word written from the root of the workspace (`$GITHUB_WORKSPACE/pr`, `${GITHUB_WORKSPACE}`,
+/// `${{ github.workspace }}/pr`), relative to the root, `None` for another word.
+fn from_workspace_root(v: &str) -> Option<&str> {
+    ["$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}", "${{ github.workspace }}"].iter().find_map(|root| {
+        let rest = v.strip_prefix(root)?;
+        if rest.is_empty() { Some(rest) } else { rest.strip_prefix('/') }
+    })
+}
+
+/// The relative path `rel` resolved from the directory `base` of the workspace, `None` when it leaves the workspace
+/// or is not a relative path.
+fn join_dir(base: &str, rel: &str) -> Option<String> {
+    if rel.is_empty() || rel.starts_with(['/', '~', '$', '-', '+']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+    for p in rel.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The directory of the workspace that a word names from the directory `base`, `None` if it is not known or out of
+/// the workspace.
+fn dir_of_word(w: &Word, base: Option<&str>) -> Option<String> {
+    let v = w.value.trim_matches(super::conditions::go_space).replace('\\', "/");
+    if let Some(rest) = from_workspace_root(&v) {
+        return if rest.is_empty() { Some(String::new()) } else { join_dir("", rest) };
+    }
+    if w.dynamic() {
+        return None;
+    }
+    join_dir(base?, &v)
+}
+
+/// The directories that the commands of a run script may run in, as far as they are known: the working directory of
+/// the step, which `cd`, `pushd` and `popd` move. A move that may not happen, in a subshell, a branch or after `&&`,
+/// adds its directory to the ones before it; one to a directory that is not known or is out of the workspace drops
+/// them. Not in v2, which reads `cd` only to see whether the later commands run in a checkout.
+pub struct ScriptDir {
+    dirs: Vec<String>,
+    stack: Vec<Vec<String>>,
+}
+
+impl ScriptDir {
+    pub fn new(wd: &str) -> ScriptDir {
+        ScriptDir { dirs: vec![wd.to_string()], stack: Vec::new() }
+    }
+
+    /// The directories the next command may run in.
+    pub fn dirs(&self) -> &[String] {
+        &self.dirs
+    }
+
+    /// Follows the command when it moves to another directory.
+    pub fn follow(&mut self, c: &Command) {
+        let next: Vec<String> = match c.name.as_str() {
+            "cd" | "pushd" => {
+                let to = c.positional.first();
+                let next = self.dirs.iter().filter_map(|d| dir_of_word(to?, Some(d))).collect();
+                if c.name == "pushd" {
+                    self.stack.push(self.dirs.clone());
+                }
+                next
+            }
+            "popd" => self.stack.pop().unwrap_or_default(),
+            _ => return,
+        };
+        if c.cond {
+            for d in next {
+                if !self.dirs.contains(&d) {
+                    self.dirs.push(d);
+                }
+            }
+        } else {
+            self.dirs = next;
+        }
+    }
 }
 
 /// The starting points of `find` (the words before the expression, "." when there is none) are in the directory or
 /// above it, and `-maxdepth` lets it reach the files of the directory. A starting point that is not known, absolute or
-/// out of the workspace does not.
-fn find_reaches(c: &Command, dir: &str, wd: &str) -> bool {
+/// out of the workspace does not. `dirs` are the directories `find` may run in.
+fn find_reaches(c: &Command, dir: &str, dirs: &[String]) -> bool {
     let args = &c.args;
     let mut i = 0;
     // the options before the starting points: -H, -L, -P, -D debugopts and -Olevel
@@ -184,33 +292,22 @@ fn find_reaches(c: &Command, dir: &str, wd: &str) -> bool {
             max_depth = args.get(j + 1).filter(|d| !d.dynamic()).and_then(|d| d.value.parse::<usize>().ok());
         }
     }
-    let start_dir = |w: &Word| -> Option<String> {
-        let v = w.value.replace('\\', "/");
-        let v = v.trim_end_matches('/');
-        if matches!(v, "$GITHUB_WORKSPACE" | "${GITHUB_WORKSPACE}" | "${{ github.workspace }}") {
-            return Some(String::new());
-        }
-        let in_workspace = ["$GITHUB_WORKSPACE/", "${{ github.workspace }}/"].iter().any(|p| v.starts_with(p));
-        if w.dynamic() && !in_workspace {
-            return None;
-        }
-        let rel = normalize_dir(v);
-        if rel.starts_with(['/', '~', '$']) || rel == ".." || rel.starts_with("../") || rel.contains("/../") {
-            return None;
-        }
-        Some(match (in_workspace || wd.is_empty(), rel.is_empty()) {
-            (true, _) => rel,
-            (false, true) => wd.to_string(),
-            (false, false) => format!("{wd}/{rel}"),
-        })
-    };
     if starts.is_empty() {
         let mut dot = Word::default();
         dot.value = ".".to_string();
         dot.raw = dot.value.clone();
         starts.push(Arc::new(dot));
     }
-    starts.iter().filter_map(|w| start_dir(w)).any(|s| {
+    let resolved = starts.iter().flat_map(|w| {
+        let from_root = dir_of_word(w, None);
+        let from_dirs: Vec<String> = if from_root.is_some() {
+            Vec::new()
+        } else {
+            dirs.iter().filter_map(|d| dir_of_word(w, Some(d))).collect()
+        };
+        from_root.into_iter().chain(from_dirs)
+    });
+    resolved.into_iter().any(|s| {
         if under_dir(&s, dir) {
             return max_depth.is_none() || max_depth > Some(0) || s != dir;
         }
@@ -222,15 +319,42 @@ fn find_reaches(c: &Command, dir: &str, wd: &str) -> bool {
     })
 }
 
-/// `awk` runs an inline program that starts commands: `system(...)`, `cmd | getline`, `print | cmd` or a coprocess
-/// (`|&`). The program is written in the workflow, but what it starts may be code of the workspace: `awk 'BEGIN {
-/// system("sh ./payload.sh") }'`. Strings and comments of the program are skipped. Not in v2.
-fn awk_starts_commands(c: &Command) -> bool {
-    matches!(c.name.as_str(), "awk" | "gawk" | "mawk" | "nawk")
-        && c.args.iter().any(|w| awk_program_starts_commands(&w.value))
+/// The commands that an inline program of `awk` or `sed` starts, `None` when it starts none. The program is written
+/// in the workflow, but what it starts may be code of the workspace. Each text is the command as far as the program
+/// writes it, empty when it is not written there (`cmd | getline` with a variable). Not in v2.
+///
+/// - `awk`: `system(...)`, `cmd | getline`, `print | cmd` and the coprocesses of gawk (`|&`): `awk 'BEGIN {
+///   system("sh ./payload.sh") }'`. Strings and comments of the program are skipped.
+/// - `sed`: the `e` command of GNU sed (`1e sh ./payload.sh`) and the `e` flag of `s`, which runs the pattern space
+///   (`s/.*/sh pr\/run.sh/e`), unless `--sandbox` turns them off.
+fn inline_commands(c: &Command) -> Option<Vec<String>> {
+    match c.name.as_str() {
+        "awk" | "gawk" | "mawk" | "nawk" => {
+            let mut out = None;
+            for w in &c.args {
+                if let Some(cmds) = awk_program_commands(&w.value) {
+                    out.get_or_insert_with(Vec::new).extend(cmds);
+                }
+            }
+            out
+        }
+        "sed" | "gsed" => {
+            let mut out = None;
+            for prog in sed_programs(c) {
+                if let Some(cmds) = sed_program_commands(&prog) {
+                    out.get_or_insert_with(Vec::new).extend(cmds);
+                }
+            }
+            out
+        }
+        _ => None,
+    }
 }
 
-fn awk_program_starts_commands(prog: &str) -> bool {
+/// The commands that an `awk` program starts, see [`inline_commands`]. The text of `system(...)` is made of the
+/// strings in its parentheses, the one of `cmd | getline` of the strings of the statement before the `|`, and the one
+/// of `print ... | cmd` of the strings after it.
+fn awk_program_commands(prog: &str) -> Option<Vec<String>> {
     let b = prog.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let word_at = |i: usize, w: &str| {
@@ -244,14 +368,29 @@ fn awk_program_starts_commands(prog: &str) -> bool {
         }
         i
     };
+    let mut started = false;
+    let mut out: Vec<Vec<u8>> = Vec::new();
     let mut in_print = false; // in a print or printf statement
+    let mut strings: Vec<u8> = Vec::new(); // the strings of the statement so far
+    let mut to_pipe: Option<usize> = None; // the command after `print ... |`, which the later strings of the statement write
+    let mut to_system: Option<(usize, usize)> = None; // the command of `system(`, with the depth of its parentheses
+    let mut depth = 0usize;
     let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'"' => {
+                let mut lit = Vec::new();
                 i += 1;
                 while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
+                    if b[i] == b'\\' && i + 1 < b.len() {
+                        i += 1;
+                    }
+                    lit.push(b[i]);
+                    i += 1;
+                }
+                strings.extend_from_slice(&lit);
+                for k in [to_pipe, to_system.map(|(k, _)| k)].into_iter().flatten() {
+                    out[k].extend_from_slice(&lit);
                 }
             }
             b'#' => {
@@ -260,21 +399,262 @@ fn awk_program_starts_commands(prog: &str) -> bool {
                 }
                 continue;
             }
-            b';' | b'{' | b'}' | b'\n' => in_print = false,
+            b'(' => depth += 1,
+            b')' => {
+                if to_system.is_some_and(|(_, d)| d == depth) {
+                    to_system = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            b';' | b'{' | b'}' | b'\n' => {
+                in_print = false;
+                strings.clear();
+                to_pipe = None;
+                to_system = None;
+            }
             b'|' if b.get(i + 1) == Some(&b'|') => i += 1, // ||
             b'|' => {
+                let coprocess = b.get(i + 1) == Some(&b'&');
+                if coprocess {
+                    i += 1;
+                }
                 let j = skip_space(i + 1);
-                if b.get(i + 1) == Some(&b'&') || in_print || word_at(j, "getline") {
-                    return true;
+                if in_print {
+                    started = true;
+                    out.push(Vec::new());
+                    to_pipe = Some(out.len() - 1);
+                } else if coprocess || word_at(j, "getline") {
+                    started = true;
+                    out.push(std::mem::take(&mut strings));
                 }
             }
-            _ if word_at(i, "system") && b.get(skip_space(i + 6)) == Some(&b'(') => return true,
+            _ if word_at(i, "system") && b.get(skip_space(i + 6)) == Some(&b'(') => {
+                started = true;
+                out.push(Vec::new());
+                to_system = Some((out.len() - 1, depth + 1));
+                i += 5;
+            }
             _ if word_at(i, "print") || word_at(i, "printf") => in_print = true,
             _ => {}
         }
         i += 1;
     }
-    false
+    started.then(|| out.into_iter().map(|t| String::from_utf8_lossy(&t).into_owned()).collect())
+}
+
+/// The inline programs of a `sed` command: the values of `-e` and `--expression`, or, without them and without `-f`,
+/// the first word that is not an option. None with `--sandbox`.
+fn sed_programs(c: &Command) -> Vec<String> {
+    let (mut progs, mut first, mut from_file, mut sandbox, mut options) = (Vec::new(), None, false, false, true);
+    let args = &c.args;
+    let mut i = 0;
+    while i < args.len() {
+        let w = &args[i];
+        let v = w.value.as_str();
+        let next = |i: &mut usize| {
+            *i += 1;
+            args.get(*i).map(|w| w.value.clone())
+        };
+        if !options || w.dynamic() || v == "-" || !v.starts_with('-') {
+            if first.is_none() {
+                first = Some(v.to_string());
+            }
+        } else if v == "--" {
+            options = false;
+        } else if let Some(long) = v.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((n, v)) => (n, Some(v.to_string())),
+                None => (long, None),
+            };
+            match name {
+                "expression" => progs.extend(value.or_else(|| next(&mut i))),
+                "file" | "line-length" => {
+                    from_file |= name == "file";
+                    if value.is_none() {
+                        next(&mut i);
+                    }
+                }
+                "sandbox" => sandbox = true,
+                _ => {}
+            }
+        } else {
+            // a cluster of short options: -e, -f and -l take the rest of it or the next word, -i its rest
+            for (j, l) in v.char_indices().skip(1) {
+                let rest = &v[j + l.len_utf8()..];
+                match l {
+                    'e' | 'f' | 'l' => {
+                        let value = if rest.is_empty() { next(&mut i) } else { Some(rest.to_string()) };
+                        if l == 'e' {
+                            progs.extend(value);
+                        }
+                        from_file |= l == 'f';
+                        break;
+                    }
+                    'i' => break,
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+    if sandbox {
+        return Vec::new();
+    }
+    if progs.is_empty() && !from_file {
+        progs.extend(first);
+    }
+    progs
+}
+
+/// The commands that a `sed` program starts, see [`inline_commands`]. `None` when it starts none, or when it is not a
+/// program that sed reads: sed then stops before it runs anything.
+fn sed_program_commands(prog: &str) -> Option<Vec<String>> {
+    let b = prog.as_bytes();
+    let n = b.len();
+    let mut i = 0;
+    let to_eol = |i: &mut usize| {
+        let s = *i;
+        while *i < n && b[*i] != b'\n' {
+            *i += 1;
+        }
+        &b[s..*i]
+    };
+    let skip_space = |i: &mut usize| {
+        while *i < n && (b[*i] == b' ' || b[*i] == b'\t') {
+            *i += 1;
+        }
+    };
+    // the text up to the delimiter which is not escaped, without the backslash of an escaped delimiter
+    let delimited = |i: &mut usize, d: u8| -> Option<Vec<u8>> {
+        let mut t = Vec::new();
+        while *i < n && b[*i] != d {
+            if b[*i] == b'\\' && *i + 1 < n {
+                if b[*i + 1] != d {
+                    t.push(b'\\');
+                }
+                *i += 1;
+            }
+            t.push(b[*i]);
+            *i += 1;
+        }
+        if *i >= n {
+            return None;
+        }
+        *i += 1;
+        Some(t)
+    };
+    let address = |i: &mut usize| -> Option<()> {
+        match b.get(*i) {
+            Some(c) if c.is_ascii_digit() => {
+                while *i < n && (b[*i].is_ascii_digit() || b[*i] == b'~') {
+                    *i += 1;
+                }
+            }
+            Some(b'$') => *i += 1,
+            Some(&d) if d == b'/' || d == b'\\' => {
+                let d = if d == b'\\' {
+                    *i += 1;
+                    *b.get(*i)?
+                } else {
+                    d
+                };
+                *i += 1;
+                delimited(i, d)?;
+                while *i < n && (b[*i] == b'I' || b[*i] == b'M') {
+                    *i += 1;
+                }
+            }
+            _ => {}
+        }
+        Some(())
+    };
+    let mut started = false;
+    let mut out = Vec::new();
+    loop {
+        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b';') {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        address(&mut i)?;
+        skip_space(&mut i);
+        if b.get(i) == Some(&b',') {
+            i += 1;
+            skip_space(&mut i);
+            if matches!(b.get(i), Some(b'+' | b'~')) {
+                i += 1;
+            }
+            address(&mut i)?;
+            skip_space(&mut i);
+        }
+        while b.get(i) == Some(&b'!') {
+            i += 1;
+            skip_space(&mut i);
+        }
+        let Some(&cmd) = b.get(i) else { break };
+        i += 1;
+        match cmd {
+            b'{' | b'}' | b'=' | b'd' | b'D' | b'g' | b'G' | b'h' | b'H' | b'n' | b'N' | b'p' | b'P' | b'x' | b'z'
+            | b'F' => {}
+            b'#' | b'r' | b'R' | b'w' | b'W' => {
+                to_eol(&mut i);
+            }
+            b':' | b'b' | b't' | b'T' | b'v' => {
+                while i < n && b[i] != b'\n' && b[i] != b';' {
+                    i += 1;
+                }
+            }
+            b'a' | b'i' | b'c' => {
+                // the text, on to the end of a line which does not end with a backslash
+                loop {
+                    let line = to_eol(&mut i);
+                    if !line.ends_with(b"\\") || i >= n {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            b'l' | b'L' | b'q' | b'Q' => {
+                skip_space(&mut i);
+                while i < n && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            b'e' => {
+                skip_space(&mut i);
+                started = true;
+                out.push(to_eol(&mut i).to_vec());
+            }
+            b's' | b'y' => {
+                let &d = b.get(i)?;
+                if matches!(d, b'\n' | b'\\') {
+                    return None;
+                }
+                i += 1;
+                delimited(&mut i, d)?;
+                let replacement = delimited(&mut i, d)?;
+                if cmd == b's' {
+                    while i < n && !matches!(b[i], b';' | b'\n' | b'}' | b' ' | b'\t' | b'#') {
+                        match b[i] {
+                            b'e' => {
+                                started = true;
+                                out.push(replacement.clone());
+                            }
+                            b'w' => {
+                                to_eol(&mut i);
+                                break;
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    started.then(|| out.into_iter().map(|t| String::from_utf8_lossy(&t).into_owned()).collect())
 }
 
 /// `tarValued`: the short options of tar that take a value.
@@ -535,7 +915,9 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
             };
             let script = &analyzed.script;
             let mut in_dir = !dir.is_empty() && under_dir(&wd, dir);
+            let mut cwd = ScriptDir::new(&wd);
             for c in &script.commands {
+                cwd.follow(c);
                 if !dir.is_empty()
                     && (c.name == "cd" || c.name == "pushd")
                     && c.positional.first().is_some_and(|p| word_is_under(Some(p), dir))
@@ -546,19 +928,8 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
                 if c.loc.offset < after || !command_runs_code(c) {
                     continue;
                 }
-                if !dir.is_empty() && !in_dir {
-                    if c.name == "find" {
-                        if !find_runs_code_from(c, dir, &wd) {
-                            continue;
-                        }
-                    } else if let Some(f) = workspace_file_of(c) {
-                        // the file of the option is what runs: data of the checkout in the arguments is not
-                        if !word_is_under(Some(&f), dir) {
-                            continue;
-                        }
-                    } else if !command_touches(c, dir) || runs_from_other_dir(c, dir) {
-                        continue;
-                    }
+                if !dir.is_empty() && !in_dir && !names_code_of(c, dir, cwd.dirs()) {
+                    continue;
                 }
                 return Some(quote_name(c));
             }
@@ -687,5 +1058,76 @@ mod tests {
         assert!(runs_from(r"find pr -exec sed -f base/x.sed {} \;", None, "pr").is_none());
         // a checkout at the root of the workspace
         assert!(runs_from(r"find . -exec env sh {} \;", None, "").is_some());
+        // the workspace in braces
+        assert!(runs_from(r#"find "${GITHUB_WORKSPACE}/." -exec sh {} \;"#, None, "pr").is_some());
+        assert!(runs_from(r#"find "${GITHUB_WORKSPACE}/pr" -exec sh {} \;"#, None, "pr").is_some());
+        assert!(runs_from(r#"find "${GITHUB_WORKSPACE}/base" -exec sh {} \;"#, None, "pr").is_none());
+    }
+
+    #[test]
+    fn find_after_a_change_of_directory() {
+        // find looks from the directory that cd moved to
+        assert!(runs_from("cd base\nfind . -exec sh {} \\;", None, "pr").is_none());
+        assert!(runs_from("cd base && find . -exec sh {} \\;", None, "pr").is_none());
+        assert!(runs_from("cd /tmp/build\nfind . -exec sh {} \\;", None, "pr").is_none());
+        assert!(runs_from("cd\nfind . -exec sh {} \\;", None, "pr").is_none());
+        assert!(runs_from("cd base\nfind ../pr -exec sh {} \\;", None, "pr").is_some());
+        assert!(runs_from("cd base\ncd ..\nfind . -exec sh {} \\;", None, "pr").is_some());
+        assert!(runs_from("cd sub\nfind . -exec sh {} \\;", None, "sub/pr").is_some());
+        assert!(runs_from("cd \"$GITHUB_WORKSPACE\"\nfind . -exec sh {} \\;", Some("base"), "pr").is_some());
+        assert!(runs_from("pushd base\npopd\nfind . -exec sh {} \\;", None, "pr").is_some());
+        assert!(runs_from("pushd base\nfind . -exec sh {} \\;", None, "pr").is_none());
+        // a cd that may not happen, or happens in a subshell, leaves the directory before it possible
+        assert!(runs_from("(cd base && make)\nfind . -exec sh {} \\;", None, "pr").is_some());
+        assert!(runs_from("if [ -d base ]; then cd base; fi\nfind . -exec sh {} \\;", None, "pr").is_some());
+    }
+
+    #[test]
+    fn inline_sed_programs() {
+        let runs = |s: &str| command_runs_code(&first(s));
+        // GNU sed's e command and the e flag of s start commands
+        assert!(runs("sed -n '1e sh ./payload.sh' input.txt"));
+        assert!(runs("sed 's/.*/sh &/e' cmds"));
+        assert!(runs("sed -e 's/a/b/' -e 'e date' input.txt"));
+        assert!(runs("sed -ne '$!N;1e ./run' input.txt"));
+        assert!(runs("sed --expression='/x/{e ./run\n}' input.txt"));
+        assert!(runs("sed e cmds"));
+        assert!(runs("gsed -E 's|(.*)|./\\1|e' list"));
+        assert!(runs(r"find pr -exec sed -n '1e sh {}' x \;"));
+        // a program that runs nothing, or that sed does not read as one
+        assert!(!runs("sed -i -e 's/e/E/g' version.txt"));
+        assert!(!runs("sed 's/x/y/;/e/d' input.txt"));
+        assert!(!runs("sed '/e/!d' input.txt"));
+        assert!(!runs("sed -n '/^e/p;$=' input.txt"));
+        assert!(!runs("sed 'a\\ e text' input.txt"));
+        assert!(!runs("sed '1i e text' input.txt"));
+        assert!(!runs("sed -n 'y/abe/xyz/;p' input.txt"));
+        assert!(!runs("sed 's/a/b/w e.txt' input.txt"));
+        assert!(!runs("sed 's/a/b/' e"));
+        assert!(!runs("sed -i.bak 's/a/b/' e"));
+        assert!(!runs("sed -f /tmp/fix.sed e"));
+        assert!(!runs("sed -l 5 's/a/b/' e"));
+        assert!(!runs("sed -E ':a;N;$!ba;s/\\n/ /g' input.txt"));
+        assert!(!runs("sed --sandbox '1e id' input.txt"));
+        assert!(!runs("sed 'b end; :end' input.txt"));
+        assert!(!runs("sed 'k' input.txt"));
+    }
+
+    #[test]
+    fn inline_programs_in_a_subdirectory() {
+        // the command that the program starts names the directory
+        assert!(runs_from(r#"awk 'BEGIN { system("sh pr/payload.sh") }'"#, None, "pr").is_some());
+        assert!(runs_from(r#"awk 'BEGIN { system("sh " "pr/payload.sh") }'"#, None, "pr").is_some());
+        assert!(runs_from(r#"awk '{ "pr/tool " $1 | getline x; print x }' list"#, None, "pr").is_some());
+        assert!(runs_from(r#"awk '{ print $1 | "sh pr/run.sh" }' list"#, None, "pr").is_some());
+        assert!(runs_from("sed -n '1e sh pr/payload.sh' input.txt", None, "pr").is_some());
+        assert!(runs_from(r"sed 's/.*/sh pr\/run.sh/e' input.txt", None, "pr").is_some());
+        // it does not run code of the directory, or the directory is only data
+        assert!(runs_from(r#"awk 'BEGIN { system("sh base/payload.sh") }'"#, None, "pr").is_none());
+        assert!(runs_from(r#"awk 'BEGIN { system("python3 base/check.py pr") }'"#, None, "pr").is_none());
+        assert!(runs_from(r#"awk '{ print "pr/" $1 | "sort" }' list"#, None, "pr").is_none());
+        assert!(runs_from(r#"awk '{ print "pr/x" }' list"#, None, "pr").is_none());
+        assert!(runs_from("sed -n '1e date' input.txt", None, "pr").is_none());
+        assert!(runs_from("sed 's/a/pr\\/x/' input.txt", None, "pr").is_none());
     }
 }

@@ -134,15 +134,28 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
-- **`find -exec` and inline `awk` run code.** For `untrusted-checkout` and `untrusted-artifact`, `find` with
-  `-exec`, `-execdir`, `-ok` or `-okdir` and a program that may run code (`find pr -name '*.sh' -exec sh {} \;`,
+- **`find -exec` and inline `awk` and `sed` run code.** For `untrusted-checkout` and `untrusted-artifact`, `find`
+  with `-exec`, `-execdir`, `-ok` or `-okdir` and a program that may run code (`find pr -name '*.sh' -exec sh {} \;`,
   `-exec env sh {} \;`, `-exec sed -f script.sed {} \;`) runs the code it finds. The program is read like a command
   of the script, wrappers and options included. With a checkout or a download in a subdirectory, `find` also counts
   when it looks above it (`find . -exec sh {} \;` reaches the scripts of `pr/`, unless `-maxdepth` stops it), and not
-  when the files it finds are only data of a script from elsewhere (`-exec python3 base/check.py {} \;`). An inline
-  `awk` program that starts commands (`system(...)`, `cmd | getline`, `print | cmd`, `|&`) runs code too. v2 counts
-  neither `find` nor an inline `awk` program as running code, so it missed the checkout or the artifact that such a
-  step runs.
+  when the files it finds are only data of a script from elsewhere (`-exec python3 base/check.py {} \;`). Where it
+  looks from follows the `cd`, `pushd` and `popd` before it (`cd base && find . -exec sh {} \;` does not reach `pr/`)
+  and `$GITHUB_WORKSPACE` in braces. An inline `awk` program that starts commands (`system(...)`, `cmd | getline`,
+  `print | cmd`, `|&`) runs code too, and so does an inline `sed` program with GNU sed's `e` command or the `e` flag
+  of `s` (`sed -n '1e sh ./run.sh' input.txt`, not with `--sandbox`). With a checkout or a download in a
+  subdirectory, the command that such a program starts, as far as the program writes it, is read like a command of
+  the script (`system("sh pr/run.sh")`). v2 counts neither `find` nor an inline `awk` or `sed` program as running
+  code, so it missed the checkout or the artifact that such a step runs.
+- **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later
+  use only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the
+  `if:` of the download or of the use) and stops the job when it fails (no `continue-on-error`), and the use is not
+  one that runs after a failure (`always()`, `failure()`, `cancelled()` in its `if:`). v2 takes any step that
+  validates for a check, so a skipped check (`if: false`) hid the use of the artifact after it.
+- **A permission check that exits with success is no gate.** For `untrusted-checkout`, an `actions/github-script`
+  step that checks the permission of the user is a gate when it throws, calls `setFailed` or calls `process.exit`
+  with a status that may not be 0. v2 takes any `process.exit` for a failure, so `process.exit(0)`, which lets the
+  job go on, hid the checkout after it.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
