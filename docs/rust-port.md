@@ -322,6 +322,8 @@ Differences from v2, on purpose or unavoidable:
   texts of I/O errors are Rust's, and the JSON part of the message about a damaged index is serde's.
 - cache: the URLs of blobs are signed with a key of their own, which no step sees. v2 signs them with the runtime
   token that every step has, so a step can sign the download of any entry, also of a branch that a lookup skips.
+- cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
+  lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
 - sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
   JSON errors in a policy are serde's. `Io` takes `Arc<Mutex<dyn Write>>` writers; the same `Arc` for stdout and
   stderr shares one pipe, as the same `io.Writer` does in Go. Without process groups (Windows), `run_unrestricted`

@@ -200,6 +200,25 @@ fn store_survives_reopen() {
     assert!(err.to_string().contains("is damaged (remove it to start over)"), "{err}");
 }
 
+/// The lock of a directory excludes a second lock of it, from another handle of the file, until it is dropped: on
+/// Windows too, where v2 takes no lock.
+#[test]
+fn lock_dir_excludes_another_handle() {
+    let dir = TempDir::new();
+    let first = lock_dir(dir.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = dir.path().to_path_buf();
+    let waiter = std::thread::spawn(move || {
+        let second = lock_dir(&path).unwrap();
+        tx.send(()).unwrap();
+        drop(second);
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "a second lock was taken while the first was held");
+    drop(first);
+    rx.recv_timeout(Duration::from_secs(10)).expect("the second lock after the first was dropped");
+    waiter.join().unwrap();
+}
+
 /// The index of v2 and of the port is the same file.
 #[test]
 fn index_of_v2() {

@@ -6,13 +6,11 @@ use std::path::Path;
 /// An exclusive lock on a directory, held until it is dropped.
 #[derive(Debug)]
 pub struct DirLock {
-    #[cfg(unix)]
     file: std::fs::File,
 }
 
 /// `LockDir`: takes an exclusive advisory lock on the directory (the file `.lock` in it), so that two runs do not
-/// rewrite the index of a store at once. It blocks until the lock is free. On an OS other than Unix there is nothing
-/// to lock.
+/// rewrite the index of a store at once. It blocks until the lock is free.
 #[cfg(unix)]
 pub fn lock_dir(dir: &Path) -> io::Result<DirLock> {
     use std::os::fd::AsRawFd;
@@ -37,17 +35,26 @@ pub fn lock_dir(dir: &Path) -> io::Result<DirLock> {
     }
 }
 
-/// `LockDir`: there is nothing to lock on this OS.
+/// `LockDir`: the lock of the OS on the file `.lock` (`LockFileEx` on Windows). v2 takes no lock on an OS other than
+/// Unix, and two processes that use the same store there can rewrite its index at once and hand out the same upload.
 #[cfg(not(unix))]
-pub fn lock_dir(_dir: &Path) -> io::Result<DirLock> {
-    Ok(DirLock {})
+pub fn lock_dir(dir: &Path) -> io::Result<DirLock> {
+    let file =
+        std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join(".lock"))?;
+    file.lock()?;
+    Ok(DirLock { file })
 }
 
-#[cfg(unix)]
 impl Drop for DirLock {
     fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        // SAFETY: flock on a descriptor that the file owns; closing the file releases the lock too
-        unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+        // closing the file releases the lock too
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: flock on a descriptor that the file owns
+            unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+        }
+        #[cfg(not(unix))]
+        let _ = self.file.unlock();
     }
 }
