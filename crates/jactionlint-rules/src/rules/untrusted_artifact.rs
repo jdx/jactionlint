@@ -2,7 +2,7 @@
 //! without validating it.
 
 use jactionlint_core::gofmt::{go_equal_fold, go_quote, go_to_lower};
-use jactionlint_expr::{ExprNode, LogicalOpKind};
+use jactionlint_expr::{ExprNode, LogicalOpKind, visit_expr_node};
 use jactionlint_shell::runscript::Command;
 use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, contains_expression};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
@@ -19,7 +19,7 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::environment_gate::{EnvironmentGates, no_gate};
 use crate::support::helpers::refs_read;
 use crate::support::posture::action_input;
-use crate::support::refs::{calls_status_function, condition_exprs, expr_refs, webhook_events};
+use crate::support::refs::{calls_status_function, collect_expr_refs, condition_exprs, expr_refs, webhook_events};
 use crate::support::run_context::analyze_run;
 
 /// `RuleUntrustedArtifact`: `workflow_run` workflows that download an artifact of the run that triggered them and
@@ -152,8 +152,9 @@ use super::untrusted::code::{script_validates, validation_failure_stops};
 
 /// The step `check`, which validates data, protects the later step `used` from the artifact of the download step `dl`:
 /// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
-/// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used`; it stops
-/// the job when it fails unless `continue-on-error` is set or its script swallows the failure of its checks (see
+/// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used` when that
+/// condition is sure to have the same value at both steps (see [`same_condition`]); it stops the job when it fails
+/// unless `continue-on-error` is set or its script swallows the failure of its checks (see
 /// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). v2 takes any
 /// step that validates for a check.
 fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
@@ -167,14 +168,114 @@ fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
         return false;
     }
     let Some(cond) = &check.if_ else { return true };
-    let norm = |s: &Str| {
-        let v = s.value.trim_matches(go_space);
-        let v = v.strip_prefix("${{").and_then(|v| v.strip_suffix("}}")).unwrap_or(v);
-        go_to_lower(&v.chars().filter(|c| !go_space(*c)).collect::<String>())
+    let Some(c) = single_condition(cond) else { return false };
+    let implicit = match &c {
+        ExprNode::FuncCall { callee, args, .. } => {
+            args.is_empty() && (go_equal_fold(callee, "success") || go_equal_fold(callee, "always"))
+        }
+        ExprNode::NotOp { operand, .. } => {
+            matches!(operand.as_ref(), ExprNode::FuncCall { callee, args, .. } if args.is_empty() && go_equal_fold(callee, "cancelled"))
+        }
+        _ => false,
     };
-    let c = norm(cond);
-    matches!(c.as_str(), "success()" | "always()" | "!cancelled()")
-        || [dl, used].iter().any(|s| s.if_.as_ref().is_some_and(|i| norm(i) == c))
+    implicit || [dl, used].iter().any(|s| s.if_.as_ref().is_some_and(|i| same_condition(&c, i)))
+}
+
+/// The expression of a condition that is one expression: written without `${{ }}`, or as one `${{ }}` and nothing
+/// else. `None` for any other condition, or one that cannot be parsed.
+fn single_condition(cond: &Str) -> Option<ExprNode> {
+    if cond.contains_expression() && !cond.is_expression_assigned() {
+        return None;
+    }
+    let (mut exprs, ok) = condition_exprs(Some(cond));
+    if !ok || exprs.len() != 1 {
+        return None;
+    }
+    exprs.pop()
+}
+
+/// The condition `other` of another step is the expression `c`, and has the same value at both steps. The expressions
+/// are compared as syntax trees, so white space and quoting outside string literals do not matter, but the content of
+/// a string literal does (`'dry run'` is not `'dryrun'`). The value is the same only when the condition reads nothing
+/// that may change between the steps (see [`reads_only_job_constants`]).
+fn same_condition(c: &ExprNode, other: &Str) -> bool {
+    single_condition(other).is_some_and(|o| same_expr(c, &o)) && reads_only_job_constants(c)
+}
+
+/// The two expressions are the same syntax tree. Names of contexts, properties and functions are compared without
+/// case, as GitHub does; literals by their value.
+fn same_expr(a: &ExprNode, b: &ExprNode) -> bool {
+    use ExprNode as E;
+    match (a, b) {
+        (E::Variable { name: x, .. }, E::Variable { name: y, .. }) => go_equal_fold(x, y),
+        (E::Null { .. }, E::Null { .. }) => true,
+        (E::Bool { value: x, .. }, E::Bool { value: y, .. }) => x == y,
+        (E::Int { value: x, .. }, E::Int { value: y, .. }) => x == y,
+        (E::Float { value: x, .. }, E::Float { value: y, .. }) => x == y,
+        (E::String { value: x, .. }, E::String { value: y, .. }) => x == y,
+        (E::ObjectDeref { receiver: r1, property: p1 }, E::ObjectDeref { receiver: r2, property: p2 }) => {
+            go_equal_fold(p1, p2) && same_expr(r1, r2)
+        }
+        (E::ArrayDeref { receiver: r1 }, E::ArrayDeref { receiver: r2 }) => same_expr(r1, r2),
+        (E::IndexAccess { operand: o1, index: i1 }, E::IndexAccess { operand: o2, index: i2 }) => {
+            same_expr(o1, o2) && same_expr(i1, i2)
+        }
+        (E::NotOp { operand: x, .. }, E::NotOp { operand: y, .. }) => same_expr(x, y),
+        (E::CompareOp { kind: k1, left: l1, right: r1 }, E::CompareOp { kind: k2, left: l2, right: r2 }) => {
+            k1 == k2 && same_expr(l1, l2) && same_expr(r1, r2)
+        }
+        (E::LogicalOp { kind: k1, left: l1, right: r1 }, E::LogicalOp { kind: k2, left: l2, right: r2 }) => {
+            k1 == k2 && same_expr(l1, l2) && same_expr(r1, r2)
+        }
+        (E::FuncCall { callee: c1, args: a1, .. }, E::FuncCall { callee: c2, args: a2, .. }) => {
+            go_equal_fold(c1, c2) && a1.len() == a2.len() && a1.iter().zip(a2).all(|(x, y)| same_expr(x, y))
+        }
+        _ => false,
+    }
+}
+
+/// The expression reads only values that stay the same for the whole job, so it has the same value at every step of
+/// it: the contexts `matrix`, `strategy`, `needs`, `inputs`, `vars`, `secrets` and `runner`, `github` except its
+/// properties that belong to the step (`github.action*`, `github.env`, `github.path`), and the functions that only
+/// compute on their arguments. `env` and `steps` change from step to step (the `env:` of a step, a write to
+/// `$GITHUB_ENV`, the outputs and outcome of an earlier step), so does `job` (`job.status`), and `hashFiles()` reads
+/// the workspace, which the steps change. Status functions are left to [`runs_after_failure`]: a failure does not go
+/// away, so `failure()` and `cancelled()` stay true once they are, and the use, which is skipped after a failure, runs
+/// only where `success()` was true at the check. Anything else may differ.
+fn reads_only_job_constants(e: &ExprNode) -> bool {
+    let mut refs = Vec::new();
+    collect_expr_refs(e, None, &mut refs);
+    let refs_ok = refs.iter().all(|r| match r.chain.first().map(String::as_str) {
+        Some("matrix" | "strategy" | "needs" | "inputs" | "vars" | "secrets" | "runner") => true,
+        Some("github") => {
+            r.chain.get(1).is_some_and(|p| p != "*" && p != "env" && p != "path" && !p.starts_with("action"))
+        }
+        _ => false,
+    });
+    let mut funcs_ok = true;
+    visit_expr_node(e, |n, _, entering| {
+        if let ExprNode::FuncCall { callee, .. } = n
+            && entering
+            && ![
+                "contains",
+                "startswith",
+                "endswith",
+                "format",
+                "join",
+                "tojson",
+                "fromjson",
+                "success",
+                "always",
+                "failure",
+                "cancelled",
+            ]
+            .iter()
+            .any(|f| go_equal_fold(callee, f))
+        {
+            funcs_ok = false;
+        }
+    });
+    refs_ok && funcs_ok
 }
 
 /// The condition of a step may let it run after an earlier step failed. Without a status function GitHub adds

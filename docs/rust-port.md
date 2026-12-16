@@ -165,7 +165,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   root of the workspace only, so it missed `../pr/run.sh` run from `base/`.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later
   use only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the
-  `if:` of the download or of the use) and stops the job when it fails (no `continue-on-error`), and the use is not
+  `if:` of the download or of the use: the same expression, string literals included, that reads only what stays the
+  same for the whole job, not `env`, `steps`, `job`, the step properties of `github` or `hashFiles()`) and stops the job when it fails (no `continue-on-error`), and the use is not
   one that may run after a failure (`always()`, `failure()` or `cancelled()` in its `if:`, or `success()` that is
   negated, compared or beside `||`, like `!success()`). A check in a `parallel:` group
   runs beside the other steps of the group, so it holds back only the steps after the group. A check whose script

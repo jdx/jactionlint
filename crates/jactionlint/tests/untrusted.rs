@@ -195,11 +195,26 @@ fn a_check_of_an_artifact_must_run() {
     assert_eq!(lint("        if: success()\n", ""), [""; 0]);
     assert_eq!(lint("        if: ${{ github.event.workflow_run.conclusion == 'success' }}\n", ""), [""; 0]);
     assert_eq!(lint("        if: matrix.os == 'linux'\n", "        if: matrix.os == 'linux'\n"), [""; 0]);
+    assert_eq!(lint("        if: ${{ matrix.os=='linux' }}\n", "        if: Matrix.OS == 'linux'\n"), [""; 0]);
     // it may be skipped, it does not stop the job, or the use runs after its failure
     assert_eq!(lint("        if: false\n", ""), ["9"]);
     assert_eq!(lint("        if: matrix.os == 'linux'\n", ""), ["9"]);
     assert_eq!(lint("        continue-on-error: true\n", ""), ["9"]);
     assert_eq!(lint("", "        if: always()\n"), ["9"]);
+    // the same text outside string literals is not the same condition
+    assert_eq!(lint("        if: matrix.mode == 'dry run'\n", "        if: matrix.mode == 'dryrun'\n"), ["9"]);
+    // the same condition may have another value at the use when it reads what the steps change (a condition that
+    // reads `steps` is a guard, so the use is not reported at all)
+    for c in [
+        "env.MODE == 'check'",
+        "job.status == 'success'",
+        "github.action_status == 'success'",
+        "hashFiles('pr/checksums') != ''",
+        "${{ matrix.os == 'linux' }} && ${{ matrix.arch == 'x64' }}",
+    ] {
+        let c = format!("        if: {c}\n");
+        assert_eq!(lint(&c, &c), ["9"], "{c}");
+    }
     // success() that is negated or compared is true after the failure of the check
     assert_eq!(lint("", "        if: success()\n"), [""; 0]);
     assert_eq!(lint("", "        if: ${{ success() && github.ref == 'refs/heads/main' }}\n"), [""; 0]);
