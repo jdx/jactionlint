@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::super::auth::{RunGh, run_gh_auth_token, without_token_variables};
+use super::super::auth::without_token_variables;
+#[cfg(unix)]
+use super::super::auth::{RunGh, run_gh_auth_token};
 use super::super::fallback::{FallbackGitHubClient, add_answers};
 use super::super::registry::RegistryEndpoints;
 use super::super::{DefaultClientOptions, Env, new_default_client_in};

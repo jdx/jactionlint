@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::super::auth::{
-    MAX_TOKEN_FILE_BYTES, REDACTED_TEXT, TokenDiscovery, look_path, read_token_file_limited, run_gh_auth_token,
-};
+#[cfg(unix)]
+use super::super::auth::run_gh_auth_token;
+use super::super::auth::{MAX_TOKEN_FILE_BYTES, REDACTED_TEXT, TokenDiscovery, look_path, read_token_file_limited};
 use super::super::client::{HttpGitHubClient, HttpGitHubOptions, gh_hostname};
 use super::super::transport::{HttpRequest, TransportError};
 use super::super::{DefaultClientOptions, Env, new_default_client_in, online_api_defaults};
@@ -559,6 +559,24 @@ fn look_path_refuses_a_relative_gh() {
         look_path("gh", "/this-directory-does-not-exist"),
         Err("exec: \"gh\": executable file not found in $PATH".to_string())
     );
+}
+
+/// On Windows `gh` is looked up as Go does there: `gh.exe` (an extension of PATHEXT) comes before a file named `gh`
+/// without one, and a `gh` found through a relative entry of PATH is an error (`ErrDot`). The rules themselves are
+/// tested on every host in `jactionlint_config::golookpath`.
+#[cfg(windows)]
+#[test]
+fn look_path_of_windows() {
+    let dir = TempDir::new();
+    std::fs::write(dir.join("gh"), "not a program").unwrap();
+    std::fs::write(dir.join("gh.exe"), "").unwrap();
+    assert_eq!(look_path("gh", &dir.path()), Ok(std::path::PathBuf::from(dir.join("gh.exe"))));
+    let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+    if let Some(rel) = jactionlint_config::gopath::rel(&cwd, &dir.path()) {
+        let dot = "exec: \"gh\": cannot run executable found relative to current directory";
+        assert_eq!(look_path("gh", &rel), Err(dot.to_string()));
+        assert_eq!(look_path("gh", &format!("{rel};{}", dir.path())), Err(dot.to_string()));
+    }
 }
 
 #[test]

@@ -165,11 +165,21 @@ pub(crate) fn read_token_file_limited(name: &str) -> Result<Vec<u8>, String> {
 
 /// `exec.LookPath` in the directories of `path` (the value of `PATH`), with the text of Go's `*exec.Error`. As in Go,
 /// the first executable found is an error when its path is relative (`ErrDot`), as from `.` or an empty entry, so
-/// that a `gh` of the checked-out repository is never run.
+/// that a `gh` of the checked-out repository is never run. On Windows it is Go's lookup of Windows: the extensions
+/// of `PATHEXT` before the bare name, and the current directory first unless `NoDefaultCurrentDirectoryInExePath`
+/// is set.
 pub(crate) fn look_path(name: &str, path: &str) -> Result<std::path::PathBuf, String> {
-    for dir in std::env::split_paths(path) {
-        let dir = if dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { dir };
-        for cand in candidates(&dir, name) {
+    #[cfg(windows)]
+    {
+        use jactionlint_config::golookpath::{WindowsLookEnv, look_path_windows};
+        let env = WindowsLookEnv { path: path.to_string(), ..WindowsLookEnv::of_process() };
+        look_path_windows(name, &env).map(std::path::PathBuf::from).map_err(|e| e.exec_text(name))
+    }
+    #[cfg(not(windows))]
+    {
+        for dir in std::env::split_paths(path) {
+            let dir = if dir.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { dir };
+            let cand = dir.join(name);
             if is_executable(&cand) {
                 if !cand.is_absolute() {
                     return Err(format!("exec: \"{name}\": cannot run executable found relative to current directory"));
@@ -177,18 +187,11 @@ pub(crate) fn look_path(name: &str, path: &str) -> Result<std::path::PathBuf, St
                 return Ok(cand);
             }
         }
-    }
-    Err(format!("exec: \"{name}\": executable file not found in $PATH"))
-}
-
-fn candidates(dir: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
-    if cfg!(windows) {
-        ["", ".exe", ".bat", ".cmd"].iter().map(|e| dir.join(format!("{name}{e}"))).collect()
-    } else {
-        vec![dir.join(name)]
+        Err(format!("exec: \"{name}\": executable file not found in $PATH"))
     }
 }
 
+#[cfg(not(windows))]
 fn is_executable(p: &std::path::Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else { return false };
     if !m.is_file() {
