@@ -91,6 +91,11 @@ impl NodeProvider {
     /// matches, otherwise one downloaded into the target's tool cache (and checked against the SHASUMS256.txt of that
     /// release). `version` runs a node on PATH for its version (`nodeVersionOf`); the runner runs it as the step
     /// would, since a step may have put it there.
+    ///
+    /// Only the binaries of the tool cache are remembered between calls. The PATH is that of the step, and a step
+    /// may have put a node there (GITHUB_PATH) under its workspace or home, which other jobs cannot run and the next
+    /// job on the same run directory empties, so it is looked at again on every call. v2 remembers that binary for
+    /// every later job.
     pub fn ensure<P: AsRef<Path>>(
         &self,
         ctx: &Context,
@@ -100,11 +105,6 @@ impl NodeProvider {
         version: &mut dyn FnMut(&Path) -> Result<String, String>,
         say: &mut dyn FnMut(&str),
     ) -> Result<PathBuf, String> {
-        let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
-        let key = NodeKey { tools: t.tools.clone(), major, host: t.host };
-        if let Some(p) = found.get(&key) {
-            return Ok(p.clone());
-        }
         for d in path_dirs {
             let bin = d.as_ref().join("node");
             if fs::metadata(&bin).map_or(true, |m| m.is_dir()) {
@@ -113,10 +113,14 @@ impl NodeProvider {
             if let Ok(v) = version(&bin)
                 && v.starts_with(&format!("v{major}."))
             {
-                found.insert(key, bin.clone());
                 return Ok(bin);
             }
             break; // the first node on PATH is the one that a step would find
+        }
+        let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        let key = NodeKey { tools: t.tools.clone(), major, host: t.host };
+        if let Some(p) = found.get(&key) {
+            return Ok(p.clone());
         }
         // the tool cache layout of setup-node: node/<version>/<arch>
         let arch = t.plat.node_arch();

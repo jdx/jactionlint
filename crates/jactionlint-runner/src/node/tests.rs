@@ -155,6 +155,23 @@ fn node_install_checksum() {
     assert_eq!(got, dir.0.join("node"));
 }
 
+/// A node that one job's PATH found, such as one a step installed under its workspace, is not handed to a later job
+/// whose PATH has another: each call looks at its own PATH.
+#[cfg(unix)]
+#[test]
+fn path_node_is_not_shared_between_jobs() {
+    let ctx = Context::background();
+    let tools = TempDir::new();
+    let target = NodeTarget { tools: tools.0.clone(), plat: host_platform(), host: true };
+    let (a, b) = (TempDir::new(), TempDir::new());
+    write_script(&a.0.join("node"), "#!/bin/sh\necho v22.1.0\n");
+    write_script(&b.0.join("node"), "#!/bin/sh\necho v22.2.0\n");
+    let p = NodeProvider::new();
+    let ensure = |dir: &Path| p.ensure(&ctx, &target, 22, &[dir], &mut node_version_of, &mut |_: &str| {});
+    assert_eq!(ensure(&a.0).unwrap(), a.0.join("node"));
+    assert_eq!(ensure(&b.0).unwrap(), b.0.join("node"), "job B got the node of job A");
+}
+
 /// `unpackNode` refuses entries that leave the directory.
 #[test]
 fn unpack_node_refuses_escapes() {
