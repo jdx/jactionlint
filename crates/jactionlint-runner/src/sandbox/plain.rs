@@ -2,7 +2,7 @@
 //! processes that [`super::run`] shares with it: the output pipes, the process group and the kill on cancel.
 
 use std::io::{self, Read, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -30,7 +30,10 @@ pub fn run_unrestricted(ctx: &Context, p: &Policy, io: Io) -> Result<i32, RunErr
     set_process_group(&mut cmd);
     let mut started = match Started::spawn(&mut cmd, io) {
         Ok(s) => s,
-        Err(e) => return Err(RunError::Setup(format!("cannot start {path}: fork/exec {path}: {}", errno_text(&e)))),
+        Err(SpawnError::NotStarted(e)) => {
+            return Err(RunError::Setup(format!("cannot start {path}: fork/exec {path}: {}", errno_text(&e))));
+        }
+        Err(SpawnError::Aborted(e)) => return Err(RunError::Io(e)),
     };
     let status = started.wait(ctx, String::new);
     exit_status(status.map(|(s, _)| s))
@@ -145,6 +148,15 @@ impl KillTarget {
 /// What the copying of the input ended with, once it has ended.
 type InputResult = Arc<Mutex<Option<io::Result<()>>>>;
 
+/// Why [`Started::spawn`] failed.
+#[derive(Debug)]
+pub(super) enum SpawnError {
+    /// The command did not start.
+    NotStarted(io::Error),
+    /// The command started, and was killed because what waits for it could not be set up: it may have done something.
+    Aborted(io::Error),
+}
+
 /// A started command, with the threads that copy its input and output.
 pub(super) struct Started {
     child: Child,
@@ -200,12 +212,12 @@ fn copy_out(mut r: impl Read + Send + 'static, w: Output) -> io::Result<JoinHand
 /// Copies the input to the command, as `exec.Cmd` does: an error of the reading is reported, and so is an error of
 /// the writing, but a broken pipe, which only says that the command did not read all its input (`skipStdinCopyError`).
 /// The result goes to `done` before the pipe is closed, so it is there when a command that read to the end exits.
-fn copy_in(input: Box<dyn Read + Send>, mut pipe: ChildStdin, done: &InputResult) {
+fn copy_in(input: Box<dyn Read + Send>, mut pipe: io::PipeWriter, done: &InputResult) {
     let r = copy_input(input, &mut pipe);
     *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
 }
 
-fn copy_input(mut input: Box<dyn Read + Send>, pipe: &mut ChildStdin) -> io::Result<()> {
+fn copy_input(mut input: Box<dyn Read + Send>, pipe: &mut io::PipeWriter) -> io::Result<()> {
     let mut buf = vec![0u8; 32 << 10];
     loop {
         let n = match input.read(&mut buf) {
@@ -259,21 +271,26 @@ fn watch(ctx: &Context, target: &KillTarget, mut finished: impl FnMut() -> bool)
 
 impl Started {
     /// Starts the command with the input and output of `io`, as `exec.Cmd.Start` connects a reader and writers that
-    /// are not files: through pipes and threads that copy.
-    pub(super) fn spawn(cmd: &mut Command, io: Io) -> io::Result<Started> {
+    /// are not files: through pipes and threads that copy. The threads start before the command, so that a thread
+    /// that cannot start (the machine has reached its limit) means that the command did not run.
+    pub(super) fn spawn(cmd: &mut Command, io: Io) -> Result<Started, SpawnError> {
+        let pipe = || io::pipe().map_err(SpawnError::NotStarted);
         let mut readers = Vec::new();
+        let mut stdin_pipe = None;
         match io.stdin {
             None => {
                 cmd.stdin(Stdio::null());
             }
             Some(_) => {
-                cmd.stdin(Stdio::piped());
+                let (r, w) = pipe()?;
+                cmd.stdin(r);
+                stdin_pipe = Some(w);
             }
         }
         match (&io.stdout, &io.stderr) {
             (Some(o), Some(e)) if Arc::ptr_eq(o, e) => {
-                let (r, w) = io::pipe()?;
-                cmd.stdout(w.try_clone()?).stderr(w);
+                let (r, w) = pipe()?;
+                cmd.stdout(w.try_clone().map_err(SpawnError::NotStarted)?).stderr(w);
                 readers.push((r, o.clone()));
             }
             (o, e) => {
@@ -286,7 +303,7 @@ impl Started {
                             cmd.stderr(Stdio::null());
                         }
                         Some(w) => {
-                            let (r, pw) = io::pipe()?;
+                            let (r, pw) = pipe()?;
                             if is_stdout {
                                 cmd.stdout(pw);
                             } else {
@@ -298,25 +315,13 @@ impl Started {
                 }
             }
         }
-        let spawned = cmd.spawn();
-        // The command keeps the parent's ends of the pipes until its stdio is replaced; the readers must see the end
-        // of the output when the child and its children are gone.
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let mut child = spawned?;
-        let target = match KillTarget::of(&child) {
-            Ok(t) => t,
-            Err(e) => {
-                abort(child);
-                return Err(e);
-            }
-        };
         let mut copiers = Vec::new();
         let mut input = None;
         let start = || -> io::Result<()> {
             for (r, w) in readers {
                 copiers.push(copy_out(r, w)?);
             }
-            if let (Some(stdin), Some(pipe)) = (io.stdin, child.stdin.take()) {
+            if let (Some(stdin), Some(pipe)) = (io.stdin, stdin_pipe) {
                 let done = InputResult::default();
                 spawn_thread("sandbox-input", {
                     let done = done.clone();
@@ -326,15 +331,31 @@ impl Started {
             }
             Ok(())
         };
-        if let Err(e) = start() {
-            // The command runs already: it must not go on while the caller hears that it could not start, and
-            // neither may the copying of what it wrote. Its process group is gone, so the copying reaches the end.
-            abort(child);
-            for c in copiers {
-                let _ = c.join();
+        let spawned = start().and_then(|()| cmd.spawn());
+        // The command keeps the parent's ends of the pipes until its stdio is replaced; the readers must see the end
+        // of the output when the child and its children are gone, or when it did not start.
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                for c in copiers {
+                    let _ = c.join();
+                }
+                return Err(SpawnError::NotStarted(e));
             }
-            return Err(e);
-        }
+        };
+        let target = match KillTarget::of(&child) {
+            Ok(t) => t,
+            Err(e) => {
+                // The command runs already: it must not go on while the caller hears that it failed, and neither may
+                // the copying of what it wrote. Its process group is gone, so the copying reaches the end.
+                abort(child);
+                for c in copiers {
+                    let _ = c.join();
+                }
+                return Err(SpawnError::Aborted(e));
+            }
+        };
         Ok(Started { child, target, copiers, input })
     }
 
@@ -592,24 +613,51 @@ mod tests {
         }
     }
 
-    /// The command started, but a thread to copy its input or output did not: it is killed before the error returns.
+    /// A thread to copy the input or output that cannot start is a failure to start the command, which does not run:
+    /// the threads start before it.
     #[test]
-    fn failed_copier_start_kills_the_command() {
+    fn failed_copier_start_does_not_run_the_command() {
         for thread in ["sandbox-output", "sandbox-input"] {
             let m = marker(thread);
-            let p = sh(&format!("sleep 0.3; echo > '{}'", m.display()));
+            let p = sh(&format!("echo > '{}'", m.display()));
             let io = Io { stdin: Some(Box::new(io::empty())), stdout: Some(sink()), stderr: None };
             FAIL_THREAD.with(|n| n.set(Some(thread)));
             let r = run_unrestricted(&Context::background(), &p, io);
             FAIL_THREAD.with(|n| n.set(None));
             assert!(matches!(r, Err(RunError::Setup(_))), "{thread}: {r:?}");
-            std::thread::sleep(Duration::from_millis(800));
-            assert!(!m.exists(), "{thread}: the command went on after the failed start");
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!m.exists(), "{thread}: the command ran");
+        }
+    }
+
+    /// The same, at the level of [`Started::spawn`]: the child is not even created, so its error says that nothing
+    /// ran. A hook that runs in the child before its program marks a child that was created.
+    #[test]
+    fn failed_copier_start_creates_no_child() {
+        use std::os::unix::process::CommandExt;
+        for thread in ["sandbox-output", "sandbox-input"] {
+            let m = marker(&format!("child-{thread}"));
+            let path = std::ffi::CString::new(m.to_str().unwrap()).unwrap();
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", "exit 0"]);
+            // SAFETY: open(2) is async-signal-safe, and the path was allocated before the fork
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::open(path.as_ptr(), libc::O_CREAT | libc::O_WRONLY | libc::O_CLOEXEC, 0o600);
+                    Ok(())
+                });
+            }
+            let io = Io { stdin: Some(Box::new(io::empty())), stdout: Some(sink()), stderr: None };
+            FAIL_THREAD.with(|n| n.set(Some(thread)));
+            let r = Started::spawn(&mut cmd, io);
+            FAIL_THREAD.with(|n| n.set(None));
+            assert!(matches!(r, Err(SpawnError::NotStarted(_))), "{thread}");
+            assert!(!m.exists(), "{thread}: a child was created");
         }
     }
 
     /// When the copying of the input cannot start, the copying of the output that started is over before the error
-    /// returns: nothing the command wrote reaches the caller's writer after it hears that the command did not run.
+    /// returns: no thread of the run is left behind.
     #[test]
     fn failed_copier_start_joins_the_copiers_that_started() {
         let out = sink();

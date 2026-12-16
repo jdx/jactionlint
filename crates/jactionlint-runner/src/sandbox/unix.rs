@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use super::plain::{Started, errno_text, exit_status};
+use super::plain::{SpawnError, Started, errno_text, exit_status};
 use super::{Io, POLICY_VERSION, Policy, RunError};
 use crate::ctx::Context;
 
@@ -34,7 +34,8 @@ pub(super) fn run(ctx: &Context, p: &Policy, io: Io) -> Result<i32, RunError> {
     let started = Started::spawn(&mut l.cmd, io);
     drop(std::mem::take(&mut l.after_start));
     let result = match started {
-        Err(e) => Err(RunError::Setup(format!("cannot start the command: {}", errno_text(&e)))),
+        Err(SpawnError::NotStarted(e)) => Err(RunError::Setup(format!("cannot start the command: {}", errno_text(&e)))),
+        Err(SpawnError::Aborted(e)) => Err(RunError::Io(e)),
         Ok(mut s) => {
             let status = std::mem::replace(&mut l.status, Box::new(String::new));
             match s.wait(ctx, status) {
