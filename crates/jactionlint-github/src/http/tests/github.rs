@@ -667,22 +667,30 @@ fn next_links() {
 #[test]
 fn default_cache_dir() {
     use super::super::cache::default_github_cache_dir;
-    let env = |xdg: &'static str| {
+    // An absolute path has a volume on Windows, where the home directory is %USERPROFILE% (os.UserHomeDir)
+    let (xdg, home_var, home) =
+        if cfg!(windows) { (r"C:\xdg\cache", "USERPROFILE", r"C:\Users\u") } else { ("/xdg/cache", "HOME", "/home/u") };
+    let env = |x: &'static str| {
         move |k: &str| {
             if k == "XDG_CACHE_HOME" {
-                xdg.to_string()
-            } else if k == "HOME" {
-                "/home/u".to_string()
+                x.to_string()
+            } else if k == home_var {
+                home.to_string()
             } else {
                 String::new()
             }
         }
     };
-    let got = default_github_cache_dir(&env("/xdg/cache"));
-    assert!(got.ends_with("jactionlint") && got.starts_with("/xdg/cache"), "{got}");
+    let native = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+    let in_home = native(std::path::Path::new(home).join(".cache").join("jactionlint"));
+    assert_eq!(default_github_cache_dir(&env(xdg)), native(std::path::Path::new(xdg).join("jactionlint")));
     // Not absolute: ignored, as the XDG spec says
-    let got = default_github_cache_dir(&env("relative/path"));
-    assert!(!got.starts_with("relative") && got.ends_with("jactionlint"), "{got}");
+    assert_eq!(default_github_cache_dir(&env("relative/path")), in_home);
+    if cfg!(windows) {
+        // no volume
+        assert_eq!(default_github_cache_dir(&env("/xdg/cache")), in_home);
+    }
+    assert_eq!(default_github_cache_dir(&|_: &str| String::new()), "");
 }
 
 #[test]
