@@ -350,6 +350,13 @@ impl Inner {
         self.received.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Why a v1 upload cannot be committed: a byte of its file that no chunk wrote.
+    fn missing_chunk(&self, p: &Pending) -> Option<String> {
+        let got = self.lock_received().get(&p.id).map_or(0, |r| covered(r));
+        let len = fs::metadata(&p.path).ok()?.len();
+        (got < len).then(|| format!("the upload of {} has no chunk for the bytes from {got}", p.key))
+    }
+
     fn done(&self) {
         let (lock, cv) = &self.active;
         *lock.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
@@ -435,6 +442,12 @@ impl Inner {
                 let Some(pend) = self.store.find_pending(&self.scopes[0], &key, &version) else {
                     return ok_false("no upload in progress for this key".to_string());
                 };
+                // an upload that v1 chunks wrote needs all of them here too
+                if self.lock_received().contains_key(&pend.id)
+                    && let Some(msg) = self.missing_chunk(&pend)
+                {
+                    return ok_false(msg);
+                }
                 let mut size = -1;
                 for n in [&req.size_bytes, &req.size_bytes2] {
                     // json.Number.Int64
@@ -573,7 +586,15 @@ impl Inner {
                         return twirp_error(400, "malformed", "Content-Range");
                     };
                     let mut limited = body.take(chunk_len(from, to));
-                    match write_body(&p.path, &mut limited, false, from as u64) {
+                    // The upload is one of v1 from its first chunk on, even one that fails. Only the chunks before
+                    // one is recorded create the file: after that, a file that is gone was removed (`cache prune`
+                    // deletes an upload left alone for an hour), and creating it again would leave zeros where the
+                    // recorded chunks were.
+                    let create = self.lock_received().entry(p.id).or_default().is_empty();
+                    match write_body_at(&p.path, &mut limited, create, from as u64) {
+                        Err(e) if !create && e.kind() == io::ErrorKind::NotFound => {
+                            return twirp_error(404, "not_found", &format!("the upload of {} was removed", p.key));
+                        }
                         Err(e) => return twirp_error(500, "internal", &e.to_string()),
                         Ok(n) => self.lock_received().entry(p.id).or_default().push((from as u64, from as u64 + n)),
                     }
@@ -583,15 +604,8 @@ impl Inner {
                     .ok()
                     .and_then(|b| decode_first::<V1Commit>(&b).ok())
                     .map_or(0, |c| c.size);
-                if let Ok(m) = fs::metadata(&p.path) {
-                    let got = self.lock_received().get(&p.id).map_or(0, |r| covered(r));
-                    if got < m.len() {
-                        return twirp_error(
-                            400,
-                            "malformed",
-                            &format!("the upload of {} has no chunk for the bytes from {got}", p.key),
-                        );
-                    }
+                if let Some(msg) = self.missing_chunk(&p) {
+                    return twirp_error(400, "malformed", &msg);
                 }
                 if let Err(e) = self.store.commit(&p, size) {
                     return twirp_error(400, "malformed", &e.to_string());
@@ -637,7 +651,7 @@ fn put_blob(r: &Req, body: &mut dyn Read, p: &Pending) -> Answer {
             if let Err(e) = create_dirs(&blocks) {
                 return twirp_error(500, "internal", &e.to_string());
             }
-            if let Err(e) = write_body(&blocks.join(path_escape(id)), body, true, 0) {
+            if let Err(e) = write_body(&blocks.join(block_file(id)), body, true, 0) {
                 return twirp_error(500, "internal", &e.to_string());
             }
         }
@@ -673,7 +687,7 @@ fn assemble(path: &Path, blocks: &Path, ids: &[String]) -> Result<(), Answer> {
     let internal = |e: io::Error| twirp_error(500, "internal", &e.to_string());
     let mut out = open_write(path, true).map_err(internal)?;
     for id in ids {
-        let Ok(mut part) = fs::File::open(blocks.join(path_escape(id.trim()))) else {
+        let Ok(mut part) = fs::File::open(blocks.join(block_file(id.trim()))) else {
             return Err(twirp_error(400, "malformed", &format!("InvalidBlockList: block {id} was not uploaded")));
         };
         io::copy(&mut part, &mut out).map_err(internal)?;
@@ -706,6 +720,16 @@ fn open_write(path: &Path, truncate: bool) -> io::Result<fs::File> {
 /// `writeBody`: writes the request body to a file at an offset. It returns how many bytes it wrote.
 fn write_body(path: &Path, body: &mut dyn Read, truncate: bool, off: u64) -> io::Result<u64> {
     let mut f = open_write(path, truncate)?;
+    f.seek(SeekFrom::Start(off))?;
+    io::copy(body, &mut f)
+}
+
+/// Writes a chunk of a v1 upload at its offset, in a file that exists already unless `create`.
+fn write_body_at(path: &Path, body: &mut dyn Read, create: bool, off: u64) -> io::Result<u64> {
+    if create {
+        return write_body(path, body, false, off);
+    }
+    let mut f = fs::OpenOptions::new().write(true).open(path)?;
     f.seek(SeekFrom::Start(off))?;
     io::copy(body, &mut f)
 }
@@ -920,17 +944,12 @@ fn unescape(s: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// `url.PathEscape`: escapes the string so that it is one segment of a path.
-fn path_escape(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~$&+,:;=@".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+/// The name of the file of a block in the directory of the blocks of its upload: the SHA-256 of its ID, in hexadecimal.
+/// The ID comes from the client, and only such a name is one file in that directory on every system. v2 names it with
+/// `url.PathEscape` of the ID, which keeps `:` and `.`: on Windows, `C:x` replaces the directory in `filepath.Join`,
+/// and names such as `CON` or `x.` are not the file they say. It is also never longer than a file name may be.
+fn block_file(id: &str) -> String {
+    hex(&Sha256::digest(id.as_bytes()))
 }
 
 /// The path and the query parameters of a request target, decoded as `url.URL.Path` and `URL.Query` decode them.
@@ -1003,7 +1022,6 @@ mod unit_tests {
         assert_eq!(parse_content_range("bytes 9-5/*"), None);
         assert_eq!(parse_content_range("bytes 5-9"), None);
         assert_eq!(parse_content_range(""), None);
-        assert_eq!(path_escape("AAA=/b+c d"), "AAA=%2Fb+c%20d");
         let (p, q) = parse_target("/_apis/artifactcache/cache?keys=miss%2Cv1&version=v+1&x");
         assert_eq!(p, "/_apis/artifactcache/cache");
         assert_eq!(
@@ -1023,6 +1041,24 @@ mod unit_tests {
         assert!(matches!(parse_range("bytes=8-", 10), RangeAnswer::Part(8, 2)));
         assert!(matches!(parse_range("bytes=10-", 10), RangeAnswer::Unsatisfiable));
         assert!(matches!(parse_range("", 10), RangeAnswer::Whole));
+    }
+
+    /// Whatever the client sends as a block ID, its file is a plain name in the directory of the blocks, on Windows
+    /// as on Unix: no drive, root, separator, dot name, reserved device name or trailing dot or space.
+    #[test]
+    fn block_files_stay_in_their_directory() {
+        let ids =
+            ["C:Cargo.toml", "C:\\x", "\\\\?\\C:\\x", "..", ".", "a/../../b", "CON", "nul.txt", "x.", "x ", "AAA="];
+        let mut names = std::collections::HashSet::new();
+        for id in ids {
+            let f = block_file(id);
+            assert_eq!(f.len(), 64, "{id}: {f}");
+            assert!(f.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{id}: {f}");
+            assert!(names.insert(f), "{id}: two IDs share a file");
+            let joined = Path::new("blocks").join(block_file(id));
+            assert_eq!(joined.parent(), Some(Path::new("blocks")), "{id}");
+        }
+        assert_eq!(block_file("AAA="), block_file("AAA="));
     }
 
     #[test]

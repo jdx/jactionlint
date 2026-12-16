@@ -334,11 +334,16 @@ Differences from v2, on purpose or unavoidable:
   is deleted only with the last of them.
 - cache: an archive larger than the whole cache (`max_bytes`) is refused before anything is evicted. v2 saves it,
   evicts every entry with it, and reports the save as a success.
-- cache: a v1 upload commits only when its chunks wrote every byte of it. v2 checks only the length of the file, so
-  a missing chunk, or one whose body was shorter than its `Content-Range`, saves an archive with zeros in it.
+- cache: a v1 upload commits only when its chunks wrote every byte of it, through `POST` of `caches/<id>` or
+  through `FinalizeCacheEntryUpload`, and a chunk does not create again the file of an upload that `cache prune`
+  removed after an earlier chunk. v2 checks only the length of the file, so a missing chunk, one whose body was
+  shorter than its `Content-Range`, or a file pruned between two chunks, saves an archive with zeros in it.
 - cache: Put Block List assembles the blocks in a file of its own, which replaces the upload only when every block is
   in it, as a block list that Azure refuses leaves the blob as it was. v2 assembles in the upload itself, so a list
   with a missing block leaves a part of the archive, or truncates a complete one, for the commit to save.
+- cache: the file of a block (Put Block) is named by the SHA-256 of its ID. v2 names it with `url.PathEscape` of the
+  ID, which keeps `:`, so on Windows an ID such as `C:Cargo.toml` writes outside the cache, and Put Block List reads
+  such a file into the archive.
 - cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
   lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
 - cache: a v1 chunk or commit (`PATCH` and `POST` of `caches/<id>`) is refused, as an unknown upload, when the

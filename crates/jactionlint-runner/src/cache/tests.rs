@@ -674,6 +674,65 @@ fn v1_commit_needs_every_chunk() {
     assert_eq!(restore("short").as_deref(), Some(&b"HELLOWORLD"[..]));
 }
 
+/// The chunks of a v1 upload are checked whichever API finalizes it, and a chunk does not create again the file of an
+/// upload that was removed after an earlier chunk.
+#[test]
+fn v1_chunks_are_checked_on_every_path() {
+    let (svc, st, _dir) = new_service(false);
+    let base = format!("{}/_apis/artifactcache/", svc.origin());
+    let reserve = |key: &str| {
+        let body = format!(r#"{{"key":"{key}","version":"ver","cacheSize":10}}"#);
+        let (code, b, _) = http("POST", &format!("{base}caches"), svc.token(), body.as_bytes(), &[]);
+        assert_eq!(code, 201, "reserve: {}", String::from_utf8_lossy(&b));
+        serde_json::from_slice::<Json>(&b).unwrap()["cacheId"].as_i64().unwrap()
+    };
+    let patch = |id: i64, rng: &str, data: &str| {
+        let hdr = [("Content-Type", "application/octet-stream"), ("Content-Range", rng)];
+        http("PATCH", &format!("{base}caches/{id}"), svc.token(), data.as_bytes(), &hdr).0
+    };
+    let finalize =
+        |key: &str| rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": key, "sizeBytes": "10", "version": "ver"}));
+
+    // FinalizeCacheEntryUpload of a v1 upload without its first chunk
+    let id = reserve("twirp");
+    assert_eq!(patch(id, "bytes 5-9/*", "WORLD"), 204);
+    let fin = finalize("twirp");
+    assert_eq!(fin["ok"], false, "{fin}");
+    assert!(fin["message"].as_str().unwrap().contains("no chunk for the bytes from 0"), "{fin}");
+    assert_eq!(patch(id, "bytes 0-4/*", "HELLO"), 204);
+    assert_eq!(finalize("twirp")["ok"], true);
+
+    // the file of the upload goes (as `cache prune` removes an upload left alone for an hour) between two chunks
+    let id = reserve("pruned");
+    assert_eq!(patch(id, "bytes 0-4/*", "HELLO"), 204);
+    fs::remove_file(&st.pending(id).unwrap().path).unwrap();
+    assert_eq!(patch(id, "bytes 5-9/*", "WORLD"), 404, "a chunk created the removed upload again");
+    let (c, b, _) = http("POST", &format!("{base}caches/{id}"), svc.token(), br#"{"size":10}"#, &[]);
+    assert_eq!(c, 400, "commit of a removed upload: {}", String::from_utf8_lossy(&b));
+}
+
+/// A block ID that is a path on Windows (a drive, a parent) names a file in the directory of the blocks.
+#[test]
+fn v2_block_ids_that_are_paths() {
+    let (svc, _st, dir) = new_service(false);
+    let up = rpc(&svc, "CreateCacheEntry", json!({"key": "k", "version": "v"}))["signedUploadUrl"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (id, data) in [("C%3Aescaped", "one-"), ("..", "two-"), ("C%3A%5C..%5Cx", "three")] {
+        assert_eq!(http("PUT", &format!("{up}&comp=block&blockid={id}"), "", data.as_bytes(), &[]).0, 201, "{id}");
+    }
+    let list = r"<BlockList><Latest>C:escaped</Latest><Latest>..</Latest><Latest>C:\..\x</Latest></BlockList>";
+    assert_eq!(http("PUT", &format!("{up}&comp=blocklist"), "", list.as_bytes(), &[]).0, 201);
+    assert_eq!(
+        rpc(&svc, "FinalizeCacheEntryUpload", json!({"key": "k", "sizeBytes": "13", "version": "v"}))["ok"],
+        true
+    );
+    let get = rpc(&svc, "GetCacheEntryDownloadURL", json!({"key": "k", "version": "v"}));
+    assert_eq!(http("GET", get["signedDownloadUrl"].as_str().unwrap(), "", b"", &[]).1, b"one-two-three");
+    assert!(!Path::new("escaped").exists() && !dir.path().join("escaped").exists());
+}
+
 /// A block list with a block that was not uploaded leaves the upload as it was, and keeps the blocks for a list that
 /// is right.
 #[test]
