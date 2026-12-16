@@ -294,9 +294,11 @@ mod seccomp {
             if X32_BIT != 0 {
                 assert_eq!(bpf_run(&prog, AUDIT_ARCH, X32_BIT | libc::SYS_read as u32, &[]), eperm, "{mode}: x32");
             }
-            let sock =
-                |domain: i32, typ: u32| bpf_run(&prog, AUDIT_ARCH, libc::SYS_socket as u32, &[domain as u32, typ, 0]);
-            let (stream, dgram, raw, cloexec) = (1, 2, 3, 0o2000000);
+            let sock_proto = |domain: i32, typ: u32, proto: i32| {
+                bpf_run(&prog, AUDIT_ARCH, libc::SYS_socket as u32, &[domain as u32, typ, proto as u32])
+            };
+            let sock = |domain: i32, typ: u32| sock_proto(domain, typ, 0);
+            let (stream, dgram, raw, seqpacket, dccp, cloexec) = (1, 2, 3, 5, 6, 0o2000000);
             let by_mode = |open: u32, none: u32, proxy: u32| match mode {
                 Net::Open => open,
                 Net::None => none,
@@ -316,6 +318,22 @@ mod seccomp {
             ];
             for (name, domain, typ, want) in cases {
                 assert_eq!(sock(domain, typ), want, "{mode}: socket {name}");
+            }
+            // In proxy mode only TCP: Landlock leaves the connections of other protocols alone.
+            use libc::{IPPROTO_MPTCP, IPPROTO_SCTP};
+            let protocols = [
+                ("inet tcp", libc::AF_INET, stream, libc::IPPROTO_TCP, by_mode(allow, eacces, allow)),
+                ("inet6 tcp", libc::AF_INET6, stream | cloexec, libc::IPPROTO_TCP, by_mode(allow, eacces, allow)),
+                ("inet sctp stream", libc::AF_INET, stream, IPPROTO_SCTP, by_mode(allow, eacces, eacces)),
+                ("inet6 sctp stream", libc::AF_INET6, stream, IPPROTO_SCTP, by_mode(allow, eacces, eacces)),
+                ("inet sctp seqpacket", libc::AF_INET, seqpacket, IPPROTO_SCTP, by_mode(allow, eacces, eacces)),
+                ("inet mptcp", libc::AF_INET, stream, IPPROTO_MPTCP, by_mode(allow, eacces, eacces)),
+                ("inet udp in a stream", libc::AF_INET, stream, libc::IPPROTO_UDP, by_mode(allow, eacces, eacces)),
+                ("inet dccp", libc::AF_INET, dccp, 0, by_mode(allow, eacces, eacces)),
+                ("unix sctp number", libc::AF_UNIX, stream, IPPROTO_SCTP, allow),
+            ];
+            for (name, domain, typ, proto, want) in protocols {
+                assert_eq!(sock_proto(domain, typ, proto), want, "{mode}: socket {name}");
             }
         }
     }

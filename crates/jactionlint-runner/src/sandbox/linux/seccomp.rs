@@ -36,9 +36,9 @@ const OFF_NR: u32 = 0; // struct seccomp_data: nr
 const OFF_ARCH: u32 = 4; // arch
 const OFF_ARG0: u32 = 16; // args[0], low 32 bits on little endian
 const OFF_ARG1: u32 = 24; // args[1]
+const OFF_ARG2: u32 = 32; // args[2]
 
-const SOCK_DGRAM: u32 = 2;
-const SOCK_RAW: u32 = 3;
+const SOCK_STREAM: u32 = 1;
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) const AUDIT_ARCH: u32 = 0xC000003E; // AUDIT_ARCH_X86_64
@@ -185,11 +185,15 @@ pub(crate) fn build_seccomp(net: Net) -> Result<Vec<SockFilter>, String> {
             a.jeq(af_inet, "inet", "");
             a.jeq(af_inet6, "inet", "allow");
             a.label("inet");
-            // only stream sockets: the type is in the low nibble of args[1], above it are flags
+            // Only TCP: Landlock restricts the connections of TCP sockets and nothing else, so another protocol
+            // (UDP, raw, or a stream or packet socket of SCTP, MPTCP or DCCP) would reach any host. The type is in
+            // the low nibble of args[1], above it are flags; the protocol is args[2], 0 choosing TCP for a stream.
             a.ld(OFF_ARG1);
             a.and(0xf);
-            a.jeq(SOCK_DGRAM, "eacces", "");
-            a.jeq(SOCK_RAW, "eacces", "allow");
+            a.jeq(SOCK_STREAM, "", "eacces");
+            a.ld(OFF_ARG2);
+            a.jeq(0, "allow", "");
+            a.jeq(libc::IPPROTO_TCP as u32, "allow", "eacces");
         }
         Net::Open => a.jeq(af_packet, "eacces", "allow"),
     }

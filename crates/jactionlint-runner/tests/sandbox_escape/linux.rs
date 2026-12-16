@@ -428,13 +428,20 @@ try:
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM); print('udp ok')
 except OSError as e:
     print('udp denied', e.errno)
+try:
+    socket.socket(socket.AF_INET, socket.SOCK_STREAM, 132); print('sctp ok')
+except OSError as e:
+    print('sctp denied', e.errno)
 "
         ),
     );
     let (out, r) = e.run(Net::Proxy, &[pa], &script);
     assert!(matches!(r, Ok(0)), "{r:?}: {out}");
     assert!(
-        out.contains("allowed ok") && out.contains("blocked denied 13") && out.contains("udp denied 13"),
+        out.contains("allowed ok")
+            && out.contains("blocked denied 13")
+            && out.contains("udp denied 13")
+            && out.contains("sctp denied 13"),
         "--net=proxy: {out:?}"
     );
 }
