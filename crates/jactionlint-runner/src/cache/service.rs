@@ -535,7 +535,7 @@ impl Inner {
                     let Some((from, to)) = parse_content_range(r.header("Content-Range")) else {
                         return twirp_error(400, "malformed", "Content-Range");
                     };
-                    let mut limited = body.take((to - from + 1) as u64);
+                    let mut limited = body.take(chunk_len(from, to));
                     if let Err(e) = write_body(&p.path, &mut limited, false, from as u64) {
                         return twirp_error(500, "internal", &e.to_string());
                     }
@@ -728,6 +728,12 @@ fn parse_content_range(h: &str) -> Option<(i64, i64)> {
     let (to, n) = int(rest)?;
     rest[n..].strip_prefix('/')?;
     (from >= 0 && to >= from).then_some((from, to))
+}
+
+/// The length of the chunk `from..=to` of a Content-Range, as `io.LimitReader(r.Body, to-from+1)` reads it: the sum
+/// wraps around in Go for `bytes 0-9223372036854775807/*`, and a negative limit reads nothing.
+fn chunk_len(from: i64, to: i64) -> u64 {
+    u64::try_from((to - from).wrapping_add(1)).unwrap_or(0)
 }
 
 /// `strconv.ParseInt(s, 10, 64)`.
@@ -945,5 +951,15 @@ mod unit_tests {
         assert!(matches!(parse_range("bytes=8-", 10), RangeAnswer::Part(8, 2)));
         assert!(matches!(parse_range("bytes=10-", 10), RangeAnswer::Unsatisfiable));
         assert!(matches!(parse_range("", 10), RangeAnswer::Whole));
+    }
+
+    #[test]
+    fn chunk_len_of_the_largest_range_does_not_overflow() {
+        assert_eq!(chunk_len(5, 9), 5);
+        assert_eq!(chunk_len(0, 0), 1);
+        let (from, to) = parse_content_range("bytes 0-9223372036854775807/*").unwrap();
+        // to-from+1 wraps to a negative limit in Go, and io.LimitReader reads nothing
+        assert_eq!(chunk_len(from, to), 0);
+        assert_eq!(chunk_len(1, i64::MAX), i64::MAX as u64);
     }
 }

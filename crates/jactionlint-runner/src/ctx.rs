@@ -79,12 +79,12 @@ impl Context {
 
     /// A context under this one that is done after the duration (`context.WithTimeout`).
     pub fn with_timeout(&self, d: Duration) -> Context {
-        let at = Instant::now().checked_add(d);
-        let deadline = match (self.0.deadline, at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+        let at = saturating_add(Instant::now(), d);
+        let deadline = match self.0.deadline {
+            Some(a) => a.min(at),
+            None => at,
         };
-        self.child_with(deadline)
+        self.child_with(Some(deadline))
     }
 
     fn child_with(&self, deadline: Option<Instant>) -> Context {
@@ -138,7 +138,7 @@ impl Context {
 
     /// Waits until the context is done or the time has passed, and says whether it is done.
     pub fn wait(&self, timeout: Duration) -> bool {
-        let until = Instant::now() + timeout;
+        let until = saturating_add(Instant::now(), timeout);
         let mut st = self.state();
         loop {
             if st.err.is_some() {
@@ -158,6 +158,25 @@ impl Context {
             }
             st = self.0.cv.wait_timeout(st, wake - now).unwrap_or_else(|e| e.into_inner()).0;
         }
+    }
+}
+
+/// How far ahead [`saturating_add`] goes when the sum cannot be represented: as good as never, and beyond the 292
+/// years that a `time.Duration` of Go can say.
+const FAR_FUTURE: Duration = Duration::from_secs(1000 * 365 * 24 * 60 * 60);
+
+/// `t + d`, or a time so far ahead that it never comes when `t + d` cannot be represented (a timeout of
+/// `Duration::MAX`): a deadline that is too far away is still a deadline, and waiting for it does not panic.
+fn saturating_add(t: Instant, d: Duration) -> Instant {
+    if let Some(at) = t.checked_add(d) {
+        return at;
+    }
+    let mut d = d.min(FAR_FUTURE);
+    loop {
+        if let Some(at) = t.checked_add(d) {
+            return at;
+        }
+        d /= 2;
     }
 }
 
@@ -193,5 +212,23 @@ mod tests {
         root.cancel();
         assert_eq!(work.err(), Some(CtxError::Canceled));
         assert_eq!(timed.err(), Some(CtxError::Canceled));
+    }
+
+    #[test]
+    fn huge_timeouts_saturate() {
+        let root = Context::background();
+        let forever = root.with_timeout(Duration::MAX);
+        assert!(forever.0.deadline.is_some(), "an unrepresentable timeout is a far deadline, not none");
+        assert!(!forever.is_done());
+        let near = root.with_timeout(Duration::from_secs(60)).with_timeout(Duration::MAX);
+        assert!(near.0.deadline.unwrap() <= Instant::now() + Duration::from_secs(60), "the parent's deadline stays");
+        root.cancel();
+        assert!(forever.wait(Duration::MAX), "a done context does not panic on a huge wait");
+        let other = Context::background();
+        let c = other.clone();
+        let waiter = std::thread::spawn(move || c.wait(Duration::MAX));
+        std::thread::sleep(Duration::from_millis(20));
+        other.cancel();
+        assert!(waiter.join().unwrap(), "a huge wait still wakes on cancel");
     }
 }

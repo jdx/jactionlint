@@ -1,8 +1,8 @@
 //! Running a command without restrictions (run_plain.go, proc_unix.go, proc_other.go), and the plumbing of the
 //! processes that [`super::run`] shares with it: the output pipes, the process group and the kill on cancel.
 
-use std::io::{self, Read};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::io::{self, Read, Write};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -109,24 +109,93 @@ pub(super) fn signal_group(pid: u32, _sig: i32) {
 /// A started command, with the threads that copy its input and output.
 pub(super) struct Started {
     child: Child,
-    copiers: Vec<JoinHandle<()>>,
+    copiers: Vec<JoinHandle<io::Result<()>>>,
 }
 
-fn copy_out(mut r: impl Read + Send + 'static, w: Output) -> io::Result<JoinHandle<()>> {
-    std::thread::Builder::new().name("sandbox-output".to_string()).spawn(move || {
+/// Starts a thread of the plumbing of a command. Tests make the start of a named thread fail, as it does when the
+/// machine has reached its limit of threads.
+fn spawn_thread<T: Send + 'static>(
+    name: &'static str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<JoinHandle<T>> {
+    #[cfg(all(test, unix))]
+    if tests::FAIL_THREAD.with(|n| n.get() == Some(name)) {
+        return Err(io::Error::from_raw_os_error(libc::EAGAIN));
+    }
+    std::thread::Builder::new().name(name.to_string()).spawn(f)
+}
+
+/// Copies the output of the command to its writer, as `exec.Cmd` does with `io.Copy`: an error of the reading or of
+/// the writing ends the copy, and the reader is closed so that the command no longer blocks on a full pipe.
+fn copy_out(mut r: impl Read + Send + 'static, w: Output) -> io::Result<JoinHandle<io::Result<()>>> {
+    spawn_thread("sandbox-output", move || {
         let mut buf = vec![0u8; 32 << 10];
         loop {
             match r.read(&mut buf) {
-                Ok(0) => return,
+                Ok(0) => return Ok(()),
                 Ok(n) => {
                     let mut w = w.lock().unwrap_or_else(|e| e.into_inner());
-                    let _ = w.write_all(&buf[..n]);
+                    w.write_all(&buf[..n])?;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => return,
+                Err(e) => return Err(e),
             }
         }
     })
+}
+
+/// Copies the input to the command, as `exec.Cmd` does: an error of the reading is reported, and so is an error of
+/// the writing, but a broken pipe, which only says that the command did not read all its input (`skipStdinCopyError`).
+fn copy_in(mut input: Box<dyn Read + Send>, mut pipe: ChildStdin) -> io::Result<()> {
+    let mut buf = vec![0u8; 32 << 10];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        match pipe.write_all(&buf[..n]) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Kills and reaps a command that started but cannot be waited for as it should, with what it started in its process
+/// group, so that nothing keeps running when the caller is told that the command did not run.
+fn abort(mut child: Child) {
+    #[cfg(unix)]
+    signal_group(child.id(), SIGKILL);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Watches the context for a command: when it ends before `finished` says the command has, the process group gets SIGTERM, and
+/// SIGKILL after the grace time.
+fn watch(ctx: &Context, pid: u32, mut finished: impl FnMut() -> bool) {
+    while !finished() {
+        if !ctx.wait(Duration::from_millis(25)) {
+            continue;
+        }
+        if finished() {
+            return;
+        }
+        signal_group(pid, SIGTERM);
+        let grace = kill_grace();
+        let start = std::time::Instant::now();
+        while start.elapsed() < grace {
+            if finished() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !finished() {
+            signal_group(pid, SIGKILL);
+        }
+        return;
+    }
 }
 
 impl Started {
@@ -176,13 +245,19 @@ impl Started {
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = spawned?;
         let mut copiers = Vec::new();
-        for (r, w) in readers {
-            copiers.push(copy_out(r, w)?);
-        }
-        if let (Some(mut input), Some(mut pipe)) = (io.stdin, child.stdin.take()) {
-            copiers.push(std::thread::Builder::new().name("sandbox-input".to_string()).spawn(move || {
-                let _ = io::copy(&mut input, &mut pipe);
-            })?);
+        let start = || -> io::Result<()> {
+            for (r, w) in readers {
+                copiers.push(copy_out(r, w)?);
+            }
+            if let (Some(input), Some(pipe)) = (io.stdin, child.stdin.take()) {
+                copiers.push(spawn_thread("sandbox-input", move || copy_in(input, pipe))?);
+            }
+            Ok(())
+        };
+        if let Err(e) = start() {
+            // The command runs already: it must not go on while the caller hears that it could not start.
+            abort(child);
+            return Err(e);
         }
         Ok(Started { child, copiers })
     }
@@ -194,38 +269,25 @@ impl Started {
     /// Waits for the command, as `Run` and `RunUnrestricted` do: when the context ends first, the process group gets
     /// SIGTERM, and SIGKILL after the grace time. `status` runs before the wait (it reports why the sandbox could not
     /// start the command). After the command, whatever it left in its process group is killed, and then the output is
-    /// copied to its end. It returns the exit status and what `status` said.
+    /// copied to its end. It returns the exit status and what `status` said, or, as `exec.Cmd.Wait` does, the first
+    /// error of the copying when the command succeeded and the sandbox had nothing to say.
     pub(super) fn wait(&mut self, ctx: &Context, status: impl FnOnce() -> String) -> io::Result<(ExitStatus, String)> {
         let pid = self.pid();
         let finished = Arc::new(AtomicBool::new(false));
-        {
+        let watcher = {
             let (ctx, finished) = (ctx.clone(), finished.clone());
-            let _ = std::thread::Builder::new().name("sandbox-cancel".to_string()).spawn(move || {
-                while !finished.load(Ordering::SeqCst) {
-                    if !ctx.wait(Duration::from_millis(25)) {
-                        continue;
-                    }
-                    if finished.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    signal_group(pid, SIGTERM);
-                    let grace = kill_grace();
-                    let start = std::time::Instant::now();
-                    while start.elapsed() < grace {
-                        if finished.load(Ordering::SeqCst) {
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                    if !finished.load(Ordering::SeqCst) {
-                        signal_group(pid, SIGKILL);
-                    }
-                    return;
-                }
-            });
-        }
+            spawn_thread("sandbox-cancel", move || watch(&ctx, pid, || finished.load(Ordering::SeqCst)))
+        };
         let reason = status();
-        let st = self.child.wait();
+        let st = match watcher {
+            Ok(_) => self.child.wait(),
+            // Without a thread to watch the context, this one does it while it polls the command.
+            Err(_) => {
+                let child = &mut self.child;
+                watch(ctx, pid, || !matches!(child.try_wait(), Ok(None)));
+                child.wait()
+            }
+        };
         finished.store(true, Ordering::SeqCst);
         // Kill what the command left behind in its process group. Without process groups the command is gone already.
         // This comes before the wait for the output: a process left in the background can hold the pipes open, and
@@ -233,10 +295,19 @@ impl Started {
         #[cfg(unix)]
         signal_group(pid, SIGKILL);
         // exec.Cmd.Wait waits for the copying of the output too
+        let mut copy_err = None;
         for c in self.copiers.drain(..) {
-            let _ = c.join();
+            if let Ok(Err(e)) = c.join() {
+                copy_err.get_or_insert(e);
+            }
         }
-        st.map(|s| (s, reason))
+        let st = st?;
+        // Go reports an error of the copying only when the command otherwise succeeded: after a failure, the error of
+        // the copying may come from it.
+        if let Some(e) = copy_err.filter(|_| st.success() && reason.is_empty()) {
+            return Err(e);
+        }
+        Ok((st, reason))
     }
 }
 
@@ -286,4 +357,103 @@ fn find_executable(p: &str) -> Option<String> {
         return Some(p.to_string());
     }
     exts.iter().map(|e| format!("{p}{e}")).find(|c| is_file(c))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    use super::*;
+
+    thread_local! {
+        /// The name of the thread that [`spawn_thread`] fails to start on this thread.
+        pub(super) static FAIL_THREAD: Cell<Option<&'static str>> = const { Cell::new(None) };
+    }
+
+    fn sh(script: &str) -> Policy {
+        Policy { argv: vec!["/bin/sh".into(), "-c".into(), script.into()], ..Policy::default() }
+    }
+
+    fn sink() -> Output {
+        Arc::new(Mutex::new(Vec::<u8>::new()))
+    }
+
+    fn marker(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("jactionlint-plain-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    struct FailingWriter;
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("disk full"))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FailingReader;
+
+    impl Read for FailingReader {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("input gone"))
+        }
+    }
+
+    /// The command started, but a thread to copy its input or output did not: it is killed before the error returns.
+    #[test]
+    fn failed_copier_start_kills_the_command() {
+        for thread in ["sandbox-output", "sandbox-input"] {
+            let m = marker(thread);
+            let p = sh(&format!("sleep 0.3; echo > '{}'", m.display()));
+            let io = Io { stdin: Some(Box::new(io::empty())), stdout: Some(sink()), stderr: None };
+            FAIL_THREAD.with(|n| n.set(Some(thread)));
+            let r = run_unrestricted(&Context::background(), &p, io);
+            FAIL_THREAD.with(|n| n.set(None));
+            assert!(matches!(r, Err(RunError::Setup(_))), "{thread}: {r:?}");
+            std::thread::sleep(Duration::from_millis(800));
+            assert!(!m.exists(), "{thread}: the command went on after the failed start");
+        }
+    }
+
+    /// Without the thread that watches the context, a deadline still ends the command.
+    #[test]
+    fn failed_watcher_start_still_cancels() {
+        let ctx = Context::background().with_timeout(Duration::from_millis(100));
+        FAIL_THREAD.with(|n| n.set(Some("sandbox-cancel")));
+        let start = Instant::now();
+        let r = run_unrestricted(&ctx, &sh("exec sleep 30"), Io::default());
+        FAIL_THREAD.with(|n| n.set(None));
+        assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    }
+
+    /// As `exec.Cmd.Wait`, an error of the copying fails a command that succeeded, and only one that succeeded.
+    #[test]
+    fn copy_errors_are_reported() {
+        let out = || -> Output { Arc::new(Mutex::new(FailingWriter)) };
+        let io = Io { stdout: Some(out()), ..Io::default() };
+        match run_unrestricted(&Context::background(), &sh("echo hi"), io) {
+            Err(RunError::Io(e)) => assert_eq!(e.to_string(), "disk full"),
+            r => panic!("{r:?}"),
+        }
+        let io = Io { stdout: Some(out()), ..Io::default() };
+        assert_eq!(run_unrestricted(&Context::background(), &sh("echo hi; exit 3"), io).unwrap(), 3);
+
+        let io = Io { stdin: Some(Box::new(FailingReader)), ..Io::default() };
+        match run_unrestricted(&Context::background(), &sh("cat"), io) {
+            Err(RunError::Io(e)) => assert_eq!(e.to_string(), "input gone"),
+            r => panic!("{r:?}"),
+        }
+        // A command that does not read its input is no error (skipStdinCopyError)
+        let input = io::repeat(b'x').take(4 << 20);
+        let io = Io { stdin: Some(Box::new(input)), ..Io::default() };
+        assert_eq!(run_unrestricted(&Context::background(), &sh("exit 0"), io).unwrap(), 0);
+    }
 }
