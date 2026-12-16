@@ -698,15 +698,17 @@ impl JobRun {
         parts.join(if cfg!(windows) { ";" } else { ":" })
     }
 
-    /// `policyFor`: the sandbox policy of a step.
+    /// `policyFor`: the sandbox policy of a step. Of the directories on the PATH of the step, only those that are on
+    /// the caller's PATH too are opened, see [`granted_path_dirs`].
     pub(crate) fn policy_for(&self, files: &FileSet, workdir: &str, final_path: &str) -> Policy {
         let cfg = &self.e.cfg;
+        let caller_path = cfg.parent_env.iter().find_map(|kv| kv.strip_prefix("PATH=")).unwrap_or_default();
         let mut opts = sandbox::Options {
             workspace: self.work.clone(),
             home: self.rd.home.clone(),
             temp: self.rd.temp.clone(),
             tool_cache: self.rd.tool_cache.clone(),
-            path_dirs: sandbox::path_dirs(final_path),
+            path_dirs: granted_path_dirs(final_path, caller_path),
             real_home: crate::util::user_home(),
             net: cfg.net,
             extra_read: cfg.allow_read.clone(),
@@ -821,6 +823,17 @@ impl JobRun {
     }
 }
 
+/// The directories of `step_path`, the PATH of a step, that the sandbox lets the step read and run from: those that
+/// are on `caller_path`, the PATH of the user who started the run, too. The PATH of a step is the workflow's to set
+/// (`env: PATH: /:/usr/bin`), so it only says where commands are looked for; a directory of GITHUB_PATH, which must
+/// already be one the step may run programs from, needs nothing more. v2 opens every directory of the step's PATH,
+/// so a workflow could read the whole file system, the user's home included.
+pub(crate) fn granted_path_dirs(step_path: &str, caller_path: &str) -> Vec<String> {
+    let caller: std::collections::HashSet<String> =
+        sandbox::path_dirs(caller_path).iter().map(|d| crate::util::clean(d)).collect();
+    sandbox::path_dirs(step_path).into_iter().filter(|d| caller.contains(&crate::util::clean(d))).collect()
+}
+
 /// `trimExpr`.
 pub(crate) fn trim_expr(s: &str) -> String {
     let s = crate::util::trim_space(s);
@@ -903,7 +916,18 @@ fn container_what(image: &str, j: &Job) -> String {
 mod tests {
     use std::os::unix::fs::symlink;
 
-    use super::probe_files;
+    use super::{granted_path_dirs, probe_files};
+
+    /// A workflow that puts `/` or a directory of the user's home on the PATH of a step does not get to read it: only
+    /// the directories that are on the caller's PATH as well are opened, however they are written.
+    #[test]
+    fn only_the_callers_path_dirs_are_granted() {
+        let step = "/:/home/u/.ssh:/usr/bin/:relative:/home/u/bin:/usr/local/bin";
+        let caller = "/usr/bin:/home/u/bin/:/bin:rel";
+        assert_eq!(granted_path_dirs(step, caller), ["/usr/bin/", "/home/u/bin"]);
+        assert!(granted_path_dirs(step, "").is_empty());
+        assert!(granted_path_dirs("", caller).is_empty());
+    }
 
     /// A package.json that a step replaced by a link, or put behind a link to a directory, is not made readable:
     /// the sandbox would grant the file the link leads to. A link outside the directories of the step is followed.

@@ -903,6 +903,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
   `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
   jactionlint, so a workflow could read a token of the user that it was never given.
+- The sandbox lets a step read and run from the directories of its PATH only when they are on the PATH of the user
+  who started the run too. v2 opens every directory of the step's PATH, which the workflow sets, so `env: PATH:
+  /:/usr/bin:/bin` let a step read the whole home of the user. A directory of the user's that a workflow puts on its
+  PATH needs `--allow-read`.
 - The upload-artifact shim refuses the artifact names `.` and `..`. In v2 they name the directory of the artifacts
   or the run directory itself, which `overwrite: true` deletes.
 - The upload-artifact shim makes the directory of the artifact in the same step as its check of the name, so of two
