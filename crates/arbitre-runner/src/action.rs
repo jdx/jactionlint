@@ -915,7 +915,7 @@ mod tests {
     /// the workspace: the sandbox would open the link's target. A downloaded action's directory is granted.
     #[test]
     fn local_action_dirs_are_not_granted() {
-        let root = std::env::temp_dir().join(format!("jactionlint-grants-{}", crate::fetch::random_suffix()));
+        let root = std::env::temp_dir().join(format!("arbitre-grants-{}", crate::fetch::random_suffix()));
         let (outside, work) = (root.join("home"), root.join("run/work"));
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(work.join(".github/actions")).unwrap();

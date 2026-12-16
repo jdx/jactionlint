@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use jactionlint_core::gofmt::go_quote;
+use arbitre_core::gofmt::go_quote;
 
 /// The time which the reads of git for the call graph have together (`gitActionFiles`).
 pub const GRAPH_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,7 +74,7 @@ where
 /// on Windows the current directory itself) is `exec.ErrDot`, which `exec.Command` does not run. Both errors are of
 /// kind `NotFound`, with the text of Go's `*exec.Error`.
 ///
-/// The lookups of the external tools are `jactionlint_rules::external::look_path`; this one lives here because git is
+/// The lookups of the external tools are `arbitre_rules::external::look_path`; this one lives here because git is
 /// read below the crates which have them.
 pub fn look_path(file: &str) -> io::Result<PathBuf> {
     #[cfg(windows)]
@@ -121,7 +121,7 @@ fn look_path_in(file: &str, path: &OsStr) -> io::Result<PathBuf> {
 
 /// [`look_path`] of Windows (`lookPath` of os/exec): the current directory is looked at before `PATH` unless
 /// `NoDefaultCurrentDirectoryInExePath` is set, and a file found there or through a relative directory of `PATH` is
-/// `exec.ErrDot` unless `PATH` has the same file at an absolute path. `jactionlint_config::golookpath` has the same
+/// `exec.ErrDot` unless `PATH` has the same file at an absolute path. `arbitre_config::golookpath` has the same
 /// lookup for the external tools.
 #[cfg(windows)]
 fn look_path_windows(file: &str) -> io::Result<PathBuf> {
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn look_path_refuses_relative_path_entries() {
         use std::os::unix::fs::PermissionsExt;
-        let d = std::env::temp_dir().join(format!("jactionlint-git-lookpath-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("arbitre-git-lookpath-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let d = d.canonicalize().unwrap();

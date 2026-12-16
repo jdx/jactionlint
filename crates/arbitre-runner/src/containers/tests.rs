@@ -416,7 +416,7 @@ fn node_on_host_path_stays_on_the_host() {
 #[test]
 fn stop_removes_after_a_hung_chown() {
     use std::os::unix::fs::PermissionsExt;
-    let root = std::env::temp_dir().join(format!("jactionlint-stop-{}", crate::fetch::random_suffix()));
+    let root = std::env::temp_dir().join(format!("arbitre-stop-{}", crate::fetch::random_suffix()));
     std::fs::create_dir_all(&root).unwrap();
     let (bin, log) = (root.join("engine"), root.join("log"));
     let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\nif [ \"$1\" = exec ]; then exec sleep 30; fi\n", log.display());
@@ -424,7 +424,7 @@ fn stop_removes_after_a_hung_chown() {
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let svc = |id: &str| ServiceContainer {
         id: id.into(),
-        name: format!("jactionlint-1-1-svc-{id}"),
+        name: format!("arbitre-1-1-svc-{id}"),
         image: "redis".into(),
         ports: BTreeMap::new(),
     };
@@ -438,13 +438,13 @@ fn stop_removes_after_a_hung_chown() {
     assert!(start.elapsed() < std::time::Duration::from_secs(10), "{:?}", start.elapsed());
     let got = std::fs::read_to_string(&log).unwrap();
     let mut want = vec![
-        "rm -f -v jactionlint-1-1-svc-a",
-        "rm -f -v jactionlint-1-1-svc-b",
-        "rm -f -v jactionlint-1-1-job",
-        "network rm jactionlint-1-1-net",
+        "rm -f -v arbitre-1-1-svc-a",
+        "rm -f -v arbitre-1-1-svc-b",
+        "rm -f -v arbitre-1-1-job",
+        "network rm arbitre-1-1-net",
     ];
     if super::uid_gid().0 != 0 {
-        want.insert(0, "exec jactionlint-1-1-job chown -R");
+        want.insert(0, "exec arbitre-1-1-job chown -R");
     }
     let lines: Vec<&str> = got.lines().collect();
     assert_eq!(lines.len(), want.len(), "{got}");
