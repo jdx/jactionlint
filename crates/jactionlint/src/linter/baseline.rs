@@ -236,23 +236,24 @@ impl Linter {
         }
         let keys: BTreeSet<String> = results.iter().map(|r| baseline_file_key(&root, &self.cwd, &r.path)).collect();
 
-        if partial {
-            match read_baseline_file(&path) {
-                Ok(old) => {
-                    for mut e in old.entries {
-                        if keys.contains(&e.file) {
-                            continue; // refreshed by this run
-                        }
-                        if std::fs::metadata(gopath::join(&[&root, &e.file])).is_err() {
-                            continue; // the file is gone
-                        }
-                        e.line = 0;
-                        bl.entries.push(e);
-                    }
-                }
-                Err(_) if std::fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
-                Err(e) => return Err(LintError::new(e)),
+        // The entries of a rule which the port does not run yet are kept in both modes: this run cannot tell whether
+        // they still match, and dropping them would bring their findings back in a run of v2 with this baseline
+        let old = match read_baseline_file(&path) {
+            Ok(old) => old.entries,
+            Err(_) if std::fs::metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => Vec::new(),
+            Err(e) if partial => return Err(LintError::new(e)),
+            // v2 replaces a baseline which it cannot read when it writes the whole repository
+            Err(_) => Vec::new(),
+        };
+        for mut e in old {
+            if !self.unported.contains(&e.rule) && (!partial || keys.contains(&e.file)) {
+                continue; // refreshed by this run
             }
+            if std::fs::metadata(gopath::join(&[&root, &e.file])).is_err() {
+                continue; // the file is gone
+            }
+            e.line = 0;
+            bl.entries.push(e);
         }
         bl.entries.sort_by(|a, b| a.file.cmp(&b.file));
 
@@ -396,6 +397,71 @@ mod tests {
         let new = gopath::join(&[&dir, "new.json"]);
         write_file_keeping_mode(&new, b"x").unwrap();
         assert_eq!(mode(&new), 0o644);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn writing_keeps_the_entries_of_the_rules_which_did_not_run() {
+        let d = std::env::temp_dir().join(format!("jactionlint-baseline-unported-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
+        let root = d.to_string_lossy().into_owned();
+        std::fs::write(
+            d.join(".github/workflows/ci.yml"),
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+        )
+        .unwrap();
+        std::fs::write(d.join(".github/workflows/actions.lock"), "").unwrap();
+        let path = gopath::join(&[&root, DEFAULT_BASELINE_FILE]);
+        let entry = |file: &str, rule: &str| BaselineEntry {
+            file: file.to_string(),
+            rule: rule.to_string(),
+            fingerprint: format!("{rule}-fp"),
+            context: format!("{rule}-ctx"),
+            message: "m".to_string(),
+            ..Default::default()
+        };
+        let old = Baseline {
+            version: jactionlint_config::baseline::BASELINE_VERSION,
+            entries: vec![
+                entry(".github/workflows/actions.lock", "actions-lock"),
+                entry(".github/workflows/ci.yml", "actions-lock"),
+                entry(".github/workflows/ci.yml", "workflow-syntax"),
+                entry(".github/workflows/gone.yml", "actions-lock"),
+            ],
+        };
+        let rules = |files: &[String]| {
+            std::fs::write(&path, old.marshal()).unwrap();
+            let opts = super::super::LinterOptions { working_dir: root.clone(), ..Default::default() };
+            let mut l = Linter::new(crate::output::Output::discard(), crate::output::Output::discard(), opts).unwrap();
+            // A rule which the port does not have, whatever the step of the port
+            l.unported = BTreeSet::from(["actions-lock".to_string()]);
+            l.write_baseline(files, "").unwrap();
+            let bl = read_baseline_file(&path).unwrap();
+            // The entries of the old baseline only: the rules the port has may find something in ci.yml
+            bl.entries
+                .iter()
+                .filter(|e| e.fingerprint.ends_with("-fp"))
+                .map(|e| format!("{} {}", e.file, e.rule))
+                .collect::<Vec<_>>()
+        };
+        // The entries of the rule which did not run are kept, in the files which still exist; the others are
+        // refreshed
+        let kept = [".github/workflows/actions.lock actions-lock", ".github/workflows/ci.yml actions-lock"];
+        assert_eq!(rules(&[]), kept);
+        let files = [".github/workflows/ci.yml", ".github/workflows/actions.lock"].map(|f| gopath::join(&[&root, f]));
+        assert_eq!(rules(&files), kept);
+        // A file which this run does not lint keeps all its entries, as in v2
+        let files = [gopath::join(&[&root, ".github/workflows/actions.lock"])];
+        assert_eq!(
+            rules(&files),
+            [
+                ".github/workflows/actions.lock actions-lock",
+                ".github/workflows/ci.yml actions-lock",
+                ".github/workflows/ci.yml workflow-syntax"
+            ]
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

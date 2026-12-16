@@ -100,8 +100,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   config file which turns the online checks on does not stop the command: the online rules are not run.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
-  missing in v2. The Dependabot configuration and `.github/workflows/actions.lock` are found and listed like in v2
-  but not checked yet (step 10).
+  missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
+  since the run cannot tell whether they still match. The Dependabot configuration and
+  `.github/workflows/actions.lock` are found and listed like in v2 but not checked yet (step 10).
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
 - **Unused and expired entries of "ignores".** Each run of a `Linter` starts with no state about the entries: v2
