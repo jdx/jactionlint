@@ -882,6 +882,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - `--net=none` and `--net=proxy` restrict containers too: the network of a job is created `--internal` and a Docker
   action outside a job container runs with `--network none`; with `--net=proxy` a note says that containers have no
   network, since they cannot reach the proxy. v2 gives containers the network whatever `--net` says.
+- Every line of the transcript is masked, the headers and notes of the runner too, not only the output of the steps:
+  a step named `Deploy ${{ secrets.TOKEN }}` prints `Deploy ***`, also with `--dry-run`. v2 prints the secret.
 - A job whose containers fail to start removes everything it started: a service that starts but does not become
   healthy, and the network and services when the setup of the job container fails (an env value with a line break,
   an expression that does not evaluate). v2 leaves those running, with their published ports.

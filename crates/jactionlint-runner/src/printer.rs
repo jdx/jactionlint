@@ -20,6 +20,9 @@ pub struct Printer {
     show_time: bool,
     /// Whether results are colored, as fatih/color decides it for the standard output in v2.
     color: bool,
+    /// Hides the secrets in every line, the headers and the notes of the runner as well as the output of the steps,
+    /// which is masked before it gets here too: a step's name can hold `${{ secrets.X }}`. v2 masks only the output.
+    masker: Option<Arc<Masker>>,
 }
 
 /// `label`: names a step in the transcript: "step 3", "step 3.1" for a step inside the composite action of step 3,
@@ -56,7 +59,12 @@ pub fn paint(color: bool, result: &str, text: &str) -> String {
 impl Printer {
     /// `newPrinter`.
     pub fn new(out: Out, show_time: bool, color: bool) -> Arc<Printer> {
-        Arc::new(Printer { sink: Sink::Out(out), show_time, color })
+        Arc::new(Printer { sink: Sink::Out(out), show_time, color, masker: None })
+    }
+
+    /// [`Printer::new`] with the masker of the run applied to every line.
+    pub fn new_masked(out: Out, show_time: bool, color: bool, masker: Arc<Masker>) -> Arc<Printer> {
+        Arc::new(Printer { sink: Sink::Out(out), show_time, color, masker: Some(masker) })
     }
 
     pub fn color(&self) -> bool {
@@ -68,6 +76,14 @@ impl Printer {
     }
 
     fn line(&self, indent: usize, text: &str) {
+        let masked;
+        let text = match &self.masker {
+            Some(m) => {
+                masked = m.mask(text);
+                &masked
+            }
+            None => text,
+        };
         let s = format!("{}{text}\n", "  ".repeat(indent));
         match &self.sink {
             Sink::Out(o) => {
@@ -126,6 +142,7 @@ impl Printer {
             sink: Sink::Buffer(Mutex::new(Vec::new()), self.clone()),
             show_time: self.show_time,
             color: self.color,
+            masker: self.masker.clone(),
         })
     }
 
@@ -212,5 +229,27 @@ mod tests {
         ] {
             assert_eq!(m.mask(input), want, "mask({input:?})");
         }
+    }
+
+    /// The headers and notes of the runner are masked too: a step's name can hold a secret.
+    #[test]
+    fn printer_masks_every_line() {
+        let m = Arc::new(Masker::default());
+        m.add("hunter2");
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let p = Printer::new_masked(out.clone(), false, false, m.clone());
+        let n = Label("step 1".into());
+        p.step_start(&n, "Deploy hunter2");
+        p.step_skip(&n, "Deploy hunter2", "hunter2 is not set");
+        p.note(1, "token hunter2");
+        let b = p.buffered();
+        m.add("added-later");
+        b.step_output(&n, "added-later and hunter2");
+        b.flush();
+        let got = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            got,
+            "  [step 1] Deploy ***\n  [step 1] Deploy ***: skipped (*** is not set)\n  token ***\n    *** and ***\n"
+        );
     }
 }

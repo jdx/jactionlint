@@ -408,7 +408,8 @@ jobs:
         with:
           path: ~/.cache
           key: k-${{ matrix.os }}
-      - run: echo "the output is '${{ steps.v.outputs.version }}'"
+      - name: deploy with ${{ secrets.TOKEN }}
+        run: echo "the output is '${{ steps.v.outputs.version }}'"
         shell: python
         working-directory: sub
 "#;
@@ -435,6 +436,7 @@ jobs:
             "with path=~/.cache",
             "shell: python {0}",
             "working-directory: sub",
+            "] deploy with ***",
             "the output is ''",
             "[job] build (macos-latest): skipped (runs-on macos-latest needs macOS",
         ] {

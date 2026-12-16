@@ -208,11 +208,11 @@ pub struct Engine {
 impl Engine {
     /// `NewEngine`: prepares a run of the plan.
     pub fn new(cfg: Config, plan: Plan) -> Engine {
-        let pr = Printer::new(cfg.out.clone(), cfg.timings, cfg.color);
         let masker = Arc::new(Masker::default());
         for v in cfg.secrets.values() {
             masker.add(v);
         }
+        let pr = Printer::new_masked(cfg.out.clone(), cfg.timings, cfg.color, masker.clone());
         let wf = plan.workflow.clone();
         Engine {
             cfg: Arc::new(cfg),
