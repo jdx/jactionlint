@@ -670,7 +670,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
-| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`), see [The online checks](#the-online-checks); unmatched-branch-filter waits for the rebase on main |
+| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
@@ -1136,12 +1136,12 @@ family differs from v2 (the gaps lists stayed empty). The modules are named afte
 - unmatched-branch-filter (`rules::branch_filter`, rule_branch_filter.go) came to main after the family was ported. It
   reads the branches of the clone with git, bounded by 30 seconds as in v2, and keeps them for a run as
   unmatched-paths-filter keeps the files. Its Go tests, which lint in real clones of new repositories, are in
-  `crates/jactionlint/tests/branch_filter.rs`. Its online part waits for step 12.
+  `crates/jactionlint/tests/branch_filter.rs`. Its online part is done (step 12).
 
 What waits: the fixes of anonymous-definition (they need `RenderYAMLValue`) and timeout-check (11); mutable-runner-label
 and invisible-characters have theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
 ported, and reports nothing for them, as v2 without the cache. Of these rules only unmatched-branch-filter has an
-online check (12).
+online check (12, done).
 
 Compared with v2 as below on 896 runs, 800 are identical. 86 differ only by the fix of anonymous-definition (json,
 sarif, jsonl, `--show-fix-status`); 2 by the harness (`-v` prints the files in the order they finish, and a
@@ -1167,6 +1167,12 @@ Step 12 (`rust/s10-online`) ported the online checks:
 - **The rules:** the nine online rules, `support::online` (`RemoteAction` and `RemoteWorkflow`),
   `support::online_uses` (rule_online.go), `support::online_pins`, `support::pin_version` and the online parts of the
   families (above).
+- **unmatched-branch-filter** asks the session for the default branch and the branches of the repository of
+  `RuleEnv::repository` once it meets an entry it may report, and falls back to the clone when GitHub cannot answer.
+  `RuleEnv::skip_later` is v2's `skipLater`: the rule marks itself skipped during the visit when neither can say which
+  branches exist, so that an ignore comment for it is not unused. The linter adds those rules to the skipped ones
+  after the visit, and gives the rules the verbose log as a value (`RuleEnv::verbose_log`) for the lines of
+  `skip_later`. Its Go tests are in `tests/branch_filter.rs`.
 - **The linter:** `linter::online` (the settings, the session, the coverage and `--online-report`),
   `linter::immutable`, `linter::pin` and `linter::image_pin`, and `linter::timeouts` (`--suggest-timeouts`, with a
   port of Go's text/tabwriter for its text).
@@ -1198,7 +1204,6 @@ On purpose:
 
 **What waits:**
 
-- unmatched-branch-filter, whose online part came to main after the base of this stack: it waits for the rebase.
 - The fixes of the other rules: step 11.
 
 On the 16 `testdata/err/*_online.yaml`, both binaries were run against a fake GitHub REST API built from

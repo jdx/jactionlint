@@ -1215,6 +1215,8 @@ impl Linter {
             env.now = self.now;
             if self.log_level >= LogLevel::Verbose {
                 env.log = Some(&log);
+                let out = self.log_out.clone();
+                env.verbose_log = Some(Arc::new(move |s: &str| out.write_str(&format!("verbose: {s}\n"))));
             }
             if let (false, Some(p), Some(c)) = (is_action, project, &cfg)
                 && !c.required_checks.is_empty()
@@ -1242,6 +1244,7 @@ impl Linter {
                 return Err(e);
             }
             skipped = std::mem::take(&mut env.skipped);
+            let late_skipped = env.late_skipped.clone();
             let mut observers = std::mem::take(&mut env.observers);
             let (factories, mut rules): (Vec<_>, Vec<Box<dyn Rule>>) = created.into_iter().unzip();
             let mut factories: Vec<Option<&jactionlint_rules::RuleFactory>> = factories.into_iter().map(Some).collect();
@@ -1276,6 +1279,8 @@ impl Linter {
                     return Err(e);
                 }
             }
+            // A rule which learned during the visit that it could not check the file (`skipLater`)
+            skipped.extend(late_skipped.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
             for (r, f) in rules.iter_mut().zip(&factories) {
                 self.mark_shared(&r.shared_errs());
                 let errs = r.base_mut().take_errs();

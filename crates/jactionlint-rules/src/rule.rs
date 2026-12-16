@@ -7,7 +7,7 @@
 //! [`jactionlint_config::registry`]; a factory lists the IDs it reports in [`RuleFactory::ids`].
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use jactionlint_config::Config;
@@ -190,6 +190,12 @@ pub struct RuleEnv<'a> {
     pub err: Option<String>,
     /// The verbose log of the linter, if it is on.
     pub log: Option<&'a dyn Fn(&str)>,
+    /// The verbose log as a value which a rule can keep, for what it logs during the visit ([`RuleEnv::skip_later`]).
+    /// The linter sets it with `log`.
+    pub verbose_log: Option<DebugLog>,
+    /// The rules which learned during the visit that they could not check the file ([`RuleEnv::skip_later`]). The
+    /// linter adds them to `skipped` after the visit.
+    pub late_skipped: Arc<Mutex<BTreeSet<String>>>,
     /// `localActions`: the metadata of the local actions of the repository, shared by the files of a run. A file
     /// outside of a repository has a null cache, which finds nothing.
     pub local_actions: Arc<LocalActionsCache>,
@@ -233,6 +239,8 @@ impl<'a> RuleEnv<'a> {
             observers: Vec::new(),
             err: None,
             log: None,
+            verbose_log: None,
+            late_skipped: Arc::default(),
             local_actions: Arc::new(LocalActionsCache::null(None)),
             check_workflows: None,
             check_rel: String::new(),
@@ -275,11 +283,27 @@ impl<'a> RuleEnv<'a> {
         }
     }
 
+    /// `skipLater`: a function which marks the rule of the factory being run as skipped, like [`RuleEnv::skip`], for a
+    /// rule that learns only during the visit that it cannot check the file. The linter reads the skipped rules after
+    /// the visit.
+    pub fn skip_later(&self) -> SkipLater {
+        let (skipped, name, log) = (self.late_skipped.clone(), self.name, self.verbose_log.clone());
+        Arc::new(move |reason: &str| {
+            skipped.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string());
+            if let Some(log) = &log {
+                log(&format!("Rule \"{name}\" was disabled: {reason}"));
+            }
+        })
+    }
+
     /// `observe`: a pass which visits the syntax tree along with the rules without being one of them.
     pub fn observe(&mut self, p: Box<dyn Pass>) {
         self.observers.push(p);
     }
 }
+
+/// The function of [`RuleEnv::skip_later`], which a rule keeps and calls with the reason.
+pub type SkipLater = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The constructor of one rule implementation (`ruleFactory` with its entry of `actionRuleScope`).
 pub struct RuleFactory {
@@ -535,5 +559,19 @@ mod tests {
         for id in SYNTAX_CHECK_IDS {
             assert!(lookup_rule(id).is_some(), "{id:?}");
         }
+    }
+
+    #[test]
+    fn skip_later_marks_the_rule_and_logs_the_reason() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let mut env = RuleEnv::new("ci.yaml", b"", "");
+        let l = lines.clone();
+        env.verbose_log = Some(Arc::new(move |s: &str| l.lock().unwrap().push(s.to_string())));
+        env.name = "some-rule";
+        let skip = env.skip_later();
+        assert!(env.late_skipped.lock().unwrap().is_empty(), "the rule is not skipped before the call");
+        skip("a reason");
+        assert_eq!(*env.late_skipped.lock().unwrap(), BTreeSet::from(["some-rule".to_string()]));
+        assert_eq!(*lines.lock().unwrap(), ["Rule \"some-rule\" was disabled: a reason"]);
     }
 }
