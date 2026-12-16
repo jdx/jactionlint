@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   merge:
-    if: github.repository == 'jdx/jactionlint'
+    if: github.repository == 'jdx/arbitre'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -55,14 +55,14 @@ jobs:
             echo "Manual dispatch; skipping release cadence guards"
           fi
 
-          PR_NUMBER=$(gh pr list -R jdx/jactionlint --base main --head release-please--branches--main--components--jactionlint --state open --limit 100 --json number,headRefName,headRepositoryOwner \
+          PR_NUMBER=$(gh pr list -R jdx/arbitre --base main --head release-please--branches--main--components--jactionlint --state open --limit 100 --json number,headRefName,headRepositoryOwner \
             --jq '[.[] | select(.headRefName == "release-please--branches--main--components--jactionlint") | select(.headRepositoryOwner.login == "jdx")][0].number // empty')
           if [ -z "$PR_NUMBER" ]; then
             echo "No open PR from release to main"
             exit 0
           fi
 
-          BODY=$(gh pr view "$PR_NUMBER" -R jdx/jactionlint --json body --jq '.body // ""')
+          BODY=$(gh pr view "$PR_NUMBER" -R jdx/arbitre --json body --jq '.body // ""')
           TRIMMED_BODY=$(echo "$BODY" | tr -d '[:space:]')
           if [ -z "$TRIMMED_BODY" ]; then
             echo "Skipping merge: PR #$PR_NUMBER has an empty body; will retry on the next scheduled run"
@@ -70,6 +70,6 @@ jobs:
           fi
 
           echo "PR #$PR_NUMBER is ready for the daily release window"
-          gh pr merge "$PR_NUMBER" -R jdx/jactionlint --squash --auto
+          gh pr merge "$PR_NUMBER" -R jdx/arbitre --squash --auto
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}

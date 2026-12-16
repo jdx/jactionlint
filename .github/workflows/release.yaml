@@ -190,7 +190,7 @@ jobs:
           git push
   # Wheels for pip, pipx and uv, built with go-to-wheel (https://github.com/simonw/go-to-wheel). Built and published in
   # separate jobs so that only the publish job holds the id-token permission and no build step can reach it.
-  # Needs a trusted publisher for jdx/jactionlint, workflow release.yaml and environment pypi, configured on PyPI.
+  # Needs a trusted publisher for jdx/arbitre, workflow release.yaml and environment pypi, configured on PyPI.
   wheels:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -219,7 +219,7 @@ jobs:
           --ldflags '-X "github.com/jdx/jactionlint/v2.installedFrom=installed from PyPI"'
           --platforms linux-amd64,linux-arm64,darwin-amd64,darwin-arm64,windows-amd64,windows-arm64
           --description 'Static checker for GitHub Actions workflow files'
-          --url https://github.com/jdx/jactionlint
+          --url https://github.com/jdx/arbitre
           --license MIT
           --readme README.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

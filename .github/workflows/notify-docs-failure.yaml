@@ -22,7 +22,7 @@ jobs:
     # The docs workflow's name is part of the job name, so the check below
     # can tell which workflow an earlier email was about.
     name: notify (${{ github.event.workflow_run.name }})
-    if: ${{ github.repository == 'jdx/jactionlint' && github.event.workflow_run.head_branch == github.event.repository.default_branch && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event) && contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) }}
+    if: ${{ github.repository == 'jdx/arbitre' && github.event.workflow_run.head_branch == github.event.repository.default_branch && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event) && contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) }}
     # One at a time for each docs workflow, so a run sees whether the one
     # before it sent an email. The group is on the job, not the workflow:
     # GitHub keeps one pending run per group, and a completion whose job is

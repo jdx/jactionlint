@@ -53,7 +53,7 @@ jobs:
     needs: release-please
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: ${{ github.repository == 'jdx/jactionlint' }}
+    if: ${{ github.repository == 'jdx/arbitre' }}
     permissions:
       contents: read
       pull-requests: write
