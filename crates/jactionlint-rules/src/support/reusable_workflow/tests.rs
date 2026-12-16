@@ -239,6 +239,63 @@ fn unmarshal_job_permissions() {
     assert_eq!(m.job_permissions, IndexMap::from([("A".to_string(), Some(wp)), ("b".to_string(), None)]));
 }
 
+/// v2 reads the jobs from the nodes as they are written: an alias node, as `jobs:` or as a job, has no content, so its
+/// jobs are not compared. The results are taken from v2.
+#[test]
+fn unmarshal_aliased_jobs() {
+    let all = |a: &str| Some(ReusableWorkflowPermissions { all: a.into(), ..Default::default() });
+    let scopes = |kv: &[(&str, &str)]| {
+        Some(ReusableWorkflowPermissions {
+            scopes: kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        })
+    };
+    let jobs = |src: &str| parse(src).unwrap().job_permissions.into_iter().collect::<Vec<_>>();
+    assert_eq!(
+        jobs(
+            "on: workflow_call\npermissions: read-all\njobs:\n  a: &j\n    runs-on: x\n    permissions:\n      contents: write\n  b: *j\n  c:\n    runs-on: y\n"
+        ),
+        [("a".to_string(), scopes(&[("contents", "write")])), ("c".to_string(), all("read-all"))]
+    );
+    assert_eq!(
+        jobs("x: &jobs\n  a:\n    runs-on: x\n    permissions: write-all\non: workflow_call\njobs: *jobs\n"),
+        []
+    );
+    assert_eq!(
+        jobs(
+            "x: &b\n  a:\n    permissions: write-all\non: workflow_call\njobs:\n  <<: *b\n  c:\n    permissions: {}\n"
+        ),
+        [("c".to_string(), scopes(&[]))]
+    );
+    // A mapping written in place is read, under a merge key too
+    assert_eq!(
+        jobs(
+            "on: workflow_call\njobs:\n  <<: &base\n    a:\n      permissions: write-all\n  b:\n    permissions: {}\n"
+        ),
+        [("<<".to_string(), None), ("b".to_string(), scopes(&[]))]
+    );
+    assert_eq!(
+        jobs("x: &b\n  jobs:\n    a:\n      permissions: write-all\non: workflow_call\n<<: *b\n"),
+        [("a".to_string(), all("write-all"))]
+    );
+    // A recursive alias is an alias node as well
+    assert_eq!(
+        jobs("on: workflow_call\njobs: &j\n  a: *j\n  b: {permissions: read-all}\n"),
+        [("b".to_string(), all("read-all"))]
+    );
+}
+
+/// The definitions of the inputs follow a recursive alias as yaml.v4 does. The results are taken from v2.
+#[test]
+fn unmarshal_recursive_aliases() {
+    let m = parse("on: &w\n  workflow_call:\n    inputs:\n      a: {<<: *w}\n").unwrap();
+    assert_eq!(m.inputs.keys().collect::<Vec<_>>(), ["a"]);
+    assert_eq!(
+        parse("on:\n  workflow_call:\n    inputs: &i\n      a: {type: [*i]}\n").unwrap_err(),
+        "yaml: construct errors: line 4: cannot construct !!seq into string"
+    );
+}
+
 #[test]
 fn metadata_permissions() {
     let c = LocalReusableWorkflowCache::new(&testdir(), "", None);

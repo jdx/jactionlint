@@ -22,7 +22,7 @@ use jactionlint_workflow::uses::{UsesRef, canon_local_uses_spec, self_repository
 use jactionlint_yaml::{Kind, Node};
 
 use crate::pass::DebugLog;
-use crate::support::action_metadata::{expected_mapping, struct_fields};
+use crate::support::action_metadata::{expected_mapping, is_alias_value, struct_entries, struct_fields};
 use crate::support::exprs::{cond_expr, template_exprs};
 use crate::support::sites::{is_context_variable, secret_name_of, workflow_expr_sites};
 
@@ -414,7 +414,7 @@ fn decode_input(c: &mut Ctor, name: &str, v: &Node) -> Option<ReusableWorkflowMe
         return Some(input);
     }
     // n.Decode(&md) into the struct `metadata`: a decode of its own, whose errors are returned as they are
-    let mut d = Ctor::default();
+    let mut d = c.nested();
     let (mut required, mut has_default, mut ty) = (false, false, String::new());
     struct_fields(&mut d, v, "jactionlint.metadata", &mut |d, field, f| match field {
         "required" => {
@@ -478,7 +478,7 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
     for kv in n.content.chunks(2).filter(|kv| kv.len() == 2) {
         let k = &kv[0].value;
         // v.Decode(&s) into the struct: `required`, and `Name`, which has no tag and so the key `name`
-        let mut d = Ctor::default();
+        let mut d = c.nested();
         let mut required = false;
         struct_fields(&mut d, &kv[1], "jactionlint.ReusableWorkflowMetadataSecret", &mut |d, field, f| match field {
             "required" => {
@@ -545,21 +545,23 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     let text = jactionlint_yaml::decode_first_document(src).map_err(yaml_err)?;
     let doc = jactionlint_yaml::load(&text).map_err(yaml_err)?;
 
-    // yaml.Unmarshal into a struct of three yaml.Node fields, which keep the nodes as they are
+    // yaml.Unmarshal into a struct of three yaml.Node fields, which keep the nodes as they are: an alias stays an
+    // alias node, which has no content
     let (mut on, mut permissions, mut jobs): (Option<Node>, Option<Node>, Option<Node>) = (None, None, None);
-    let mut c = Ctor::default();
+    let mut c = Ctor::for_document(&doc.root);
     if let Some(root) = doc.root.content.first() {
-        struct_fields(&mut c, root, "jactionlint.workflow", &mut |_, field, v| match field {
+        struct_entries(&mut c, root, "jactionlint.workflow", &mut |_, field, k, v| match field {
             "on" => on = Some(v.clone()),
             "permissions" => permissions = Some(v.clone()),
-            "jobs" => jobs = Some(v.clone()),
+            "jobs" => jobs = Some(v.clone()).filter(|v| !is_alias_value(k, v)),
             _ => {}
         });
     }
     // A merge which is not a mapping stops the decode, and yaml.v4 returns that error alone
-    if let Some(e) = c.failed {
+    if let Some(e) = c.failed.take() {
         return Err(e);
     }
+    let doc_ctor = c.nested();
     c.result()?;
 
     let Some(n) = on else { return Err("\"on:\" is not found".to_string()) };
@@ -572,7 +574,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
             if let Some(kv) =
                 n.content.chunks(2).filter(|kv| kv.len() == 2).find(|kv| go_to_lower(&kv[0].value) == "workflow_call")
             {
-                let mut c = Ctor::default();
+                let mut c = doc_ctor.nested();
                 let v = decode_metadata(&mut c, &kv[1]);
                 if let Some(e) = c.failed {
                     return Err(e);
@@ -601,7 +603,8 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     if let Some(jobs) = jobs.filter(|j| j.kind == Kind::Mapping && !j.content.is_empty()) {
         for kv in jobs.content.chunks(2).filter(|kv| kv.len() == 2) {
             let (id, job) = (&kv[0], &kv[1]);
-            if job.kind != Kind::Mapping {
+            // An aliased job is skipped as v2 skips its alias node
+            if job.kind != Kind::Mapping || is_alias_value(id, job) {
                 continue;
             }
             let jp = match job.content.chunks(2).find(|p| go_to_lower(&p[0].value) == "permissions") {
