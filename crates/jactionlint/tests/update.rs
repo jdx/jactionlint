@@ -11,7 +11,9 @@ use std::time::{Duration, SystemTime};
 
 use common::temp_dir;
 use jactionlint::cli::Command;
-use jactionlint::linter::update::{UpdateMode, UpdateOptions, UpdateResult, relock_roots, run_gh_actions_lock_relock};
+#[cfg(unix)]
+use jactionlint::linter::update::run_gh_actions_lock_relock;
+use jactionlint::linter::update::{UpdateMode, UpdateOptions, UpdateResult, relock_roots};
 use jactionlint::{ColorOption, LintError, Linter, LinterOptions, Output};
 use jactionlint_core::Severity;
 use jactionlint_github::time::{format_rfc3339_utc, parse_rfc3339};
