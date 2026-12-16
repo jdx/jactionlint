@@ -416,22 +416,17 @@ fn decode_input(c: &mut Ctor, name: &str, v: &Node) -> Option<ReusableWorkflowMe
     // n.Decode(&md) into the struct `metadata`: a decode of its own, whose errors are returned as they are
     let mut d = Ctor::default();
     let (mut required, mut has_default, mut ty) = (false, false, String::new());
-    if let Some(fields) = struct_fields(&mut d, v, "jactionlint.metadata") {
-        for (field, f) in fields.iter() {
-            match field {
-                "required" => {
-                    if let Some(b) = d.bool(f) {
-                        required = b;
-                    }
-                }
-                // A *string: null leaves it nil
-                "default" => has_default = d.string(f, "string").is_some(),
-                "type" => ty = d.string(f, "string").unwrap_or_default(),
-                _ => {}
+    struct_fields(&mut d, v, "jactionlint.metadata", &mut |d, field, f| match field {
+        "required" => {
+            if let Some(b) = d.bool(f) {
+                required = b;
             }
         }
-        fields.finish(&mut d);
-    }
+        // A *string: null leaves it nil
+        "default" => has_default = d.string(f, "string").is_some(),
+        "type" => ty = d.string(f, "string").unwrap_or_default(),
+        _ => {}
+    });
     // `n.Decode` returns the error which stopped it alone (a merge which is not a mapping), which yaml.v4 reports at
     // the node of the input as an error of `UnmarshalYAML`
     if let Some(e) = d.failed {
@@ -485,22 +480,17 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
         // v.Decode(&s) into the struct: `required`, and `Name`, which has no tag and so the key `name`
         let mut d = Ctor::default();
         let mut required = false;
-        if let Some(fields) = struct_fields(&mut d, &kv[1], "jactionlint.ReusableWorkflowMetadataSecret") {
-            for (field, f) in fields.iter() {
-                match field {
-                    "required" => {
-                        if let Some(b) = d.bool(f) {
-                            required = b;
-                        }
-                    }
-                    "name" => {
-                        d.string(f, "string");
-                    }
-                    _ => {}
+        struct_fields(&mut d, &kv[1], "jactionlint.ReusableWorkflowMetadataSecret", &mut |d, field, f| match field {
+            "required" => {
+                if let Some(b) = d.bool(f) {
+                    required = b;
                 }
             }
-            fields.finish(&mut d);
-        }
+            "name" => {
+                d.string(f, "string");
+            }
+            _ => {}
+        });
         // The error which stopped `v.Decode` is reported at the node of the secrets, as an error of `UnmarshalYAML`
         if let Some(e) = d.failed {
             c.custom_error(n, e);
@@ -534,16 +524,12 @@ fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
 /// `Decode` of the value of `workflow_call:` into a `ReusableWorkflowMetadata`.
 fn decode_metadata(c: &mut Ctor, n: &Node) -> ReusableWorkflowMetadata {
     let mut m = ReusableWorkflowMetadata::default();
-    let Some(fields) = struct_fields(c, n, "jactionlint.ReusableWorkflowMetadata") else { return m };
-    for (field, v) in fields.iter() {
-        match field {
-            "inputs" => m.inputs = decode_inputs(c, v).unwrap_or_default(),
-            "outputs" => m.outputs = decode_outputs(c, v).unwrap_or_default(),
-            "secrets" => m.secrets = decode_secrets(c, v).unwrap_or_default(),
-            _ => {}
-        }
-    }
-    fields.finish(c);
+    struct_fields(c, n, "jactionlint.ReusableWorkflowMetadata", &mut |c, field, v| match field {
+        "inputs" => m.inputs = decode_inputs(c, v).unwrap_or_default(),
+        "outputs" => m.outputs = decode_outputs(c, v).unwrap_or_default(),
+        "secrets" => m.secrets = decode_secrets(c, v).unwrap_or_default(),
+        _ => {}
+    });
     m
 }
 
@@ -560,20 +546,15 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     let doc = jactionlint_yaml::load(&text).map_err(yaml_err)?;
 
     // yaml.Unmarshal into a struct of three yaml.Node fields, which keep the nodes as they are
-    let (mut on, mut permissions, mut jobs): (Option<&Node>, Option<&Node>, Option<&Node>) = (None, None, None);
+    let (mut on, mut permissions, mut jobs): (Option<Node>, Option<Node>, Option<Node>) = (None, None, None);
     let mut c = Ctor::default();
-    if let Some(root) = doc.root.content.first()
-        && let Some(fields) = struct_fields(&mut c, root, "jactionlint.workflow")
-    {
-        for (field, v) in fields.iter() {
-            match field {
-                "on" => on = Some(v),
-                "permissions" => permissions = Some(v),
-                "jobs" => jobs = Some(v),
-                _ => {}
-            }
-        }
-        fields.finish(&mut c);
+    if let Some(root) = doc.root.content.first() {
+        struct_fields(&mut c, root, "jactionlint.workflow", &mut |_, field, v| match field {
+            "on" => on = Some(v.clone()),
+            "permissions" => permissions = Some(v.clone()),
+            "jobs" => jobs = Some(v.clone()),
+            _ => {}
+        });
     }
     // A merge which is not a mapping stops the decode, and yaml.v4 returns that error alone
     if let Some(e) = c.failed {
@@ -616,7 +597,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     };
 
     // The permissions of the workflow, and the effective ones of each job
-    let wp = decode_permissions_node(permissions);
+    let wp = decode_permissions_node(permissions.as_ref());
     if let Some(jobs) = jobs.filter(|j| j.kind == Kind::Mapping && !j.content.is_empty()) {
         for kv in jobs.content.chunks(2).filter(|kv| kv.len() == 2) {
             let (id, job) = (&kv[0], &kv[1]);

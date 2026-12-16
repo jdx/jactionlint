@@ -110,7 +110,7 @@ impl ActionMetadata {
 }
 
 /// `expectedMapping` (reusable_workflow.go).
-fn expected_mapping(what: &str, n: &Node) -> String {
+pub(crate) fn expected_mapping(what: &str, n: &Node) -> String {
     format!(
         "yaml: {what} must be mapping node but {} node was found at line {}, column {}",
         n.kind.name(),
