@@ -163,7 +163,7 @@ pub fn read_workflow_names(dir: &str, root: &str) -> WorkflowNames {
                 n
             }
             // When no name is given, GitHub uses the file path relative to the repository root
-            _ => gopath::rel(root, &p)?,
+            _ => gopath::rel_slash(root, &p)?,
         };
         names.insert(go_to_lower(&name));
     }
@@ -191,7 +191,7 @@ fn read_siblings(root: Option<&str>) -> SiblingScan {
                 continue;
             }
         };
-        let rel = gopath::rel(root, &p);
+        let rel = gopath::rel_slash(root, &p);
         if parse_ok {
             let name = match &w.name {
                 Some(n) if !n.value.is_empty() => n.value.clone(),
@@ -265,5 +265,38 @@ fn sort_call_refs(refs: &mut HashMap<String, Vec<CallRef>>) {
                 b.step.map(|s| s as i64).unwrap_or(-1),
             ))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unnamed_workflows_are_named_by_their_slash_path() {
+        // GitHub names a workflow without `name:` by its path with `/`, also when the linter runs on Windows
+        let root = std::env::temp_dir().join(format!("jactionlint-siblings-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let wf = root.join(".github").join("workflows");
+        fs::create_dir_all(&wf).unwrap();
+        fs::write(wf.join("Build.yml"), "on: push\njobs:\n  b:\n    uses: ./.github/workflows/named.yml\n").unwrap();
+        fs::write(
+            wf.join("named.yml"),
+            "name: Named\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: x\n",
+        )
+        .unwrap();
+        let root_s = root.to_string_lossy().into_owned();
+        let names = read_workflow_names(&workflows_dir(&root_s), &root_s).unwrap();
+        let mut names: Vec<_> = names.into_iter().collect();
+        names.sort();
+        assert_eq!(names, [".github/workflows/build.yml", "named"]);
+        let scan = read_siblings(Some(&root_s));
+        let calls = &scan.refs["w:.github/workflows/named.yml"];
+        assert_eq!(calls[0].file, ".github/workflows/Build.yml");
+        assert_eq!(
+            scan.by_name.unwrap().keys().cloned().collect::<HashSet<_>>(),
+            HashSet::from([".github/workflows/build.yml".to_string(), "named".to_string()])
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 }

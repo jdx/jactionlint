@@ -85,12 +85,9 @@ pub fn callee_key(root: Option<&str>, file: &str, cwd: &str) -> String {
             abs = gopath::join(&[&root, file]);
         }
     }
-    let Some(rel) = gopath::rel(&root, &abs) else { return String::new() };
-    if rel == ".." || rel.starts_with("../") {
-        return String::new();
-    }
+    let Some(rel) = gopath::rel_slash_inside(&root, &abs) else { return String::new() };
     if is_action_path(&rel) {
-        return format!("a:{}", gopath::dir(&rel));
+        return format!("a:{}", gopath::slash_dir(&rel));
     }
     format!("w:{rel}")
 }
@@ -541,5 +538,19 @@ mod tests {
             sorted_events(&["issue_comment".into(), "pull_request_target".into()]),
             ["pull_request_target", "issue_comment"]
         );
+    }
+
+    #[test]
+    fn callee_keys_use_slashes() {
+        // The keys of the call index use `/`; on Windows Rel gives `\`, which must not reach them
+        let root = if cfg!(windows) { r"C:\repo" } else { "/repo" };
+        let key = |parts: &[&str]| {
+            let mut elems = vec![root];
+            elems.extend_from_slice(parts);
+            callee_key(Some(root), &gopath::join(&elems), "")
+        };
+        assert_eq!(key(&[".github", "workflows", "ci.yml"]), "w:.github/workflows/ci.yml");
+        assert_eq!(key(&[".github", "actions", "a", "action.yml"]), "a:.github/actions/a");
+        assert_eq!(key(&["..", "other", ".github", "workflows", "ci.yml"]), "");
     }
 }
