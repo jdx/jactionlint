@@ -145,6 +145,48 @@ fn shares_only_on_a_check_made_after_the_answer() {
     }
 }
 
+/// A check of the visibility is dated when its request goes out, not when the sharing decided to make it: a check
+/// that first waited longer than `SHARED_VISIBILITY_TTL` (here for a retry; a rate limit or a slot is the same) and
+/// then found the repository public still lets the answer be shared.
+#[test]
+fn shares_after_a_slow_check() {
+    let f = FakeGitHub::new();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let c2 = checks.clone();
+    f.handle("/repos/o/r", move |_| {
+        if c2.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Resp::with(503, "busy\n");
+        }
+        Resp::ok(r#"{"private":false,"visibility":"public","default_branch":"main"}"#)
+    });
+    f.json("/repos/o/r/contents/action.yml", &super::files::contents_json("name: x\n"));
+    let dir = f.tempdir();
+    let ctx = Ctx::new();
+    let t0 = SystemTime::now();
+    let now = Arc::new(Mutex::new(t0));
+    let mut a = f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: "a".into(), ..o() });
+    let n2 = now.clone();
+    a.now = Arc::new(move || *n2.lock().unwrap());
+    let wait = SHARED_VISIBILITY_TTL + MINUTE;
+    let n3 = now.clone();
+    a.sleep = Arc::new(move |_, _| {
+        *n3.lock().unwrap() += wait;
+        Ok(())
+    });
+
+    a.file_content(&ctx, "o", "r", "v1", "action.yml").unwrap();
+    assert_eq!(checks.load(Ordering::SeqCst), 2, "the check must be retried after the 503");
+    let later = t0 + wait + Duration::from_secs(1);
+    for tok in ["", "b"] {
+        let c = at(
+            f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: tok.into(), offline: true, ..o() }),
+            later,
+        );
+        let r = c.file_content(&ctx, "o", "r", "v1", "action.yml");
+        assert!(r.is_ok(), "token {tok:?}: the file of a public repository must be shared after a slow check: {r:?}");
+    }
+}
+
 const SCAN_BODY: &str = r#"{"data":{"repository":{"refs":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"name":"b","compare":{"status":"DIVERGED"}}]}}}}"#;
 
 /// The GraphQL scan follows the same wait and stale policy as the REST requests when the limit is used up.

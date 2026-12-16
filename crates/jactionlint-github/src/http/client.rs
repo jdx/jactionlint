@@ -164,12 +164,13 @@ pub(crate) struct Answer {
     pub status: u16,
     pub body: Vec<u8>,
     pub link: String,
-    /// When the answer came from the server (`None` for a "not found", which has no body to date).
-    pub fetched: Option<SystemTime>,
+    /// When the request that the server gave this answer to was sent, after any wait for a rate limit, a slot or a
+    /// retry: the server said what the answer says after that. `None` for an answer of the cache.
+    pub sent: Option<SystemTime>,
 }
 
 fn answer_from_entry(e: &CacheEntry) -> Answer {
-    Answer { status: e.status, body: e.body.clone(), link: e.link.clone(), fetched: Some(e.fetched) }
+    Answer { status: e.status, body: e.body.clone(), link: e.link.clone(), sent: None }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -704,6 +705,8 @@ impl HttpGitHubClient {
             self.note_answer(AnswerSource::Network, None);
         }
         if !token.is_empty() && !revalidate {
+            // the request as it went out, after the wait for a slot and any retry
+            let sent = res.as_ref().ok().and_then(|a| a.sent).unwrap_or(sent);
             self.after_token_request(ctx, &u, &token, &key, &res, sent);
         }
         res
@@ -763,7 +766,9 @@ impl HttpGitHubClient {
     /// The answer of the repository endpoint itself (`is_self`, sent at `sent`) says whether it may be shared. Any
     /// other answer needs a check of the repository that was sent after the answer arrived: one made before it, even
     /// a minute before, does not cover an answer that the server gave after the repository turned private. v2 shares
-    /// on a check up to `SHARED_VISIBILITY_TTL` old. The check is a conditional request, which GitHub answers with a
+    /// on a check up to `SHARED_VISIBILITY_TTL` old. The check is dated when its request went out, after any wait for
+    /// the rate limit, a slot or a retry: dated before those waits, a check that waited `SHARED_VISIBILITY_TTL` was
+    /// already too old to share on when it succeeded. The check is a conditional request, which GitHub answers with a
     /// 304 that costs no rate limit while the repository is unchanged, and none is made for a repository that a recent
     /// check found private.
     #[allow(clippy::too_many_arguments)]
@@ -788,11 +793,10 @@ impl HttpGitHubClient {
                 return; // sharing is an optimization: it never waits for the limit
             }
             let Ok(path) = repo_url(owner, repo, &[]) else { return };
-            let asked = self.now();
             match self.fetch(ctx, &path, true, false) {
-                // An answer older than the check came from the cache (the limit was reached meanwhile): unknown
-                Ok(ans) if ans.fetched.is_none_or(|f| f >= asked) => {
-                    self.set_visibility(&id, ans.status == 200 && repo_body_public(&ans.body), Some(asked));
+                // An answer without a request came from the cache (the limit was reached meanwhile): unknown
+                Ok(Answer { status, body, sent: Some(sent), .. }) => {
+                    self.set_visibility(&id, status == 200 && repo_body_public(&body), Some(sent));
                 }
                 _ => {
                     self.cache_remove(&anon); // could not refresh: unknown
@@ -909,6 +913,7 @@ impl HttpGitHubClient {
         let mut limit_waits = 0;
         let mut attempt: i64 = 0;
         loop {
+            let sent = self.now();
             let res = match self.send(ctx, u, token, entry.as_ref()) {
                 Ok(r) => r,
                 Err((err, retryable)) => {
@@ -943,7 +948,7 @@ impl HttpGitHubClient {
                     e.fetched = self.now();
                     e.shared = None; // the server just answered this client itself
                     self.cache_put(key, &e);
-                    return Ok(answer_from_entry(&e));
+                    return Ok(Answer { sent: Some(sent), ..answer_from_entry(&e) });
                 }
                 200 => {
                     let mut e = CacheEntry::new(u, self.now(), st);
@@ -951,12 +956,12 @@ impl HttpGitHubClient {
                     e.link = res.header("Link").to_string();
                     e.body = res.body;
                     self.cache_put(key, &e);
-                    return Ok(answer_from_entry(&e));
+                    return Ok(Answer { sent: Some(sent), ..answer_from_entry(&e) });
                 }
                 st if is_not_found_status(st) => {
                     // Remember that it does not exist for the TTL so that the same lookup is not repeated
                     self.cache_put(key, &CacheEntry::new(u, self.now(), st));
-                    return Ok(Answer { status: st, ..Answer::default() });
+                    return Ok(Answer { status: st, sent: Some(sent), ..Answer::default() });
                 }
                 401 if !token.is_empty() && !retry_anon => {
                     self.drop_token();
