@@ -351,6 +351,11 @@ fn unmarshal(b: &[u8]) -> Result<(ActionMetadata, Vec<String>), String> {
             }
         }
     }
+    // A merge (`<<`) that is not a mapping inside a value decoded into `any` (a step of a composite action, `args`,
+    // `env`) stops the decode, and yaml.v4 returns that error alone
+    if let Some(e) = c.failed {
+        return Ok((meta, vec![e]));
+    }
     Ok((meta, c.errors))
 }
 

@@ -397,3 +397,20 @@ fn env_merge_keys() {
         Some("go-yaml load error in constructor at L3.C7: map merge requires map or sequence of maps as the value")
     );
 }
+
+/// A merge whose value is not a mapping inside a value decoded into `any` (a step of a composite action, a value of
+/// `env`) stops the decoding as it does in v2; the messages are taken from v2.
+#[test]
+fn merge_errors_inside_any_values() {
+    let err = |src: &str| decode_action_metadata(src.as_bytes(), false).err();
+    assert_eq!(
+        err("name: x\ndescription: d\nruns:\n  using: composite\n  steps: [{<<: 3}]\n").as_deref(),
+        Some("go-yaml load error in constructor at L5.C16: map merge requires map or sequence of maps as the value")
+    );
+    assert_eq!(
+        err("name: x\ndescription: d\nruns:\n  using: node20\n  main: i.js\n  env: {A: {<<: [1]}}\n").as_deref(),
+        Some("go-yaml load error in constructor at L6.C18: map merge requires map or sequence of maps as the value")
+    );
+    // and the lenient decoding does not accept it
+    assert!(decode_action_metadata(b"runs:\n  using: composite\n  steps: [{<<: 3}]\n", true).is_err());
+}
