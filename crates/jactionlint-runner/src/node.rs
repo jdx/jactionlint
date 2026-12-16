@@ -295,7 +295,7 @@ fn install_beneath(
     want: &str,
 ) -> Result<(), String> {
     use crate::util::BeneathDir;
-    let d = BeneathDir::open(&tools.to_string_lossy(), &format!("node/{ver}"), true)
+    let d = BeneathDir::open(&tools.to_string_lossy(), format!("node/{ver}"), true)
         .map_err(|e| path_error("mkdir", parent, &e))?;
     let (tmp_name, mut tmp) = loop {
         let n = format!(".download-{}", random_suffix());

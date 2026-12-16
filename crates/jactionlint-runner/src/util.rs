@@ -1,6 +1,10 @@
 //! Helpers of the runner for what Go's standard library gives it: `path/filepath` on paths held as strings, the home
 //! directory, and the texts of OS errors.
 
+#[cfg(unix)]
+use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
 use crate::sandbox::go_clean;
@@ -197,21 +201,23 @@ pub(crate) struct BeneathDir(std::os::fd::OwnedFd);
 impl BeneathDir {
     /// Opens `rel` (a `/`-separated path relative to `root`; `.` or "" is the root itself) under `root`. Each name
     /// of `rel` must be a directory and not a link, and none may be `..`; with `create`, a missing one is made with
-    /// the mode 0o755 (less the umask), as `os.MkdirAll` makes it. `root` itself is opened as it is.
-    pub(crate) fn open(root: &str, rel: &str, create: bool) -> std::io::Result<BeneathDir> {
+    /// the mode 0o755 (less the umask), as `os.MkdirAll` makes it. `root` itself is opened as it is. The names are
+    /// taken as bytes, so a name that is not UTF-8 is opened as it is.
+    pub(crate) fn open(root: &str, rel: impl AsRef<OsStr>, create: bool) -> std::io::Result<BeneathDir> {
         let mut d = BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?);
-        for n in rel.split('/').filter(|n| !n.is_empty() && *n != ".") {
+        for n in path_names(rel.as_ref()) {
             d = d.subdir(n, create)?;
         }
         Ok(d)
     }
 
-    fn subdir(&self, name: &str, create: bool) -> std::io::Result<BeneathDir> {
+    fn subdir(&self, name: &OsStr, create: bool) -> std::io::Result<BeneathDir> {
         use std::os::fd::AsRawFd;
         check_name(name)?;
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
         let link = |e: std::io::Error| {
             if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
+                let name = name.to_string_lossy();
                 std::io::Error::other(format!("{name} in its path is a symbolic link or not a directory"))
             } else {
                 e
@@ -236,7 +242,8 @@ impl BeneathDir {
     /// Opens the regular file `name` of the directory for writing, without following a link and without blocking on
     /// a named pipe: created with `mode` (less the umask) when it does not exist; with `excl` it must not, otherwise
     /// it is truncated. Whatever is not a regular file is refused.
-    pub(crate) fn create_file(&self, name: &str, mode: u32, excl: bool) -> std::io::Result<std::fs::File> {
+    pub(crate) fn create_file(&self, name: impl AsRef<OsStr>, mode: u32, excl: bool) -> std::io::Result<std::fs::File> {
+        let name = name.as_ref();
         check_name(name)?;
         let mut flags = libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK;
         if excl {
@@ -302,7 +309,7 @@ impl BeneathDir {
     /// a missing one is made.
     pub(crate) fn open_beneath(&self, rel: &str, create: bool) -> std::io::Result<BeneathDir> {
         let mut d: Option<BeneathDir> = None;
-        for n in rel.split('/').filter(|n| !n.is_empty() && *n != ".") {
+        for n in path_names(OsStr::new(rel)) {
             let next = d.as_ref().unwrap_or(self).subdir(n, create)?;
             d = Some(next);
         }
@@ -428,9 +435,10 @@ impl BeneathDir {
         Ok(names)
     }
 
-    /// The entries of the directory, sorted by name, with their kind; a link is not followed, so it is
-    /// [`EntryKind::Other`]. A name that is gone by the time it is looked at is left out.
-    pub(crate) fn entries(&self) -> std::io::Result<Vec<(String, EntryKind)>> {
+    /// The entries of the directory, sorted by name (as bytes, as Go sorts them), with their kind; a link is not
+    /// followed, so it is [`EntryKind::Other`]. A name that is gone by the time it is looked at is left out. The
+    /// names are those of the file system, which on Unix need not be UTF-8.
+    pub(crate) fn entries(&self) -> std::io::Result<Vec<(OsString, EntryKind)>> {
         use std::os::fd::AsRawFd;
         let mut v = Vec::new();
         for c in self.names()? {
@@ -451,20 +459,21 @@ impl BeneathDir {
                 libc::S_IFREG => EntryKind::File,
                 _ => EntryKind::Other,
             };
-            v.push((c.to_string_lossy().into_owned(), kind));
+            v.push((OsString::from_vec(c.into_bytes()), kind));
         }
         v.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(v)
     }
 
     /// Opens the directory `name` of the directory, which must be a directory and not a link.
-    pub(crate) fn open_dir(&self, name: &str) -> std::io::Result<BeneathDir> {
-        self.subdir(name, false)
+    pub(crate) fn open_dir(&self, name: impl AsRef<OsStr>) -> std::io::Result<BeneathDir> {
+        self.subdir(name.as_ref(), false)
     }
 
     /// Opens the regular file `name` of the directory for reading, without following a link and without blocking on
     /// a named pipe. Whatever is not a regular file is refused.
-    pub(crate) fn open_file(&self, name: &str) -> std::io::Result<std::fs::File> {
+    pub(crate) fn open_file(&self, name: impl AsRef<OsStr>) -> std::io::Result<std::fs::File> {
+        let name = name.as_ref();
         check_name(name)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
         let f = std::fs::File::from(open_at(Some(&self.0), name, flags, 0)?);
@@ -498,24 +507,31 @@ pub(crate) enum EntryKind {
 }
 
 #[cfg(unix)]
-fn check_name(name: &str) -> std::io::Result<()> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-        let q = jactionlint_core::gofmt::go_quote(name);
+fn check_name(name: impl AsRef<OsStr>) -> std::io::Result<()> {
+    let b = name.as_ref().as_bytes();
+    if b.is_empty() || b == b"." || b == b".." || b.contains(&b'/') {
+        let q = jactionlint_core::gofmt::go_quote(&name.as_ref().to_string_lossy());
         return Err(std::io::Error::other(format!("{q} is not a name in the directory")));
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn c_name(s: &str) -> std::io::Result<std::ffi::CString> {
-    std::ffi::CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+fn c_name(s: impl AsRef<OsStr>) -> std::io::Result<std::ffi::CString> {
+    std::ffi::CString::new(s.as_ref().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+}
+
+/// The names of a `/`-separated path, as bytes, without the empty ones and `.`.
+#[cfg(unix)]
+fn path_names(rel: &OsStr) -> impl Iterator<Item = &OsStr> {
+    rel.as_bytes().split(|b| *b == b'/').filter(|n| !n.is_empty() && *n != b".").map(OsStr::from_bytes)
 }
 
 /// `open` (no directory) or `openat`, close-on-exec.
 #[cfg(unix)]
 fn open_at(
     dir: Option<&std::os::fd::OwnedFd>,
-    name: &str,
+    name: impl AsRef<OsStr>,
     flags: i32,
     mode: u32,
 ) -> std::io::Result<std::os::fd::OwnedFd> {

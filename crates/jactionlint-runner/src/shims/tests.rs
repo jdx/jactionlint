@@ -15,6 +15,10 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
+fn os(v: &[&str]) -> Vec<std::ffi::OsString> {
+    v.iter().map(|x| x.into()).collect()
+}
+
 fn write(root: &str, rel: &str, body: &str) {
     let p = join2(root, rel);
     std::fs::create_dir_all(dir(&p)).unwrap();
@@ -33,12 +37,12 @@ fn real(t: &TempDir) -> String {
 
 #[test]
 fn common_dir_of_files() {
-    assert_eq!(common_dir(&s(&["a/b/c.txt", "a/b/d/e.txt"])), "a/b");
-    assert_eq!(common_dir(&s(&["a/b/c.txt", "a/x/e.txt"])), "a");
-    assert_eq!(common_dir(&s(&["a/b/c.txt", "x/e.txt"])), "");
-    assert_eq!(common_dir(&s(&["a/b/c.txt", "e.txt"])), "");
-    assert_eq!(common_dir(&s(&["c.txt"])), "");
-    assert_eq!(common_dir(&s(&["a/c.txt"])), "a");
+    assert_eq!(common_dir(&os(&["a/b/c.txt", "a/b/d/e.txt"])), "a/b");
+    assert_eq!(common_dir(&os(&["a/b/c.txt", "a/x/e.txt"])), "a");
+    assert_eq!(common_dir(&os(&["a/b/c.txt", "x/e.txt"])), "");
+    assert_eq!(common_dir(&os(&["a/b/c.txt", "e.txt"])), "");
+    assert_eq!(common_dir(&os(&["c.txt"])), "");
+    assert_eq!(common_dir(&os(&["a/c.txt"])), "a");
 }
 
 /// The first upload of a name takes its directory at once: a parallel upload of the same name is refused before
@@ -89,10 +93,10 @@ fn upload_files_skips_links_hidden_and_excluded() {
     write(&w, "dist/.secret", "s");
     std::os::unix::fs::symlink("/etc/passwd", join2(&w, "dist/link")).unwrap();
     let (files, links) = upload_files(&w, &["dist/", "!dist/sub/skip", ""], false);
-    assert_eq!(files, s(&["dist/a.txt", "dist/sub/b.txt"]));
+    assert_eq!(files, os(&["dist/a.txt", "dist/sub/b.txt"]));
     assert_eq!(links, 1);
     let (files, _) = upload_files(&w, &[" dist/** ", "!dist/sub/**"], true);
-    assert_eq!(files, s(&["dist/.secret", "dist/a.txt"]));
+    assert_eq!(files, os(&["dist/.secret", "dist/a.txt"]));
     let (files, links) = upload_files(&w, &[&format!("{w}/dist/link"), "../x", "/etc/passwd"], false);
     assert!(files.is_empty());
     assert_eq!(links, 1);
@@ -313,21 +317,21 @@ fn artifact_copy_does_not_follow_a_link_planted_after_the_check() {
     let secret = || std::fs::read_to_string(join2(&outside, "secret")).unwrap();
     // the directory was checked, then became a link out
     std::os::unix::fs::symlink(&outside, join2(&w, "dl")).unwrap();
-    assert!(copy_file(open(&src), &src, &w, &join2(&w, "dl/secret")).is_err());
+    assert!(copy_file(open(&src), &src, &w, join2(&w, "dl/secret")).is_err());
     assert_eq!(secret(), "keep", "the copy went through a link in the place of its directory");
-    assert!(make_dir_beneath(&w, &join2(&w, "dl/sub")).is_err());
+    assert!(make_dir_beneath(&w, join2(&w, "dl/sub")).is_err());
     assert!(!std::path::Path::new(&join2(&outside, "sub")).exists(), "a directory was made through a link");
     // the file was checked, then became a link out
     std::os::unix::fs::symlink(join2(&outside, "secret"), join2(&w, "f.txt")).unwrap();
-    assert!(copy_file(open(&src), &src, &w, &join2(&w, "f.txt")).is_err());
+    assert!(copy_file(open(&src), &src, &w, join2(&w, "f.txt")).is_err());
     assert_eq!(secret(), "keep", "the copy went through a link in the place of its file");
     // a regular file is replaced, and the directories of a new one are made
     write(&w, "g.txt", "an older and longer content");
-    copy_file(open(&src), &src, &w, &join2(&w, "g.txt")).unwrap();
+    copy_file(open(&src), &src, &w, join2(&w, "g.txt")).unwrap();
     assert_eq!(std::fs::read_to_string(join2(&w, "g.txt")).unwrap(), "artifact");
-    copy_file(open(&src), &src, &w, &join2(&w, "new/dir/h.txt")).unwrap();
+    copy_file(open(&src), &src, &w, join2(&w, "new/dir/h.txt")).unwrap();
     assert_eq!(std::fs::read_to_string(join2(&w, "new/dir/h.txt")).unwrap(), "artifact");
-    make_dir_beneath(&w, &join2(&w, "made/here")).unwrap();
+    make_dir_beneath(&w, join2(&w, "made/here")).unwrap();
     assert!(std::fs::metadata(join2(&w, "made/here")).unwrap().is_dir());
 }
 
@@ -347,7 +351,7 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
     // the directory was checked, then became a link out
     std::fs::rename(join2(&w, "data"), join2(&w, "old")).unwrap();
     std::os::unix::fs::symlink(&private, join2(&w, "data")).unwrap();
-    let err = copy_upload(&w, &src, &root, &join2(&art, "a")).unwrap_err();
+    let err = copy_upload(&w, &src, &root, join2(&art, "a")).unwrap_err();
     assert!(err.ends_with("data in its path is a symbolic link"), "{err}");
     assert!(
         std::fs::metadata(join2(&art, "a")).is_err(),
@@ -358,15 +362,69 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
     std::fs::rename(join2(&w, "old"), join2(&w, "data")).unwrap();
     std::fs::remove_file(&src).unwrap();
     std::os::unix::fs::symlink(join2(&private, "id_rsa"), &src).unwrap();
-    assert!(copy_upload(&w, &src, &root, &join2(&art, "b")).is_err());
+    assert!(copy_upload(&w, &src, &root, join2(&art, "b")).is_err());
     assert!(std::fs::metadata(join2(&art, "b")).is_err(), "the upload read through a link in the place of its file");
     // a regular file is copied with its permissions, and its size is returned
     std::fs::remove_file(&src).unwrap();
     write(&w, "data/id_rsa", "public");
     std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o750)).unwrap();
-    assert_eq!(copy_upload(&w, &src, &root, &join2(&art, "c/d")).unwrap(), 6);
+    assert_eq!(copy_upload(&w, &src, &root, join2(&art, "c/d")).unwrap(), 6);
     assert_eq!(std::fs::read_to_string(join2(&art, "c/d")).unwrap(), "public");
     assert_eq!(std::fs::metadata(join2(&art, "c/d")).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+/// A file name that is not UTF-8 is legal on Unix. An upload keeps its bytes, whether a directory, a wildcard or `**`
+/// matches it, and does not take it for another name with the same text; a download writes it back with the same
+/// bytes. v2 does the same, its strings being bytes.
+#[cfg(unix)]
+#[test]
+fn names_that_are_not_utf8_round_trip() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, art) = (join2(&root, "w"), join2(&root, "run/artifacts"));
+    let path = |dir: &str, rel: &[u8]| -> std::path::PathBuf { std::path::Path::new(dir).join(OsStr::from_bytes(rel)) };
+    // two names with the same text once made UTF-8 (each byte becomes U+FFFD), and a directory
+    let files: [(&[u8], &str); 4] = [
+        (b"dist/caf\xe9.txt", "one"),
+        (b"dist/caf\xe8.txt", "two"),
+        (b"dist/d\xff/caf\xe9.txt", "three"),
+        (b"dist/ok.txt", "ok"),
+    ];
+    std::fs::create_dir_all(path(&w, b"dist/d\xff")).unwrap();
+    for (f, body) in files {
+        std::fs::write(path(&w, f), body).unwrap();
+    }
+    let mut want: Vec<OsString> = files.iter().map(|(f, _)| OsStr::from_bytes(f).to_owned()).collect();
+    want.sort();
+    for pat in ["dist/", "dist/**", "dist/*"] {
+        let (got, _) = upload_files(&w, &[pat], false);
+        assert_eq!(got, want, "{pat}");
+    }
+    let (got, _) = upload_files(&w, &["dist/caf?.txt"], false);
+    assert_eq!(got, want[..2], "a wildcard that matches the names");
+
+    let (got, _) = upload_files(&w, &["dist/"], false);
+    let dest = join2(&art, "raw");
+    let mut warnings = Vec::new();
+    let total = copy_uploads(&w, &got, &root, &dest, &mut |m| warnings.push(m)).unwrap();
+    assert_eq!((total, warnings), (13, Vec::<String>::new()));
+    for (f, body) in files {
+        let kept = path(&dest, &f[b"dist/".len()..]);
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), body, "{kept:?}");
+    }
+
+    let dl = join2(&w, "got");
+    copy_artifact(&root, &art, "raw", &dl, &w).unwrap();
+    for (f, body) in files {
+        let back = path(&dl, &f[b"dist/".len()..]);
+        assert_eq!(std::fs::read_to_string(&back).unwrap(), body, "{back:?}");
+    }
+    let mut names: Vec<OsString> = std::fs::read_dir(&dl).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    let raw = |b: &[u8]| OsStr::from_bytes(b).to_owned();
+    assert_eq!(names, vec![raw(b"caf\xe8.txt"), raw(b"caf\xe9.txt"), raw(b"d\xff"), raw(b"ok.txt")]);
 }
 
 /// A name at the root of the workspace that starts with two dots (`..foo`, a hidden file to upload with
@@ -382,16 +440,16 @@ fn upload_of_a_name_that_starts_with_two_dots() {
     write(&root, "x", "outside");
     for (f, n) in [("..foo", 3), ("..cache/file", 6)] {
         let src = resolve_inside(&w, f).unwrap();
-        assert_eq!(copy_upload(&w, &src, &root, &join2(&art, f)), Ok(n), "{f}");
+        assert_eq!(copy_upload(&w, &src, &root, join2(&art, f)), Ok(n), "{f}");
         assert_eq!(std::fs::read(join2(&art, f)).unwrap().len() as u64, n, "{f}");
     }
-    let err = copy_upload(&w, &join2(&root, "x"), &root, &join2(&art, "x")).unwrap_err();
+    let err = copy_upload(&w, join2(&root, "x"), &root, join2(&art, "x")).unwrap_err();
     assert_eq!(err, format!("{root}/x is not under {w}"));
-    assert!(copy_upload(&w, &join2(&w, "..foo"), &root, &join2(&root, "../out")).is_err(), "wrote out of the base");
+    assert!(copy_upload(&w, join2(&w, "..foo"), &root, join2(&root, "../out")).is_err(), "wrote out of the base");
     assert!(std::fs::metadata(join2(&art, "x")).is_err());
     // the whole upload, as the step makes it
     let (files, _) = upload_files(&w, &["..foo", "..cache/"], true);
-    assert_eq!(files, s(&["..cache/file", "..foo"]));
+    assert_eq!(files, os(&["..cache/file", "..foo"]));
 }
 
 /// With `--in-place` a step can write the run directory, so the directory of the artifacts, or one of an artifact,
@@ -414,7 +472,7 @@ fn upload_does_not_write_through_a_link_in_the_run_directory() {
     let err = reserve_artifact(&l, &root, &dest, "dist", true).unwrap_err();
     assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
     assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "overwrite removed it");
-    let err = copy_upload(&w, &src, &root, &join2(&dest, "new")).unwrap_err();
+    let err = copy_upload(&w, &src, &root, join2(&dest, "new")).unwrap_err();
     assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
     assert!(std::fs::metadata(join2(&private, "dist/new")).is_err(), "the upload wrote through the link");
     // an artifact, or a directory or file of one, that became a link after the directory was taken
@@ -422,13 +480,13 @@ fn upload_does_not_write_through_a_link_in_the_run_directory() {
     reserve_artifact(&l, &root, &dest, "dist", false).unwrap();
     std::fs::remove_dir(&dest).unwrap();
     std::os::unix::fs::symlink(join2(&private, "dist"), &dest).unwrap();
-    assert!(copy_upload(&w, &src, &root, &join2(&dest, "keep")).is_err());
+    assert!(copy_upload(&w, &src, &root, join2(&dest, "keep")).is_err());
     std::fs::remove_file(&dest).unwrap();
     std::fs::create_dir(&dest).unwrap();
     std::os::unix::fs::symlink(join2(&private, "dist"), join2(&dest, "sub")).unwrap();
-    assert!(copy_upload(&w, &src, &root, &join2(&dest, "sub/keep")).is_err());
+    assert!(copy_upload(&w, &src, &root, join2(&dest, "sub/keep")).is_err());
     std::os::unix::fs::symlink(join2(&private, "dist/keep"), join2(&dest, "f")).unwrap();
-    assert!(copy_upload(&w, &src, &root, &join2(&dest, "f")).is_err());
+    assert!(copy_upload(&w, &src, &root, join2(&dest, "f")).is_err());
     assert_eq!(std::fs::read_to_string(join2(&private, "dist/keep")).unwrap(), "precious", "an upload overwrote it");
     // overwrite removes the links of the artifact, not what they lead to
     reserve_artifact(&l, &root, &dest, "dist", true).unwrap();
@@ -458,7 +516,7 @@ fn download_does_not_read_through_a_link_in_the_run_directory() {
     std::os::unix::fs::symlink(&home, &art).unwrap();
     let err = artifact_entries(&root, &art).unwrap_err();
     assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
-    let err = copy_artifact(&root, &art, ".ssh", &join2(&w, "dl"), &w).unwrap_err();
+    let err = copy_artifact(&root, &art, ".ssh", join2(&w, "dl"), &w).unwrap_err();
     assert!(err.contains("artifacts in its path is a symbolic link"), "{err}");
     nothing_copied();
     // so is the run directory above it
@@ -467,21 +525,21 @@ fn download_does_not_read_through_a_link_in_the_run_directory() {
     std::os::unix::fs::symlink(&home, &run).unwrap();
     let err = artifact_entries(&root, &join2(&run, ".ssh")).unwrap_err();
     assert!(err.contains("run in its path is a symbolic link"), "{err}");
-    assert!(copy_artifact(&root, &run, ".ssh", &join2(&w, "dl"), &w).is_err());
+    assert!(copy_artifact(&root, &run, ".ssh", join2(&w, "dl"), &w).is_err());
     nothing_copied();
     std::fs::remove_file(&run).unwrap();
     std::fs::rename(join2(&root, "run.old"), &run).unwrap();
     // an artifact that is a link is not listed as one, and is not read when it is named
     write(&art, "a/f", "artifact");
     std::os::unix::fs::symlink(join2(&home, ".ssh"), join2(&art, "keys")).unwrap();
-    assert_eq!(artifact_entries(&root, &art).unwrap(), vec![("a".to_string(), true), ("keys".to_string(), false)]);
-    let err = copy_artifact(&root, &art, "keys", &join2(&w, "dl"), &w).unwrap_err();
+    assert_eq!(artifact_entries(&root, &art).unwrap(), vec![("a".into(), true), ("keys".into(), false)]);
+    let err = copy_artifact(&root, &art, "keys", join2(&w, "dl"), &w).unwrap_err();
     assert!(err.contains("keys in its path is a symbolic link"), "{err}");
     nothing_copied();
     // a directory or file of an artifact that is a link is left out; the rest is copied
     std::os::unix::fs::symlink(join2(&home, ".ssh"), join2(&art, "a/ssh")).unwrap();
     std::os::unix::fs::symlink(join2(&home, ".ssh/id_rsa"), join2(&art, "a/id_rsa")).unwrap();
-    copy_artifact(&root, &art, "a", &join2(&w, "dl"), &w).unwrap();
+    copy_artifact(&root, &art, "a", join2(&w, "dl"), &w).unwrap();
     assert_eq!(std::fs::read_to_string(join2(&w, "dl/f")).unwrap(), "artifact");
     let mut got: Vec<String> =
         std::fs::read_dir(join2(&w, "dl")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();

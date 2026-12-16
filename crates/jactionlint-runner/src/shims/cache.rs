@@ -271,6 +271,7 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
             super::glob::filepath_glob(&abs(pat)).map_err(|e| format!("bad path pattern {}: {e}", go_quote(pat)))?;
         for m in matches {
             let _ = walk_dir(&m, &mut |p, ft, err| {
+                let p = &*p.to_string_lossy();
                 if ft.is_none() || err.is_some() || excluded(p) {
                     return Ok(());
                 }
@@ -347,11 +348,13 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
 /// following a link: a directory of the path that is a link, or a file that is not a regular one, is an error. v2
 /// opens the path as it is, through any link in it.
 #[cfg(unix)]
-pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
-    use std::ffi::CString;
+pub(super) fn open_beneath(root: &str, rel: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::fs::File> {
+    use std::ffi::{CString, OsStr};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    let cstr = |s: &str| CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    let open = |dir: Option<&OwnedFd>, name: &str, flags: i32| -> std::io::Result<OwnedFd> {
+    use std::os::unix::ffi::OsStrExt;
+    let cstr =
+        |s: &OsStr| CString::new(s.as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let open = |dir: Option<&OwnedFd>, name: &OsStr, flags: i32| -> std::io::Result<OwnedFd> {
         let c = cstr(name)?;
         // SAFETY: c is a valid C string and dir an open descriptor; the result is checked
         let fd = unsafe {
@@ -366,18 +369,25 @@ pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::Fi
         // SAFETY: fd was just opened and is owned by nothing else
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     };
-    let names: Vec<&str> = rel.split('/').filter(|n| !n.is_empty() && *n != ".").collect();
+    // the names as bytes: a name of the file system need not be UTF-8
+    let names: Vec<&OsStr> = rel
+        .as_ref()
+        .as_bytes()
+        .split(|b| *b == b'/')
+        .filter(|n| !n.is_empty() && *n != b".")
+        .map(OsStr::from_bytes)
+        .collect();
     let Some((last, dirs)) = names.split_last() else {
         return Err(std::io::Error::other("not a regular file"));
     };
-    let mut d = open(None, root, libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let mut d = open(None, OsStr::new(root), libc::O_RDONLY | libc::O_DIRECTORY)?;
     for n in dirs {
         if *n == ".." {
             return Err(std::io::Error::other("the path leaves the directory"));
         }
         d = open(Some(&d), n, libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW).map_err(|e| {
             if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) {
-                std::io::Error::other(format!("{n} in its path is a symbolic link"))
+                std::io::Error::other(format!("{} in its path is a symbolic link", n.to_string_lossy()))
             } else {
                 e
             }
@@ -396,8 +406,8 @@ pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::Fi
 
 /// Steps do not run on Windows; the path is checked for links out of the root, then opened.
 #[cfg(not(unix))]
-pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
-    let p = resolve_inside(root, rel).map_err(std::io::Error::other)?;
+pub(super) fn open_beneath(root: &str, rel: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::fs::File> {
+    let p = resolve_inside(root, &rel.as_ref().to_string_lossy()).map_err(std::io::Error::other)?;
     let f = std::fs::File::open(p)?;
     if !f.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));

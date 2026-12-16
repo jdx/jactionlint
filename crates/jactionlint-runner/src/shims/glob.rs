@@ -5,6 +5,8 @@
 //! Go runs `GlobWalk` instead of this for a pattern with `**` in the middle; both find the same paths, and the
 //! callers keep them in a set, so the order and the duplicates of the alternatives do not show.
 
+use std::ffi::{OsStr, OsString};
+
 use jactionlint_config::glob::{match_unvalidated, validate_pattern};
 
 use crate::util::{clean, join2};
@@ -42,20 +44,21 @@ impl DirFs<'_> {
         std::fs::metadata(self.join(name)?).ok()
     }
 
-    /// `fs.ReadDir`: the entries sorted by name, with the type of each (a link is a link).
-    fn read_dir(&self, name: &str) -> Option<Vec<(String, std::fs::FileType)>> {
+    /// `fs.ReadDir`: the entries sorted by name, with the type of each (a link is a link). The names are those of
+    /// the file system, which on Unix need not be UTF-8: such a name can match, as in Go, but it is not a valid path
+    /// to read or stat, so the glob does not go below it.
+    fn read_dir(&self, name: &str) -> Option<Vec<(OsString, std::fs::FileType)>> {
         let rd = std::fs::read_dir(self.join(name)?).ok()?;
-        let mut ents: Vec<(String, std::fs::FileType)> = rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?)))
-            .collect();
+        let mut ents: Vec<(OsString, std::fs::FileType)> =
+            rd.filter_map(|e| e.ok()).filter_map(|e| Some((e.file_name(), e.file_type().ok()?))).collect();
         ents.sort_by(|a, b| a.0.cmp(&b.0));
         Some(ents)
     }
 
     /// `glob.isDir`: whether the entry is a directory, or a link to one.
-    fn is_dir(&self, dir: &str, name: &str, ft: &std::fs::FileType) -> bool {
+    fn is_dir(&self, dir: &str, name: &OsStr, ft: &std::fs::FileType) -> bool {
         if ft.is_symlink() {
+            let Some(name) = name.to_str() else { return false }; // not a valid path: Stat fails
             let p = if dir.is_empty() { name.to_string() } else { path_join(dir, name) };
             return self.stat(&p).is_some_and(|m| m.is_dir());
         }
@@ -68,8 +71,23 @@ fn path_join(dir: &str, name: &str) -> String {
     join2(dir, name)
 }
 
-/// `doublestar.Glob(os.DirFS(root), pattern)`: the matching paths, relative to the root.
-pub(crate) fn glob(root: &str, pattern: &str) -> Result<Vec<String>, &'static str> {
+/// `path.Join(dir, name)` of a name of the file system, which need not be UTF-8.
+fn path_join_os(dir: &str, name: &OsStr) -> OsString {
+    if let Some(n) = name.to_str() {
+        return path_join(dir, n).into();
+    }
+    if dir.is_empty() || dir == "." {
+        return name.to_owned();
+    }
+    let mut p = OsString::from(dir.trim_end_matches('/'));
+    p.push("/");
+    p.push(name);
+    p
+}
+
+/// `doublestar.Glob(os.DirFS(root), pattern)`: the matching paths, relative to the root. A name that is not UTF-8
+/// is kept as the file system has it.
+pub(crate) fn glob(root: &str, pattern: &str) -> Result<Vec<OsString>, &'static str> {
     if !validate_pattern(pattern) {
         return Err(ERR_BAD_PATTERN);
     }
@@ -95,7 +113,7 @@ pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<String>, &'static str> 
         return Ok(vec![p]);
     }
     let matches = glob(&base, f)?;
-    Ok(matches.iter().map(|m| path_join(&base, m)).collect())
+    Ok(matches.iter().map(|m| path_join(&base, &m.to_string_lossy())).collect())
 }
 
 /// `SplitPattern`: the part before the last slash that comes before any meta character (unescaped), and the rest.
@@ -121,13 +139,13 @@ fn split_pattern(p: &str) -> (String, &str) {
 
 /// `glob.doGlob`. `first_segment`: the right-most part of the pattern, which can match files; `before_meta`: no meta
 /// character came before (unused with the default options, kept for the shape of the Go code).
-fn do_glob(fs: &DirFs, pattern: &str, m: Vec<String>, first_segment: bool, before_meta: bool) -> Vec<String> {
+fn do_glob(fs: &DirFs, pattern: &str, m: Vec<OsString>, first_segment: bool, before_meta: bool) -> Vec<OsString> {
     let mut matches = m;
     let Some(pattern_start) = index_meta(pattern) else {
         // no meta characters: does the path exist?
         let path = unescape_meta(pattern);
         if exists(fs, &path) {
-            matches.push(path);
+            matches.push(path.into());
         }
         return matches;
     };
@@ -158,7 +176,8 @@ fn do_glob(fs: &DirFs, pattern: &str, m: Vec<String>, first_segment: bool, befor
         return glob_dir(fs, &unescape_meta(&dir), pattern, matches, first_segment, before_meta);
     }
     let dirs = do_glob(fs, &dir, matches.clone(), false, before_meta);
-    for d in &dirs {
+    // a directory whose name is not UTF-8 is not a valid path to read, in Go as here
+    for d in dirs.iter().filter_map(|d| d.to_str()) {
         matches = glob_dir(fs, d, pattern, matches, first_segment, false);
     }
     matches
@@ -170,10 +189,10 @@ fn glob_alts(
     pattern: &str,
     opening: usize,
     closing: usize,
-    m: Vec<String>,
+    m: Vec<OsString>,
     first_segment: bool,
     before_meta: bool,
-) -> Vec<String> {
+) -> Vec<OsString> {
     let mut matches = m;
     let mut start = 0;
     let after = closing + 1;
@@ -184,9 +203,9 @@ fn glob_alts(
             start = s + 1;
             d
         }
-        _ => vec![String::new()],
+        _ => vec![OsString::new()],
     };
-    for d in &dirs {
+    for d in dirs.iter().filter_map(|d| d.to_str()) {
         let mut pat = opening + 1;
         let alt_start = matches.len();
         let mut this_start = alt_start;
@@ -215,15 +234,15 @@ fn glob_dir(
     fs: &DirFs,
     dir: &str,
     pattern: &str,
-    m: Vec<String>,
+    m: Vec<OsString>,
     can_match_files: bool,
     _before_meta: bool,
-) -> Vec<String> {
+) -> Vec<OsString> {
     let mut m = m;
     if pattern.is_empty() {
         // the pattern ended in a slash: the directory itself, if it is one
         if fs.stat(dir).is_some_and(|st| st.is_dir()) {
-            m.push(dir.to_string());
+            m.push(dir.into());
         }
         return m;
     }
@@ -232,10 +251,10 @@ fn glob_dir(
     }
     let Some(ents) = fs.read_dir(dir) else { return m };
     for (name, ft) in &ents {
-        if match_unvalidated(pattern, name) {
+        if match_unvalidated(pattern, &name.to_string_lossy()) {
             let matched = can_match_files || fs.is_dir(dir, name, ft);
             if matched {
-                m.push(path_join(dir, name));
+                m.push(path_join_os(dir, name));
             }
         }
     }
@@ -243,15 +262,18 @@ fn glob_dir(
 }
 
 /// `glob.globDoubleStar`: the directory and everything under it (only the directories unless files can match).
-fn glob_double_star(fs: &DirFs, dir: &str, m: Vec<String>, can_match_files: bool) -> Vec<String> {
+fn glob_double_star(fs: &DirFs, dir: &str, m: Vec<OsString>, can_match_files: bool) -> Vec<OsString> {
     let mut matches = m;
     let Some(ents) = fs.read_dir(dir) else { return matches };
-    matches.push(dir.to_string());
+    matches.push(dir.into());
     for (name, ft) in &ents {
         if fs.is_dir(dir, name, ft) {
-            matches = glob_double_star(fs, &path_join(dir, name), matches, can_match_files);
+            // Go cannot read a directory whose name is not UTF-8 (not a valid path): it adds nothing
+            if let Some(name) = name.to_str() {
+                matches = glob_double_star(fs, &path_join(dir, name), matches, can_match_files);
+            }
         } else if can_match_files {
-            matches.push(path_join(dir, name));
+            matches.push(path_join_os(dir, name));
         }
     }
     matches
@@ -353,7 +375,7 @@ fn build_alt(
 }
 
 /// `sortAndRemoveDups`: merges two sorted runs of the matches in place, dropping duplicates.
-fn sort_and_remove_dups(mut matches: Vec<String>, mut idx1: usize, idx2: usize, l: usize) -> Vec<String> {
+fn sort_and_remove_dups<T: Ord + Default>(mut matches: Vec<T>, mut idx1: usize, idx2: usize, l: usize) -> Vec<T> {
     let mut l = l;
     while idx1 < idx2 {
         if matches[idx1] < matches[idx2] {

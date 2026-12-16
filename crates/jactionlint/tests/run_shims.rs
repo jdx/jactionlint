@@ -85,6 +85,41 @@ jobs:
     assert_eq!(kept.len(), 1, "artifact not kept: {kept:?}");
 }
 
+/// File names that are not UTF-8 (legal on Unix) go through an upload and a download with their bytes, as in v2,
+/// and two such names with the same text stay two files.
+#[test]
+fn artifact_names_that_are_not_utf8() {
+    let wf = r#"on: push
+jobs:
+  produce:
+    runs-on: self-hosted
+    steps:
+      - run: |
+          d="dist/$(printf 'd\377')"
+          mkdir -p "$d"
+          printf one > "dist/$(printf 'caf\351.txt')"
+          printf two > "dist/$(printf 'caf\350.txt')"
+          printf three > "$d/$(printf 'caf\351.txt')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw
+          path: dist/
+  consume:
+    needs: produce
+    runs-on: self-hosted
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raw
+          path: got
+      - run: |
+          echo "got: $(cat "got/$(printf 'caf\351.txt')")-$(cat "got/$(printf 'caf\350.txt')")-$(cat "got/$(printf 'd\377')/$(printf 'caf\351.txt')")"
+"#;
+    let Some(r) = action_repo(wf, &[]) else { return };
+    let out = r.must_run(0, &[]);
+    assert_has(&out, &["uploaded artifact \"raw\": 3 file(s), 11 bytes", "got: one-two-three"], "output");
+}
+
 /// An artifact named "." or ".." would be the directory of the artifacts or the run directory, which overwrite: true
 /// deletes.
 #[test]

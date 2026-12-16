@@ -7,6 +7,8 @@ mod glob;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use jactionlint_core::gofmt::go_quote;
@@ -145,6 +147,79 @@ pub(crate) fn resolve_inside(root: &str, p: &str) -> Result<String, String> {
     Ok(full)
 }
 
+/// [`resolve_inside`] of a path that need not be UTF-8: a name of the file system on Unix, which the artifact actions
+/// copy as it is, as v2 does. A UTF-8 path is resolved by [`resolve_inside`].
+pub(crate) fn resolve_inside_os(root: &str, p: impl AsRef<OsStr>) -> Result<OsString, String> {
+    let p = p.as_ref();
+    if let Some(s) = p.to_str() {
+        return resolve_inside(root, s).map(OsString::from);
+    }
+    #[cfg(not(unix))]
+    {
+        resolve_inside(root, &p.to_string_lossy()).map(OsString::from)
+    }
+    #[cfg(unix)]
+    {
+        use std::path::Component;
+        let p = Path::new(root).join(p);
+        let shown = p.to_string_lossy();
+        // the names come from the file system, never `..`; a path with one is not resolved lexically here
+        if p.components().any(|c| c == Component::ParentDir) {
+            return Err(format!("{shown} leaves the workspace"));
+        }
+        let real_root = eval_symlinks(root)?;
+        // resolve the longest existing prefix, then append the rest
+        let mut existing: &Path = &p;
+        while std::fs::symlink_metadata(existing).is_err() {
+            match existing.parent() {
+                Some(d) => existing = d,
+                None => break,
+            }
+        }
+        let rest = p.strip_prefix(existing).unwrap_or(Path::new(""));
+        let real_existing =
+            std::fs::canonicalize(existing).map_err(|e| path_error("lstat", &existing.to_string_lossy(), &e))?;
+        let full = if rest.as_os_str().is_empty() { real_existing } else { real_existing.join(rest) };
+        if !full.starts_with(&real_root) {
+            return Err(format!("{shown} resolves outside the workspace (a symlink?)"));
+        }
+        Ok(full.into_os_string())
+    }
+}
+
+/// The path of `p` relative to `base` ([`filepath_rel`]) when it is under it. A path that is not UTF-8 (a name of
+/// the file system on Unix) is kept as it is.
+fn rel_os(base: &str, p: &OsStr) -> Option<OsString> {
+    if let Some(s) = p.to_str() {
+        return filepath_rel(base, s).filter(|r| !leaves_dir(r)).map(OsString::from);
+    }
+    let r = Path::new(p).strip_prefix(base).ok()?;
+    if r.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    Some(if r.as_os_str().is_empty() { OsString::from(".") } else { r.as_os_str().to_owned() })
+}
+
+/// [`join2`] of paths that need not be UTF-8: a name of the file system that is not is joined as it is.
+fn join_os(a: impl AsRef<OsStr>, b: impl AsRef<OsStr>) -> OsString {
+    let (a, b) = (a.as_ref(), b.as_ref());
+    if let (Some(x), Some(y)) = (a.to_str(), b.to_str()) {
+        return join2(x, y).into();
+    }
+    if b.is_empty() {
+        return a.to_owned();
+    }
+    if a.is_empty() {
+        return b.to_owned();
+    }
+    let mut s = a.to_owned();
+    if !a.as_encoded_bytes().ends_with(b"/") {
+        s.push("/");
+    }
+    s.push(b);
+    s
+}
+
 /// `rel`: a path of a pattern relative to the workspace, when it is an absolute path inside it, with `/` (filepath.Rel
 /// and filepath.ToSlash of the platform: on Windows an absolute path has a volume, and `\` separates too). A name
 /// that starts with two dots (`..foo`) is in the workspace; v2 kept such a path absolute, and it matched nothing.
@@ -161,31 +236,32 @@ fn rel(work: &str, p: &str) -> String {
 }
 
 /// What [`walk_dir`] calls: the path, its type (None when the root cannot be read) and the error to read it.
-type WalkFn<'a> = dyn FnMut(&str, Option<std::fs::FileType>, Option<&std::io::Error>) -> Result<(), String> + 'a;
+type WalkFn<'a> = dyn FnMut(&OsStr, Option<std::fs::FileType>, Option<&std::io::Error>) -> Result<(), String> + 'a;
 
 /// `filepath.WalkDir` for the shims: calls `f` with each path under `root` (the root first) and its type, in lexical
 /// order, without following links. An error to read a directory is passed to `f` after the directory itself; `f`
-/// returns an error to stop.
-fn walk_dir(root: &str, f: &mut WalkFn) -> Result<(), String> {
+/// returns an error to stop. The names are those of the file system, which on Unix need not be UTF-8, as in v2.
+fn walk_dir(root: impl AsRef<OsStr>, f: &mut WalkFn) -> Result<(), String> {
+    let root = root.as_ref();
     match std::fs::symlink_metadata(root) {
         Err(e) => f(root, None, Some(&e)),
         Ok(st) => walk_entry(root, st.file_type(), f),
     }
 }
 
-fn walk_entry(p: &str, ft: std::fs::FileType, f: &mut WalkFn) -> Result<(), String> {
+fn walk_entry(p: &OsStr, ft: std::fs::FileType, f: &mut WalkFn) -> Result<(), String> {
     f(p, Some(ft), None)?;
     if !ft.is_dir() {
         return Ok(());
     }
     let ents = match std::fs::read_dir(p) {
         Ok(rd) => {
-            let mut v: Vec<(String, std::fs::FileType)> = Vec::new();
+            let mut v: Vec<(OsString, std::fs::FileType)> = Vec::new();
             for e in rd {
                 match e {
                     Ok(e) => {
                         if let Ok(t) = e.file_type() {
-                            v.push((e.file_name().to_string_lossy().into_owned(), t));
+                            v.push((e.file_name(), t));
                         }
                     }
                     Err(err) => return f(p, Some(ft), Some(&err)),
@@ -197,15 +273,16 @@ fn walk_entry(p: &str, ft: std::fs::FileType, f: &mut WalkFn) -> Result<(), Stri
         Err(err) => return f(p, Some(ft), Some(&err)),
     };
     for (name, t) in ents {
-        walk_entry(&join2(p, &name), t, f)?;
+        walk_entry(&join_os(p, &name), t, f)?;
     }
     Ok(())
 }
 
 /// `uploadFiles`: the regular files that the path patterns match, relative to work, without following links, and
-/// how many links were skipped.
-fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<String>, usize) {
-    let mut include: BTreeSet<String> = BTreeSet::new();
+/// how many links were skipped. The paths are those of the file system, which on Unix need not be UTF-8; the
+/// patterns are matched against them as text.
+fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<OsString>, usize) {
+    let mut include: BTreeSet<OsString> = BTreeSet::new();
     let mut exclude: Vec<String> = Vec::new();
     let mut skipped_links = 0;
     for pat in patterns {
@@ -220,7 +297,7 @@ fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<String>, us
         let pat = rel(work, pat);
         let matches = glob::glob(work, &pat).unwrap_or_default();
         for m in matches {
-            let full = join2(work, &m);
+            let full = join_os(work, &m);
             let Ok(st) = std::fs::symlink_metadata(&full) else { continue };
             let ft = st.file_type();
             if ft.is_symlink() {
@@ -236,7 +313,7 @@ fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<String>, us
                         return Ok(());
                     }
                     if !t.is_dir()
-                        && let Some(r) = filepath_rel(work, p)
+                        && let Some(r) = rel_os(work, p)
                     {
                         include.insert(r);
                     }
@@ -249,13 +326,14 @@ fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<String>, us
     }
     let mut files = Vec::new();
     for f in include {
+        let text = f.to_string_lossy();
         let mut skip = false;
         for x in &exclude {
-            if glob_match(x, &f) || glob_match(&format!("{x}/**"), &f) {
+            if glob_match(x, &text) || glob_match(&format!("{x}/**"), &text) {
                 skip = true;
             }
         }
-        if !hidden && f.split('/').any(|seg| seg.starts_with('.')) {
+        if !hidden && text.split('/').any(|seg| seg.starts_with('.')) {
             skip = true;
         }
         if !skip {
@@ -313,27 +391,10 @@ fn shim_upload_artifact(
     if let Err(note) = reserve_artifact(&e.shared.artifacts, base, &dest, name, overwrite) {
         return Some((StepResult::of("failure", note), Some(eff)));
     }
-    // The paths are relative to the least common directory of the files, like the real action.
-    let common = common_dir(&files);
-    let real_root = match eval_symlinks(&jr.work) {
-        Ok(r) => r,
+    let total = match copy_uploads(&jr.work, &files, base, &dest, &mut |w| eff.warn(w)) {
+        Ok(n) => n,
         Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
     };
-    let mut total: u64 = 0;
-    for f in &files {
-        let src = match resolve_inside(&jr.work, f) {
-            Ok(s) => s,
-            Err(err) => {
-                eff.warn(format!("{err}: not uploaded"));
-                continue;
-            }
-        };
-        let r = filepath_rel(&common, f).unwrap_or_else(|| f.clone());
-        match copy_upload(&real_root, &src, base, &join2(&dest, &r)) {
-            Ok(n) => total += n,
-            Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
-        }
-    }
     say(&format!(
         "uploaded artifact {}: {} file(s), {total} bytes (kept in .jactionlint/artifacts after the run)",
         go_quote(name),
@@ -345,6 +406,33 @@ fn shim_upload_artifact(
     Some((StepResult::of("success", ""), Some(eff)))
 }
 
+/// Copies the files of an upload (relative to `work`) into the artifact `dest` under `base`, and returns how many
+/// bytes they hold. The paths in the artifact are relative to the least common directory of the files, like the real
+/// action. A file that resolves outside the workspace is left out with a warning.
+fn copy_uploads(
+    work: &str,
+    files: &[OsString],
+    base: &str,
+    dest: &str,
+    warn: &mut dyn FnMut(String),
+) -> Result<u64, String> {
+    let common = common_dir(files);
+    let real_root = eval_symlinks(work)?;
+    let mut total: u64 = 0;
+    for f in files {
+        let src = match resolve_inside_os(work, f) {
+            Ok(s) => s,
+            Err(err) => {
+                warn(format!("{err}: not uploaded"));
+                continue;
+            }
+        };
+        let r = Path::new(f).strip_prefix(&common).map_or(f.as_os_str(), Path::as_os_str);
+        total += copy_upload(&real_root, &src, base, join_os(dest, r))?;
+    }
+    Ok(total)
+}
+
 /// Copies a file of an upload, `src` under `real_root` as [`resolve_inside`] resolved it, to `dst` under `base`
 /// with its permissions, and returns its size. The file is opened one name at a time from `real_root` without
 /// following a link (on Unix), so a link that a step, such as a `background: true` one, put in the place of the file
@@ -352,25 +440,29 @@ fn shim_upload_artifact(
 /// the artifact. `dst` and its directories are made and opened from `base` the same way, so a link that a step put in
 /// the run directory (which it can write with `--in-place`) makes the upload fail instead of writing a file of this
 /// machine. v2 opens both by name, through such links.
-fn copy_upload(real_root: &str, src: &str, base: &str, dst: &str) -> Result<u64, String> {
-    let r = jactionlint_config::gopath::rel(real_root, src)
-        .filter(|r| !leaves_dir(r))
-        .ok_or_else(|| format!("{src} is not under {real_root}"))?;
+fn copy_upload(real_root: &str, src: impl AsRef<OsStr>, base: &str, dst: impl AsRef<OsStr>) -> Result<u64, String> {
+    let (src_os, dst_os) = (src.as_ref(), dst.as_ref());
+    let (src, dst) = (&*src_os.to_string_lossy(), &*dst_os.to_string_lossy());
+    let r = match src_os.to_str() {
+        Some(s) => jactionlint_config::gopath::rel(real_root, s).filter(|r| !leaves_dir(r)).map(OsString::from),
+        None => rel_os(real_root, src_os),
+    }
+    .ok_or_else(|| format!("{src} is not under {real_root}"))?;
     let mut input = cache::open_beneath(real_root, &r).map_err(|e| format!("cannot upload {src}: {e}"))?;
     let st = input.metadata().map_err(|e| path_error("stat", src, &e))?;
     #[cfg(unix)]
     let mut out = {
         use std::os::unix::fs::PermissionsExt;
-        let Some(r) = filepath_rel(base, dst).filter(|r| !leaves_dir(r)) else {
+        let Some(r) = rel_os(base, dst_os) else {
             return Err(format!("{dst} is not under {base}"));
         };
-        let d = crate::util::BeneathDir::open(base, &dir(&r), true).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
-        d.create_file(&crate::util::base(&r), st.permissions().mode() & 0o777, false)
-            .map_err(|e| path_error("open", dst, &e))?
+        let (parent, name) = split_os(&r);
+        let d = crate::util::BeneathDir::open(base, parent, true).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
+        d.create_file(name, st.permissions().mode() & 0o777, false).map_err(|e| path_error("open", dst, &e))?
     };
     #[cfg(not(unix))]
     let mut out = {
-        let _ = base;
+        let _ = (base, dst_os);
         crate::util::create_dir_all(dir(dst)).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
@@ -425,30 +517,38 @@ fn reserve_artifact(
     }
 }
 
-/// `commonDir`: the deepest directory (slash separated) that holds all the files; "" for the root.
-fn common_dir(files: &[String]) -> String {
-    let first = dir(&files[0]);
-    if first == "." {
-        return String::new();
-    }
-    let mut parts: Vec<&str> = first.split('/').collect();
-    let mut dirs = Vec::new();
+/// `commonDir`: the deepest directory (slash separated) that holds all the files; "" for the root. The names are
+/// compared as the file system has them, so a name that is not UTF-8 is not taken for another.
+fn common_dir(files: &[OsString]) -> OsString {
+    let dirs = |f: &OsString| -> Vec<OsString> {
+        let parent = Path::new(f).parent().unwrap_or(Path::new(""));
+        parent.components().map(|c| c.as_os_str().to_owned()).collect()
+    };
+    let mut parts = dirs(&files[0]);
     for f in &files[1..] {
-        let d = dir(f);
-        if d == "." {
-            return String::new();
-        }
-        dirs.push(d);
-    }
-    for d in &dirs {
-        let d: Vec<&str> = d.split('/').collect();
+        let d = dirs(f);
         let mut i = 0;
         while i < parts.len() && i < d.len() && parts[i] == d[i] {
             i += 1;
         }
         parts.truncate(i);
     }
-    parts.join("/")
+    let mut out = OsString::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push("/");
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// The directory of a relative path and its last name ([`dir`] and [`crate::util::base`]), as the file system has
+/// them; the directory is "" for a name alone.
+#[cfg(unix)]
+fn split_os(r: &OsStr) -> (&OsStr, &OsStr) {
+    let p = Path::new(r);
+    (p.parent().map_or(OsStr::new(""), Path::as_os_str), p.file_name().unwrap_or(OsStr::new("")))
 }
 
 /// `shimDownloadArtifact`.
@@ -488,11 +588,11 @@ fn shim_download_artifact(
         if !is_dir {
             continue;
         }
-        if !want.is_empty() && nm != want {
+        if !want.is_empty() && nm.to_str() != Some(want) {
             continue;
         }
         let p = input(inputs, "pattern");
-        if !p.is_empty() && !glob_match(p, &nm) {
+        if !p.is_empty() && !glob_match(p, &nm.to_string_lossy()) {
             continue;
         }
         names.push(nm);
@@ -503,7 +603,7 @@ fn shim_download_artifact(
     }
     let merge = equal_fold(input(inputs, "merge-multiple"), "true");
     for nm in &names {
-        let out = if want.is_empty() && !merge { join2(&dest, nm) } else { dest.clone() };
+        let out = if want.is_empty() && !merge { join_os(&dest, nm) } else { OsString::from(&dest) };
         if let Err(err) = copy_artifact(base, &root, nm, &out, &jr.work) {
             return Some((StepResult::of("failure", err), Some(eff)));
         }
@@ -518,19 +618,19 @@ fn shim_download_artifact(
 /// it can write with `--in-place`) in the place of the directory of the artifacts, of one of its parents or of an
 /// artifact makes the download fail instead of reading a directory of this machine.
 #[cfg(unix)]
-fn open_artifacts(base: &str, root: &str, rel: &str) -> std::io::Result<crate::util::BeneathDir> {
+fn open_artifacts(base: &str, root: &str, rel: &OsStr) -> std::io::Result<crate::util::BeneathDir> {
     let Some(r) = filepath_rel(base, root).filter(|r| !leaves_dir(r)) else {
         return Err(std::io::Error::other(format!("{root} is not under {base}")));
     };
-    crate::util::BeneathDir::open(base, &join2(&r, rel), false)
+    crate::util::BeneathDir::open(base, join_os(&r, rel), false)
 }
 
 /// The names in the directory of the artifacts, `root` under `base`, sorted, and whether each is a directory (a link
 /// is not); none when the directory does not exist. v2 lists it by name, through a link in its path.
-fn artifact_entries(base: &str, root: &str) -> Result<Vec<(String, bool)>, String> {
+fn artifact_entries(base: &str, root: &str) -> Result<Vec<(OsString, bool)>, String> {
     #[cfg(unix)]
     {
-        let d = match open_artifacts(base, root, "") {
+        let d = match open_artifacts(base, root, OsStr::new("")) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(path_error("open", root, &e)),
@@ -541,11 +641,9 @@ fn artifact_entries(base: &str, root: &str) -> Result<Vec<(String, bool)>, Strin
     #[cfg(not(unix))]
     {
         let _ = base;
-        let mut ents: Vec<(String, bool)> = std::fs::read_dir(root)
+        let mut ents: Vec<(OsString, bool)> = std::fs::read_dir(root)
             .map(|rd| {
-                rd.filter_map(|e| e.ok())
-                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir())))
-                    .collect()
+                rd.filter_map(|e| e.ok()).map(|e| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir()))).collect()
             })
             .unwrap_or_default();
         ents.sort();
@@ -559,18 +657,28 @@ fn artifact_entries(base: &str, root: &str) -> Result<Vec<(String, bool)>, Strin
 /// by a step with `--in-place`) makes the download fail instead of copying files of this machine into the workspace.
 /// Links in the artifact are left out, as the upload leaves them out. v2 reads the artifact by name, through such
 /// links.
-fn copy_artifact(base: &str, root: &str, name: &str, dst: &str, work: &str) -> Result<(), String> {
-    let src = join2(root, name);
+fn copy_artifact(
+    base: &str,
+    root: &str,
+    name: impl AsRef<OsStr>,
+    dst: impl AsRef<OsStr>,
+    work: &str,
+) -> Result<(), String> {
+    let (name, dst) = (name.as_ref(), dst.as_ref());
+    let src = join_os(root, name);
     let real_root = eval_symlinks(work)?;
     #[cfg(unix)]
     {
-        let d = open_artifacts(base, root, name).map_err(|e| path_error("open", &src, &e))?;
+        let d = open_artifacts(base, root, name).map_err(|e| path_error("open", &src.to_string_lossy(), &e))?;
         copy_tree(&d, &src, dst, work, &real_root)
     }
     #[cfg(not(unix))]
     {
         let _ = base;
-        walk_dir(&src, &mut |p, ft, err| {
+        // Windows names are Unicode; what is not is taken as text
+        let (src, dst) = (&*src.to_string_lossy(), &*dst.to_string_lossy());
+        walk_dir(src, &mut |p, ft, err| {
+            let p = &*p.to_string_lossy();
             if let Some(err) = err {
                 let op = if ft.is_some() { "open" } else { "lstat" };
                 return Err(path_error(op, p, err));
@@ -592,23 +700,31 @@ fn copy_artifact(base: &str, root: &str, name: &str, dst: &str, work: &str) -> R
 
 /// The walk of [`copy_artifact`] on Unix: makes `dst` (checked to stay under `work`) and copies into it the
 /// regular files and directories of `src` (shown as `shown` in errors), in lexical order. Links, named pipes and
-/// devices are left out.
+/// devices are left out. The names are copied as the file system has them, so a name that is not UTF-8 keeps its
+/// bytes, as in v2.
 #[cfg(unix)]
-fn copy_tree(src: &crate::util::BeneathDir, shown: &str, dst: &str, work: &str, real_root: &str) -> Result<(), String> {
+fn copy_tree(
+    src: &crate::util::BeneathDir,
+    shown: &OsStr,
+    dst: &OsStr,
+    work: &str,
+    real_root: &str,
+) -> Result<(), String> {
     use crate::util::EntryKind;
-    make_dir_beneath(real_root, &resolve_inside(work, dst)?)?;
-    let ents = src.entries().map_err(|e| path_error("open", shown, &e))?;
+    make_dir_beneath(real_root, resolve_inside_os(work, dst)?)?;
+    let ents = src.entries().map_err(|e| path_error("open", &shown.to_string_lossy(), &e))?;
     for (name, kind) in ents {
-        let (p, target) = (join2(shown, &name), join2(dst, &name));
+        let (p, target) = (join_os(shown, &name), join_os(dst, &name));
+        let p_text = p.to_string_lossy();
         match kind {
             EntryKind::Dir => {
-                let sub = src.open_dir(&name).map_err(|e| path_error("open", &p, &e))?;
+                let sub = src.open_dir(&name).map_err(|e| path_error("open", &p_text, &e))?;
                 copy_tree(&sub, &p, &target, work, real_root)?;
             }
             EntryKind::File => {
-                let real = resolve_inside(work, &target)?;
-                let input = src.open_file(&name).map_err(|e| path_error("open", &p, &e))?;
-                copy_file(input, &p, real_root, &real)?;
+                let real = resolve_inside_os(work, &target)?;
+                let input = src.open_file(&name).map_err(|e| path_error("open", &p_text, &e))?;
+                copy_file(input, &p_text, real_root, &real)?;
             }
             EntryKind::Other => {}
         }
@@ -619,15 +735,16 @@ fn copy_tree(src: &crate::util::BeneathDir, shown: &str, dst: &str, work: &str, 
 /// The directory part of `copyDir`: `os.MkdirAll` of `real`, a path under `real_root` that [`resolve_inside`]
 /// checked. On Unix it is made one name at a time, without following a link that a step put in the place of one of
 /// its directories after the check. v2 makes it by name, through such a link.
-fn make_dir_beneath(real_root: &str, real: &str) -> Result<(), String> {
+fn make_dir_beneath(real_root: &str, real: impl AsRef<OsStr>) -> Result<(), String> {
+    let (real_os, real) = (real.as_ref(), &*real.as_ref().to_string_lossy());
     #[cfg(unix)]
     {
-        let Some(r) = filepath_rel(real_root, real) else { return Err(format!("{real} is not under {real_root}")) };
-        crate::util::BeneathDir::open(real_root, &r, true).map(drop).map_err(|e| path_error("mkdir", real, &e))
+        let Some(r) = rel_os(real_root, real_os) else { return Err(format!("{real} is not under {real_root}")) };
+        crate::util::BeneathDir::open(real_root, r, true).map(drop).map_err(|e| path_error("mkdir", real, &e))
     }
     #[cfg(not(unix))]
     {
-        let _ = real_root;
+        let _ = (real_root, real_os);
         crate::util::mkdir_all(real)
     }
 }
@@ -636,19 +753,21 @@ fn make_dir_beneath(real_root: &str, real: &str) -> Result<(), String> {
 /// owner's write bit, for a new file. On Unix `dst` is opened under `real_root` one name at a time and without
 /// following a link, so a link that a step put in the place of the file or of one of its directories after the check
 /// makes the copy fail instead of writing a file of this machine. v2 opens the path by name, through such a link.
-fn copy_file(mut input: std::fs::File, src: &str, real_root: &str, dst: &str) -> Result<(), String> {
+fn copy_file(mut input: std::fs::File, src: &str, real_root: &str, dst: impl AsRef<OsStr>) -> Result<(), String> {
+    let (dst_os, dst) = (dst.as_ref(), &*dst.as_ref().to_string_lossy());
     #[cfg(unix)]
     let mut out = {
         use std::os::unix::fs::PermissionsExt;
         let mode = input.metadata().map(|m| m.permissions().mode() & 0o777).unwrap_or(0) | 0o600;
-        let Some(r) = filepath_rel(real_root, dst) else { return Err(format!("{dst} is not under {real_root}")) };
-        crate::util::BeneathDir::open(real_root, &dir(&r), true)
-            .and_then(|d| d.create_file(&crate::util::base(&r), mode, false))
+        let Some(r) = rel_os(real_root, dst_os) else { return Err(format!("{dst} is not under {real_root}")) };
+        let (parent, name) = split_os(&r);
+        crate::util::BeneathDir::open(real_root, parent, true)
+            .and_then(|d| d.create_file(name, mode, false))
             .map_err(|e| path_error("open", dst, &e))?
     };
     #[cfg(not(unix))]
     let mut out = {
-        let _ = real_root;
+        let _ = (real_root, dst_os);
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);
         o.open(dst).map_err(|e| path_error("open", dst, &e))?
