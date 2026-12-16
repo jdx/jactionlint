@@ -836,6 +836,8 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
   `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
   jactionlint, so a workflow could read a token of the user that it was never given.
+- The upload-artifact shim refuses the artifact names `.` and `..`. In v2 they name the directory of the artifacts
+  or the run directory itself, which `overwrite: true` deletes.
 
 ## Decisions
 

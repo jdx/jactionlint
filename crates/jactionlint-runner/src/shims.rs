@@ -280,6 +280,11 @@ fn shim_upload_artifact(
         let note = format!("the artifact name {} contains a character that is not allowed", go_quote(name));
         return Some((StepResult::of("failure", note), Some(eff)));
     }
+    // "." and ".." would name the directory of the artifacts or the run directory, which overwrite: true deletes
+    if name == "." || name == ".." {
+        let note = format!("the artifact name {} is not allowed", go_quote(name));
+        return Some((StepResult::of("failure", note), Some(eff)));
+    }
     let path_in = input(inputs, "path").replace("\r\n", "\n");
     let patterns: Vec<&str> = path_in.split('\n').collect();
     let hidden = equal_fold(input(inputs, "include-hidden-files"), "true");

@@ -85,6 +85,53 @@ jobs:
     assert_eq!(kept.len(), 1, "artifact not kept: {kept:?}");
 }
 
+/// An artifact named "." or ".." would be the directory of the artifacts or the run directory, which overwrite: true
+/// deletes.
+#[test]
+fn artifact_names_dot_and_dot_dot_are_refused() {
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - run: echo one > a.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keep
+          path: a.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ..
+          path: a.txt
+          overwrite: true
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: .
+          path: a.txt
+          overwrite: true
+        continue-on-error: true
+"#;
+    let Some(r) = action_repo(wf, &[]) else { return };
+    let out = r.must_run(0, &[]);
+    assert_has(
+        &out,
+        &[
+            "uploaded artifact \"keep\"",
+            "the artifact name \"..\" is not allowed",
+            "the artifact name \".\" is not allowed",
+        ],
+        "output",
+    );
+    let kept: Vec<PathBuf> = std::fs::read_dir(r.dir.join(".jactionlint/artifacts"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path().join("keep/a.txt"))
+        .filter(|p| p.is_file())
+        .collect();
+    assert_eq!(kept.len(), 1, "artifact deleted: {kept:?}\n{out}");
+}
+
 const CACHE_WF: &str = r#"on: push
 jobs:
   j:
