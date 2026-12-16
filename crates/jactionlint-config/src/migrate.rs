@@ -76,7 +76,9 @@ fn head_comment_start(lines: &[&str], i: usize) -> usize {
 
 /// The text of the scalar node which starts at the 0-based line and column (in characters), after its tag and
 /// anchor: the byte offset where it starts in the line, and the 0-based line and the byte offset where it ends. A
-/// quoted scalar is followed to its closing quote, through escapes and lines.
+/// quoted scalar is followed to its closing quote, through escapes and lines. A literal or folded scalar ends after
+/// the indicators of its header (`|-`, `>2-`), on the line of the header: its content, which can only be the one
+/// line after the header for the names the migration replaces, is checked here and removed by the caller.
 fn scalar_span(lines: &[&str], line: usize, column: usize, v: &Node) -> Option<(usize, usize, usize)> {
     let text = lines.get(line)?;
     let mut start = text.char_indices().nth(column)?.0;
@@ -88,6 +90,16 @@ fn scalar_span(lines: &[&str], line: usize, column: usize, v: &Node) -> Option<(
     let q = match v.style {
         Style::SingleQuoted => b'\'',
         Style::DoubleQuoted => b'"',
+        Style::Literal | Style::Folded => {
+            if !matches!(text.as_bytes().get(start), Some(b'|' | b'>')) {
+                return None;
+            }
+            let rest = &text[start + 1..];
+            let end = start + 1 + rest.len()
+                - rest.trim_start_matches(['-', '+', '1', '2', '3', '4', '5', '6', '7', '8', '9']).len();
+            let content = lines.get(line + 1)?.trim_end_matches('\r').trim_start_matches(' ');
+            return (content == v.value).then_some((start, line, end));
+        }
         _ => {
             let end = start + v.value.len();
             return (text.get(start..end) == Some(v.value.as_str())).then_some((start, line, end));
@@ -180,9 +192,12 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     let entries = legacy.entries()?;
 
     let pairs: Vec<(&Node, &Node)> = top.content.chunks(2).filter(|p| p.len() == 2).map(|p| (&*p[0], &*p[1])).collect();
+    // An alias ("profile: *p") is an alias node in yaml.v4, which v2 does not migrate; the tree of the port has the
+    // node of its anchor there, which starts before the key
     let profile_value = pairs.iter().find_map(|(k, v)| {
         (k.value == "profile"
             && v.kind == Kind::Scalar
+            && (v.line, v.column) > (k.line, k.column)
             && (v.value == DEPRECATED_PROFILE_STRICT || v.value == DEPRECATED_PROFILE_ALL))
             .then_some(*v)
     });
@@ -204,7 +219,9 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             return Err("could not migrate the config: \"profile\" is not a value it can edit".to_string());
         };
         out[l] = Some(format!("{}pedantic{}", &lines[l][..start], &lines[end_line][end..]));
-        for o in out.iter_mut().take(end_line + 1).skip(l + 1) {
+        // The content of a block scalar is the line after its header
+        let last = if matches!(v.style, Style::Literal | Style::Folded) { end_line + 1 } else { end_line };
+        for o in out.iter_mut().take(last + 1).skip(l + 1) {
             *o = None;
         }
     }
@@ -542,6 +559,36 @@ paths:
             let want = src.split_once('"').or_else(|| src.split_once('\'')).unwrap().0;
             assert_eq!(out, format!("{want}pedantic # x\n"), "{src:?}");
         }
+    }
+
+    /// v2 migrates a literal or folded profile ("profile: |-" and the name on the next line) to a plain one
+    #[test]
+    fn block_profile() {
+        for (src, want) in [
+            ("profile: |-\n  strict\n", "profile: pedantic\n"),
+            (
+                "profile: >-\n  all\nrules:\n  require-shell: warn\n",
+                "profile: pedantic\nrules:\n  require-shell: warn\n",
+            ),
+            ("profile: |- # hi\n  strict\n\n", "profile: pedantic # hi\n\n"),
+            ("profile: &a |-\n  strict\n", "profile: &a pedantic\n"),
+            ("profile: >2-\n  all\n", "profile: pedantic\n"),
+            ("profile: |-\r\n  strict\r\n", "profile: pedantic\r\n"),
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap();
+            assert_eq!(migrated, ["profile"], "{src:?}");
+            assert_eq!(out, want, "{src:?}");
+        }
+    }
+
+    /// "profile: *p" is not migrated, as in v2, and the anchor's value is left as it is
+    #[test]
+    fn aliased_profile() {
+        let src = "config-variables: [&p all]\nprofile: *p\n";
+        assert_eq!(migrate_config(src).unwrap(), (src.to_string(), Vec::new()));
+        let (out, migrated) = migrate_config("config-variables: [&p all]\nprofile: *p\nrequire-shell: true\n").unwrap();
+        assert_eq!(migrated, ["require-shell"]);
+        assert_eq!(out, "config-variables: [&p all]\nprofile: *p\nrules:\n  require-shell: error\n");
     }
 
     #[test]
