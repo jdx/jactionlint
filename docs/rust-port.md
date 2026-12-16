@@ -53,6 +53,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   while it runs exits with status 3, as in v2, even when another tag looks like v2. The unit
   tests of `jactionlint::format` list the templates of docs/output.md with their Tera versions, which print the same
   bytes as v2.
+- **Overlapping fixes in SARIF.** v2 leaves out of the log a fix whose edit overlaps the fix of another finding
+  (`edit-conflict`), but it misses one when the earlier fix both inserts and replaces at one offset: with a fix of
+  `[0,0)` and `[0,10)`, it writes a later fix of `[2,3)` too, and a tool which applies all the fixes of the log
+  fails. The port leaves that fix out with `edit-conflict`.
 
 Two known differences are not on purpose, both about a file with more than one YAML document:
 

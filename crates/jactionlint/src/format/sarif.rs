@@ -64,8 +64,9 @@ pub fn edits_conflict(a: &TextEdit, b: &TextEdit) -> bool {
     b.start < a.end || (b.start == a.start && (a.end == a.start || b.end == b.start))
 }
 
-/// `editSet`: edits which do not conflict with each other, ordered by start, so that whether another edit conflicts
-/// with one of them is found without looking at all of them.
+/// `editSet`: edits which do not conflict with each other, ordered by start and then by end, so that whether another
+/// edit conflicts with one of them is found without looking at all of them. Edits which start at one offset are
+/// identical or come from one fix: insertions there and at most one replacement, which is last as it ends furthest.
 #[derive(Default)]
 struct EditSet {
     sorted: Vec<TextEdit>,
@@ -85,7 +86,9 @@ impl EditSet {
             return false;
         }
         let mut i = self.find(e.start);
-        // The edits are disjoint, so only the one just before can reach into e
+        // The edits are disjoint, so only the one just before can reach into e: of the edits which start where it
+        // does, the one which ends furthest (v2 inserts each edit first among them, so an insertion of a fix could
+        // hide its replacement here)
         if i > 0 && edits_conflict(&self.sorted[i - 1], e) {
             return true;
         }
@@ -101,7 +104,7 @@ impl EditSet {
 
     fn add(&mut self, e: &TextEdit) {
         if !self.has(e) {
-            let i = self.find(e.start);
+            let i = self.sorted.partition_point(|s| (s.start, s.end) <= (e.start, e.end));
             self.sorted.insert(i, e.clone());
         }
     }
@@ -423,6 +426,18 @@ mod tests {
         assert!(s.conflicts(&e(2, 6, "b")));
         assert!(!s.conflicts(&e(5, 8, "a")));
         assert!(!s.conflicts(&e(8, 9, "b")));
+
+        // A fix which inserts and replaces at one offset: its replacement still conflicts with what starts inside it,
+        // whichever order the edits are added in
+        for edits in [[e(0, 0, "i"), e(0, 10, "r")], [e(0, 10, "r"), e(0, 0, "i")]] {
+            let mut s = EditSet::default();
+            for x in &edits {
+                s.add(x);
+            }
+            assert!(s.conflicts(&e(2, 3, "b")), "{edits:?}");
+            assert!(s.conflicts(&e(9, 9, "b")), "{edits:?}");
+            assert!(!s.conflicts(&e(10, 11, "b")), "{edits:?}");
+        }
     }
 
     #[test]
