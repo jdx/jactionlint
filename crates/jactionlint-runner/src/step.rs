@@ -641,9 +641,16 @@ pub(crate) fn path_sep() -> char {
 /// The `timeout-minutes` of a step, zero when it has none (or one given by an expression).
 pub(crate) fn step_timeout(step: &Step) -> Duration {
     match step.timeout_minutes.as_ref() {
-        Some(t) if t.expression.is_none() && t.value > 0.0 => Duration::from_secs_f64(t.value * 60.0),
+        Some(t) if t.expression.is_none() && t.value > 0.0 => minutes(t.value),
         _ => Duration::ZERO,
     }
+}
+
+/// A `timeout-minutes` as a duration: zero for a negative value or NaN, and the longest duration for one too large
+/// to hold (`1e300`), which `Duration::from_secs_f64` panics on. v2 converts with `time.Duration(...)`, whose
+/// result for such a value depends on the CPU: on amd64 it is negative, so the job timed out at once.
+pub(crate) fn minutes(m: f64) -> Duration {
+    Duration::try_from_secs_f64((m * 60.0).max(0.0)).unwrap_or(Duration::MAX)
 }
 
 #[cfg(all(test, unix))]
@@ -671,5 +678,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&event).unwrap(), r#"{"a":1}"#);
         assert_eq!(std::fs::read_to_string(&secret).unwrap(), "private");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use std::time::Duration;
+
+    use super::minutes;
+
+    /// A `timeout-minutes` too large for a duration, which `--no-lint` lets through, is the longest one rather than a
+    /// panic; a negative one or NaN is zero.
+    #[test]
+    fn minutes_never_panic() {
+        assert_eq!(minutes(1.5), Duration::from_secs(90));
+        assert_eq!(minutes(1e300), Duration::MAX);
+        assert_eq!(minutes(f64::INFINITY), Duration::MAX);
+        assert_eq!(minutes(-1.0), Duration::ZERO);
+        assert_eq!(minutes(f64::NEG_INFINITY), Duration::ZERO);
+        assert_eq!(minutes(f64::NAN), Duration::ZERO);
     }
 }

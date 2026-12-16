@@ -319,7 +319,7 @@ impl JobRun {
         }
 
         let timeout = j.timeout_minutes.as_ref().filter(|t| t.expression.is_none()).map_or(360.0, |t| t.value);
-        let jctx = ctx.with_timeout(Duration::from_secs_f64((timeout * 60.0).max(0.0)));
+        let jctx = ctx.with_timeout(crate::step::minutes(timeout));
         self.ctx = jctx.clone();
 
         // env: workflow < job, evaluated now

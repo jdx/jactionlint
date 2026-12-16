@@ -825,6 +825,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - The `timeout-minutes` of a step that uses a composite action bounds the steps of the action together, and the step
   fails with "timed out after N minutes" when they take longer. v2 ignores it for a composite action, which ran until
   the job timed out.
+- A `timeout-minutes` too large for a duration (`1e300`, which `--no-lint` lets through) is the longest
+  duration, so the job or step runs without a deadline in practice. v2 converts it with `time.Duration`, whose
+  result depends on the CPU: on amd64 it is negative, so the job timed out before its first step.
 - The `timeout-minutes` of a step that uses a JavaScript action bounds the step as a whole: the check of the version
   of `node`, the `pre` script and the `main` script together. v2 gives `pre` and `main` a timeout each, so the step
   could take twice as long, and checks the version of `node` with no timeout but the job's.

@@ -480,6 +480,30 @@ jobs:
     assert!(seq >= Duration::from_secs(4), "sequential run took only {seq:?}");
 }
 
+/// A `timeout-minutes` too large for a duration (which `--no-lint` lets through) is no deadline in practice. The
+/// conversion panicked, which crashed a run and, under `--parallel`, left the cells of the job waiting for ever.
+#[test]
+fn huge_timeouts_do_not_panic() {
+    let wf = r#"on: push
+jobs:
+  cells:
+    runs-on: self-hosted
+    timeout-minutes: 1e300
+    strategy:
+      max-parallel: 1
+      matrix:
+        n: [1, 2]
+    steps:
+      - run: echo "cell ${{ matrix.n }}"
+        timeout-minutes: 1e300
+"#;
+    let Some(r) = action_repo(wf, &[]) else { return };
+    for args in [&[][..], &["--parallel", "2"][..]] {
+        let out = r.must_run(0, args);
+        assert_has(&out, &["cell 1", "cell 2", "success   cells (1)", "success   cells (2)"], "output");
+    }
+}
+
 /// The strategy context holds the fail-fast and max-parallel of the job, the settings its cells run with, and their
 /// defaults (true, and the number of cells) when the job has none.
 #[test]
