@@ -99,6 +99,7 @@ fn a_long_chain_of_local_actions_does_not_overflow_the_stack() {
                     &|| Ok(None),
                 )
                 .expect("the lock file is checked")
+                .0
             })
             .unwrap()
             .join()
