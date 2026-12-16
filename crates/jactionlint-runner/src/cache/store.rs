@@ -168,7 +168,7 @@ impl Store {
     pub fn open(dir: impl Into<PathBuf>) -> Result<Store, CacheError> {
         let dir = dir.into();
         for d in [dir.clone(), dir.join("entries"), dir.join("pending")] {
-            fs::create_dir_all(&d)?;
+            create_dirs(&d)?;
         }
         Ok(Store {
             dir,
@@ -556,6 +556,17 @@ fn archive_name(p: &Pending) -> String {
     }
     h.update(p.id.to_be_bytes());
     format!("{}.bin", hex(&h.finalize()[..16]))
+}
+
+/// `os.MkdirAll(dir, 0o755)`: the directory and its parents, which other users may read but not change (the umask
+/// can take more away). `fs::create_dir_all` asks for 0o777, so with a permissive umask another user could replace
+/// the index or an archive and poison later restores.
+pub(super) fn create_dirs(dir: &Path) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o755);
+    b.create(dir)
 }
 
 /// The directory of the blocks of an upload.

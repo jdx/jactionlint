@@ -22,7 +22,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use tiny_http::{Header, Method, Request, Response, StatusCode};
 
-use super::store::{CacheError, Entry, Pending, Store, blocks_dir, hex, random_suffix};
+use super::store::{CacheError, Entry, Pending, Store, blocks_dir, create_dirs, hex, random_suffix};
 use super::time::format_http_date;
 
 const TWIRP_PREFIX: &str = "/twirp/github.actions.results.api.v1.CacheService/";
@@ -606,7 +606,7 @@ fn put_blob(r: &Req, body: &mut dyn Read, p: &Pending) -> Answer {
             if id.is_empty() || id.len() > 256 {
                 return twirp_error(400, "malformed", "blockid");
             }
-            if let Err(e) = fs::create_dir_all(&blocks) {
+            if let Err(e) = create_dirs(&blocks) {
                 return twirp_error(500, "internal", &e.to_string());
             }
             if let Err(e) = write_body(&blocks.join(path_escape(id)), body, true, 0) {

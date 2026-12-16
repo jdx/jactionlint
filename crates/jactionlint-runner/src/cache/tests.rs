@@ -734,6 +734,26 @@ fn read_only_service() {
     );
 }
 
+/// The directories of the store are 0755 whatever the umask lets through, as v2 makes them, so that other users
+/// cannot replace the index or an archive.
+#[cfg(unix)]
+#[test]
+fn store_directories_are_not_writable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let root = dir.path().join("a").join("store");
+    // SAFETY: umask(2) cannot fail; the mask is put back at once (another test that creates a file meanwhile only
+    // gets a broader mode)
+    let old = unsafe { libc::umask(0) };
+    let st = Store::open(&root);
+    unsafe { libc::umask(old) };
+    st.unwrap();
+    for d in [dir.path().join("a"), root.clone(), root.join("entries"), root.join("pending")] {
+        let mode = fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "{}", d.display());
+    }
+}
+
 #[test]
 fn log_and_close() {
     let (mut svc, _st, _dir) = new_service(false);
