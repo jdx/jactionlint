@@ -140,7 +140,11 @@ pub(crate) enum EventType {
 #[derive(Clone, Debug)]
 pub(crate) struct Event {
     pub typ: EventType,
+    /// Where the node starts: at its anchor or tag, if it has one.
     pub start: Mark,
+    /// Where a scalar starts after its anchor and tag: at its first character, or at the `|` or `>` of a block
+    /// scalar. The start for any other event.
+    pub token_start: Mark,
     /// Where the node ends: after the last character of a scalar, or at the start of the line after a block scalar.
     /// The start for an event which is not a scalar.
     pub end: Mark,
@@ -159,6 +163,7 @@ impl Event {
         Event {
             typ,
             start,
+            token_start: start,
             end: start,
             anchor: String::new(),
             tag: String::new(),
@@ -1834,6 +1839,7 @@ impl<'a> Parser<'a> {
                 self.pop_state();
                 let t = self.skip_token();
                 let mut e = event(EventType::Scalar, anchor, tag);
+                e.token_start = t.start;
                 e.end = t.end;
                 e.value = t.value;
                 e.style = t.style;

@@ -37,15 +37,17 @@ pub fn scalar_continuation_lines(src: &str) -> Vec<bool> {
             EventType::Scalar => {}
             _ => continue,
         }
-        // 1-based lines: the scalar starts on `first`, and goes on up to `last`. A block scalar ends at the start of
-        // the line after it, past the blank lines at its end.
-        let first = event.start.line;
+        // 1-based lines: the scalar starts on `first`, after its anchor and tag, which can be on an earlier line, and
+        // goes on up to `last`. A block scalar starts at its header and ends at the start of the line after it, past
+        // the blank lines at its end.
+        let start = event.token_start;
+        let first = start.line;
         let mut last = if event.end.column <= 1 { event.end.line.saturating_sub(1) } else { event.end.line };
         if matches!(event.style, ScalarStyle::Literal | ScalarStyle::Folded) {
-            // The indicators of the header, after the tag and the anchor
+            // The indicators of the header
             let keep = lines.get(first.wrapping_sub(1)).is_some_and(|l| {
                 l.iter()
-                    .skip(event.start.column.saturating_sub(1))
+                    .skip(start.column.saturating_sub(1))
                     .skip_while(|&&c| c != '|' && c != '>')
                     .skip(1)
                     .take_while(|&&c| c == '-' || c == '+' || c.is_ascii_digit())
@@ -92,5 +94,10 @@ mod tests {
         assert_eq!(lines("# a\na: 1 # b\n# c\nb: [\n  # d\n  1]\n"), Vec::<usize>::new());
         // NEL, LS and PS end a line too
         assert_eq!(lines("a: |\u{85}  text\u{2028}  # c\u{2029}b: 1\n"), [2, 3]);
+        // The header of a block scalar can be on a line after its tag and anchor, and so can a quoted scalar
+        assert_eq!(lines("a: !!str\u{85}  |+\u{85}    x\u{85}\u{85}b: 1\n"), [3, 4]);
+        assert_eq!(lines("a: &x !!str # c\n  >-\n    x\n    # y\n\nb: 1\n"), [3, 4]);
+        assert_eq!(lines("a: !<tag:a> |+\n  x\n\nb: 1\n"), [2, 3]);
+        assert_eq!(lines("a: !!str\n  \"x\n  # y\"\nb: 1\n"), [3]);
     }
 }
