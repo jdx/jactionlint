@@ -693,7 +693,6 @@ mod tests {
         assert!(err.contains("cannot be combined"));
     }
 
-    #[test]
     /// `--online-report` does not change what runs no rule: v2 writes the config or prints the facts with it, and
     /// writes the report once that work is done. (A tool named on the command line is looked up first, as in v2.)
     #[test]
@@ -747,6 +746,7 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
     fn args_which_are_not_utf8_are_refused() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
