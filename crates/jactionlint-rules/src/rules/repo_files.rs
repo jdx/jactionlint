@@ -2,8 +2,9 @@
 //! command is safe (`.npmrc`, `package.json`, `bunfig.toml`, `.yarnrc.yml`), and the directories whose files apply to
 //! a command of a script (`commandDirs`).
 //!
-//! Paths are handled as Go's `path/filepath` does on Unix: [`go_join`] cleans the joined path, [`go_is_local`] is
-//! `filepath.IsLocal`.
+//! Paths are joined as Go's `path/filepath` does on Unix: [`go_join`] cleans the joined path. [`go_is_abs`] and
+//! [`go_is_local`] are `filepath.IsAbs` and `filepath.IsLocal` of the platform, so that a directory outside the
+//! repository is not read on Windows either.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -301,18 +302,15 @@ pub fn go_join(a: &str, b: &str) -> String {
     }
 }
 
-/// `filepath.IsAbs` on Unix.
+/// `filepath.IsAbs`, with the rules of the platform.
 pub fn go_is_abs(p: &str) -> bool {
-    p.starts_with('/')
+    jactionlint_config::gopath::is_abs(p)
 }
 
-/// `filepath.IsLocal` on Unix: the path is relative, not empty, and does not leave its directory.
+/// `filepath.IsLocal`: the path is relative, not empty, and does not leave its directory, with the rules of the
+/// platform (on Windows `..\x`, `\x` and `C:x` are not local).
 pub fn go_is_local(p: &str) -> bool {
-    if go_is_abs(p) || p.is_empty() {
-        return false;
-    }
-    let c = if p.split('/').any(|x| x == "." || x == "..") { go_clean(p) } else { p.to_string() };
-    !(c == ".." || c.starts_with("../"))
+    jactionlint_config::gopath::is_local(p)
 }
 
 /// `runContext.commandDirs`: the directories whose configuration files apply to the command: the root of the
@@ -395,5 +393,8 @@ mod tests {
         assert!(!go_is_local("a/../../b"));
         assert!(!go_is_local(""));
         assert!(!go_is_local("/a"));
+        // on Windows `\` separates, so `..\web` leaves the repository there
+        assert_eq!(go_is_local(r"..\web"), !cfg!(windows));
+        assert_eq!(go_is_local(r"C:\web"), !cfg!(windows));
     }
 }
