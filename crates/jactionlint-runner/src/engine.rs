@@ -200,6 +200,9 @@ pub struct Engine {
     /// the caller, and its job names start with the name of the calling job.
     pub(crate) prefix: String,
     pub(crate) depth: usize,
+    /// Where the workflow of this engine comes from when it is a reusable workflow of another repository: its `./`
+    /// calls are files of that commit. None for a workflow of the checkout.
+    pub(crate) source: Option<crate::workflowcall::WorkflowSource>,
 }
 
 impl Engine {
@@ -234,11 +237,18 @@ impl Engine {
             results: Mutex::new(HashMap::new()),
             prefix: String::new(),
             depth: 0,
+            source: None,
         }
     }
 
     /// `newSub`: the engine of a reusable workflow that a job of this one calls.
-    pub(crate) fn sub(&self, cfg: Config, plan: Plan, prefix: String) -> Engine {
+    pub(crate) fn sub(
+        &self,
+        cfg: Config,
+        plan: Plan,
+        prefix: String,
+        source: Option<crate::workflowcall::WorkflowSource>,
+    ) -> Engine {
         let wf = plan.workflow.clone();
         Engine {
             cfg: Arc::new(cfg),
@@ -250,6 +260,7 @@ impl Engine {
             results: Mutex::new(HashMap::new()),
             prefix,
             depth: self.depth + 1,
+            source,
         }
     }
 

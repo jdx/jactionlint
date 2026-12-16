@@ -850,6 +850,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   checks through its parent, outside them, so the restore failed the step.
 - The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
   own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
+- A reusable workflow of another repository that calls `./.github/workflows/<file>` calls the file of its own
+  repository at the same commit, as on GitHub. v2 reads the file of the checkout, so the call failed or ran another
+  workflow.
 - `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
   `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
   jactionlint, so a workflow could read a token of the user that it was never given.

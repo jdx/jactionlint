@@ -141,6 +141,14 @@ fn remote_action_pinning_and_trust(r: &HomeRepo) {
                 "sub/action.yml",
                 "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo subpath action ran\n",
             ),
+            (
+                ".github/workflows/parent.yml",
+                "on: workflow_call\njobs:\n  inner:\n    uses: ./.github/workflows/child.yml\n",
+            ),
+            (
+                ".github/workflows/child.yml",
+                "on: workflow_call\njobs:\n  c:\n    runs-on: self-hosted\n    steps:\n      - run: echo remote child ran\n",
+            ),
             ("link", ""),
         ],
     );
@@ -164,6 +172,20 @@ fn remote_action_pinning_and_trust(r: &HomeRepo) {
     // the second run uses the cache and does not download
     r.must_run(0, &[]);
     assert_eq!(srv.hits(&tar_path), 1, "a second run downloaded again");
+
+    // a `./` call of a workflow of another repository is a file of that commit, not of the checkout
+    std::fs::write(
+        r.dir.join(".github/workflows/child.yml"),
+        "on: workflow_call\njobs:\n  c:\n    runs-on: self-hosted\n    steps:\n      - run: echo local child ran\n",
+    )
+    .unwrap();
+    r.set_workflow(&format!("on: push\njobs:\n  j:\n    uses: owner/repo/.github/workflows/parent.yml@{sha}\n"));
+    let out = r.must_run(0, &[]);
+    assert!(
+        out.contains("remote child ran") && !out.contains("local child ran"),
+        "the nested call did not run the file of the pinned commit:\n{out}"
+    );
+    std::fs::remove_file(r.dir.join(".github/workflows/child.yml")).unwrap();
 
     // a subpath cannot leave the pinned commit for another one in the cache
     let pinned = find_dir(&r.base.join("state"), &sha).expect("the pinned commit is not in the cache");

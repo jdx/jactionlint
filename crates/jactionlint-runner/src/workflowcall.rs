@@ -37,8 +37,8 @@ impl Engine {
             return fail("reusable workflows are nested too deeply");
         }
 
-        let (callee, path) = match self.load_called_workflow(ctx, uses) {
-            Ok((w, p)) => (Arc::new(w), p),
+        let (callee, path, source) = match self.load_called_workflow(ctx, uses) {
+            Ok((w, p, src)) => (Arc::new(w), p, src),
             Err(err) => return fail(&err),
         };
 
@@ -116,7 +116,7 @@ impl Engine {
             Ok(p) => p,
             Err(err) => return fail(&format!("{path}: {err}")),
         };
-        let sub = Arc::new(self.sub(cfg, plan, format!("{} / ", jr.name)));
+        let sub = Arc::new(self.sub(cfg, plan, format!("{} / ", jr.name), source));
         let ok = sub.run_jobs(ctx);
 
         // outputs of the called workflow are expressions over `jobs`
@@ -152,17 +152,26 @@ impl Engine {
     }
 
     /// `loadCalledWorkflow`: reads the workflow that a job calls: a file of this repository or one of another
-    /// repository at a commit (downloaded like an action, and under the same pinning rule).
-    fn load_called_workflow(&self, ctx: &Context, uses: &str) -> Result<(Workflow, String), String> {
+    /// repository at a commit (downloaded like an action, and under the same pinning rule), and where it comes from.
+    /// A `./` call of a workflow of another repository is a file of the same commit of that repository, as on GitHub.
+    fn load_called_workflow(
+        &self,
+        ctx: &Context,
+        uses: &str,
+    ) -> Result<(Workflow, String, Option<WorkflowSource>), String> {
         let r = UsesRef::parse(uses);
-        let (file, display) = match r.kind {
+        let (file, display, source) = match r.kind {
             UsesKind::Local => {
                 let rel = r.path.strip_prefix("./").unwrap_or(&r.path).to_string();
-                let file = join2(&self.cfg.root, &rel);
-                if !in_dir(&self.cfg.root, &file) {
+                let root = self.source.as_ref().map_or(self.cfg.root.as_str(), |s| s.dir.as_str());
+                let file = join2(root, &rel);
+                if !in_dir(root, &file) {
                     return Err(format!("{uses} points outside the repository"));
                 }
-                (file, rel)
+                match &self.source {
+                    None => (file, rel, None),
+                    Some(s) => (file, s.display(&rel), Some(s.clone())),
+                }
             }
             UsesKind::ReusableWorkflow => {
                 let mut sha = r.reference.clone();
@@ -182,7 +191,8 @@ impl Engine {
                 if !in_dir(&d, &file) {
                     return Err(format!("{uses} points outside the repository"));
                 }
-                (file, format!("{}/{}/{}@{}", r.owner, r.repo, r.subpath, short_sha(&sha)))
+                let source = WorkflowSource { dir: d, owner: r.owner.clone(), repo: r.repo.clone(), sha };
+                (file, source.display(&r.subpath), Some(source))
             }
             _ => return Err(format!("{} is not a reusable workflow", jactionlint_core::gofmt::go_quote(uses))),
         };
@@ -191,12 +201,28 @@ impl Engine {
         })?;
         let (w, errs) = crate::cli::parse_workflow_bytes(&b);
         match w {
-            Some(w) if errs.is_empty() => Ok((w, display)),
+            Some(w) if errs.is_empty() => Ok((w, display, source)),
             _ => {
                 let msg = errs.first().map_or_else(|| "invalid workflow".to_string(), ToString::to_string);
                 Err(format!("{display}: {msg}"))
             }
         }
+    }
+}
+
+/// A reusable workflow of another repository: the directory of the commit fetched, and the repository and commit.
+#[derive(Clone, Debug)]
+pub(crate) struct WorkflowSource {
+    pub(crate) dir: String,
+    owner: String,
+    repo: String,
+    sha: String,
+}
+
+impl WorkflowSource {
+    /// How messages name a file of the commit: `owner/repo/path@sha`.
+    fn display(&self, path: &str) -> String {
+        format!("{}/{}/{}@{}", self.owner, self.repo, path, short_sha(&self.sha))
     }
 }
 
