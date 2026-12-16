@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // rustRuleTablePath is the rule metadata of the Rust port (docs/rust-port.md). TestRustRuleTable writes it from
@@ -41,7 +42,7 @@ func rustRuleTable(t *testing.T) string {
 	b.WriteString("pub static RULES: &[RuleInfo] = &[\n")
 	for _, r := range Rules() {
 		fmt.Fprintf(&b, "    RuleInfo {\n        id: %s,\n        group: RuleGroup::%s,\n        summary: %s,\n",
-			strconv.Quote(r.ID), rustPascal(string(r.Group)), strconv.Quote(r.Summary))
+			rustQuote(r.ID), rustPascal(string(r.Group)), rustQuote(r.Summary))
 		fmt.Fprintf(&b, "        default_level: Severity::%s,\n", rustPascal(r.DefaultLevel.String()))
 		if r.Profile == "" {
 			b.WriteString("        profile: None,\n")
@@ -49,17 +50,17 @@ func rustRuleTable(t *testing.T) string {
 			fmt.Fprintf(&b, "        profile: Some(Profile::%s),\n", rustPascal(string(r.Profile)))
 		}
 		fmt.Fprintf(&b, "        online: %t,\n        opt_in: %t,\n        fixable: %t,\n        docs_anchor: %s,\n",
-			r.Online, r.OptIn, r.Fixable, strconv.Quote(r.DocsAnchor))
+			r.Online, r.OptIn, r.Fixable, rustQuote(r.DocsAnchor))
 		if len(r.Options) == 0 {
 			b.WriteString("        options: &[],\n")
 		} else {
 			b.WriteString("        options: &[\n")
 			for _, o := range r.Options {
 				fmt.Fprintf(&b, "            RuleOption {\n                name: %s,\n                kind: OptionKind::%s,\n",
-					strconv.Quote(o.Name), rustPascal(string(o.Kind)))
+					rustQuote(o.Name), rustPascal(string(o.Kind)))
 				fmt.Fprintf(&b, "                default: %s,\n", rustOptionDefault(t, r.ID, o))
 				fmt.Fprintf(&b, "                summary: %s,\n                min: %d,\n                validated: %t,\n            },\n",
-					strconv.Quote(o.Summary), o.Min, o.Validate != nil)
+					rustQuote(o.Summary), o.Min, o.Validate != nil)
 			}
 			b.WriteString("        ],\n")
 		}
@@ -67,13 +68,61 @@ func rustRuleTable(t *testing.T) string {
 	}
 	b.WriteString("];\n\n/// The retired rule IDs, sorted by the old ID.\npub static RENAMED_RULES: &[RenamedRule] = &[\n")
 	for _, r := range RenamedRules() {
-		fmt.Fprintf(&b, "    RenamedRule { old: %s, id: %s, option: %s },\n", strconv.Quote(r.Old), strconv.Quote(r.ID), strconv.Quote(r.Option))
+		fmt.Fprintf(&b, "    RenamedRule { old: %s, id: %s, option: %s },\n", rustQuote(r.Old), rustQuote(r.ID), rustQuote(r.Option))
 	}
 	b.WriteString("];\n")
 	return b.String()
 }
 
 // rustPascal turns "string-map" and "correctness" into "StringMap" and "Correctness".
+// rustQuote writes s as a Rust string literal. It keeps what strconv.Quote prints for printable text, and writes
+// every other character with the escapes that Rust has: strconv.Quote's \a, \b, \f, \v, \xNN and \uNNNN are not
+// valid in Rust (a summary with a nonbreaking space would make rule_table.rs fail to compile).
+func rustQuote(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == utf8.RuneError || !strconv.IsPrint(r):
+			fmt.Fprintf(&b, `\u{%x}`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func TestRustQuote(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		likeGo   bool // the literal is also what strconv.Quote prints
+	}{
+		{"plain text", `"plain text"`, true},
+		{`say "hi" \ bye`, `"say \"hi\" \\ bye"`, true},
+		{"a\nb\tc\rd", `"a\nb\tc\rd"`, true},
+		{"caf\u00e9 \u65e5\u672c", "\"caf\u00e9 \u65e5\u672c\"", true},
+		{"two\u00a0words", `"two\u{a0}words"`, false},
+		{"bell\a\x7f", `"bell\u{7}\u{7f}"`, false},
+	} {
+		if have := rustQuote(tc.in); have != tc.want {
+			t.Errorf("rustQuote(%q) = %s, want %s", tc.in, have, tc.want)
+		}
+		if q := strconv.Quote(tc.in); tc.likeGo && q != tc.want {
+			t.Errorf("strconv.Quote(%q) = %s, want the same as rustQuote, %s", tc.in, q, tc.want)
+		}
+	}
+}
+
 func rustPascal(s string) string {
 	var b strings.Builder
 	for _, w := range strings.Split(s, "-") {
@@ -101,7 +150,7 @@ func rustOptionDefault(t *testing.T, id string, o RuleOption) string {
 	case []string:
 		q := make([]string, len(v))
 		for i, s := range v {
-			q[i] = strconv.Quote(s)
+			q[i] = rustQuote(s)
 		}
 		return "OptionDefault::Strings(&[" + strings.Join(q, ", ") + "])"
 	case map[string]string:
@@ -112,7 +161,7 @@ func rustOptionDefault(t *testing.T, id string, o RuleOption) string {
 		sort.Strings(keys)
 		q := make([]string, len(keys))
 		for i, k := range keys {
-			q[i] = "(" + strconv.Quote(k) + ", " + strconv.Quote(v[k]) + ")"
+			q[i] = "(" + rustQuote(k) + ", " + rustQuote(v[k]) + ")"
 		}
 		return "OptionDefault::StringMap(&[" + strings.Join(q, ", ") + "])"
 	}
