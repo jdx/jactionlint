@@ -350,3 +350,31 @@ fn extract_limits() {
     let dst = TempDir::new();
     assert_eq!(extract_tar_gz(&z[..], &dst.0).unwrap_err(), "archive too large");
 }
+
+/// A download that finishes after another job installed the same commit keeps that install, whose files the other
+/// job may be running, and drops its own; an unfinished directory left by an interrupted attempt is replaced.
+#[test]
+fn publish_keeps_a_finished_install() {
+    let state = TempDir::new();
+    let root = state.0.join("actions");
+    let dir = root.join("owner/repo").join("a".repeat(40));
+    let incoming = |body: &str| {
+        let t = mkdir_temp(&root.join("owner/repo"), ".incoming-").unwrap();
+        fs::write(t.join("action.yml"), body).unwrap();
+        fs::write(t.join(".jactionlint-complete"), b"").unwrap();
+        t
+    };
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("partial"), "left by an interrupted attempt").unwrap();
+    let first = incoming("first");
+    assert_eq!(publish(&first, &dir, &root), Ok(false));
+    assert_eq!(fs::read_to_string(dir.join("action.yml")).unwrap(), "first");
+    assert!(!dir.join("partial").exists(), "the unfinished directory was kept");
+
+    let second = RemoveOnDrop(incoming("second"));
+    assert_eq!(publish(&second.0, &dir, &root), Ok(true));
+    assert_eq!(fs::read_to_string(dir.join("action.yml")).unwrap(), "first", "the finished install was replaced");
+    drop(second);
+    let left: Vec<_> = fs::read_dir(root.join("owner/repo")).unwrap().collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+}

@@ -830,6 +830,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   status texts of HTTP errors are the standard reason phrases, and the texts of the errors of reqwest and serde are
   their own. The proxy passes on the bytes a client sends right after `CONNECT`, closes the connection after a
   request with a body, and adds no gzip. Names in a tar that are not UTF-8 are decoded lossily.
+- A downloaded action that another job or run installed first is kept: the second download is dropped, and only an
+  unfinished directory is replaced, under a lock on the `actions` directory of the cache (on Unix). v2 removes the
+  directory before it moves its own download there, so it could delete the files of an action that a parallel job
+  was running.
 - The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
   between two checkouts.
 - The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the

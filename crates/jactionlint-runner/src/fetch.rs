@@ -225,14 +225,27 @@ fn fetch_repo_with(
     extract_tar_gz(body, &tmp.0).map_err(|e| format!("cannot unpack {owner}/{repo}@{sha}: {e}"))?;
     let marker = tmp.0.join(".jactionlint-complete");
     fs::write(&marker, b"").map_err(|e| path_error("open", &marker, &e))?;
-    let _ = fs::remove_dir_all(&dir); // an interrupted earlier attempt
-    if let Err(e) = fs::rename(&tmp.0, &dir) {
-        if is_complete(&dir) {
-            return Ok((dir, true)); // another run finished first
-        }
-        return Err(format!("rename {} {}: {}", tmp.0.display(), dir.display(), os_text(&e)));
+    let cached = publish(&tmp.0, &dir, &state_dir.join("actions"))?;
+    Ok((dir, cached))
+}
+
+/// Moves a finished download into its place in the cache, and returns whether another job or run had already put
+/// one there, which is kept: a job may be running it. Only an unfinished directory is removed first. The lock on the
+/// `actions` directory of the cache makes the check and the move one step between jobs and runs (on Unix), so that a
+/// download that finishes second never removes the files of the first. v2 removes whatever is there.
+fn publish(tmp: &Path, dir: &Path, lock_root: &Path) -> Result<bool, String> {
+    let _lock = crate::cache::lock_dir(lock_root).map_err(|e| path_error("open", &lock_root.join(".lock"), &e))?;
+    if is_complete(dir) {
+        return Ok(true); // another job finished first
     }
-    Ok((dir, false))
+    let _ = fs::remove_dir_all(dir); // an interrupted earlier attempt
+    if let Err(e) = fs::rename(tmp, dir) {
+        if is_complete(dir) {
+            return Ok(true); // another run finished first
+        }
+        return Err(format!("rename {} {}: {}", tmp.display(), dir.display(), os_text(&e)));
+    }
+    Ok(false)
 }
 
 /// The GET of [`fetch_repo`], which follows at most 5 redirects itself, as Go's `CheckRedirect` does, and drops the
