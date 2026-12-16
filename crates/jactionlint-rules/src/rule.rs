@@ -292,6 +292,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::anonymous_definition::FACTORY,
     &crate::rules::artipacked::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
+    &crate::rules::branch_filter::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
     &crate::rules::checkout_static_credentials::FACTORY,
     &crate::rules::concurrency_cancels_prs::FACTORY,

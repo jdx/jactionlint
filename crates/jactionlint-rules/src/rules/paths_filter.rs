@@ -246,7 +246,8 @@ impl RepoPaths {
 }
 
 /// `repoPathsTTL`: how long the files of a repository are kept: the workflows of a run are linted one after another.
-const REPO_PATHS_TTL: Duration = Duration::from_secs(20);
+/// unmatched-branch-filter keeps the branches of a clone as long.
+pub(crate) const REPO_PATHS_TTL: Duration = Duration::from_secs(20);
 
 type RepoPathsCache = HashMap<String, (Instant, Option<Arc<RepoPaths>>)>;
 

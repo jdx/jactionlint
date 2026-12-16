@@ -5,6 +5,7 @@ pub mod action_input_dependencies;
 pub mod anonymous_definition;
 pub mod artipacked;
 pub mod bot_conditions;
+pub mod branch_filter;
 pub mod cache_poisoning;
 pub mod checkout_static_credentials;
 pub mod concurrency_cancels_prs;
