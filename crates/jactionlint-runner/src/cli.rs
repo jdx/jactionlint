@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use jactionlint_config::gopath;
 use jactionlint_expr::eval::Value;
 
 use crate::contexts::{Inputs, base_env, load_event, read_repo_info};
@@ -511,13 +512,14 @@ fn load_plan(path: &str, root: &str, o: &Options, input: &Inputs, stderr: &mut d
 pub(crate) fn find_repo_root(d0: &str) -> String {
     let mut d = d0.to_string();
     loop {
-        if std::fs::metadata(join2(&d, ".git")).is_ok() {
+        if std::fs::metadata(gopath::join(&[&d, ".git"])).is_ok() {
             return d;
         }
-        if std::fs::metadata(join(&[&d, ".github", "workflows"])).is_ok_and(|m| m.is_dir()) {
+        if std::fs::metadata(gopath::join(&[&d, ".github", "workflows"])).is_ok_and(|m| m.is_dir()) {
             return d;
         }
-        let parent = dir(&d);
+        // filepath.Dir of the platform: on Windows `\` separates too, and the volume is kept
+        let parent = gopath::dir(&d);
         if parent == d {
             return d0.to_string();
         }
@@ -1136,5 +1138,18 @@ mod tests {
         assert_eq!(parse_size("2B"), Ok(2));
         assert_eq!(parse_size("x"), Err("\"X\" is not a size (use 500M, 2G or bytes)".to_string()));
         assert!(parse_size("-1").is_err());
+    }
+
+    /// The root is found from a subdirectory given as a native path: on Windows `C:\repo\sub`, whose parents the
+    /// runner's `/`-only `dir` did not see, so `run --list` from a subdirectory found no workflows.
+    #[test]
+    fn repo_root_from_a_native_subdirectory() {
+        let t = crate::fetch::tests::TempDir::new();
+        std::fs::create_dir_all(t.0.join(".github").join("workflows")).unwrap();
+        let sub = t.0.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        let (root, sub) = (t.0.to_string_lossy().into_owned(), sub.to_string_lossy().into_owned());
+        assert_eq!(find_repo_root(&sub), root);
+        assert_eq!(find_repo_root(&root), root);
     }
 }
