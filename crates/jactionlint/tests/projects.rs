@@ -160,3 +160,28 @@ fn generate_default_config_writes_the_file() {
     assert_eq!(buf.text(), format!("Config file was generated at {p:?}\n"));
     assert_eq!(std::fs::read_to_string(p).unwrap(), jactionlint_config::default_config_file());
 }
+
+/// The Dependabot configuration and the Actions lock file are linted with their project, like the workflows
+/// (`checkDependabot` and `checkActionsLock` pass it to `finishCheck`): an entry of "ignores" for one of them is
+/// unused when the run linted it and nothing was suppressed.
+#[test]
+fn dependabot_file_is_linted_with_its_project() {
+    let d = temp_dir("dependabot-project");
+    std::fs::create_dir_all(d.join(".git")).unwrap();
+    std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
+    std::fs::write(d.join(".github/dependabot.yml"), "version: 2\nupdates: []\n").unwrap();
+    std::fs::write(
+        d.join(".github/jactionlint.yaml"),
+        "rules:\n  unused-ignore: error\nignores:\n  - rule: yaml-syntax\n    file: .github/dependabot.yml\n",
+    )
+    .unwrap();
+    let d = d.to_string_lossy().into_owned();
+    let opts = LinterOptions { working_dir: d.clone(), ..Default::default() };
+    let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+    let f = format!("{d}/.github/dependabot.yml");
+    let errs = l.lint_files(&[f.clone(), f], None).unwrap();
+    assert!(
+        errs.iter().any(|e| e.id == "unused-ignore" && e.filepath.ends_with("jactionlint.yaml")),
+        "the ignore of the linted file is reported as unused: {errs:?}"
+    );
+}

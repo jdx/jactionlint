@@ -896,7 +896,9 @@ impl Linter {
         if self.is_dependabot_file(path) || self.is_actions_lock_file(path) {
             // TODO(step 10): the checks of the Dependabot configuration and of the Actions lock file
             self.log(&format!("The checks of {path} are not ported yet"));
-            return Ok(self.finish_check(path, content, Vec::new(), &cfg, bl.as_ref(), start, false, None));
+            // `checkDependabot` and `checkActionsLock` pass the project, for the baseline and the config ignores
+            let ic = IgnoreContext { project: project.cloned(), scopes: None, skipped: BTreeSet::new(), finding: None };
+            return Ok(self.finish_check(path, content, Vec::new(), &cfg, bl.as_ref(), start, false, Some(&ic)));
         }
 
         let is_action = self.is_action_file(path);
