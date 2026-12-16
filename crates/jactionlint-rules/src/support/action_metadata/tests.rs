@@ -175,6 +175,12 @@ fn broken_metadata() {
     // Lookup returns it every time
     assert_eq!(c.lookup("./broken").unwrap_err(), e);
     assert_eq!(c.lookup("$/broken").unwrap_err(), e);
+    // One slash at the end of the path is removed from the message, as v2's strings.TrimSuffix removes it
+    for (spec, shown) in [("./broken/", "\"./broken\""), ("./broken//", "\"./broken/\"")] {
+        let c = LocalActionsCache::new(&testdir(), None);
+        let e = c.find_metadata(spec).unwrap_err();
+        assert!(e.starts_with(&format!("could not parse action metadata in {shown}: ")), "{spec}: {e}");
+    }
 }
 
 /// Workers which look up the same broken action at once all see its error: the cache never shows an invalid entry
@@ -413,4 +419,54 @@ fn merge_errors_inside_any_values() {
     );
     // and the lenient decoding does not accept it
     assert!(decode_action_metadata(b"runs:\n  using: composite\n  steps: [{<<: 3}]\n", true).is_err());
+}
+
+/// yaml.v4 decodes the values of a mapping before it merges the mappings of its `<<`, and the first merge which is
+/// not a mapping stops the decoding, wherever it is: in a struct or in a value decoded into `any`. The messages are
+/// taken from v2.
+#[test]
+fn first_merge_error_stops_the_decoding() {
+    let err = |src: &str| decode_action_metadata(src.as_bytes(), false).err();
+    let at = |l: usize, c: usize| {
+        Some(format!(
+            "go-yaml load error in constructor at L{l}.C{c}: map merge requires map or sequence of maps as the value"
+        ))
+    };
+    // The merge of "branding" is met before the steps of "runs"
+    assert_eq!(err("name: [x]\nbranding:\n  <<: 3\nruns:\n  using: composite\n  steps: [{<<: 2}]\n"), at(3, 7));
+    // The steps of "runs" are decoded before its own merge
+    assert_eq!(err("runs:\n  <<: 1\n  using: composite\n  steps: [{<<: 2}]\n"), at(4, 16));
+    // The mappings of a merge before the one which is not a mapping are merged first
+    assert_eq!(err("runs:\n  using: composite\n  <<: [{steps: [{<<: 5}]}, 3]\n"), at(3, 22));
+    assert_eq!(err("branding:\n  <<: [{icon: [1]}, 3]\n"), at(2, 21));
+    assert_eq!(err("branding:\n  <<: {<<: 7, icon: x}\n  color: [1]\n"), at(2, 12));
+}
+
+/// A merge which is not a mapping in the definition of an input stops the decode of that definition alone (its
+/// `v.Decode`), whose error yaml.v4 reports at the line of "inputs" with the other errors of the file. The messages
+/// are taken from v2.
+#[test]
+fn merge_errors_in_inputs() {
+    let err = |src: &str| decode_action_metadata(src.as_bytes(), false).err();
+    let merge = "go-yaml load error in constructor at";
+    assert_eq!(
+        err("name: a\ninputs:\n  x:\n    <<: 1\n    required: true\n").as_deref(),
+        Some(format!("line 3: {merge} L4.C9: map merge requires map or sequence of maps as the value").as_str())
+    );
+    assert_eq!(
+        err("name: [x]\ninputs:\n  x:\n    <<: 1\n").as_deref(),
+        Some(
+            format!(
+                "yaml: construct errors: line 1: cannot construct !!seq into string; line 3: {merge} L4.C9: map merge \
+                 requires map or sequence of maps as the value"
+            )
+            .as_str()
+        )
+    );
+    // The errors of the definition before the merge are not reported, nor is an unexpected key of another input
+    assert_eq!(
+        err("inputs:\n  y:\n    type: string\n  x:\n    required: [1]\n    <<: [{required: abc}, 3]\n").as_deref(),
+        Some(format!("line 2: {merge} L6.C27: map merge requires map or sequence of maps as the value").as_str())
+    );
+    assert!(decode_action_metadata(b"inputs:\n  x:\n    <<: 1\n", true).is_err());
 }
