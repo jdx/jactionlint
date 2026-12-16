@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.8.0](https://github.com/jdx/jactionlint/compare/v2.7.2...v2.8.0) (2026-12-16)
+
+
+### Features
+
+* **dependabot-cooldown:** compare the semver-*-days periods with the minimum ([#393](https://github.com/jdx/jactionlint/issues/393)) ([44d9454](https://github.com/jdx/jactionlint/commit/44d945429bb22d3bb260d3cc950725c65d607f02))
+* **superfluous-actions:** report robinraju/release-downloader ([#391](https://github.com/jdx/jactionlint/issues/391)) ([fab9559](https://github.com/jdx/jactionlint/commit/fab955926b1e5ca2ef35429daf51a4b557cd42fc))
+* **unmatched-branch-filter:** ask GitHub for the branches with the online checks ([#399](https://github.com/jdx/jactionlint/issues/399)) ([ad25fab](https://github.com/jdx/jactionlint/commit/ad25fab2123d9257999d581ea1bd039e6a5eed8e))
+* **unmatched-branch-filter:** report branch filters that name master in a main repository ([#397](https://github.com/jdx/jactionlint/issues/397)) ([40fa75f](https://github.com/jdx/jactionlint/commit/40fa75ff00a302830e025a0daa26e32e29df5ee4))
+* **untrusted-checkout:** cover the unsafe-checkout audit of zizmor ([#395](https://github.com/jdx/jactionlint/issues/395)) ([c2df667](https://github.com/jdx/jactionlint/commit/c2df6678a340e59189ccbce3f503f3c424a4cd62))
+
+
+### Bug Fixes
+
+* extract the Windows download without unzip ([#389](https://github.com/jdx/jactionlint/issues/389)) ([6b56116](https://github.com/jdx/jactionlint/commit/6b56116e98200f2dfbfc287c91e9f37e0a204a0f))
+* **obfuscation:** do not report a constant that writes ${{ ([#392](https://github.com/jdx/jactionlint/issues/392)) ([865f3d2](https://github.com/jdx/jactionlint/commit/865f3d270fc5c668726963dc31d10d2782669a08))
+
 ## [2.7.2](https://github.com/jdx/jactionlint/compare/v2.7.1...v2.7.2) (2026-12-13)
 
 
