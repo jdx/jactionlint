@@ -49,3 +49,12 @@ fn full_sha_refs() {
     assert!(!is_full_sha_ref(&"a".repeat(39)));
     assert!(!is_full_sha_ref("v1.2.3"));
 }
+
+#[test]
+fn workflow_keys_use_slashes() {
+    // The keys of the lock file use `/`, also where Rel gives `\`
+    let root = if cfg!(windows) { r"C:\repo" } else { "/repo" };
+    let wf = gopath::join(&[root, ".github", "workflows", "ci.yml"]);
+    assert_eq!(workflow_key_of(root, &wf), ".github/workflows/ci.yml");
+    assert_eq!(workflow_key_of(root, &gopath::join(&[root, "..", "x.yml"])), "");
+}

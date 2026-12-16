@@ -65,3 +65,21 @@ fn no_project() {
     };
     assert!((FACTORY.new)(&ctx).is_none());
 }
+
+#[test]
+fn local_action_directories_use_slashes() {
+    // The directories are compared with the `/` ones of dependabot.yml, also on Windows
+    let root = std::env::temp_dir().join(format!("jactionlint-dependabot-dirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let a = root.join(".github").join("actions").join("a");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(
+        a.join("action.yml"),
+        "name: a\ndescription: a\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n",
+    )
+    .unwrap();
+    let root_s = root.to_string_lossy().into_owned();
+    let file = a.join("action.yml").to_string_lossy().into_owned();
+    assert_eq!(local_actions_with_external_uses(&root_s, &[file]), ["/.github/actions/a"]);
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -201,8 +201,8 @@ pub fn local_actions_with_external_uses(root: &str, action_files: &[String]) -> 
     let mut dirs = Vec::new();
     let mut seen = HashSet::new();
     for f in action_files {
-        let Some(rel) = gopath::rel(root, f) else { continue };
-        let dir = normalize_directory(&gopath::dir(&rel));
+        let Some(rel) = gopath::rel_slash(root, f) else { continue };
+        let dir = normalize_directory(&gopath::slash_dir(&rel));
         if seen.contains(&dir) {
             continue;
         }
@@ -245,7 +245,8 @@ pub fn workflow_has_external_actions(w: &Workflow) -> bool {
 /// `normalizeDependabotDirectory`: a directory of a Dependabot update the way directories of the repository are
 /// written here: a slash in front, none at the end ("/" for the root).
 pub fn normalize_directory(d: &str) -> String {
-    gopath::clean(&format!("/{}", d.trim()))
+    // path.Clean: the directories of Dependabot use `/` on every platform
+    gopath::slash_clean(&format!("/{}", d.trim()))
 }
 
 /// `dependabotGlob`: a glob of "directories" as a regular expression: "*" matches the characters of one name, "?" one

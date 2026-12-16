@@ -34,7 +34,7 @@ impl Linter {
         }
         let rel = jactionlint_rules::rules::actions_lock::workflow_key_of(p.root_dir(), &self.abs_file_path(file));
         match graph {
-            Some(g) if !rel.is_empty() => workflows_running(g, &gopath::dir(&rel)),
+            Some(g) if !rel.is_empty() => workflows_running(g, &gopath::slash_dir(&rel)),
             _ => Vec::new(),
         }
     }
@@ -137,7 +137,7 @@ impl Linter {
 
 /// `workflowsRunning`: the workflows which run the action in the directory, through the actions which run it, sorted.
 pub(super) fn workflows_running(g: &CallGraph, dir: &str) -> Vec<String> {
-    let start = GraphNode::action(gopath::clean(dir));
+    let start = GraphNode::action(gopath::slash_clean(dir));
     let mut seen: HashSet<GraphNode> = HashSet::from([start.clone()]);
     let mut queue = VecDeque::from([start]);
     let mut out = Vec::new();
@@ -155,4 +155,31 @@ pub(super) fn workflows_running(g: &CallGraph, dir: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workflows_running_an_action() {
+        // The nodes of the call graph use `/`; the directory is cleaned as path.Clean does, also on Windows
+        let root = std::env::temp_dir().join(format!("jactionlint-workflows-running-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let wf = root.join(".github").join("workflows");
+        let a = root.join(".github").join("actions").join("a");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(
+            wf.join("ci.yml"),
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/a\n",
+        )
+        .unwrap();
+        std::fs::write(a.join("action.yml"), "name: a\ndescription: a\nruns:\n  using: composite\n  steps: []\n")
+            .unwrap();
+        let g = CallGraph::new(&root.to_string_lossy());
+        assert_eq!(workflows_running(&g, ".github/actions/a"), [".github/workflows/ci.yml"]);
+        assert_eq!(workflows_running(&g, "./.github/actions/a/"), [".github/workflows/ci.yml"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

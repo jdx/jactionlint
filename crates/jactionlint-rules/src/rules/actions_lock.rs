@@ -60,7 +60,7 @@ pub fn workflow_key_of(root: &str, file: &str) -> String {
     if !gopath::is_path_in_dir(&root, file) {
         return String::new();
     }
-    gopath::rel(&root, file).unwrap_or_default()
+    gopath::rel_slash(&root, file).unwrap_or_default()
 }
 
 /// `lockScope`: the usable lock file of the repository and the workflows it has to say something about for the file
