@@ -309,6 +309,32 @@ fn unmarshal_aliased_triggers() {
     assert_eq!(inputs("on: {&w workflow_call : {}, x: *w}\n"), Ok(vec![]));
 }
 
+/// v2 reads the names of the jobs, permission scopes, inputs, secrets and outputs from the keys as they are written:
+/// an aliased key is the name of its anchor, and a key with an anchor is its own value, also as the first key of a
+/// block mapping, which starts where the mapping does. The results are taken from v2.
+#[test]
+fn unmarshal_aliased_keys() {
+    let inputs = |src: &str| parse(src).map(|m| m.inputs.keys().cloned().collect::<Vec<_>>());
+    assert_eq!(inputs("on:\n  &w workflow_call:\n    inputs:\n      a: {type: string}\n"), Ok(vec!["a".to_string()]));
+    let m = parse(
+        "x: &k b\non:\n  workflow_call:\n    inputs:\n      &a x: {type: string}\n      *k : {}\n    secrets:\n      *k : {}\n      &s y: {}\n    outputs:\n      *k : {}\n      &o z: {}\npermissions:\n  &p contents: read\n  *k : write\njobs:\n  &j j1:\n    &pp permissions: read-all\n  *k :\n    *pp : write-all\n  j3:\n    runs-on: x\n",
+    )
+    .unwrap();
+    let names = |v: Vec<(&String, &str)>| v.into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>();
+    assert_eq!(names(m.inputs.iter().map(|(k, v)| (k, v.name.as_str())).collect()), ["x=x", "k=k"]);
+    assert_eq!(names(m.secrets.iter().map(|(k, v)| (k, v.name.as_str())).collect()), ["k=k", "y=y"]);
+    assert_eq!(names(m.outputs.iter().map(|(k, v)| (k, v.name.as_str())).collect()), ["k=k", "z=z"]);
+    let wp = Some(ReusableWorkflowPermissions {
+        scopes: [("contents", "read"), ("k", "write")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        ..Default::default()
+    });
+    let all = Some(ReusableWorkflowPermissions { all: "read-all".into(), ..Default::default() });
+    assert_eq!(
+        m.job_permissions.into_iter().collect::<Vec<_>>(),
+        [("j1".to_string(), all), ("k".to_string(), wp.clone()), ("j3".to_string(), wp)]
+    );
+}
+
 /// The definitions of the inputs follow a recursive alias as yaml.v4 does. The results are taken from v2.
 #[test]
 fn unmarshal_recursive_aliases() {

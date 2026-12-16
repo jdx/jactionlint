@@ -403,8 +403,9 @@ fn decode_permissions_node(n: Option<&Node>) -> Option<ReusableWorkflowPermissio
         }
         Kind::Mapping => {
             let mut p = ReusableWorkflowPermissions::default();
-            for kv in n.content.chunks(2).filter(|kv| kv.len() == 2) {
-                p.scopes.insert(go_to_lower(&kv[0].value), go_to_lower(&kv[1].value));
+            let written = written_values(n);
+            for (i, kv) in n.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
+                p.scopes.insert(go_to_lower(written[i * 2]), go_to_lower(&kv[1].value));
             }
             Some(p)
         }
@@ -463,8 +464,9 @@ fn decode_inputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWork
         return None;
     }
     let mut md = IndexMap::new();
-    for kv in n.content.chunks(2).filter(|kv| kv.len() == 2) {
-        let k = &kv[0].value;
+    let written = written_values(n);
+    for (i, kv) in n.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
+        let k = written[i * 2];
         let m = decode_input(c, k, &kv[1])?;
         md.insert(go_to_lower(k), m);
     }
@@ -481,8 +483,9 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
         return None;
     }
     let mut md = IndexMap::new();
-    for kv in n.content.chunks(2).filter(|kv| kv.len() == 2) {
-        let k = &kv[0].value;
+    let written = written_values(n);
+    for (i, kv) in n.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
+        let k = written[i * 2];
         // v.Decode(&s) into the struct: `required`, and `Name`, which has no tag and so the key `name`
         let mut d = c.nested();
         let mut required = false;
@@ -506,7 +509,7 @@ fn decode_secrets(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
             c.errors.extend(d.errors);
             return None;
         }
-        md.insert(go_to_lower(k), ReusableWorkflowMetadataSecret { name: k.clone(), required });
+        md.insert(go_to_lower(k), ReusableWorkflowMetadataSecret { name: k.to_string(), required });
     }
     Some(md)
 }
@@ -521,8 +524,8 @@ fn decode_outputs(c: &mut Ctor, n: &Node) -> Option<IndexMap<String, ReusableWor
         return None;
     }
     let mut md = IndexMap::new();
-    for k in n.content.iter().step_by(2) {
-        md.insert(go_to_lower(&k.value), ReusableWorkflowMetadataOutput { name: k.value.clone() });
+    for k in written_values(n).into_iter().step_by(2) {
+        md.insert(go_to_lower(k), ReusableWorkflowMetadataOutput { name: k.to_string() });
     }
     Some(md)
 }
@@ -540,11 +543,14 @@ fn decode_metadata(c: &mut Ctor, n: &Node) -> ReusableWorkflowMetadata {
 }
 
 /// The value of each node of the content of `parent` as v2 reads it from the nodes as they are written, where an
-/// alias is a node of its own whose value is the name of its anchor. [`jactionlint_yaml::load`] replaces an alias by
-/// the node of its anchor, which is written before the alias: a node with an anchor which starts no later than a node
-/// written before it, in `parent` or in an earlier node of the content, is an alias.
+/// alias is a node of its own whose value is the name of its anchor (the keys of a mapping are read so: the names of
+/// the triggers, jobs, permission scopes, inputs, secrets and outputs). [`jactionlint_yaml::load`] replaces an alias
+/// by the node of its anchor, which is written before the alias: a node with an anchor which starts before `parent`,
+/// or no later than a node of an earlier node of the content, is an alias. The first node of a block mapping starts
+/// where the mapping does.
 fn written_values(parent: &Node) -> Vec<&str> {
-    let mut last = (parent.line, parent.column);
+    let start = (parent.line, parent.column);
+    let mut last = None;
     parent
         .content
         .iter()
@@ -553,13 +559,14 @@ fn written_values(parent: &Node) -> Vec<&str> {
                 // A recursive alias stays an alias node
                 return n.alias.as_str();
             }
-            if !n.anchor.is_empty() && (n.line, n.column) <= last {
+            let pos = (n.line, n.column);
+            if !n.anchor.is_empty() && (pos < start || last.is_some_and(|l| pos <= l)) {
                 return n.anchor.as_str();
             }
             // The nodes of an alias are all written before it, so only a node written in place moves `last`
             let mut stack = vec![&**n];
             while let Some(m) = stack.pop() {
-                last = last.max((m.line, m.column));
+                last = last.max(Some((m.line, m.column)));
                 stack.extend(m.content.iter().map(|c| &**c));
             }
             n.value.as_str()
@@ -634,17 +641,19 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     // The permissions of the workflow, and the effective ones of each job
     let wp = decode_permissions_node(permissions.as_ref());
     if let Some(jobs) = jobs.filter(|j| j.kind == Kind::Mapping && !j.content.is_empty()) {
-        for kv in jobs.content.chunks(2).filter(|kv| kv.len() == 2) {
+        let ids = written_values(&jobs);
+        for (i, kv) in jobs.content.chunks(2).enumerate().filter(|(_, kv)| kv.len() == 2) {
             let (id, job) = (&kv[0], &kv[1]);
             // An aliased job is skipped as v2 skips its alias node
             if job.kind != Kind::Mapping || is_alias_value(id, job) {
                 continue;
             }
-            let jp = match job.content.chunks(2).find(|p| go_to_lower(&p[0].value) == "permissions") {
-                Some(p) => decode_permissions_node(p.get(1).map(|n| &**n)),
+            let keys = written_values(job);
+            let jp = match (0..job.content.len() / 2).find(|j| go_to_lower(keys[j * 2]) == "permissions") {
+                Some(j) => decode_permissions_node(Some(&job.content[j * 2 + 1])),
                 None => wp.clone(),
             };
-            m.job_permissions.insert(id.value.clone(), jp);
+            m.job_permissions.insert(ids[i * 2].to_string(), jp);
         }
     }
 
