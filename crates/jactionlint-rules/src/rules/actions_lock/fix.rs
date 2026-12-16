@@ -428,13 +428,15 @@ impl LockPrunes {
     /// `reached`: the dependencies which the pins of the workflows reach, directly or through the "uses" of other
     /// dependencies. `skip` tells which pins are left out.
     fn reached(&self, skip: impl Fn(usize, usize) -> bool) -> HashSet<String> {
+        // with a work list rather than recursion, so that a long chain of dependencies cannot overflow the stack
         fn reach(lock: &ActionsLock, key: &str, reached: &mut HashSet<String>) {
-            if !reached.insert(key.to_string()) {
-                return;
-            }
-            if let Some(d) = lock.dependency(key) {
-                for u in &d.uses {
-                    reach(lock, &u.key, reached);
+            let mut todo = vec![key.to_string()];
+            while let Some(key) = todo.pop() {
+                if !reached.insert(key.clone()) {
+                    continue;
+                }
+                if let Some(d) = lock.dependency(&key) {
+                    todo.extend(d.uses.iter().map(|u| u.key.clone()));
                 }
             }
         }
@@ -473,20 +475,17 @@ impl LockPrunes {
             let gone = self.orphans(|w, i| p.workflows.contains(&w) || p.pin(w, i));
             p.deps.extend(gone);
         }
-        fn stay(lock: &ActionsLock, k: &str, seen: &mut HashSet<String>, deps: &mut HashSet<String>) {
-            if !seen.insert(k.to_string()) {
-                return;
-            }
-            deps.remove(k);
-            if let Some(d) = lock.dependency(k) {
-                for u in &d.uses {
-                    stay(lock, &u.key, seen, deps);
-                }
-            }
-        }
+        // What `keep` reaches stays, with a work list as in `reached`
         let mut seen = HashSet::new();
-        for k in keep {
-            stay(&self.lock, k, &mut seen, &mut p.deps);
+        let mut todo: Vec<String> = keep.iter().cloned().collect();
+        while let Some(k) = todo.pop() {
+            if !seen.insert(k.clone()) {
+                continue;
+            }
+            p.deps.remove(&k);
+            if let Some(d) = self.lock.dependency(&k) {
+                todo.extend(d.uses.iter().map(|u| u.key.clone()));
+            }
         }
         p
     }

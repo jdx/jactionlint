@@ -729,6 +729,35 @@ fn long_dependency_chain() {
     assert!(!errs.iter().any(|e| e.message.contains("no workflow")), "{errs:#?}");
 }
 
+/// The fix which prunes the entry of a deleted workflow walks the same long chain: what the pins reach, and what an
+/// ignored entry keeps, without recursion. Entries without their other keys make the longest chain a lock file under
+/// its size limit can hold: they are problems of their own, which do not stop the checks.
+#[test]
+fn fix_over_long_dependency_chain() {
+    let root = temp_dir("lock-fix-long-chain");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    write(
+        &root,
+        ".github/workflows/ci.yml",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: o/0@v\n",
+    );
+    const N: usize = 25_000;
+    let mut lock = String::from(
+        "version: 'v0.0.3'\nworkflows:\n  '.github/workflows/ci.yml': ['o/0@v']\n  '.github/workflows/gone.yml': ['o/0@v']\ndependencies:\n",
+    );
+    // a dependency which no workflow uses, whose finding is ignored: it stays with the chain it uses
+    lock.push_str("  'o/x@v': {uses: ['o/0@v']} # jactionlint ignore=actions-lock\n");
+    for i in 0..N {
+        let uses = if i + 1 < N { format!("'o/{}@v'", i + 1) } else { String::new() };
+        lock.push_str(&format!("  'o/{i}@v': {{uses: [{uses}]}}\n"));
+    }
+    assert!(lock.len() < 1 << 20, "the lock file is {} bytes", lock.len());
+    write(&root, ".github/workflows/actions.lock", &lock);
+    let (got, applied, _) = fix_lock_root(&root, &fixture_config(&["actions-lock"]));
+    assert_eq!(applied, 1);
+    assert_eq!(got, lock.replace("  '.github/workflows/gone.yml': ['o/0@v']\n", ""));
+}
+
 /// Copies the directory `from` into `to`.
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
