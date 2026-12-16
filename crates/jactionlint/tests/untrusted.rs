@@ -196,6 +196,10 @@ fn a_check_of_an_artifact_must_run() {
     assert_eq!(lint("        if: ${{ github.event.workflow_run.conclusion == 'success' }}\n", ""), [""; 0]);
     assert_eq!(lint("        if: matrix.os == 'linux'\n", "        if: matrix.os == 'linux'\n"), [""; 0]);
     assert_eq!(lint("        if: ${{ matrix.os=='linux' }}\n", "        if: Matrix.OS == 'linux'\n"), [""; 0]);
+    assert_eq!(
+        lint("        if: github.event_name == 'workflow_run'\n", "        if: github.event_name == 'workflow_run'\n"),
+        [""; 0]
+    );
     // it may be skipped, it does not stop the job, or the use runs after its failure
     assert_eq!(lint("        if: false\n", ""), ["9"]);
     assert_eq!(lint("        if: matrix.os == 'linux'\n", ""), ["9"]);
@@ -209,6 +213,15 @@ fn a_check_of_an_artifact_must_run() {
         "env.MODE == 'check'",
         "job.status == 'success'",
         "github.action_status == 'success'",
+        // the runner creates these files for each step
+        "github.output != ''",
+        "github.state != ''",
+        "github.step_summary != ''",
+        "github.env != ''",
+        "github.path != ''",
+        "github['OUTPUT'] != ''",
+        // a property it does not know may belong to the step too
+        "github.artifacts != ''",
         "hashFiles('pr/checksums') != ''",
         "${{ matrix.os == 'linux' }} && ${{ matrix.arch == 'x64' }}",
     ] {

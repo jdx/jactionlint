@@ -234,10 +234,51 @@ fn same_expr(a: &ExprNode, b: &ExprNode) -> bool {
     }
 }
 
+/// The properties of the `github` context that stay the same for the whole job. The others belong to the step: the
+/// runner sets `github.action*` for the action it runs, and creates new files for each step and stores their paths in
+/// `github.env`, `github.path`, `github.output`, `github.state` and `github.step_summary`. The feature-flagged
+/// `github.artifacts*` and any property GitHub adds later are left out, as they may too.
+const JOB_GITHUB_PROPS: &[&str] = &[
+    "actor",
+    "actor_id",
+    "api_url",
+    "artifact_cache_size_limit",
+    "base_ref",
+    "event",
+    "event_name",
+    "event_path",
+    "graphql_url",
+    "head_ref",
+    "job",
+    "job_workflow_sha",
+    "ref",
+    "ref_name",
+    "ref_protected",
+    "ref_type",
+    "repository",
+    "repository_id",
+    "repository_owner",
+    "repository_owner_id",
+    "repository_visibility",
+    "repositoryurl",
+    "retention_days",
+    "run_attempt",
+    "run_id",
+    "run_number",
+    "secret_source",
+    "server_url",
+    "sha",
+    "token",
+    "triggering_actor",
+    "workflow",
+    "workflow_ref",
+    "workflow_sha",
+    "workspace",
+];
+
 /// The expression reads only values that stay the same for the whole job, so it has the same value at every step of
-/// it: the contexts `matrix`, `strategy`, `needs`, `inputs`, `vars`, `secrets` and `runner`, `github` except its
-/// properties that belong to the step (`github.action*`, `github.env`, `github.path`), and the functions that only
-/// compute on their arguments. `env` and `steps` change from step to step (the `env:` of a step, a write to
+/// it: the contexts `matrix`, `strategy`, `needs`, `inputs`, `vars`, `secrets` and `runner`, the properties of
+/// `github` in [`JOB_GITHUB_PROPS`], and the functions that only compute on their arguments. `env` and `steps` change from step to step (the `env:` of a step, a write to
 /// `$GITHUB_ENV`, the outputs and outcome of an earlier step), so does `job` (`job.status`), and `hashFiles()` reads
 /// the workspace, which the steps change. Status functions are left to [`runs_after_failure`]: a failure does not go
 /// away, so `failure()` and `cancelled()` stay true once they are, and the use, which is skipped after a failure, runs
@@ -247,9 +288,7 @@ fn reads_only_job_constants(e: &ExprNode) -> bool {
     collect_expr_refs(e, None, &mut refs);
     let refs_ok = refs.iter().all(|r| match r.chain.first().map(String::as_str) {
         Some("matrix" | "strategy" | "needs" | "inputs" | "vars" | "secrets" | "runner") => true,
-        Some("github") => {
-            r.chain.get(1).is_some_and(|p| p != "*" && p != "env" && p != "path" && !p.starts_with("action"))
-        }
+        Some("github") => r.chain.get(1).is_some_and(|p| JOB_GITHUB_PROPS.contains(&p.as_str())),
         _ => false,
     });
     let mut funcs_ok = true;
