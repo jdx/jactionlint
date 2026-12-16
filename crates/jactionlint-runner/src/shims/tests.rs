@@ -323,6 +323,44 @@ fn artifact_copy_does_not_follow_a_link_planted_after_the_check() {
     assert!(std::fs::metadata(join2(&w, "made/here")).unwrap().is_dir());
 }
 
+/// An upload does not read through a link that a step put in the place of a directory or of a file of the upload
+/// after the check of its path: the file is opened one name at a time from the workspace, without following a link,
+/// so a private file of this machine does not become an artifact.
+#[cfg(unix)]
+#[test]
+fn upload_does_not_follow_a_link_planted_after_the_check() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, private, art) = (join2(&root, "w"), join2(&root, "private"), join2(&root, "art"));
+    write(&w, "data/id_rsa", "public");
+    write(&private, "id_rsa", "s3cret");
+    let src = resolve_inside(&w, "data/id_rsa").unwrap();
+    // the directory was checked, then became a link out
+    std::fs::rename(join2(&w, "data"), join2(&w, "old")).unwrap();
+    std::os::unix::fs::symlink(&private, join2(&w, "data")).unwrap();
+    let err = copy_upload(&w, &src, &join2(&art, "a")).unwrap_err();
+    assert!(err.ends_with("data in its path is a symbolic link"), "{err}");
+    assert!(
+        std::fs::metadata(join2(&art, "a")).is_err(),
+        "the upload read through a link in the place of its directory"
+    );
+    // the file was checked, then became a link out
+    std::fs::remove_file(join2(&w, "data")).unwrap();
+    std::fs::rename(join2(&w, "old"), join2(&w, "data")).unwrap();
+    std::fs::remove_file(&src).unwrap();
+    std::os::unix::fs::symlink(join2(&private, "id_rsa"), &src).unwrap();
+    assert!(copy_upload(&w, &src, &join2(&art, "b")).is_err());
+    assert!(std::fs::metadata(join2(&art, "b")).is_err(), "the upload read through a link in the place of its file");
+    // a regular file is copied with its permissions, and its size is returned
+    std::fs::remove_file(&src).unwrap();
+    write(&w, "data/id_rsa", "public");
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o750)).unwrap();
+    assert_eq!(copy_upload(&w, &src, &join2(&art, "c/d")).unwrap(), 6);
+    assert_eq!(std::fs::read_to_string(join2(&art, "c/d")).unwrap(), "public");
+    assert_eq!(std::fs::metadata(join2(&art, "c/d")).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
 /// The same for a cache restore: the directory of an entry was checked, then became a link out of the workspace.
 #[cfg(unix)]
 #[test]

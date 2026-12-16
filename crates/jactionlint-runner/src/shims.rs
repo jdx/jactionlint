@@ -17,7 +17,6 @@ use crate::engine::{Engine, lock};
 use crate::hashfiles::glob_match;
 use crate::job::{JobRun, StepResult};
 use crate::printer::Label;
-use crate::rundir::copy_entry;
 use crate::step::{Effects, Emit, github_str};
 use crate::util::{dir, equal_fold, in_dir, join2, lower, os_text, path_error, rel as filepath_rel, trim_space};
 
@@ -310,6 +309,10 @@ fn shim_upload_artifact(
     }
     // The paths are relative to the least common directory of the files, like the real action.
     let common = common_dir(&files);
+    let real_root = match eval_symlinks(&jr.work) {
+        Ok(r) => r,
+        Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
+    };
     let mut total: u64 = 0;
     for f in &files {
         let src = match resolve_inside(&jr.work, f) {
@@ -320,11 +323,9 @@ fn shim_upload_artifact(
             }
         };
         let r = filepath_rel(&common, f).unwrap_or_else(|| f.clone());
-        if let Err(err) = copy_entry(&src, &join2(&dest, &r)) {
-            return Some((StepResult::of("failure", err.to_string()), Some(eff)));
-        }
-        if let Ok(st) = std::fs::metadata(&src) {
-            total += st.len();
+        match copy_upload(&real_root, &src, &join2(&dest, &r)) {
+            Ok(n) => total += n,
+            Err(err) => return Some((StepResult::of("failure", err), Some(eff))),
         }
     }
     say(&format!(
@@ -336,6 +337,30 @@ fn shim_upload_artifact(
     eff.outputs.insert("artifact-id".into(), id.to_string());
     eff.outputs.insert("artifact-url".into(), format!("file://{dest}"));
     Some((StepResult::of("success", ""), Some(eff)))
+}
+
+/// Copies a file of an upload, `src` under `real_root` as [`resolve_inside`] resolved it, to `dst` with its
+/// permissions, and returns its size. The file is opened one name at a time from `real_root` without following a link
+/// (on Unix), so a link that a step, such as a `background: true` one, put in the place of the file or of one of its
+/// directories after the check makes the upload fail instead of copying a file of this machine into the artifact.
+/// v2 opens `src` by name, through such a link.
+fn copy_upload(real_root: &str, src: &str, dst: &str) -> Result<u64, String> {
+    let r = jactionlint_config::gopath::rel(real_root, src)
+        .filter(|r| !r.starts_with(".."))
+        .ok_or_else(|| format!("{src} is not under {real_root}"))?;
+    let mut input = cache::open_beneath(real_root, &r).map_err(|e| format!("cannot upload {src}: {e}"))?;
+    let st = input.metadata().map_err(|e| path_error("stat", src, &e))?;
+    crate::util::create_dir_all(dir(dst)).map_err(|e| path_error("mkdir", &dir(dst), &e))?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        o.mode(st.permissions().mode() & 0o777);
+    }
+    let mut out = o.open(dst).map_err(|e| path_error("open", dst, &e))?;
+    std::io::copy(&mut input, &mut out).map_err(|e| format!("copy {src}: {}", os_text(&e)))?;
+    Ok(st.len())
 }
 
 /// Takes the directory of an artifact for an upload: an artifact of the same name is refused, or removed with

@@ -347,7 +347,7 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
 /// following a link: a directory of the path that is a link, or a file that is not a regular one, is an error. v2
 /// opens the path as it is, through any link in it.
 #[cfg(unix)]
-fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
+pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let cstr = |s: &str| CString::new(s).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
@@ -396,7 +396,7 @@ fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
 
 /// Steps do not run on Windows; the path is checked for links out of the root, then opened.
 #[cfg(not(unix))]
-fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
+pub(super) fn open_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
     let p = resolve_inside(root, rel).map_err(std::io::Error::other)?;
     let f = std::fs::File::open(p)?;
     if !f.metadata()?.is_file() {

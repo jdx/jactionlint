@@ -874,6 +874,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   a `background: true` one, puts in the place of a directory or of a file of the download after the path was
   checked makes the step fail. v2 checks the path, then opens it by name, so such a link could make the runner
   overwrite a file of this machine that the sandbox keeps from the step.
+- The upload-artifact shim reads the files of an artifact the same way, one name at a time from the resolved
+  workspace without following a link: a link that a step put in the place of a file or of one of its directories
+  after the check makes the step fail. v2 opens the checked path by name, so a `background: true` step could swap a
+  directory for a link to, say, `~/.ssh` and have the runner copy a private file of this machine into the artifact.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
 - The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is
