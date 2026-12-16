@@ -368,3 +368,32 @@ fn lenient_decoding() {
     let m = decode_action_metadata(src, true).unwrap();
     assert_eq!(m.input("input1").map(|i| i.name.as_str()), Some("input1"));
 }
+
+/// `runs.env` is a `map[string]any` of v2, into which yaml.v4 merges the mappings of a `<<` key; the outputs and
+/// messages are taken from v2.
+#[test]
+fn env_merge_keys() {
+    let env = |src: &str| decode_action_metadata(src.as_bytes(), false).map(|m| m.runs.env);
+    let s = |k: &str, v: &str| (k.to_string(), Any::Str(v.to_string()));
+    assert_eq!(
+        env("x: &e {A: a, B: b}\nruns:\n  env:\n    <<: *e\n    B: own\n    C: c\n"),
+        Ok(Some(vec![s("B", "own"), s("C", "c"), s("A", "a")]))
+    );
+    assert_eq!(env("runs:\n  env:\n    <<: [{A: a}, {A: z, D: d}]\n"), Ok(Some(vec![s("A", "a"), s("D", "d")])));
+    assert_eq!(env("runs:\n  env:\n    '<<': x\n"), Ok(Some(vec![s("<<", "x")])));
+    assert_eq!(
+        env("runs:\n  env:\n    <<: 3\n"),
+        Err("go-yaml load error in constructor at L3.C9: map merge requires map or sequence of maps as the value"
+            .into())
+    );
+    assert_eq!(
+        env("runs:\n  env:\n    <<: [{A: a}, 3]\n  using: [1]\n"),
+        Err("go-yaml load error in constructor at L3.C18: map merge requires map or sequence of maps as the value"
+            .into())
+    );
+    // The error stops the decoding: the error of `name` before it is not reported
+    assert_eq!(
+        decode_action_metadata(b"name: [1]\nruns:\n  <<: 3\n", false).err().as_deref(),
+        Some("go-yaml load error in constructor at L3.C7: map merge requires map or sequence of maps as the value")
+    );
+}

@@ -119,8 +119,9 @@ fn expected_mapping(what: &str, n: &Node) -> String {
     )
 }
 
-/// The fields of a mapping decoded into a Go struct (`mappingStruct` of yaml.v4), in the order they are set: the keys
-/// of the mapping, then the keys of a merge (`<<`) which the mapping does not set. `None` for a null node or an error.
+/// The fields of a mapping decoded into a Go struct or a map with string keys (`mappingStruct` and `mapping` of
+/// yaml.v4), in the order they are set: the keys of the mapping, then the keys of a merge (`<<`) which the mapping does
+/// not set. `None` for a null node or an error.
 fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(String, &'a Node)>> {
     let pairs = c.mapping(n, go_type)?;
     let mut fields: Vec<(String, &'a Node)> = Vec::new();
@@ -137,11 +138,15 @@ fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(St
     if let Some(m) = merge {
         let maps: Vec<&Node> = match m.kind {
             Kind::Mapping => vec![m],
-            Kind::Sequence if m.content.iter().all(|x| x.kind == Kind::Mapping) => {
-                m.content.iter().map(|x| &**x).collect()
-            }
+            Kind::Sequence => match m.content.iter().find(|x| x.kind != Kind::Mapping) {
+                None => m.content.iter().map(|x| &**x).collect(),
+                Some(x) => {
+                    c.errors.push(merge_error(x));
+                    return Some(fields);
+                }
+            },
             _ => {
-                c.custom_error(m, "map merge requires map or sequence of maps as the value");
+                c.errors.push(merge_error(m));
                 return Some(fields);
             }
         };
@@ -158,6 +163,14 @@ fn struct_fields<'a>(c: &mut Ctor, n: &'a Node, go_type: &str) -> Option<Vec<(St
     Some(fields)
 }
 
+/// The prefix of an error which stops the decoding (a `Fail` of yaml.v4): it is the only error returned.
+const FATAL: &str = "go-yaml load error in constructor at ";
+
+/// `failWantMap`: the error of a merge (`<<`) whose value is neither a mapping nor a sequence of mappings.
+fn merge_error(n: &Node) -> String {
+    format!("{FATAL}L{}.C{}: map merge requires map or sequence of maps as the value", n.line, n.column)
+}
+
 /// Decodes into a Go `string`, the empty string for null.
 fn string_field(c: &mut Ctor, n: &Node) -> String {
     c.string(n, "string").unwrap_or_default()
@@ -169,19 +182,11 @@ fn any_slice(c: &mut Ctor, n: &Node) -> Option<Vec<Any>> {
     Some(items.iter().map(|i| c.any(i)).collect())
 }
 
-/// Decodes into a `map[string]any`.
+/// Decodes into a `map[string]any`. Like yaml.v4, the keys of a merge (`<<`) which the mapping does not set are added
+/// to the map, and a merge whose value is not a mapping (or a sequence of mappings) is an error.
 fn any_map(c: &mut Ctor, n: &Node) -> Option<Vec<(String, Any)>> {
-    let pairs = c.mapping(n, "map[string]interface {}")?;
-    let mut m: Vec<(String, Any)> = Vec::new();
-    for (k, v) in pairs {
-        let Some(k) = c.key(k) else { continue };
-        let v = c.any(v);
-        match m.iter_mut().find(|(x, _)| *x == k) {
-            Some(e) => e.1 = v,
-            None => m.push((k, v)),
-        }
-    }
-    Some(m)
+    let fields = struct_fields(c, n, "map[string]interface {}")?;
+    Some(fields.into_iter().map(|(k, v)| (k, c.any(v))).collect())
 }
 
 /// `ActionMetadataInputs.UnmarshalYAML`. An error is added to the constructor; the inputs are returned with the
@@ -356,6 +361,9 @@ pub fn decode_action_metadata(b: &[u8], lenient: bool) -> Result<ActionMetadata,
     let (meta, errs) = unmarshal(b)?;
     if errs.is_empty() {
         return Ok(meta);
+    }
+    if let Some(e) = errs.iter().find(|e| e.starts_with(FATAL)) {
+        return Err(e.clone());
     }
     // onlyUnexpectedInputKeys: the messages without their `line N: `
     if lenient && errs.iter().all(|e| e.split_once(": ").is_some_and(|(_, m)| m.starts_with("unexpected key "))) {
