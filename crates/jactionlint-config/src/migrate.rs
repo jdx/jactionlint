@@ -177,6 +177,83 @@ fn flow_mapping_last_entry_end(lines: &[&str], line: usize, column: usize) -> Op
     None
 }
 
+/// The lines of the source as the YAML parser numbers them, each with the line break which ends it: `\r\n`, `\r` or
+/// `\n`. The last line ends with an empty break.
+fn split_lines(src: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let len = match b[i] {
+            b'\r' if b.get(i + 1) == Some(&b'\n') => 2,
+            b'\r' | b'\n' => 1,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        out.push((&src[start..i], &src[i..i + len]));
+        i += len;
+        start = i;
+    }
+    out.push((&src[start..], ""));
+    out
+}
+
+/// Whether the line is a marker of the end of the document or of the start of the next one (`---`, `...`).
+fn is_document_marker(line: &str) -> bool {
+    (line.starts_with("---") || line.starts_with("...")) && matches!(line.as_bytes().get(3), None | Some(b' ' | b'\t'))
+}
+
+/// The 0-based line after the last one of the entry of the top-level mapping at the index: its key, its value and
+/// what nests in it, up to the key of the next entry. Comments and blank lines at its end are not in it; they go
+/// with the next key. Unlike the indentation of the lines, this also takes the end of a flow collection or a quoted
+/// scalar which goes back to the column of the key (`timeout-minutes: {` and `}`).
+fn pair_end(lines: &[&str], pairs: &[(&Node, &Node)], idx: usize) -> usize {
+    let start = pairs[idx].0.line - 1;
+    let limit = match pairs.get(idx + 1) {
+        // A key which starts before this one is an alias of an earlier anchor (see `profile_value`)
+        Some((k, _)) if k.line - 1 > start => k.line - 1,
+        Some(_) => return ignore_target_end(lines, start),
+        None => (start + 1..lines.len()).find(|&j| is_document_marker(lines[j])).unwrap_or(lines.len()),
+    };
+    let mut end = limit.min(lines.len());
+    while end > start + 1 && {
+        let (c, b) = is_comment_or_blank(lines[end - 1]);
+        c || b
+    } {
+        end -= 1;
+    }
+    end
+}
+
+/// The comment at the end of the line, from the byte offset on, outside quoted scalars: the text from its `#`.
+fn line_comment(line: &str, from: usize) -> Option<&str> {
+    let b = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = from;
+    while i < b.len() {
+        let c = b[i];
+        match quote {
+            Some(q) => {
+                if q == b'"' && c == b'\\' {
+                    i += 1;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                b'#' if i == 0 || matches!(b[i - 1], b' ' | b'\t') => return Some(&line[i..]),
+                b'"' | b'\'' => quote = Some(c),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
 /// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
 pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
@@ -208,7 +285,17 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
         return Err("could not migrate the config: write its top-level mapping in block style".to_string());
     }
 
-    let lines: Vec<&str> = src.split('\n').collect();
+    let split = split_lines(src);
+    let lines: Vec<&str> = split.iter().map(|(l, _)| *l).collect();
+    // The line break of the lines the migration writes: the first one of the file
+    let nl = split.iter().map(|(_, b)| *b).find(|b| !b.is_empty()).unwrap_or("\n");
+    // The line numbers of the parser must index the lines
+    let in_range = |n: &Node| n.line >= 1 && lines.get(n.line - 1).is_some_and(|l| l.chars().count() >= n.column);
+    if !pairs.iter().all(|(k, _)| in_range(k)) {
+        return Err("could not migrate the config: its lines do not match its YAML".to_string());
+    }
+    // The column of the keys of the top-level mapping
+    let top_indent = " ".repeat(pairs.first().map_or(0, |(k, _)| k.column - 1));
     // What happens to each line: kept, dropped, or replaced
     let mut out: Vec<Option<String>> = lines.iter().map(|l| Some(l.to_string())).collect();
     let mut inserts: Vec<(usize, Vec<String>)> = Vec::new(); // lines to insert before the 0-based line
@@ -230,7 +317,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     let mut migrated: Vec<String> = Vec::new();
     let mut insert_at: Option<usize> = None;
     let mut comment: Vec<String> = Vec::new();
-    for (k, _) in &pairs {
+    for (idx, (k, _)) in pairs.iter().enumerate() {
         if !LEGACY_CONFIG_KEYS.contains(&k.value.as_str()) {
             continue;
         }
@@ -243,13 +330,14 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             comment.push(c.trim_start().to_string());
             out[i] = None;
         }
-        for o in out.iter_mut().take(ignore_target_end(&lines, l)).skip(l) {
+        for o in out.iter_mut().take(pair_end(&lines, &pairs, idx)).skip(l) {
             *o = None;
         }
         migrated.push(k.value.clone());
     }
 
-    let rules = pairs.iter().find(|(k, _)| k.value == "rules").copied();
+    let rules_idx = pairs.iter().position(|(k, _)| k.value == "rules");
+    let rules = rules_idx.map(|i| pairs[i]);
     let existing: Vec<String> = match rules {
         Some((_, v)) if v.kind == Kind::Mapping => {
             v.content.chunks(2).filter(|p| p.len() == 2).map(|p| p[0].value.clone()).collect()
@@ -269,9 +357,9 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     match rules {
         None if !entries.is_empty() => {
             let at = insert_at.unwrap_or(lines.len());
-            let mut block = comment.clone();
-            block.push("rules:".to_string());
-            block.extend(new_entries.iter().map(|e| format!("  {e}")));
+            let mut block: Vec<String> = comment.iter().map(|c| format!("{top_indent}{c}")).collect();
+            block.push(format!("{top_indent}rules:"));
+            block.extend(new_entries.iter().map(|e| format!("{top_indent}  {e}")));
             inserts.push((at, block));
         }
         None => {}
@@ -291,10 +379,17 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                 }
             } else if empty {
                 // "rules:", "rules: {}" or another value which is not a mapping: it becomes a block mapping
+                // The key ends at the colon before its value; a comment after the value stays
                 let line = lines[kl];
-                let colon = line.find(':').unwrap_or(line.len());
-                out[kl] = Some(format!("{}:", &line[..colon]));
-                for o in out.iter_mut().take(ignore_target_end(&lines, kl)).skip(kl + 1) {
+                let value_start = line.char_indices().nth(v.column - 1).map_or(line.len(), |(i, _)| i);
+                let colon = if v.line == k.line { line[..value_start].rfind(':') } else { None };
+                let colon = colon.unwrap_or_else(|| line.find(':').unwrap_or(line.len()));
+                let trailing = if v.line == k.line { line_comment(line, value_start) } else { None };
+                out[kl] = Some(match trailing {
+                    Some(c) => format!("{}: {c}", &line[..colon]),
+                    None => format!("{}:", &line[..colon]),
+                });
+                for o in out.iter_mut().take(pair_end(&lines, &pairs, rules_idx.unwrap_or_default())).skip(kl + 1) {
                     if o.as_deref().is_some_and(|l| !is_comment_or_blank(l).0 && !is_comment_or_blank(l).1) {
                         *o = None;
                     }
@@ -307,7 +402,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
                 // A block mapping: the entries go after its last one, at the column of its keys
                 let first = &v.content[0];
                 let indent = " ".repeat(first.column - 1);
-                let end = ignore_target_end(&lines, kl);
+                let end = pair_end(&lines, &pairs, rules_idx.unwrap_or_default());
                 inserts.push((end, new_entries.iter().map(|e| format!("{indent}{e}")).collect()));
                 if !comment.is_empty() {
                     let fl = first.line - 1;
@@ -339,25 +434,31 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
     }
 
     inserts.sort_by_key(|(at, _)| *at);
-    let mut result: Vec<String> = Vec::new();
+    // Each line with its line break; the lines the migration writes end with the one of the file
+    let mut result: Vec<(String, &str)> = Vec::new();
     let mut ins = inserts.into_iter().peekable();
     for (i, l) in out.into_iter().enumerate() {
         while let Some((_, block)) = ins.next_if(|(at, _)| *at == i) {
-            result.extend(block);
+            result.extend(block.into_iter().map(|l| (l, nl)));
         }
         if let Some(l) = l {
-            result.push(l);
+            result.push((l, split[i].1));
         }
     }
-    // After the last line; before the empty one after the last newline
-    let last = if src.ends_with('\n') { result.pop() } else { None };
+    // After the last line; before the empty one after the last line break
+    let ends_with_break = split.len() > 1 && lines.last() == Some(&"");
+    let last = if ends_with_break { result.pop() } else { None };
     for (_, block) in ins {
-        result.extend(block);
+        result.extend(block.into_iter().map(|l| (l, nl)));
     }
     result.extend(last);
-    let mut text = result.join("\n");
-    if !text.ends_with('\n') && src.ends_with('\n') {
-        text.push('\n');
+    let n = result.len();
+    let mut text = String::with_capacity(src.len());
+    for (i, (l, b)) in result.iter().enumerate() {
+        text.push_str(l);
+        if i + 1 < n {
+            text.push_str(if b.is_empty() { nl } else { b });
+        }
     }
     parse_config_inner(text.as_bytes()).map_err(|e| format!("the migrated config is invalid: {e}"))?;
     Ok((text, migrated))
@@ -520,6 +621,83 @@ paths:
             out,
             "rules: {\"unpinned-uses\": {level: warn}, # {\n  'missing-timeout': off, require-shell: error\n} # }\n"
         );
+    }
+
+    /// v2 encodes the document again, so the keys of a top-level mapping which is indented are taken
+    #[test]
+    fn indented_top_level_mapping() {
+        for (src, want) in [
+            (
+                "  require-shell: true\n  paths:\n    a.yaml:\n      ignore: [x]\n",
+                "  rules:\n    require-shell: error\n  paths:\n    a.yaml:\n      ignore: [x]\n",
+            ),
+            ("  # c\n  require-shell: true\n  paths: {}\n", "  # c\n  rules:\n    require-shell: error\n  paths: {}\n"),
+            (
+                "  require-shell: true\n  rules:\n    unpinned-uses: warn\n",
+                "  rules:\n    unpinned-uses: warn\n    require-shell: error\n",
+            ),
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(migrated, ["require-shell"], "{src:?}");
+            assert_eq!(out, want, "{src:?}");
+        }
+    }
+
+    /// A flow collection whose closing bracket is at the column of its key belongs to the key
+    #[test]
+    fn flow_values_which_end_at_the_column_of_their_key() {
+        for (src, want) in [
+            (
+                "require-shell: true\ntimeout-minutes: {\n  required: true,\n  max: 45\n}\npaths: {}\n",
+                "rules:\n  require-shell: error\n  missing-timeout: error\n  timeout-too-long: {level: error, max: 45}\npaths: {}\n",
+            ),
+            (
+                "timeout-minutes: {required: true,\n  max: 45\n}\n# end\n",
+                "rules:\n  missing-timeout: error\n  timeout-too-long: {level: error, max: 45}\n# end\n",
+            ),
+            (
+                "require-shell: true\nconfig-variables: [\n  A\n]\n",
+                "rules:\n  require-shell: error\nconfig-variables: [\n  A\n]\n",
+            ),
+        ] {
+            let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(out, want, "{src:?}");
+        }
+    }
+
+    /// The parser counts a lone `\r` as a line break too
+    #[test]
+    fn line_breaks() {
+        for (src, want) in [
+            ("require-shell: true\rpaths: {}\r", "rules:\r  require-shell: error\rpaths: {}\r"),
+            (
+                "# head\rrequire-shell: true\r\r# c\rtimeout-minutes:\r  max: 3\r",
+                "# head\r# c\rrules:\r  require-shell: error\r  timeout-too-long: {level: error, max: 3}\r",
+            ),
+            (
+                "require-shell: true\r\nrules:\r\n  unpinned-uses: warn\r\n",
+                "rules:\r\n  unpinned-uses: warn\r\n  require-shell: error\r\n",
+            ),
+            ("rules: {}\r\nrequire-shell: true", "rules:\r\n  require-shell: error"),
+        ] {
+            let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(out, want, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn empty_rules_keep_their_comment() {
+        for (src, want) in [
+            (
+                "rules: {} # keep this explanation\nrequire-shell: true\n",
+                "rules: # keep this explanation\n  require-shell: error\n",
+            ),
+            ("rules: ~ # why\nrequire-shell: true\n", "rules: # why\n  require-shell: error\n"),
+            ("rules: # why\nrequire-shell: true\n", "rules: # why\n  require-shell: error\n"),
+        ] {
+            let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(out, want, "{src:?}");
+        }
     }
 
     #[test]
