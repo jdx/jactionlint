@@ -185,7 +185,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   aochmann's and blablacar's, `gh run download <id> -n <name>` without `-D`) lands in the root of the workspace, over
   the files there, so a later command anywhere in the workspace that runs code, extracts an archive or reads a file
   into `$GITHUB_ENV` uses it (`bash run.sh`, `npm ci`, a local action, `cat pr_number.txt`), until a checkout at the
-  root without `clean: false` cleans the workspace. v2 takes the name of the artifact for its directory, so it missed
+  root without `clean: false` cleans the workspace. That checkout may fail before it cleans, so it does not count with
+  `continue-on-error`, and a later step that runs after a failure (`if: always()`) may still use the artifact. v2 takes the name of the artifact for its directory, so it missed
   `cat pr_number.txt` after a download of `pr` and reported only `pr/...`.
 - **Printed text is no check.** For `untrusted-artifact`, a step validates the data only where its script makes the
   check: the text of a check in a comment (`# grep -E ...`) or in the words of `echo`, `printf`, `:` or `true`

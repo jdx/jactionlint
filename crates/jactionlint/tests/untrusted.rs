@@ -812,6 +812,11 @@ fn an_artifact_in_the_root_of_the_workspace() {
         ),
         1
     );
+    // a checkout that may fail before it cleans: with continue-on-error, or for a step that runs after a failure
+    let checkout = "      - uses: actions/checkout@v4\n";
+    assert_eq!(action(dl, name, &format!("{checkout}        continue-on-error: true\n      - run: npm ci\n")), 1);
+    assert_eq!(action(dl, name, &format!("{checkout}      - if: always()\n        run: npm ci\n")), 1);
+    assert_eq!(action(dl, name, &format!("{checkout}      - if: success()\n        run: npm ci\n")), 0);
     // a download in the background may put the files back after the checkout, unless it is waited for before
     let bg = |steps: &str| {
         found(
@@ -822,7 +827,6 @@ fn an_artifact_in_the_root_of_the_workspace() {
         )
         .len()
     };
-    let checkout = "      - uses: actions/checkout@v4\n";
     assert_eq!(bg(&format!("{checkout}      - wait: dl\n      - run: npm ci\n")), 1);
     assert_eq!(bg(&format!("      - wait: dl\n{checkout}      - run: npm ci\n")), 0);
 

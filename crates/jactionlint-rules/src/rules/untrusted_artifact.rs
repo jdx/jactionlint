@@ -137,14 +137,20 @@ impl Pass for RuleUntrustedArtifact {
             let mut used = dl.end.and_then(|end| {
                 artifact_use(s, &dl, &default_wd, end, &|off| fates[i].blocks(end, off)).map(|how| (s, how))
             });
+            // a checkout cleaned the workspace, if it did not fail first
+            let mut cleaned = false;
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
                 if used.is_some() {
                     break;
                 }
+                if cleaned && !later.if_.as_ref().is_some_and(runs_after_failure) {
+                    continue; // it runs only after the checkout succeeded
+                }
                 // the files of the artifact are gone, unless a download in the background may still put them back
                 if dl.root && groups[j] == 0 && background_done_before(&steps, &groups, i, j) && cleans_workspace(later)
                 {
-                    break;
+                    cleaned = true;
+                    continue;
                 }
                 // the steps from here on may rely on a check that runs before them and stops the job when it fails.
                 // The steps of a parallel group run together: a check in a group does not hold back the steps beside
@@ -511,11 +517,18 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
 /// The step surely checks out the repository at the root of the workspace and cleans it, which removes the files
 /// that a download put there: `actions/checkout` without `path` (or with the root), without `clean: false`, without
 /// `if:` and not in the background. In a directory that is not a repository, it deletes what is there; in one, it
-/// runs `git clean -ffdx` and `git reset --hard`.
+/// runs `git clean -ffdx` and `git reset --hard`. It may fail before that (reading its inputs, finding git), so with
+/// `continue-on-error` the next steps may find the files, and a later step that runs after a failure (see
+/// [`runs_after_failure`]) may too.
 fn cleans_workspace(s: &Step) -> bool {
     let Some(Exec::Action(e)) = &s.exec else { return false };
     let Some(uses) = &e.uses else { return false };
-    if s.if_.is_some() || runs_in_background(s) || uses.contains_expression() || e.inputs_unknown() {
+    if s.if_.is_some()
+        || runs_in_background(s)
+        || s.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value)
+        || uses.contains_expression()
+        || e.inputs_unknown()
+    {
         return false;
     }
     let u = UsesRef::parse(&uses.value);
