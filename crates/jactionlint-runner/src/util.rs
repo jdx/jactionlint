@@ -271,55 +271,11 @@ pub(crate) fn leads_outside(e: &std::io::Error) -> bool {
 pub(crate) fn open_file_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
-        use std::collections::VecDeque;
-        let outside = || std::io::Error::other(LeadsOutside);
-        let mut stack = vec![BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?)];
-        let mut todo: VecDeque<OsString> = path_names(OsStr::new(rel)).map(OsStr::to_os_string).collect();
-        let mut hops = 0;
-        while let Some(name) = todo.pop_front() {
-            if name == ".." {
-                if stack.len() == 1 {
-                    return Err(outside());
-                }
-                stack.pop();
-                continue;
-            }
-            let Some(top) = stack.last() else { return Err(outside()) };
-            let last = todo.is_empty();
-            let flags = if last {
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK
-            } else {
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW
-            };
-            match open_at(Some(&top.0), &name, flags, 0) {
-                Ok(fd) if last => {
-                    let f = std::fs::File::from(fd);
-                    if !f.metadata()?.is_file() {
-                        return Err(std::io::Error::other("not a regular file"));
-                    }
-                    return Ok(f);
-                }
-                Ok(fd) => stack.push(BeneathDir(fd)),
-                Err(e) => {
-                    // ELOOP (ENOTDIR with O_DIRECTORY, EMLINK on FreeBSD) for a link: its target is walked in its place
-                    let Some(target) = top.read_link(&name) else { return Err(e) };
-                    hops += 1;
-                    if hops > 40 {
-                        return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
-                    }
-                    if target.as_bytes().starts_with(b"/") {
-                        return Err(outside());
-                    }
-                    for n in target.as_bytes().split(|b| *b == b'/').rev() {
-                        if !n.is_empty() && n != b"." {
-                            todo.push_front(OsStr::from_bytes(n).to_os_string());
-                        }
-                    }
-                }
-            }
+        let f = std::fs::File::from(walk_beneath(root, rel, false)?);
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
         }
-        // `rel` names `root` or a directory under it
-        Err(std::io::Error::other("not a regular file"))
+        Ok(f)
     }
     #[cfg(not(unix))]
     {
@@ -333,6 +289,66 @@ pub(crate) fn open_file_beneath(root: &str, rel: &str) -> std::io::Result<std::f
             return Err(std::io::Error::other("not a regular file"));
         }
         Ok(f)
+    }
+}
+
+/// The directory at `rel` (a `/`-separated path; `.` or "" is `root`) under `root`, walked as [`open_file_beneath`]
+/// walks a path: a link on the way, the last name included, is followed only while it stays under `root`, and one
+/// that leads out is refused with [`LeadsOutside`].
+#[cfg(unix)]
+pub(crate) fn open_dir_beneath(root: &str, rel: &str) -> std::io::Result<BeneathDir> {
+    walk_beneath(root, rel, true).map(BeneathDir)
+}
+
+/// The walk of [`open_file_beneath`] and [`open_dir_beneath`]: the last name is opened as a file (without blocking on
+/// a named pipe; the caller checks what it is) or, with `dir`, as a directory.
+#[cfg(unix)]
+fn walk_beneath(root: &str, rel: &str, dir: bool) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::collections::VecDeque;
+    let outside = || std::io::Error::other(LeadsOutside);
+    let mut stack = vec![BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?)];
+    let mut todo: VecDeque<OsString> = path_names(OsStr::new(rel)).map(OsStr::to_os_string).collect();
+    let mut hops = 0;
+    while let Some(name) = todo.pop_front() {
+        if name == ".." {
+            if stack.len() == 1 {
+                return Err(outside());
+            }
+            stack.pop();
+            continue;
+        }
+        let Some(top) = stack.last() else { return Err(outside()) };
+        let last = todo.is_empty() && !dir;
+        let flags = if last {
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK
+        } else {
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW
+        };
+        match open_at(Some(&top.0), &name, flags, 0) {
+            Ok(fd) if last => return Ok(fd),
+            Ok(fd) => stack.push(BeneathDir(fd)),
+            Err(e) => {
+                // ELOOP (ENOTDIR with O_DIRECTORY, EMLINK on FreeBSD) for a link: its target is walked in its place
+                let Some(target) = top.read_link(&name) else { return Err(e) };
+                hops += 1;
+                if hops > 40 {
+                    return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+                }
+                if target.as_bytes().starts_with(b"/") {
+                    return Err(outside());
+                }
+                for n in target.as_bytes().split(|b| *b == b'/').rev() {
+                    if !n.is_empty() && n != b"." {
+                        todo.push_front(OsStr::from_bytes(n).to_os_string());
+                    }
+                }
+            }
+        }
+    }
+    // `rel` names `root` or a directory under it
+    match stack.pop() {
+        Some(d) if dir => Ok(d.0),
+        _ => Err(std::io::Error::other("not a regular file")),
     }
 }
 
@@ -759,6 +775,47 @@ impl BeneathDir {
             // the target may have been cut: read it again with room for more
             buf.resize(buf.len() * 2, 0);
         }
+    }
+
+    /// Copies the tree of the directory into `dst`, an empty directory: directories, regular files (with their
+    /// permission bits) and links, as links whose targets are not followed; named pipes, sockets and devices are left
+    /// out. Every name is opened from the handle of its directory without following a link, so a link that a step
+    /// puts in the place of a directory or a file while the copy runs fails the copy (or is copied as a link) instead
+    /// of having the runner read what it leads to, and a named pipe does not block it. The levels of the tree are a
+    /// work list and not calls, so a tree deeper than the stack does not abort the runner.
+    pub(crate) fn copy_tree_into(&self, dst: &BeneathDir) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let level = |src: BeneathDir, dst: BeneathDir| -> std::io::Result<_> {
+            let ents = src.entries()?.into_iter();
+            Ok((src, dst, ents))
+        };
+        let mut stack = vec![level(BeneathDir(self.0.try_clone()?), BeneathDir(dst.0.try_clone()?))?];
+        while let Some((src, dst, ents)) = stack.last_mut() {
+            let Some((name, kind)) = ents.next() else {
+                stack.pop();
+                continue;
+            };
+            match kind {
+                EntryKind::Dir => {
+                    let sub = src.open_dir(&name)?;
+                    let out = dst.subdir(&name, true)?;
+                    let next = level(sub, out)?;
+                    stack.push(next);
+                }
+                EntryKind::File => {
+                    let mut input = src.open_file(&name)?;
+                    let mode = input.metadata()?.permissions().mode() & 0o777;
+                    let mut out = dst.create_file(&name, mode, true)?;
+                    std::io::copy(&mut input, &mut out)?;
+                }
+                EntryKind::Other => {
+                    if let Some(target) = src.read_link(&name) {
+                        dst.symlink(target, &name)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Makes the link `name` in the directory, which leads to `target`.

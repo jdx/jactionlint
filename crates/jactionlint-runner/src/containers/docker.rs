@@ -72,20 +72,23 @@ impl JobRun {
             if !in_dir(&ra.dir, &dockerfile) {
                 return failf(format!("the Dockerfile {} is outside the action", meta.image));
             }
-            if ra.local
-                && let Err(err) = open_local_dockerfile(&self.work, &dockerfile)
-            {
-                return failf(err);
-            }
+            let (build_file, build_dir, stage) = match build_inputs(&self.rd.root, &self.work, ra, &dockerfile) {
+                Ok(x) => x,
+                Err(err) => return failf(err),
+            };
             let sum = Sha256::digest(format!("{dockerfile}|{}|{}", ra.sha, cfg.platform).as_bytes());
             image = format!("jactionlint-action:{}", sum[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
             say(&format!("building the image of {}", ra.spec));
-            let mut args: Vec<&str> = vec!["build", "-q", "-t", &image, "-f", &dockerfile];
+            let mut args: Vec<&str> = vec!["build", "-q", "-t", &image, "-f", &build_file];
             if !cfg.platform.is_empty() {
                 args.extend(["--platform", &cfg.platform]);
             }
-            args.push(&ra.dir);
-            if let Err(err) = eng.output(ctx, &args) {
+            args.push(&build_dir);
+            let built = eng.output(ctx, &args);
+            if let Some(s) = &stage {
+                let _ = crate::util::remove_tree(s);
+            }
+            if let Err(err) = built {
                 return failf(err);
             }
         } else {
@@ -261,6 +264,79 @@ fn open_local_dockerfile(work: &str, dockerfile: &str) -> Result<std::fs::File, 
     })
 }
 
+/// The Dockerfile and the directory that `docker build` is given for the action `ra`, whose Dockerfile is
+/// `dockerfile`, and the directory of copies to remove after the build. The engine's client reads them as the user,
+/// outside the sandbox: those of a local action, which a step can change while the job runs, are checked
+/// ([`open_local_dockerfile`]) and copied under `into` ([`stage_local_build`]); a downloaded action, which no step
+/// can write, is built where it is.
+fn build_inputs(
+    into: &str,
+    work: &str,
+    ra: &ResolvedAction,
+    dockerfile: &str,
+) -> Result<(String, String, Option<String>), String> {
+    if !ra.local {
+        return Ok((dockerfile.to_string(), ra.dir.clone(), None));
+    }
+    let f = open_local_dockerfile(work, dockerfile)?;
+    Ok(match stage_local_build(into, work, &ra.dir, f)? {
+        Some(s) => (join2(&s, "Dockerfile"), join2(&s, "context"), Some(s)),
+        None => (dockerfile.to_string(), ra.dir.clone(), None),
+    })
+}
+
+/// Copies what the build of a local action reads into a new directory under `into`, a directory of the runner that
+/// no step can write: `Dockerfile`, the contents of `dockerfile` (the file that [`open_local_dockerfile`] opened), and
+/// `context`, the tree of the action's directory `dir`. The directory is opened from the workspace `work` as the
+/// Dockerfile is, a link on its way followed only while it stays inside, and its tree is copied one name at a time
+/// without following a link ([`crate::util::BeneathDir::copy_tree_into`]). The engine's client is then given the
+/// copies, which a step cannot replace by a link to a file or a directory of this machine between the check and the
+/// build. The new directory is returned, for the caller to remove after the build. v2 passes the paths in the
+/// workspace.
+#[cfg(unix)]
+fn stage_local_build(
+    into: &str,
+    work: &str,
+    dir: &str,
+    mut dockerfile: std::fs::File,
+) -> Result<Option<String>, String> {
+    use crate::util::{BeneathDir, leads_outside, path_error};
+    let src = crate::util::rel(work, dir)
+        .map_or(Err(std::io::Error::other(crate::util::LeadsOutside)), |r| crate::util::open_dir_beneath(work, &r))
+        .map_err(|e| {
+            if leads_outside(&e) {
+                format!("the directory {dir} of the action resolves outside the workspace (a symlink?)")
+            } else {
+                path_error("open", dir, &e)
+            }
+        })?;
+    let root = BeneathDir::open(into, "", false).map_err(|e| path_error("open", into, &e))?;
+    let name = root.make_temp_dir("docker-build-").map_err(|e| path_error("mkdir", into, &e))?;
+    let stage = join2(into, &name);
+    let copied = (|| -> std::io::Result<()> {
+        let d = root.open_dir(&name)?;
+        std::io::copy(&mut dockerfile, &mut d.create_file("Dockerfile", 0o644, true)?)?;
+        d.make_dir("context")?;
+        src.copy_tree_into(&d.open_dir("context")?)
+    })();
+    if let Err(e) = copied {
+        let _ = crate::util::remove_tree(&stage);
+        return Err(format!("cannot copy {dir} for the build of its image: {}", crate::util::os_text(&e)));
+    }
+    Ok(Some(stage))
+}
+
+/// Where steps do not run, the build reads the action as it is.
+#[cfg(not(unix))]
+fn stage_local_build(
+    _into: &str,
+    _work: &str,
+    _dir: &str,
+    _dockerfile: std::fs::File,
+) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     /// A named pipe that a step put in the place of the Dockerfile of a local action fails the check, without
@@ -289,5 +365,59 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", &df).unwrap();
         let err = super::open_local_dockerfile(&work, &df).unwrap_err();
         assert!(err.contains("resolves outside the workspace"), "{err}");
+    }
+
+    /// The build of a local action reads copies that the runner made from what it checked, in a directory of its own:
+    /// a step that afterwards replaces the Dockerfile, a directory of the action or the action itself by a link to
+    /// a file or a directory of this machine does not have the engine's client read it. Links inside the action are
+    /// copied as links, named pipes are left out, and a directory of the action that leads out of the workspace is
+    /// refused.
+    #[test]
+    fn local_build_reads_copies() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let t = crate::fetch::tests::TempDir::new();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let (work, act, runner, secret) =
+            (t.0.join("work"), t.0.join("work/act"), t.0.join("runner"), t.0.join("secret"));
+        for d in [&act.join("sub"), &runner, &secret] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(secret.join("id_rsa"), "SECRET\n").unwrap();
+        std::fs::write(act.join("Dockerfile"), "FROM scratch\nCOPY sub/run.sh /\n").unwrap();
+        std::fs::write(act.join("sub/run.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(act.join("sub/run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("sub/run.sh", act.join("entry")).unwrap();
+        let fifo = std::ffi::CString::new(s(&act.join("pipe"))).unwrap();
+        // SAFETY: a valid C string
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let ra = crate::action::ResolvedAction { dir: s(&act), local: true, ..Default::default() };
+        let (w, df) = (s(&work), s(&act.join("Dockerfile")));
+        let (file, dir, stage) = super::build_inputs(&s(&runner), &w, &ra, &df).unwrap();
+        // a background step swaps the Dockerfile and a directory of the action for links out
+        std::fs::remove_file(act.join("Dockerfile")).unwrap();
+        symlink(secret.join("id_rsa"), act.join("Dockerfile")).unwrap();
+        std::fs::remove_dir_all(act.join("sub")).unwrap();
+        symlink(&secret, act.join("sub")).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "FROM scratch\nCOPY sub/run.sh /\n");
+        let d = std::path::Path::new(&dir);
+        assert_eq!(std::fs::read_to_string(d.join("Dockerfile")).unwrap(), "FROM scratch\nCOPY sub/run.sh /\n");
+        assert_eq!(std::fs::read_to_string(d.join("sub/run.sh")).unwrap(), "#!/bin/sh\n");
+        assert_eq!(std::fs::metadata(d.join("sub/run.sh")).unwrap().permissions().mode() & 0o111, 0o111);
+        assert!(std::fs::symlink_metadata(d.join("sub")).unwrap().is_dir(), "the copy of sub is not a directory");
+        assert!(!d.join("sub/id_rsa").exists(), "the copy holds a file of the linked directory");
+        assert_eq!(std::fs::read_link(d.join("entry")).unwrap(), std::path::Path::new("sub/run.sh"));
+        assert!(std::fs::symlink_metadata(d.join("pipe")).is_err(), "the named pipe was copied");
+        let stage = stage.expect("no copies were made");
+        assert!(file.starts_with(&stage) && dir.starts_with(&stage), "{file} {dir} {stage}");
+        assert!(stage.starts_with(&s(&runner)), "{stage}");
+        crate::util::remove_tree(&stage).unwrap();
+        // an action directory that a step made a link out of the workspace is not copied
+        std::fs::write(secret.join("Dockerfile"), "FROM scratch\n").unwrap();
+        std::fs::rename(&act, t.0.join("old")).unwrap();
+        symlink(&secret, &act).unwrap();
+        let f = std::fs::File::open(secret.join("Dockerfile")).unwrap();
+        let err = super::stage_local_build(&s(&runner), &w, &s(&act), f).unwrap_err();
+        assert!(err.contains("resolves outside the workspace"), "{err}");
+        assert_eq!(std::fs::read_dir(&runner).unwrap().count(), 0, "copies were left behind");
     }
 }

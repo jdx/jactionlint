@@ -883,6 +883,13 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - A `Dockerfile` of a local action that cannot be opened as above, such as a named pipe that a step put in its place
   or a missing file, fails the step before the build. v2 starts the build, whose client then waits on the pipe
   outside the step's timeout.
+- The image of a local action is built from copies that the runner makes in the job's own directory, outside what
+  steps can write: the `Dockerfile` from the file it checked, and the action's directory one name at a time without
+  following a link (links are copied as links; named pipes, sockets and devices are left out). The engine's client,
+  which runs as the user outside the sandbox, is given the copies. v2 gives it the paths in the workspace, so a
+  `background: true` step could swap the `Dockerfile` or the action's directory for a link to a file or a directory of
+  this machine between the check and the build, and have it sent to the builder. The copy costs a copy of the whole
+  workspace for a Docker action at the root of the repository (`uses: ./`).
 - The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
   `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
   new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
