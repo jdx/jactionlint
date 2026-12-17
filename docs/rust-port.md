@@ -241,7 +241,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
-| 13. `jactionlint run` | `internal/runner` | 10,700 | |
+| 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
@@ -283,6 +283,85 @@ When the Go code is deleted, `TestRustData` goes with it, and:
   "Generated" header.
 - `facts_schema.json` becomes the source of the schema; a test already checks that schema/jactionlint-facts.json is
   the same document and that the types match it.
+
+## `jactionlint run`
+
+The packages that `internal/runner` is built on are ported ahead of it, because they do not need the linter:
+
+| Go | Rust |
+| --- | --- |
+| `internal/runner/eval` | `jactionlint_expr::eval`: the evaluation of expressions belongs with them. `tests/eval_differential.rs` compares it with v2 on 1,429 expressions and templates (every `${{ }}` of testdata and edge cases of coercion, numbers and JSON), which `TestRustEvalCorpus` (`internal/runner/eval/rust_eval_test.go`) writes with `JACTIONLINT_UPDATE_RUST_EVAL=1` |
+| `internal/runner/cache` | `jactionlint_runner::cache`. `real_actions_cache` runs `@actions/cache` against it when `JACTIONLINT_ACTIONS_CACHE_DIRS` names installs of it, as `TestRealActionsCache` does |
+| `internal/sandbox` | `jactionlint_runner::sandbox`, with `#[cfg]` where Go has build tags. The escape suite is `tests/sandbox_escape`, a test without libtest, because the sandbox starts the test binary again as its helper |
+| `context.Context` | `jactionlint_runner::ctx::Context`, the cancellation that `sandbox::run` takes |
+| `internal/toolcmd` | not ported: only the Go scripts `fix-corpus` and `zizmor-diff` use it, and it goes with them |
+
+What the runner will call:
+
+- `eval::Env { contexts, status, hash_files }` with `eval`, `interpolate`, `value_of` (Go's `Value`), `condition`,
+  `can_eval`, and `has_expr`, `string_contexts`, `refs`, `to_string`, `to_number`, `format_number`, `truthy`,
+  `from_json`. Go's `Normalize` has no counterpart: values are built with the `From` impls of `eval::Value` (numbers,
+  strings, vectors and maps of them) or read with `from_json`. `Value` drops, decodes and encodes values without a
+  call per level, so the 10,000 levels that `fromJSON` takes fit any stack; because it implements `Drop`, a match
+  takes its arrays and objects by reference (`Value::Array(ref a)`) and clones the `Arc`.
+- `cache::Store::open` (and its `max_bytes`, `ttl`, `read_only`), `Service::new(store, scopes)` with `env()` for the
+  step and `close()`, `lock_dir`, and `CacheError::Exists`.
+- `sandbox::default_policy(&Options)`, `path_dirs`, `scrub_env`, `DEFAULT_PASS_ENV`, `is_dangerous_env`,
+  `available`, `describe`, `run` and `run_unrestricted` with an `Io`, `RunError::Setup`, `Net`, `POLICY_VERSION`.
+- `sandbox::maybe_helper()`, first in `main` of the `jactionlint` binary. Go runs the helper from an `init`
+  function; Rust has none, and without the call the sandbox cannot start on Linux.
+
+Differences from v2, on purpose or unavoidable:
+
+- eval: an `eval::Value` is a value, not a Go `any`, so a filter (`a.*.b`) that ends an expression is a plain
+  array; where v2 prints `null` for it (an empty filter of nothing, or one with a non-finite number), so does the
+  port. `toUpper` of the few Greek letters that Go maps to one letter and Rust to two differs.
+- cache: the index writes its times in UTC (v2 writes the local zone; both read both). On Windows a time keeps 100 ns
+  precision, the precision of a `SystemTime` there, so the last two digits of a time v2 wrote are dropped. The
+  service runs on tiny_http instead of net/http: no header timeout, a request for several ranges gets the whole file, and there
+  are no conditional requests (`@actions/cache` uses none of them). JSON bodies do not escape `<`, `>` and `&`. The
+  texts of I/O errors are Rust's, and the JSON part of the message about a damaged index is serde's.
+- cache: the URLs of blobs are signed with a key of their own, which no step sees. v2 signs them with the runtime
+  token that every step has, so a step can sign the download of any entry, also of a branch that a lookup skips.
+- cache: the store deletes the archives of the entries that a save, a removal or a prune drops only once the index
+  without them is written, makes an upload pending only once the index with its ID is written, and puts a
+  committed upload back when its index cannot be written. v2 does these first, so an index that cannot be written
+  (a full disk) loses archives that it still names, blocks the key of the failed reservation until the run ends,
+  and loses the upload that the client would commit again.
+- cache: the archive of an entry is named by a hash of its scope, key and version, each with its length, and of its
+  ID. v2 hashes the three joined by NUL, so two keys and versions that contain NUL (`a`, `b\0c` and `a\0b`, `c`)
+  share an archive, and a restore of the first gets the second. An archive that two entries of an index of v2 name
+  is deleted only with the last of them.
+- cache: an archive larger than the whole cache (`max_bytes`) is refused before anything is evicted. v2 saves it,
+  evicts every entry with it, and reports the save as a success.
+- cache: a v1 upload commits only when its chunks wrote every byte of it, through `POST` of `caches/<id>` or
+  through `FinalizeCacheEntryUpload`, and a chunk does not create again the file of an upload that `cache prune`
+  removed after an earlier chunk. v2 checks only the length of the file, so a missing chunk, one whose body was
+  shorter than its `Content-Range`, or a file pruned between two chunks, saves an archive with zeros in it.
+- cache: Put Block List assembles the blocks in a file of its own, which replaces the upload only when every block is
+  in it, as a block list that Azure refuses leaves the blob as it was. v2 assembles in the upload itself, so a list
+  with a missing block leaves a part of the archive, or truncates a complete one, for the commit to save.
+- cache: the file of a block (Put Block) is named by the SHA-256 of its ID. v2 names it with `url.PathEscape` of the
+  ID, which keeps `:`, so on Windows an ID such as `C:Cargo.toml` writes outside the cache, and Put Block List reads
+  such a file into the archive.
+- cache: on Windows, the store locks its directory with `LockFileEx`, as it does with `flock` on Unix. v2 takes no
+  lock there, so two runs that share a store can rewrite its index at once and hand out the same upload ID.
+- cache: a v1 chunk or commit (`PATCH` and `POST` of `caches/<id>`) is refused, as an unknown upload, when the
+  upload is of another scope than the one the service saves to. v2 finds the upload by its ID alone, so with two
+  services that share a store, the token of one could change or commit what the other is saving.
+- sandbox: an unknown network mode can only come from a serialized policy, because `Net` is an enum; the texts of
+  JSON errors in a policy are serde's. `Io` takes `Arc<Mutex<dyn Write>>` writers; the same `Arc` for stdout and
+  stderr shares one pipe, as the same `io.Writer` does in Go.
+- sandbox: when the command exits, what it left in its process group is killed before the copying of its output ends.
+  v2 kills it after `exec.Cmd.Wait`, which waits for that copying, so a background process that keeps the output
+  open holds up the step until it exits or the context ends.
+- sandbox: once the command has exited, the copying of its input (`Io.stdin`) is not waited for; an error of the
+  input that came before is reported, one that comes later is not. `exec.Cmd.Wait` waits for it when the input is
+  not an `*os.File`, so an input that never ends (a pipe whose writer stays open) holds up the step for good, past
+  any deadline. `Io.stdin` is a reader, never passed to the command as a file, so this covers pipes too.
+- sandbox: with `--net=proxy`, the seccomp filter of Linux allows only TCP sockets on IPv4 and IPv6: a stream
+  socket with the protocol 0 or `IPPROTO_TCP`. v2 refuses datagram and raw sockets only, so a step could open an
+  SCTP, MPTCP or DCCP socket, whose connections Landlock does not restrict, and reach any host past the proxy.
 
 ## Decisions
 

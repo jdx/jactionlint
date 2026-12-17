@@ -340,7 +340,7 @@ fn underscore_ok(s: &str) -> bool {
 /// When two candidates are equally close to `f`, Go (`ryuFtoaShortest`) takes the one with the even last digit, while
 /// Rust rounds up: 1000000000000000.25 is `1.0000000000000002e+15` in Go and `...03e+15` in Rust. The exact digits of
 /// `f` show such a tie, and the even neighbour is taken when it reads back as `f` too.
-fn shortest_digits(f: f64) -> (String, i64) {
+pub fn shortest_digits(f: f64) -> (String, i64) {
     let split = |e: &str| {
         let (mant, exp) = e.split_once('e').unwrap_or((e, "0"));
         (mant.chars().filter(char::is_ascii_digit).collect::<String>(), exp.parse::<i64>().unwrap_or(0))

@@ -25,6 +25,7 @@
 //! event_payload.go (see [`payload_of_webhook_events`]).
 
 mod ast;
+pub mod eval;
 mod json;
 mod lexer;
 mod parser;
