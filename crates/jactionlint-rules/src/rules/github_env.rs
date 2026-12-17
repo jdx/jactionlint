@@ -139,7 +139,9 @@ fn check_lines(base: &mut RuleBase, f: &mut Flow<'_>, run: &ExecRun) {
         }
         let (m0, g) = (m.get(0).unwrap(), m.get(1).unwrap());
         let dest = format!("$GITHUB_{}", g.as_str().to_ascii_uppercase());
-        let d = judge_line(f, &shell, &r.value, &format!("{}{}", &line[..m0.start()], &line[m0.end()..]));
+        // only what the script does before the write can change the value it writes
+        let before = &r.value[..off + m0.start()];
+        let d = judge_line(f, &shell, before, &format!("{}{}", &line[..m0.start()], &line[m0.end()..]));
         let mut start = origin.map(i + 1, m0.start() + 1);
         let mut end = origin.map(i + 1, m0.end() + 1);
         if let Some((l, c)) = r.value_at(off + m0.start()) {
@@ -155,15 +157,16 @@ fn check_lines(base: &mut RuleBase, f: &mut Flow<'_>, run: &ExecRun) {
 /// `judgeLine`: judges what a line of pwsh or cmd writes: the line is a literal when it has no variable, no
 /// subexpression and no expression apart from the file it writes to. A variable of the environment (`$env:NAME`,
 /// `%NAME%`) whose value in the workflow is an outsider's input makes the line untrusted, unless the script sets or
-/// checks the variable; any other variable leaves it unknown.
-fn judge_line(f: &mut Flow<'_>, shell: &str, script: &str, rest: &str) -> Data {
+/// checks the variable before the write (`before`: the script up to the file the line names); any other variable
+/// leaves it unknown.
+fn judge_line(f: &mut Flow<'_>, shell: &str, before: &str, rest: &str) -> Data {
     let mut d = f.judge_expr_list(&exprs_in(rest), 0);
     if d.is_untrusted() {
         return d;
     }
     let refs = if shell == "cmd" { cmd_env_refs(rest) } else { pwsh_env_refs(rest) };
     for name in refs {
-        if !env_var_changed(shell, script, &name) {
+        if !env_var_changed(shell, before, &name) {
             let ed = f.judge_initial(&name, 0);
             if ed.is_untrusted() {
                 return ed;

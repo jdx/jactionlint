@@ -373,9 +373,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Variables of the environment in pwsh and cmd.** For `github-env`, a line of `pwsh`, `powershell` or `cmd` that
   writes `$env:NAME`, `${env:NAME}` or `%NAME%` to `$GITHUB_ENV` or `$GITHUB_PATH` is judged by the `env:` value of
   the variable, so one that holds an outsider's input (`${{ github.event.comment.body }}`) is reported whatever the
-  trigger, as for bash. A variable the script sets or checks with a pattern, or one in single quotes or escaped,
-  stays a value that is not a literal. v2 took every variable of these shells for a value that is not a literal,
-  which only `pull_request_target` and `workflow_run` report.
+  trigger, as for bash. A variable the script sets or checks with a pattern before the write, or one in single quotes
+  or escaped, stays a value that is not a literal. v2 took every variable of these shells for a value that is not a
+  literal, which only `pull_request_target` and `workflow_run` report.
 - **errexit at a bare test.** For the rules that follow a value through a bash script (`github-env`,
   `command-injection`, `argument-injection`, `output-clobbering`), a bare test such as `[[ "$V" =~ ^[a-z]+$ ]]`
   stops the script only when errexit is on where it runs: the last `set` before it that names the option decides

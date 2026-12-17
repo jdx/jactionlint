@@ -850,6 +850,21 @@ fn github_env_windows_env_vars() {
         ("cmd escaped percent", "cmd", "echo X=%%BODY%%>>%GITHUB_ENV%", 0),
         ("cmd set before", "cmd", "set BODY=x\necho X=%BODY%>>%GITHUB_ENV%", 0),
         ("cmd compared", "cmd", "if \"%BODY%\"==\"yes\" echo X=1>>%GITHUB_ENV%", 0),
+        ("pwsh set after", "pwsh", "\"X=$env:BODY\" >> $env:GITHUB_ENV\n$env:BODY = 'safe'", 1),
+        (
+            "pwsh checked after",
+            "pwsh",
+            "\"X=$env:BODY\" >> $env:GITHUB_ENV\nif ($env:BODY -notmatch '^[a-z]+$') { exit 1 }",
+            1,
+        ),
+        ("pwsh set after on the same line", "pwsh", "\"X=$env:BODY\" >> $env:GITHUB_ENV; $env:BODY = 'safe'", 1),
+        (
+            "pwsh checked earlier on the same line",
+            "pwsh",
+            "if ($env:BODY -match '^[a-z]+$') { \"X=$env:BODY\" >> $env:GITHUB_ENV }",
+            0,
+        ),
+        ("cmd set after", "cmd", "echo X=%BODY%>>%GITHUB_ENV%\nset BODY=x", 1),
     ];
     let mut failed = Vec::new();
     for (what, shell, script, want) in tests {
