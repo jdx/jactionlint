@@ -379,7 +379,8 @@ impl Engine {
                 started[i] = true;
                 running += 1;
                 let (e, ctx, pj, tx) = (self.clone(), ctx.clone(), pj.clone(), tx.clone());
-                std::thread::spawn(move || {
+                // A job reads YAML (local actions, called workflows) with the stack of the main thread of the command
+                jactionlint_core::stack::spawn(move || {
                     let res = e.run_job(&ctx, &pj);
                     let _ = tx.send((i, res));
                 });
@@ -563,7 +564,7 @@ impl Engine {
                 }
             };
             if concurrent {
-                handles.push(std::thread::spawn(run));
+                handles.push(jactionlint_core::stack::spawn(run));
             } else {
                 run();
             }

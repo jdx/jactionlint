@@ -66,7 +66,7 @@ impl JobRun {
         }
         let jr = self.clone();
         let (b2, step, ex) = (b.clone(), step.clone(), ex.clone());
-        std::thread::spawn(move || {
+        jactionlint_core::stack::spawn(move || {
             let lines = b2.lines.clone();
             let emit: Emit = Arc::new(move |l: &str| lock(&lines).push(l.to_string()));
             let r = jr.exec_run(&n, &step, &ex, &ev, emit, &ctx);
