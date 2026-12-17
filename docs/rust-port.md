@@ -210,8 +210,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and not for a command in a
   later stage of the pipeline of the check, which runs beside it whatever its outcome (`grep -Eq ... f | bash
   payload/run.sh`; the output of that pipeline is still what the check lets through, `grep -E ... f | head -n 1 >>
-  "$GITHUB_ENV"`, but not what such a stage reads on its own, `grep -qE ... f | cat f >> "$GITHUB_OUTPUT"`). v2 looks
-  only at the steps after the download, and skips a step that validates, so it missed both.
+  "$GITHUB_ENV"`, but not what such a stage reads on its own, `grep -qE ... f | cat f >> "$GITHUB_OUTPUT"` or `cat <
+  f`). v2 looks only at the steps after the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the

@@ -657,28 +657,36 @@ fn artifact_use(
     for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
         // a write that a check holds back, or the output of a pipeline that a check in an earlier stage filters
         // (`grep -E ... f | head -n 1 >> "$GITHUB_ENV"`); but a later stage of that pipeline runs beside the check
-        // whatever its outcome, so what it reads on its own is not filtered (`grep -qE ... f | cat f >> ...`)
+        // whatever its outcome, so what it reads on its own is not filtered (`grep -qE ... f | cat f >> ...`, `cat
+        // < f`), unlike what it reads from the pipe
         let held = !output_counts(w.redirect.loc.offset);
         let writes = || Some(format!("writes its content to ${}", w.var));
-        for &p in w.producers.iter().filter(|&&p| {
-            let off = script.commands[p].loc.offset;
-            off >= from && (!held || (counts(off) && !output_counts(off)))
-        }) {
+        let own: Vec<usize> = w
+            .producers
+            .iter()
+            .copied()
+            .filter(|&p| {
+                let off = script.commands[p].loc.offset;
+                off >= from && (!held || (counts(off) && !output_counts(off)))
+            })
+            .collect();
+        for &p in &own {
             if reads(p) || script.commands[p].words.iter().any(|word| word.subs.iter().any(|&sub| reads(sub))) {
                 return writes();
             }
         }
-        if held {
-            continue;
-        }
         // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV. The places of a redirect are those of its command, or of
-        // the commands of its group; one attached to neither may be anywhere in the script
+        // the commands of its group; one attached to neither may be anywhere in the script. A held write takes only
+        // the redirects of the stages that read on their own
         for r in &script.redirects {
             if r.op != "<" || !counts(r.loc.offset) {
                 continue;
             }
             let Some(t) = &r.target else { continue };
             let cmds: Vec<usize> = r.cmd.into_iter().chain(r.inner.iter().copied()).collect();
+            if held && !cmds.iter().any(|k| own.contains(k)) {
+                continue;
+            }
             let places: Vec<&(bool, ScriptDir)> =
                 if cmds.is_empty() { at.iter().collect() } else { cmds.iter().map(|&k| &at[k]).collect() };
             let relative = !t.value.starts_with('/') && !t.value.starts_with('~') && !t.dynamic();
