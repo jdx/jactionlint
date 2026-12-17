@@ -1002,4 +1002,15 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check("grep -E '^[0-9]+$' payload/id | head -n 1 >> \"$GITHUB_ENV\""), 0);
     assert_eq!(check("grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh"), 1);
     assert_eq!(check("set -o pipefail\ngrep -Eq '^[0-9]+$' payload/id | tar -xf payload/a.tar"), 1);
+    // a check in a function holds back what runs after it in the function, or after the call in the statement of the
+    // call, not what runs before the call or after a check that lets the script go on
+    let func = "check() { sha256sum -c payload/sums; }";
+    assert_eq!(check(&format!("{func}\nbash payload/run.sh\ncheck")), 1);
+    assert_eq!(check(&format!("{func}\nbash payload/run.sh && check")), 1);
+    assert_eq!(check(&format!("{func}\ncheck && bash payload/run.sh")), 0);
+    assert_eq!(check(&format!("{func}\ncheck\nbash payload/run.sh")), 0);
+    assert_eq!(check("check() { sha256sum -c payload/sums || true; bash payload/run.sh; }\ncheck"), 1);
+    assert_eq!(check("check() { sha256sum -c payload/sums && bash payload/run.sh; }\ncheck || true"), 0);
+    assert_eq!(check("check() { grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh; }\ncheck"), 1);
+    assert_eq!(check("get() { echo \"ID=$(grep -E '^[0-9]+$' payload/id)\" >> \"$GITHUB_ENV\"; }\nget"), 0);
 }

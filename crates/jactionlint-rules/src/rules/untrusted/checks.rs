@@ -34,12 +34,13 @@ struct Fate {
     stops: bool,
     /// For each state of the options at the check, for each outcome, the ranges of the script that do not run.
     skipped: Vec<[Vec<(usize, usize)>; 2]>,
-    /// The end of the statement the check is in, in the innermost list of statements that is not a substitution. A
-    /// command of that statement after the check is guarded by it or reads what it lets through (`grep -qE ... &&
-    /// cmd`, `echo "X=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`).
-    sentence_end: usize,
-    /// The stages of a pipeline after the stage of the check, which run beside it, whatever its outcome: only the
-    /// output of the pipeline is what the check lets through.
+    /// From the check, and from each call of the function it is in, to the end of the statement it is in, in the
+    /// innermost list of statements that is not a substitution. A command of that statement after the check or the
+    /// call is guarded by it or reads what it lets through (`grep -qE ... && cmd`, `echo "X=$(grep -E '^[0-9]+$' f)"
+    /// >> "$GITHUB_ENV"`); one before the call ran before the check.
+    sentences: Vec<(usize, usize)>,
+    /// The stages of a pipeline after the stage of the check, or of a call of the function it is in, which run beside
+    /// it, whatever its outcome: only the output of the pipeline is what the check lets through.
     concurrent: Vec<(usize, usize)>,
 }
 
@@ -56,7 +57,7 @@ impl Checks {
                     start,
                     stops: true,
                     skipped: vec![[vec![(start, usize::MAX)], Vec::new()]],
-                    sentence_end: start,
+                    sentences: Vec::new(),
                     concurrent: Vec::new(),
                 })
                 .collect(),
@@ -78,7 +79,7 @@ impl Checks {
                         start,
                         stops: false,
                         skipped: vec![[Vec::new(), Vec::new()]],
-                        sentence_end: start,
+                        sentences: Vec::new(),
                         concurrent: Vec::new(),
                     };
                 };
@@ -87,14 +88,15 @@ impl Checks {
                 opts_before(&file.stmts, top, &mut states, false);
                 let mut stops = true;
                 let mut skipped = Vec::new();
-                let mut sentence_end = top;
-                let mut concurrent = Vec::new();
+                // the same on each walk: that of each place to the statement and the pipeline of it
+                let mut sentences = vec![(0, 0); chain.len()];
+                let mut concurrent = vec![Vec::new(); chain.len()];
                 for &(errexit, pipefail) in &states {
                     let mut any_stop = false;
                     let outcomes = [true, false].map(|fail| {
                         // the check, then each call of the function it is in, which ends as its body does
                         let mut body = None;
-                        for &(off, func) in &chain {
+                        for (k, &(off, func)) in chain.iter().enumerate() {
                             let mut sim = Sim {
                                 off,
                                 fail,
@@ -108,6 +110,8 @@ impl Checks {
                                 body: None,
                             };
                             let r = sim.list(&file.stmts, false, true);
+                            sentences[k] = (off, sim.sentence_end);
+                            concurrent[k] = std::mem::take(&mut sim.concurrent);
                             if func.is_some() {
                                 body = sim.body.take();
                                 continue;
@@ -125,8 +129,6 @@ impl Checks {
                                 }
                             };
                             any_stop |= stop;
-                            sentence_end = sim.sentence_end;
-                            concurrent = std::mem::take(&mut sim.concurrent);
                             return sim.skipped;
                         }
                         Vec::new()
@@ -134,7 +136,8 @@ impl Checks {
                     stops &= any_stop;
                     skipped.push(outcomes);
                 }
-                Fate { start, stops, skipped, sentence_end, concurrent }
+                let concurrent = concurrent.concat();
+                Fate { start, stops, skipped, sentences, concurrent }
             })
             .collect();
         Checks { fates }
@@ -151,14 +154,16 @@ impl Checks {
     }
 
     /// A check at the offset `from` or after it, and before `off`, keeps the command at `off` from running on one of
-    /// its outcomes, or is in the same statement. A command in a later stage of the pipeline of the check runs beside
-    /// it whatever its outcome (`grep -Eq ... f | bash run.sh`); `output` asks for the output of that pipeline instead
-    /// (a write of it to `$GITHUB_ENV`), which is what the check lets through.
+    /// its outcomes, or is in the same statement, after it or after the call of the function it is in. A command in a
+    /// later stage of the pipeline of the check runs beside it whatever its outcome (`grep -Eq ... f | bash run.sh`);
+    /// `output` asks for the output of that pipeline instead (a write of it to `$GITHUB_ENV`), which is what the check
+    /// lets through.
     pub fn blocks(&self, from: usize, off: usize, output: bool) -> bool {
         self.fates.iter().any(|f| {
             f.start >= from
                 && f.start < off
-                && ((off < f.sentence_end && (output || !f.concurrent.iter().any(|&(a, b)| a <= off && off < b)))
+                && ((f.sentences.iter().any(|&(a, b)| a < off && off < b)
+                    && (output || !f.concurrent.iter().any(|&(a, b)| a <= off && off < b)))
                     || f.skipped.iter().all(|o| o.iter().any(|r| r.iter().any(|&(a, b)| a <= off && off < b))))
         })
     }

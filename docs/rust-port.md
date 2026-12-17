@@ -196,16 +196,17 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   check: the text of a check in a comment (`# grep -E ...`) or in the words of `echo`, `printf`, `:` or `true`
   (`echo 'grep -E'`) is none. v2 takes any match in the text of the script, so such a step hid the use of the
   artifact after it.
-- **A use in the step of the download or of a check.** For `untrusted-artifact`, the commands after `gh run download`
-  in the same script use the artifact as a later step would (`gh run download ... -D payload; bash payload/run.sh`),
-  unless a check of that script before them holds them back; and a step that validates uses the artifact in the
-  commands that none of its checks holds back (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a
-  check for the steps after it. A check holds a later command back when one of its outcomes ends the script or skips
-  the command (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command
-  is in the same statement (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), not when the script goes on after
-  either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and
-  not for a command in a later stage of the pipeline of the check, which runs beside it whatever its outcome (`grep -Eq
-  ... f | bash payload/run.sh`; the output of that pipeline is still what the check lets through). v2
+- **A use in the step of the download or of a check.** For `untrusted-artifact`, the commands after `gh run download` in
+  the same script use the artifact as a later step would (`gh run download ... -D payload; bash payload/run.sh`), unless
+  a check of that script before them holds them back; and a step that validates uses the artifact in the commands that
+  none of its checks holds back (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a check for the
+  steps after it. A check holds a later command back when one of its outcomes ends the script or skips the command
+  (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command is in the same
+  statement after it (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), or after the call of the function the check
+  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on), not when the
+  script goes on after either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without
+  `pipefail`), and not for a command in a later stage of the pipeline of the check, which runs beside it whatever its
+  outcome (`grep -Eq ... f | bash payload/run.sh`; the output of that pipeline is still what the check lets through). v2
   looks only at the steps after the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
