@@ -304,9 +304,15 @@ pub(crate) fn open_dir_beneath(root: &str, rel: &str) -> std::io::Result<Beneath
 /// a named pipe; the caller checks what it is) or, with `dir`, as a directory.
 #[cfg(unix)]
 fn walk_beneath(root: &str, rel: &str, dir: bool) -> std::io::Result<std::os::fd::OwnedFd> {
+    walk_from(BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?), rel, dir)
+}
+
+/// [`walk_beneath`] from the directory `start`, which the walk must stay in.
+#[cfg(unix)]
+fn walk_from(start: BeneathDir, rel: &str, dir: bool) -> std::io::Result<std::os::fd::OwnedFd> {
     use std::collections::VecDeque;
     let outside = || std::io::Error::other(LeadsOutside);
-    let mut stack = vec![BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?)];
+    let mut stack = vec![start];
     let mut todo: VecDeque<OsString> = path_names(OsStr::new(rel)).map(OsStr::to_os_string).collect();
     let mut hops = 0;
     while let Some(name) = todo.pop_front() {
@@ -759,8 +765,19 @@ impl BeneathDir {
         Ok(f)
     }
 
+    /// Opens the regular file at `rel` (a `/`-separated path) under the directory for reading, as
+    /// [`open_file_beneath`] opens one under a root: a link on the way is followed only while it stays in the
+    /// directory, and one that leads out is refused with [`LeadsOutside`].
+    pub(crate) fn open_file_beneath(&self, rel: &str) -> std::io::Result<std::fs::File> {
+        let f = std::fs::File::from(walk_from(BeneathDir(self.0.try_clone()?), rel, false)?);
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        Ok(f)
+    }
+
     /// The target of the link `name` in the directory; None when it is not a link (or is gone).
-    fn read_link(&self, name: impl AsRef<OsStr>) -> Option<OsString> {
+    pub(crate) fn read_link(&self, name: impl AsRef<OsStr>) -> Option<OsString> {
         use std::os::fd::AsRawFd;
         let c = c_name(name).ok()?;
         let mut buf = vec![0u8; 4096];

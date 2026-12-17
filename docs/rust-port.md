@@ -890,6 +890,12 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `background: true` step could swap the `Dockerfile` or the action's directory for a link to a file or a directory of
   this machine between the check and the build, and have it sent to the builder. The copy costs a copy of the whole
   workspace for a Docker action at the root of the repository (`uses: ./`).
+- The client reads `.dockerignore` (the classic builder, podman) and `.containerignore` (podman) at the root of the
+  context itself, following a link, where the links of the rest are sent as links and resolved inside the context.
+  In the copy such a link becomes the file it leads to inside the action, and one that leads out of the action is
+  left out (BuildKit resolves it inside the context, so it does not read the file it leads to either). v2 has the
+  client read through it, so the classic builder applied the rules of a file of this machine that a step linked as
+  `.dockerignore`.
 - The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
   `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
   new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
