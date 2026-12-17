@@ -228,102 +228,158 @@ fn in_joiner_script(r: char) -> bool {
 /// joiners of the scripts which need them, the variation selectors of CJK and Mongolian text, the tags of flags, and
 /// the direction marks next to right-to-left letters.
 pub fn legitimate(src: &[u8], i: usize, n: usize, r: char) -> bool {
-    let (mut prev, mut pn) = rune_before(src, i);
-    let (next, nn) = rune_after(src, i + n);
-    let c = r as u32;
-    match c {
-        0xFEFF => i == 0,
-        0x200D | 0x200C => {
-            if c == 0x200D
-                && let Some((b, true)) = emoji_before(src, i)
-                && b != '\u{20E3}'
-                && nn > 0
-                && is_emoji_base(next)
-            {
-                return true;
-            }
-            // The joiners must have a letter on both sides, which are of a script that needs them
-            let mut j = i;
-            while j > 0 {
-                // skip other joiners when looking for the letter before
-                let (p, k) = rune_before(src, j);
-                if p != '\u{200C}' && p != '\u{200D}' {
-                    (prev, pn) = (p, k);
-                    break;
+    Neighbors::default().legitimate(src, i, n, r)
+}
+
+/// What [`Neighbors::legitimate`] learned about the characters around a sequence of joiners, direction marks or
+/// tags. The answers are the same for every character of such a sequence, so a caller which asks about the
+/// characters of a source in order reads each sequence once rather than once per character of it. Any order of
+/// questions gets the same answers.
+#[derive(Default)]
+struct Neighbors {
+    /// The end of the last joiner, and the character before the joiners which precede it, with its size (`None`
+    /// when only joiners precede it).
+    joiner: Option<(usize, Option<(char, usize)>)>,
+    /// The start and the end of a sequence of direction marks, and whether a right-to-left letter is next to it.
+    marks: Option<(usize, usize, bool)>,
+    /// The end of the last tag other than the cancel tag, and whether the tags before it follow a waving black flag.
+    tag_flag: Option<(usize, bool)>,
+    /// The start and the end of a sequence of tags, and its last character.
+    tags: Option<(usize, usize, u32)>,
+}
+
+fn is_direction_mark(r: char) -> bool {
+    matches!(r as u32, 0x061C | 0x200E | 0x200F)
+}
+
+impl Neighbors {
+    fn legitimate(&mut self, src: &[u8], i: usize, n: usize, r: char) -> bool {
+        let (prev, pn) = rune_before(src, i);
+        let (next, nn) = rune_after(src, i + n);
+        let c = r as u32;
+        match c {
+            0xFEFF => i == 0,
+            0x200D | 0x200C => {
+                if c == 0x200D
+                    && let Some((b, true)) = emoji_before(src, i)
+                    && b != '\u{20E3}'
+                    && nn > 0
+                    && is_emoji_base(next)
+                {
+                    return true;
                 }
-                j -= k;
-            }
-            pn > 0 && nn > 0 && in_joiner_script(prev) && in_joiner_script(next)
-        }
-        0xFE0F | 0xFE0E => {
-            if pn == 0 {
-                false
-            } else if is_emoji_base(prev) || ('\u{2190}'..='\u{21FF}').contains(&prev) || in_table(table::HAN, prev) {
-                true
-            } else if prev.is_ascii_digit() || prev == '#' || prev == '*' {
-                c == 0xFE0F && next == '\u{20E3}' // keycap sequence
-            } else {
-                false
-            }
-        }
-        // Variation sequences of CJK ideographs, and of mathematical symbols
-        0xFE00..=0xFE0D | 0xE0100..=0xE01EF => {
-            pn > 0 && (in_table(table::HAN, prev) || (c == 0xFE00 && in_table(table::MATH_SYMBOL, prev)))
-        }
-        0x180B..=0x180F => {
-            pn > 0 && in_table(table::MONGOLIAN, prev) && (c != 0x180E || (nn > 0 && in_table(table::MONGOLIAN, next)))
-        }
-        0xE0020..=0xE007F => {
-            // The tags of a subdivision flag follow the waving black flag and end with a cancel tag
-            let mut start = i;
-            loop {
-                let (p, k) = rune_before(src, start);
-                if k == 0 || !(0xE0020..=0xE007E).contains(&(p as u32)) {
-                    if p != '\u{1F3F4}' {
-                        return false;
-                    }
-                    break;
-                }
-                start -= k;
-            }
-            let mut end = i;
-            let mut last = 0u32;
-            loop {
-                let (q, k) = rune_after(src, end);
-                if k == 0 || !(0xE0020..=0xE007F).contains(&(q as u32)) {
-                    break;
-                }
-                last = q as u32;
-                end += k;
-            }
-            last == 0xE007F || c == 0xE007F
-        }
-        0x061C | 0x200E | 0x200F => {
-            // Direction marks belong to right-to-left text: they have a letter of it next to them
-            for forward in [false, true] {
-                let mut j = if forward { i + n } else { i };
-                loop {
-                    let (q, k) = if forward { rune_after(src, j) } else { rune_before(src, j) };
-                    if k == 0 {
-                        break;
-                    }
-                    if matches!(q as u32, 0x061C | 0x200E | 0x200F) {
-                        if forward {
-                            j += k;
-                        } else {
+                // The joiners must have a letter on both sides, which are of a script that needs them. Other joiners
+                // are skipped when looking for the letter before.
+                let before = match self.joiner {
+                    Some((end, before)) if end == i && matches!(prev, '\u{200C}' | '\u{200D}') => before,
+                    _ => {
+                        let mut j = i;
+                        let mut before = None;
+                        while j > 0 {
+                            let (p, k) = rune_before(src, j);
+                            if p != '\u{200C}' && p != '\u{200D}' {
+                                before = Some((p, k));
+                                break;
+                            }
                             j -= k;
                         }
-                        continue;
+                        before
                     }
-                    if is_rtl_letter(q) {
-                        return true;
-                    }
-                    break;
+                };
+                self.joiner = Some((i + n, before));
+                let (prev, pn) = before.unwrap_or((prev, pn));
+                pn > 0 && nn > 0 && in_joiner_script(prev) && in_joiner_script(next)
+            }
+            0xFE0F | 0xFE0E => {
+                if pn == 0 {
+                    false
+                } else if is_emoji_base(prev) || ('\u{2190}'..='\u{21FF}').contains(&prev) || in_table(table::HAN, prev)
+                {
+                    true
+                } else if prev.is_ascii_digit() || prev == '#' || prev == '*' {
+                    c == 0xFE0F && next == '\u{20E3}' // keycap sequence
+                } else {
+                    false
                 }
             }
-            false
+            // Variation sequences of CJK ideographs, and of mathematical symbols
+            0xFE00..=0xFE0D | 0xE0100..=0xE01EF => {
+                pn > 0 && (in_table(table::HAN, prev) || (c == 0xFE00 && in_table(table::MATH_SYMBOL, prev)))
+            }
+            0x180B..=0x180F => {
+                pn > 0
+                    && in_table(table::MONGOLIAN, prev)
+                    && (c != 0x180E || (nn > 0 && in_table(table::MONGOLIAN, next)))
+            }
+            0xE0020..=0xE007F => {
+                // The tags of a subdivision flag follow the waving black flag and end with a cancel tag
+                let flag = match self.tag_flag {
+                    Some((end, flag)) if end == i && (0xE0020..=0xE007E).contains(&(prev as u32)) => flag,
+                    _ => {
+                        let mut start = i;
+                        loop {
+                            let (p, k) = rune_before(src, start);
+                            if k == 0 || !(0xE0020..=0xE007E).contains(&(p as u32)) {
+                                break p == '\u{1F3F4}';
+                            }
+                            start -= k;
+                        }
+                    }
+                };
+                if c != 0xE007F {
+                    self.tag_flag = Some((i + n, flag));
+                }
+                if !flag {
+                    return false;
+                }
+                let last = match self.tags {
+                    Some((start, end, last)) if start <= i && i < end => last,
+                    _ => {
+                        let mut end = i;
+                        let mut last = 0u32;
+                        loop {
+                            let (q, k) = rune_after(src, end);
+                            if k == 0 || !(0xE0020..=0xE007F).contains(&(q as u32)) {
+                                break;
+                            }
+                            last = q as u32;
+                            end += k;
+                        }
+                        self.tags = Some((i, end, last));
+                        last
+                    }
+                };
+                last == 0xE007F || c == 0xE007F
+            }
+            0x061C | 0x200E | 0x200F => {
+                // Direction marks belong to right-to-left text: they have a letter of it next to them
+                if let Some((start, end, rtl)) = self.marks
+                    && start <= i
+                    && i < end
+                {
+                    return rtl;
+                }
+                let mut start = i;
+                let before = loop {
+                    let (q, k) = rune_before(src, start);
+                    if k == 0 || !is_direction_mark(q) {
+                        break k > 0 && is_rtl_letter(q);
+                    }
+                    start -= k;
+                };
+                let mut end = i + n;
+                let after = loop {
+                    let (q, k) = rune_after(src, end);
+                    if k == 0 || !is_direction_mark(q) {
+                        break k > 0 && is_rtl_letter(q);
+                    }
+                    end += k;
+                };
+                self.marks = Some((start, end, before || after));
+                before || after
+            }
+            _ => false,
         }
-        _ => false,
     }
 }
 
@@ -337,6 +393,7 @@ struct InvisibleRun {
 /// `findInvisibleRuns`: the invisible characters of the source which are not legitimate, adjacent ones grouped.
 fn find_invisible_runs(src: &[u8]) -> Vec<InvisibleRun> {
     let mut runs: Vec<InvisibleRun> = Vec::new();
+    let mut neighbors = Neighbors::default();
     // Fast path: ASCII without controls, which is nearly every file
     if src.iter().all(|&b| !(b >= 0x80 || (b < 0x20 && b != b'\t' && b != b'\n' && b != b'\r') || b == 0x7F)) {
         return runs;
@@ -348,7 +405,7 @@ fn find_invisible_runs(src: &[u8]) -> Vec<InvisibleRun> {
             i += 1;
             continue;
         }
-        if !is_invisible(r) || legitimate(src, i, n, r) {
+        if !is_invisible(r) || neighbors.legitimate(src, i, n, r) {
             i += n;
             continue;
         }
@@ -818,5 +875,55 @@ mod tests {
         assert_eq!(decode_last_rune(b"\xe2\x80"), (RUNE_ERROR, 1));
         assert_eq!(decode_rune(b"\xff"), (RUNE_ERROR, 1));
         assert_eq!(rune_count(b"a\xff\xe2\x80\x8b"), 3);
+    }
+    #[test]
+    fn long_sequences_are_read_once() {
+        // Each character of a sequence of joiners, direction marks or tags looked at all the others: 20,000 of them
+        // took seconds.
+        for seq in ["\u{200f}", "\u{200d}", "\u{e0041}"] {
+            for (around, want) in [(("a", "b"), 1), (("\u{5d0}", "b"), usize::from(seq != "\u{200f}"))] {
+                let src = format!("on: push\nname: {}{}{}\n", around.0, seq.repeat(20000), around.1);
+                let start = std::time::Instant::now();
+                let errs = check(&src);
+                assert!(start.elapsed() < std::time::Duration::from_secs(5), "{seq:?}: {:?}", start.elapsed());
+                assert_eq!(errs.len(), want, "{seq:?} after {:?}", around.0);
+            }
+        }
+    }
+
+    #[test]
+    fn neighbors_agree_with_a_fresh_reading() {
+        let parts = [
+            "a",
+            "\u{5d0}",
+            "\u{928}",
+            "\u{200d}",
+            "\u{200c}",
+            "\u{200e}",
+            "\u{200f}",
+            "\u{61c}",
+            "\u{1f3f4}",
+            "\u{e0067}",
+            "\u{e007f}",
+            "\u{1f468}",
+            "\u{1f3fb}",
+            "\u{fe0f}",
+            "\u{200b}",
+        ];
+        // Every sequence of 4 parts
+        let mut srcs = vec![String::new()];
+        for _ in 0..4 {
+            srcs = srcs.iter().flat_map(|s| parts.iter().map(move |p| format!("{s}{p}"))).collect();
+        }
+        for src in srcs {
+            let b = src.as_bytes();
+            let mut neighbors = Neighbors::default();
+            for (i, r) in src.char_indices() {
+                if is_invisible(r) {
+                    let n = r.len_utf8();
+                    assert_eq!(neighbors.legitimate(b, i, n, r), legitimate(b, i, n, r), "{src:?} at {i}");
+                }
+            }
+        }
     }
 }
