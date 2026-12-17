@@ -141,6 +141,31 @@ fn output_clobbering() {
         ),
         ("newlines removed after the record", "echo \"body=$BODY\" | tr -d '\\n' >> \"$GITHUB_OUTPUT\"", 0),
         ("the first line after the record", "echo \"body=$BODY\" | head -n 1 >> \"$GITHUB_OUTPUT\"", 0),
+        (
+            "newlines removed and written again after the record",
+            "echo \"body=$BODY\" | tr -d '\\n' | sed 's/X/\\n/g' >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "newlines removed and put back by tr after the record",
+            "echo \"body=$BODY\" | tr -d '\\n' | tr X '\\n' >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "newlines removed before a stage that keeps them out",
+            "echo \"body=$BODY\" | tr -d '\\n' | sed 's/a/b/' | head -c 100 >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "newlines removed before a command not known to keep them out",
+            "echo \"body=$BODY\" | tr -d '\\n' | cat >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "newlines removed again after a stage that writes them",
+            "echo \"body=$BODY\" | tr -d '\\n' | sed 's/X/\\n/g' | tr -d '\\n' >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
         ("a filter after the record that keeps lines", "echo \"body=$BODY\" | sed 's/a/b/' >> \"$GITHUB_OUTPUT\"", 1),
         (
             "RANDOM in arithmetic",

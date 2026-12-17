@@ -22,7 +22,7 @@ use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 use super::github_env::rule_enabled;
 use super::taint::flow::{describe_untrusted, errexit_at, expr_may_have_newline};
 use super::taint::run_exprs::{exprs_in, parse_expr_text};
-use super::taint::sanitize::{DEST_OUTPUT, DEST_OUTPUT_LINE, command_sanitizes};
+use super::taint::sanitize::{DEST_OUTPUT, DEST_OUTPUT_LINE, command_sanitizes, keeps_sanitized};
 use super::taint::{Data, Flow, FlowOptions, GoRe, StepCursor, go_regex, quote, trim_space};
 use super::untrusted::conditions::{association_holds, is_association};
 use crate::pass::{Pass, VisitResult};
@@ -407,7 +407,8 @@ const TRANSPARENT_COMMANDS: &[&str] = &[
 
 /// `reachesFile`: what the command prints goes into the file: it is not the test of an `if` or a loop, its output is
 /// not redirected elsewhere, and every later stage of its pipeline passes the text on without cutting it down to
-/// something that cannot add a record.
+/// something that cannot add a record. A stage that cuts it down counts only when every stage after it keeps the
+/// text cut down ([`keeps_sanitized`]): `tr -d '\n' | sed 's/X/\n/g'` writes newlines again.
 fn reaches_file(s: &Script, c: &Command, file: &Redirect, dest: &str) -> bool {
     if c.tested || c.loop_cond {
         return false;
@@ -422,12 +423,15 @@ fn reaches_file(s: &Script, c: &Command, file: &Redirect, dest: &str) -> bool {
         }
     }
     let Some(p) = c.pipeline else { return true };
-    for st in &s.pipelines[p].stages[c.stage + 1..] {
+    let stages = &s.pipelines[p].stages[c.stage + 1..];
+    for (i, st) in stages.iter().enumerate() {
         for &sc in &st.commands {
             let sc = &s.commands[sc];
-            if !TRANSPARENT_COMMANDS.contains(&sc.name.as_str())
-                || command_sanitizes(sc, dest).satisfies(dest)
-                || discards_output(sc)
+            if !TRANSPARENT_COMMANDS.contains(&sc.name.as_str()) || discards_output(sc) {
+                return false;
+            }
+            if command_sanitizes(sc, dest).satisfies(dest)
+                && stages[i + 1..].iter().all(|st| st.commands.iter().all(|&k| keeps_sanitized(&s.commands[k], dest)))
             {
                 return false;
             }

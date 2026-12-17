@@ -453,6 +453,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   "$d"`) closes the record, so a later record with an outsider's value is reported, as are the records the same
   command writes after the closer. v2 kept the record open after such a command, so with a random delimiter it
   reported nothing written after it.
+- **A stage that writes the newlines back.** For `output-clobbering`, a stage of a pipeline that removes the newlines of
+  a record (`tr -d '\n'`, `head -n 1`) keeps it from adding records only when every stage after it keeps them out, as
+  for the rules that follow a value into a shell or `$GITHUB_ENV`: `echo "body=$BODY" | tr -d '\n' | sed 's/X/\n/g'`
+  turns a comment `helloXapproved=true` into a record that sets `approved`. Only `head`, `tail`, `sort`, `uniq`, `wc`,
+  `rev`, `tee`, `cut` and a `tr` or a plain `s/old/new/` of `sed` that cannot write a newline keep them out; another
+  command that passes its input on (`cat`, `awk`, `jq`, ...) after the cut makes the record count again. v2 stopped
+  following the value at the first stage that removes the newlines.
 - **A quoted `shell` key in the options of `child_process`.** For `command-injection` in `actions/github-script`,
   `{ "shell": true }` and `{ 'shell': '/bin/bash' }` turn on the shell of `spawn`, `execFile` and their sync forms,
   as the bare key does. v2 read only the bare key, so a quoted one hid the call.
