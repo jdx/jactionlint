@@ -675,7 +675,6 @@ fn declarations_of_a_failed_run_are_not_reported_by_the_next() {
     assert_eq!(errs.len(), 1, "{errs:?}");
 }
 
-
 /// `TestRequiredCheckDeclarationsWithFix`: `--diff` reports the finding of the declaration once.
 #[test]
 fn declarations_with_fix() {
