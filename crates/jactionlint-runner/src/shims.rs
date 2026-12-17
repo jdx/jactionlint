@@ -278,7 +278,8 @@ fn read_dir_sorted(p: &OsStr) -> std::io::Result<Vec<(OsString, std::fs::FileTyp
 }
 
 /// `uploadFiles`: the regular files that the path patterns match, relative to work, without following links, and
-/// how many links were skipped. The paths are those of the file system, which on Unix need not be UTF-8; the
+/// how many links were skipped. In a matched directory every entry that is neither a directory nor a link is listed,
+/// as in v2, a named pipe too: [`copy_uploads`] passes over what is not a regular file. The paths are those of the file system, which on Unix need not be UTF-8; the
 /// patterns are matched against them as text.
 fn upload_files(work: &str, patterns: &[&str], hidden: bool) -> (Vec<OsString>, usize) {
     let mut include: BTreeSet<OsString> = BTreeSet::new();
@@ -426,6 +427,12 @@ fn copy_uploads(
                 continue;
             }
         };
+        // v2 (`copyEntry`) copies nothing for a named pipe, a socket or a device found in a matched directory, and
+        // still counts it and places the other files by it; it also makes the directory that would hold it. The
+        // open below refuses anything but a regular file, so such an entry is passed over here.
+        if std::fs::symlink_metadata(&src).is_ok_and(|st| !st.is_file()) {
+            continue;
+        }
         let r = Path::new(f).strip_prefix(&common).map_or(f.as_os_str(), Path::as_os_str);
         total += copy_upload(&real_root, &src, base, join_os(dest, r))?;
     }

@@ -102,6 +102,28 @@ fn upload_files_skips_links_hidden_and_excluded() {
     assert_eq!(links, 1);
 }
 
+/// A named pipe in an uploaded directory is passed over and the regular files beside it are uploaded, as in v2,
+/// where `copyEntry` copies nothing for it. The pipe is never opened, so the upload does not wait for a writer.
+#[cfg(unix)]
+#[test]
+fn upload_passes_over_a_named_pipe_in_a_directory() {
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, art) = (join2(&root, "w"), join2(&root, "art"));
+    write(&w, "dist/a.txt", "a");
+    let fifo = std::ffi::CString::new(join2(&w, "dist/pipe")).unwrap();
+    // SAFETY: a valid C string
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let (files, _) = upload_files(&w, &["dist/"], false);
+    assert_eq!(files, os(&["dist/a.txt", "dist/pipe"]), "v2 lists the pipe too");
+    let dest = join2(&art, "dist");
+    let mut warnings = Vec::new();
+    assert_eq!(copy_uploads(&w, &files, &root, &dest, &mut |m| warnings.push(m)), Ok(1));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(std::fs::read_to_string(join2(&dest, "a.txt")).unwrap(), "a");
+    assert!(std::fs::symlink_metadata(join2(&dest, "pipe")).is_err(), "the pipe was copied");
+}
+
 #[cfg(unix)]
 #[test]
 fn resolve_inside_refuses_links_out() {

@@ -134,7 +134,7 @@ Three actions only make sense on a hosted runner, so `jactionlint run` replaces 
 | Action | What happens locally |
 | --- | --- |
 | `actions/checkout` | The job's workspace already is a copy of your checkout, so it does nothing. A `repository`, `ref` (other than the current one) or `path` falls back to the real action. |
-| `actions/upload-artifact` | Copies the matched files into `.jactionlint/artifacts/<run>/<name>/` after the run. Symbolic links, hidden files (unless `include-hidden-files`) and `!` excluded paths are left out; an existing name is an error unless `overwrite: true`. |
+| `actions/upload-artifact` | Copies the matched files into `.jactionlint/artifacts/<run>/<name>/` after the run. Symbolic links, named pipes, sockets and devices, hidden files (unless `include-hidden-files`) and `!` excluded paths are left out; an existing name is an error unless `overwrite: true`. |
 | `actions/download-artifact` | Copies an artifact of the same run into `path` (`pattern` and `merge-multiple` work). `run-id` and `repository` need the real action. |
 
 The runner reads and writes files that a step could have replaced by a link (the artifact copies, the artifacts kept in the run directory, which a step can write with `--in-place`, the Node.js it installs into the tool cache, `GITHUB_ENV` and the other file commands). It never follows a link out of the workspace, the run directory or the tool cache there, so a step cannot use the runner to read a file it is not allowed to read. A named pipe or a device that a step put in the place of a file the runner reads (the `action.yml` of a local action, a file command, a file of an artifact or of `hashFiles`) is not read, so it cannot make the runner wait for ever.
