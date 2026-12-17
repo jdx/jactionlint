@@ -733,22 +733,39 @@ impl HttpGitHubClient {
     /// purges what was shared about the repository.
     fn after_token_request(&self, ctx: &Ctx, u: &str, token: &str, res: &GhResult<Answer>) {
         let Some((owner, repo, is_self)) = self.repo_of(u) else { return };
-        let mut denied = matches!(res, Err(e) if matches!(e.status_code(), Some(403 | 401)));
-        if let Ok(ans) = res {
-            if self.current_token() != token {
-                denied = is_self; // the token was rejected (401) and dropped
-            } else if is_not_found_status(ans.status) || ans.status == 403 || ans.status == 401 {
-                denied = is_self;
-            } else if ans.status == 200 {
-                self.share_if_public(ctx, u, &owner, &repo, is_self, ans);
-                return;
+        if is_self && self.refused(token, res) {
+            self.note_refused(&owner, &repo);
+            return;
+        }
+        if let Ok(ans) = res
+            && ans.status == 200
+            && self.current_token() == token
+        {
+            self.share_if_public(ctx, u, &owner, &repo, is_self, ans);
+        }
+    }
+
+    /// Whether the answer of the repository endpoint to a request made with `token` says that the token may not read
+    /// the repository (any more): a 401 or 403 that is not a rate limit, a "not found", or the token was rejected and
+    /// dropped. The answer of the anonymous request that follows a rejected token does not count: what the token
+    /// vouched for is not vouched for any more.
+    fn refused(&self, token: &str, res: &GhResult<Answer>) -> bool {
+        match res {
+            Err(e) => matches!(e.status_code(), Some(403 | 401)),
+            Ok(ans) => {
+                self.current_token() != token || is_not_found_status(ans.status) || matches!(ans.status, 401 | 403)
             }
         }
-        if denied && is_self {
-            // Not visible to this token any more: whatever was shared about it goes
-            let _sharing = self.sharing.lock().unwrap();
-            self.set_visibility(&format!("{owner}/{repo}").to_lowercase(), false, Some(self.now()));
-            self.cache_remove(&cache_key(&self.shared_scope(), u));
+    }
+
+    /// The repository no longer answers the token: it counts as private from now on, and its shared copy of the
+    /// repository endpoint goes. The other shared copies are not served for the rest of the run, and expire with
+    /// their confirmation elsewhere.
+    fn note_refused(&self, owner: &str, repo: &str) {
+        let _sharing = self.sharing.lock().unwrap();
+        self.set_visibility(&format!("{owner}/{repo}").to_lowercase(), false, Some(self.now()));
+        if let Ok(path) = repo_url(owner, repo, &[]) {
+            self.cache_remove(&cache_key(&self.shared_scope(), &format!("{}{path}", self.base_str)));
         }
     }
 
@@ -786,7 +803,8 @@ impl HttpGitHubClient {
     /// after any wait for the rate limit, a slot or a retry: dated before those waits, a check that waited
     /// `SHARED_VISIBILITY_TTL` was already too old to share on when it succeeded. The check is a conditional request,
     /// which GitHub answers with a 304 that costs no rate limit while the repository is unchanged, and none is made for
-    /// a repository that a recent check found private.
+    /// a repository that a recent check found private. A check that the token is refused for counts like any other
+    /// refused request for the repository: the repository is private from then on (v2 only skips the copy).
     pub(crate) fn share_if_public(&self, ctx: &Ctx, u: &str, owner: &str, repo: &str, is_self: bool, fresh: &Answer) {
         if self.cache.is_none() || self.offline {
             return;
@@ -811,7 +829,14 @@ impl HttpGitHubClient {
                 return; // sharing is an optimization: it never waits for the limit
             }
             let Ok(path) = repo_url(owner, repo, &[]) else { return };
-            match self.fetch(ctx, &path, true, false) {
+            let token = self.current_token();
+            let res = self.fetch(ctx, &path, true, false);
+            if self.refused(&token, &res) {
+                self.note_refused(owner, repo);
+                self.cache_remove(&anon);
+                return;
+            }
+            match res {
                 // An answer without a request came from the cache (the limit was reached meanwhile): unknown
                 Ok(Answer { status, body, sent: Some(sent), .. }) => {
                     self.set_visibility(&id, status == 200 && repo_body_public(&body), Some(sent));

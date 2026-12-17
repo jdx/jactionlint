@@ -366,6 +366,60 @@ fn an_older_copy_in_the_cache_does_not_confirm_the_answer_that_arrived() {
     }
 }
 
+/// A check of the visibility that the token is refused for (a 403 that is not a rate limit, or a 401 that drops the
+/// token, with the anonymous request refused as well) counts like a refused request for the repository: the
+/// repository is private for the rest of the run, so the shared copies that another token left are no longer served,
+/// and the shared copy of the repository endpoint goes. v2 only skips the answer it was about to share.
+#[test]
+fn a_refused_check_marks_the_repository_private() {
+    for status in [403u16, 401] {
+        let f = FakeGitHub::new();
+        let refused = Arc::new(AtomicBool::new(false));
+        let r2 = refused.clone();
+        f.handle("/repos/o/r", move |_| {
+            if r2.load(Ordering::SeqCst) {
+                return Resp::with(status, r#"{"message":"Resource not accessible"}"#);
+            }
+            Resp::ok(r#"{"private":false,"visibility":"public","default_branch":"main"}"#)
+        });
+        f.json("/repos/o/r/tags", &tags_json("v1", 'a'));
+        f.json("/repos/o/r/branches", &tags_json("main", 'b'));
+        let dir = f.tempdir();
+        let ctx = Ctx::new();
+        let t0 = SystemTime::now();
+        let cl = |token: &str, offline: bool, d: Duration| {
+            at(
+                f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: token.into(), offline, ..o() }),
+                t0 + d,
+            )
+        };
+        // An earlier job shares the repository and its tags
+        let x = cl("x", false, Duration::ZERO);
+        x.repository(&ctx, "o", "r").unwrap();
+        x.tags(&ctx, "o", "r").unwrap();
+        cl("", true, Duration::from_secs(1)).tags(&ctx, "o", "r").expect("the tags are shared");
+
+        // This job reads the branches; the check that follows them is refused
+        refused.store(true, Ordering::SeqCst);
+        let mut a = cl("a", false, MINUTE);
+        a.branches(&ctx, "o", "r", 10).unwrap();
+        assert_eq!(f.count("/repos/o/r"), 3, "{status}: the check and its anonymous retry");
+        a.offline = true;
+        assert!(not_cached(a.tags(&ctx, "o", "r")), "{status}: a shared copy was served after a refused check");
+        let later = MINUTE + Duration::from_secs(1);
+        for tok in ["", "b"] {
+            assert!(
+                not_cached(cl(tok, true, later).repository(&ctx, "o", "r")),
+                "{status}, token {tok:?}: the shared repository survived a refused check"
+            );
+            assert!(
+                not_cached(cl(tok, true, later).branches(&ctx, "o", "r", 10)),
+                "{status}, token {tok:?}: the branches were shared"
+            );
+        }
+    }
+}
+
 const SCAN_BODY: &str = r#"{"data":{"repository":{"refs":{"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[{"name":"b","compare":{"status":"DIVERGED"}}]}}}}"#;
 
 /// The GraphQL scan follows the same wait and stale policy as the REST requests when the limit is used up.
