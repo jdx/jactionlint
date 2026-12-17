@@ -411,9 +411,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   any part of it was such a whitelist, and read only the first `-e` part.
 - **A sed script that takes the newlines out.** For the same rules, sed removes the newlines of a value only when it
   sees all of them, with `-z` or after `:a;N;$!ba` (also as `-e` parts), and the rest of the script replaces every one
-  of them (`s/\n/ /g`, or `\s` or `[[:space:]]` for `\n`) with nothing after it that writes one back. `sed -z 's/\n/ /'`
-  replaces only the first, `s/\n/ /2g` all but the first, `sed 'N;s/\n/ /'` joins pairs of lines, and `s/\r\n//g` leaves
-  a newline that has no return before it. v2 trusted a script when any of its parts held such a substitution and the
+  of them (`s/\n/ /g`, or `\s` or `[[:space:]]` for `\n`) with nothing after it that writes one back and a replacement
+  that does not copy the match. `sed -z 's/\n/&/g'` writes every newline back, as does `\0`. `sed -z 's/\n/ /'` replaces
+  only the first, `s/\n/ /2g` all but the first, `sed 'N;s/\n/ /'` joins pairs of lines, and `s/\r\n//g` leaves a
+  newline that has no return before it. v2 trusted a script when any of its parts held such a substitution and the
   script had `-z` or an `N` anywhere, and refused `s/[[:space:]]\+/ /g`.
 - **The anchors of a validating pattern with alternatives.** For the same rules, `^` and `$` bind to the alternatives
   at the top of a pattern, so `[[ "$v" =~ ^abc|xyz$ ]]` lets `abc;id` through. Such a pattern validates the value

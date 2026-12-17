@@ -237,13 +237,31 @@ fn sed_joins_lines(script: &str) -> bool {
     sed_cuts(script, &newline_substitution, &|t| !writes_newline(t))
 }
 
-/// `newlineSubstitution`: `s/\n/REPL/g`, or `\s` or `[[:space:]]` in place of `\n`, with `*` or `\+` after it.
+/// `newlineSubstitution`: `s/\n/REPL/g`, or `\s` or `[[:space:]]` in place of `\n`, with `*` or `\+` after it. The
+/// match is a newline, so a replacement that copies it (`&`, or `\0`, which GNU sed reads as `&`) writes it back.
 fn newline_substitution(pattern: &str, repl: &str, flags: &str) -> bool {
     let atom = pattern.strip_suffix(r"\+").or_else(|| pattern.strip_suffix('*')).unwrap_or(pattern);
     matches!(atom, r"\n" | r"\s" | "[[:space:]]")
         && !writes_newline(repl)
+        && !copies_match(repl)
         && flags.contains('g')
         && flags.chars().all(|f| matches!(f, 'g' | 'I' | 'i' | 'p' | 'm' | 'M'))
+}
+
+/// `copiesMatch`: a replacement of `s` writes back what the pattern matched: `&`, or a reference to a group (`\0` to
+/// `\9`). `\&` is an ampersand.
+fn copies_match(repl: &str) -> bool {
+    let b = repl.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'&' => return true,
+            b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_digit) => return true,
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 /// `writesNewline`: a replacement of `s` or the second set of `y` writes a newline or a return: as itself, or as

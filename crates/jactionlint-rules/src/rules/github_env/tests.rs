@@ -856,7 +856,7 @@ fn github_env_sanitized_values() {
 /// `TestGitHubEnvMintedToken`.
 /// A sed script takes the newlines out of a value only when it sees all of them (`-z`, or `:a;N;$!ba` first) and
 /// replaces every one: `s/\n/ /` without `g` leaves the later ones, `N;s/\n/ /` joins only pairs of lines, and a
-/// later command may write one back.
+/// later command, or `&` in the replacement, may write one back.
 #[test]
 fn github_env_sed_joins_lines() {
     const HEAD: &str = "on: pull_request_target\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          TITLE: ${{ github.event.pull_request.title }}\n        run: |\n";
@@ -879,6 +879,17 @@ fn github_env_sed_joins_lines() {
             1,
         ),
         ("-z and spaces", "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/[[:space:]]\\+/ /g')\" >> \"$GITHUB_ENV\"", 0),
+        (
+            "-z and the match written back",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/&/g')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        (
+            "-z and the match written back by number",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/ \\0/g')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        ("-z and an ampersand", "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/\\&/g')\" >> \"$GITHUB_ENV\"", 0),
         ("pairs of lines", "echo \"J=$(printf %s \"$TITLE\" | sed 'N;s/\\n/ /')\" >> \"$GITHUB_ENV\"", 1),
         (
             "all lines and the first newline",
