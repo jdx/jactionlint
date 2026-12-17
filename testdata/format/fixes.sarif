@@ -1,0 +1,513 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "jactionlint",
+          "version": "(devel)",
+          "informationUri": "https://github.com/jdx/jactionlint",
+          "rules": [
+            {
+              "id": "insecure-commands",
+              "name": "InsecureCommands",
+              "shortDescription": {
+                "text": "ACTIONS_ALLOW_UNSECURE_COMMANDS enables the deprecated set-env and add-path commands."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#insecure-commands",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "default",
+                "tags": [
+                  "security"
+                ]
+              }
+            },
+            {
+              "id": "missing-permissions",
+              "name": "MissingPermissions",
+              "shortDescription": {
+                "text": "Neither the workflow nor the job sets permissions:."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#missing-permissions",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "default",
+                "tags": [
+                  "policy"
+                ]
+              }
+            },
+            {
+              "id": "missing-timeout",
+              "name": "MissingTimeout",
+              "shortDescription": {
+                "text": "A job does not set timeout-minutes."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#missing-timeout",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "default",
+                "tags": [
+                  "policy"
+                ]
+              }
+            },
+            {
+              "id": "mutable-runner-label",
+              "name": "MutableRunnerLabel",
+              "shortDescription": {
+                "text": "A runner label is an alias that GitHub moves to newer images, such as ubuntu-latest."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#mutable-runner-label",
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "profile": "pedantic",
+                "tags": [
+                  "policy"
+                ]
+              }
+            },
+            {
+              "id": "obfuscation",
+              "name": "Obfuscation",
+              "shortDescription": {
+                "text": "A path at uses: or an expression is written in an obfuscated way."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#obfuscation",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "default",
+                "tags": [
+                  "security"
+                ]
+              }
+            },
+            {
+              "id": "template-injection",
+              "name": "TemplateInjection",
+              "shortDescription": {
+                "text": "A potentially untrusted input is expanded in a script, a container option or the prompt of an AI agent. With the option pedantic, so is any other expression."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#template-injection",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "correctness",
+                "tags": [
+                  "security"
+                ]
+              }
+            },
+            {
+              "id": "unpinned-uses",
+              "name": "UnpinnedUses",
+              "shortDescription": {
+                "text": "An action, reusable workflow or Docker image is not pinned to a commit SHA or digest."
+              },
+              "helpUri": "https://jactionlint.jdx.dev/rules#unpinned-uses",
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "profile": "default",
+                "tags": [
+                  "policy"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "artifacts": [
+        {
+          "location": {
+            "uri": "testdata/format/fixes.yaml"
+          },
+          "sourceLanguage": "yaml"
+        }
+      ],
+      "columnKind": "unicodeCodePoints",
+      "results": [
+        {
+          "ruleId": "my-check",
+          "level": "note",
+          "message": {
+            "text": "a check of another tool"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 5,
+                  "endLine": 1,
+                  "endColumn": 9
+                }
+              }
+            }
+          ],
+          "fixes": [
+            {
+              "description": {
+                "text": "Fix my-check"
+              },
+              "artifactChanges": [
+                {
+                  "artifactLocation": {
+                    "uri": "testdata/format/fixes.yaml"
+                  },
+                  "replacements": [
+                    {
+                      "deletedRegion": {
+                        "startLine": 1,
+                        "startColumn": 9,
+                        "endLine": 1,
+                        "endColumn": 9
+                      },
+                      "insertedContent": {
+                        "text": " # checked"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "c6e10a616d74d7ad:1"
+          }
+        },
+        {
+          "ruleId": "missing-timeout",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "the job has no timeout-minutes"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 3,
+                  "startColumn": 3,
+                  "endLine": 3,
+                  "endColumn": 5
+                }
+              }
+            }
+          ],
+          "properties": {
+            "events": [
+              "pull_request",
+              "push"
+            ],
+            "noFixCode": "option-required",
+            "noFixOption": "missing-timeout.default-minutes",
+            "noFixReason": "set the missing-timeout option default-minutes to enable the fix",
+            "permissions": {
+              "*": "read",
+              "contents": "write"
+            }
+          },
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "895995f74aafab3e:1"
+          }
+        },
+        {
+          "ruleId": "mutable-runner-label",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "the label ubuntu-latest moves"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 14,
+                  "endLine": 4,
+                  "endColumn": 27
+                }
+              }
+            }
+          ],
+          "fixes": [
+            {
+              "description": {
+                "text": "Pin the runner"
+              },
+              "artifactChanges": [
+                {
+                  "artifactLocation": {
+                    "uri": "testdata/format/fixes.yaml"
+                  },
+                  "replacements": [
+                    {
+                      "deletedRegion": {
+                        "startLine": 4,
+                        "startColumn": 14,
+                        "endLine": 4,
+                        "endColumn": 27
+                      },
+                      "insertedContent": {
+                        "text": "ubuntu-24.04"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "9b664f02dc904b5c:1"
+          },
+          "suppressions": [
+            {
+              "kind": "external",
+              "justification": "accepted by the jactionlint baseline"
+            }
+          ]
+        },
+        {
+          "ruleId": "obfuscation",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "the greeting is obfuscated"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 6,
+                  "startColumn": 9,
+                  "endLine": 6,
+                  "endColumn": 12
+                }
+              }
+            }
+          ],
+          "fixes": [
+            {
+              "description": {
+                "text": "Replace the greeting"
+              },
+              "artifactChanges": [
+                {
+                  "artifactLocation": {
+                    "uri": "testdata/format/fixes.yaml"
+                  },
+                  "replacements": [
+                    {
+                      "deletedRegion": {
+                        "startLine": 6,
+                        "startColumn": 20,
+                        "endLine": 6,
+                        "endColumn": 26
+                      },
+                      "insertedContent": {
+                        "text": "hello"
+                      }
+                    },
+                    {
+                      "deletedRegion": {
+                        "startLine": 6,
+                        "startColumn": 27,
+                        "endLine": 6,
+                        "endColumn": 33
+                      },
+                      "insertedContent": {
+                        "text": ""
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "08655477531d3ae9:1"
+          }
+        },
+        {
+          "ruleId": "insecure-commands",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "the step may run insecure commands"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 7,
+                  "startColumn": 9,
+                  "endLine": 7,
+                  "endColumn": 12
+                }
+              }
+            }
+          ],
+          "properties": {
+            "noFixCode": "unsafe-edit",
+            "noFixReason": "a fix exists (Prefix the command) but it may change the behavior of the workflow, so it is not offered here: review it and apply it with --fix=unsafe"
+          },
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "9ed5015f32fc4bc2:1"
+          }
+        },
+        {
+          "ruleId": "missing-permissions",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "echo is lowercase"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 7,
+                  "startColumn": 14,
+                  "endLine": 7,
+                  "endColumn": 22
+                }
+              }
+            }
+          ],
+          "fixes": [
+            {
+              "description": {
+                "text": "Uppercase echo"
+              },
+              "artifactChanges": [
+                {
+                  "artifactLocation": {
+                    "uri": "testdata/format/fixes.yaml"
+                  },
+                  "replacements": [
+                    {
+                      "deletedRegion": {
+                        "startLine": 7,
+                        "startColumn": 14,
+                        "endLine": 7,
+                        "endColumn": 18
+                      },
+                      "insertedContent": {
+                        "text": "ECHO"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "28745b9ff3183e1d:1"
+          }
+        },
+        {
+          "ruleId": "template-injection",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "the step overlaps the fix before"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 8,
+                  "startColumn": 9,
+                  "endLine": 8,
+                  "endColumn": 12
+                }
+              }
+            }
+          ],
+          "properties": {
+            "kind": "expression",
+            "noFixCode": "edit-conflict",
+            "noFixReason": "a fix exists (Delete the command) but its edit overlaps the fix of another finding in this log: apply that one, then run jactionlint again"
+          },
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "f3b1f7271bea432a:1"
+          }
+        },
+        {
+          "ruleId": "unpinned-uses",
+          "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "the fix of this finding is broken"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "testdata/format/fixes.yaml",
+                  "index": 0
+                },
+                "region": {
+                  "startLine": 8,
+                  "startColumn": 14,
+                  "endLine": 8,
+                  "endColumn": 24
+                }
+              }
+            }
+          ],
+          "properties": {
+            "noFixCode": "invalid-edit",
+            "noFixReason": "a fix is attached but its edits do not fit the source (out of range, reversed, empty or overlapping), so it is not offered here"
+          },
+          "partialFingerprints": {
+            "jactionlint/contextHash/v1": "cfab187b34b9051c:1"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -5,8 +5,14 @@
 //! This crate is the Rust port of the Go implementation, which it replaces in v3. See docs/rust-port.md for the plan
 //! and what is ported so far. The library target exists for the command and its tests; it has no stability promise.
 
+pub mod diagnostic;
+pub mod format;
+
 pub use jactionlint_core::{Error, error};
 use jactionlint_workflow::parse;
+
+/// The version of jactionlint, which the SARIF log and `getVersion()` of templates show (`getCommandVersion`).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The kinds of findings that the port reports like the Go implementation. tests/golden.rs compares these with the
 /// golden files. Add a kind when its rule is ported.

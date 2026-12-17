@@ -18,9 +18,15 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+indexmap.workspace = true
+jactionlint-config.workspace = true
 jactionlint-core.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
+regex.workspace = true
+sha2.workspace = true
+tera.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
-regex.workspace = true
+serde_json.workspace = true
