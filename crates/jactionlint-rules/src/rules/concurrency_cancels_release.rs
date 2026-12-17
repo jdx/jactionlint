@@ -17,8 +17,8 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::exprs::template_exprs;
 use crate::support::posture::{action_input, flatten_steps, is_false_literal, is_true_literal, step_action};
 use crate::support::refs::{
-    CondTruth, ExprRef, Scenario, chain_of, condition_exprs, expr_refs, is_pull_request_event, job_ids_in_order,
-    parse_template_exprs, ref_covers,
+    CondTruth, Scenario, chain_of, condition_exprs, is_pull_request_event, job_ids_in_order, parse_template_exprs,
+    ref_covers,
 };
 use crate::support::run_context::analyze_run;
 use crate::support::source::SourceIndex;
@@ -340,7 +340,7 @@ impl RuleConcurrencyCancelsRelease {
     /// `check`: reports the concurrency block when it cancels a release. `jobs` are the jobs it covers.
     fn check(&mut self, c: &Concurrency, jobs: &[&Job], job_level: bool) {
         let Some(cancel) = &c.cancel_in_progress else { return };
-        let group_refs = c.group.as_ref().map(|g| expr_refs(g).0).unwrap_or_default();
+        let group_refs = c.group.as_ref().map(group_value_refs).unwrap_or_default();
         let mut why = None;
         for sc in &self.scenarios {
             if !sc.sc.is_true(Some(cancel))
@@ -422,11 +422,40 @@ impl RuleConcurrencyCancelsRelease {
     }
 }
 
+/// The context references whose value is in the group: those written in it, in an operand of `||` or `&&`, or in an
+/// argument of format(), join() or toJSON(). A reference that is only compared or tested
+/// (`${{ startsWith(github.ref, 'refs/tags/') }}`) gives a value that many refs share, so it is not one.
+fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
+    fn collect(n: &ExprNode, out: &mut Vec<Vec<String>>) {
+        match n {
+            ExprNode::LogicalOp { left, right, .. } => {
+                collect(left, out);
+                collect(right, out);
+            }
+            ExprNode::FuncCall { callee, args, .. }
+                if ["format", "join", "tojson"].iter().any(|f| go_equal_fold(callee, f)) =>
+            {
+                args.iter().for_each(|a| collect(a, out));
+            }
+            _ => {
+                let (chain, _, ok) = chain_of(n);
+                if ok {
+                    out.push(chain);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for n in &template_exprs(g).0 {
+        collect(n, &mut out);
+    }
+    out
+}
+
 /// `groupSeparatesRefs`: the group has something that differs between runs for different refs (the ref, the commit,
 /// a run).
-fn group_separates_refs(refs: &[ExprRef]) -> bool {
-    refs.iter()
-        .any(|r| [["github", "ref"], ["github", "ref_name"], ["github", "sha"]].iter().any(|d| ref_covers(&r.chain, d)))
+fn group_separates_refs(refs: &[Vec<String>]) -> bool {
+    refs.iter().any(|r| [["github", "ref"], ["github", "ref_name"], ["github", "sha"]].iter().any(|d| ref_covers(r, d)))
 }
 
 /// `groupUniquePerRun`: the group has a different value for every run in the scenario, so no run can cancel another
@@ -478,11 +507,11 @@ fn pull_request_only(sc: &Scenario, n: &ExprNode) -> bool {
 /// `groupIsScopedToRelease`: the group names the release itself for a run of the event: the release of a release
 /// event, or an input of a manual or reusable run. A second run then replaces a run for the same release only. The
 /// inputs of a push of a tag are empty, so every tag shares the group.
-fn group_is_scoped_to_release(refs: &[ExprRef], event: &str) -> bool {
+fn group_is_scoped_to_release(refs: &[Vec<String>], event: &str) -> bool {
     refs.iter().any(|r| match event {
-        "release" => ref_covers(&r.chain, &["github", "event", "release"]),
+        "release" => ref_covers(r, &["github", "event", "release"]),
         "workflow_dispatch" | CALLER_EVENT => {
-            ref_covers(&r.chain, &["github", "event", "inputs"]) || ref_covers(&r.chain, &["inputs"])
+            ref_covers(r, &["github", "event", "inputs"]) || ref_covers(r, &["inputs"])
         }
         _ => false,
     })

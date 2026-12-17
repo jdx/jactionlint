@@ -293,6 +293,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==
   'refs/heads/main' }}` gets the advice of a release, `cancel-in-progress: false`. v2 did not know the ref in
   `concurrency-limits`, so it advised `cancel-in-progress: true`, which `concurrency-cancels-release` then reported.
+- **A ref that a group only tests does not make the group one per ref.** `concurrency-cancels-release` lets a tag
+  push, a release or a manual run replace a run for the same ref when the group has the ref, the ref name or the
+  commit (or, for a release or a manual run, the release or an input). Only a reference whose value is in the group
+  counts now: one written in it, in an operand of `||` or `&&`, or in an argument of `format()`, `join()` or
+  `toJSON()`. `release-${{ startsWith(github.ref, 'refs/tags/') }}` is `release-true` for every tag, so with
+  `cancel-in-progress: true` it is reported. v2 counted any reference in the group.
 - **A push without filters runs for branches and for tags.** `concurrency-cancels-release` and `concurrency-limits`
   look at such a push once for a branch and once for a tag (a push with only `branches-ignore` or only
   `tags-ignore` for one kind), so the ref type is known: a `docker/build-push-action` with `push: ${{
