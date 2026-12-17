@@ -3,6 +3,7 @@
 //! controlled by someone else, how to tell that the workflow that produced the input is trusted, which conditions are
 //! guards and what "runs the code" means.
 
+pub mod checks;
 pub mod code;
 pub mod conditions;
 pub mod siblings;

@@ -7,6 +7,7 @@ use jactionlint_shell::runscript::Command;
 use jactionlint_workflow::ast::{Defaults, Exec, Job, Pos, Step, Str, Workflow, contains_expression};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
+use super::untrusted::checks::Checks;
 use super::untrusted::code::{
     DirWalk, ScriptDir, command_runs_code, command_touches, default_workdir, find_runs_code_from,
     inline_runs_code_from, normalize_dir, step_workdir, under_dir, word_is_under_from,
@@ -99,6 +100,8 @@ impl Pass for RuleUntrustedArtifact {
         let default_wd = default_workdir(self.wf_defaults.as_ref(), n);
         let default_shell = default_shell(self.wf_defaults.as_ref(), n);
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
+        // the checks of each step, once a step downloads
+        let mut fates: Option<Vec<Checks>> = None;
         for (i, s) in steps.iter().copied().enumerate() {
             if condition_is_guard(s.if_.as_ref()) {
                 continue;
@@ -123,12 +126,14 @@ impl Pass for RuleUntrustedArtifact {
                     );
                 }
             }
+            let fates = fates.get_or_insert_with(|| {
+                steps.iter().map(|s| Checks::of(s, default_shell.as_deref())).collect::<Vec<_>>()
+            });
             // A download step that validates is a check for the steps after it, like a later step that validates
-            let mut checks = if script_validates(s) { vec![i] } else { Vec::new() };
-            // the commands of the download step after the download, up to its first check
+            let mut checks = if fates[i].starts().next().is_some() { vec![i] } else { Vec::new() };
+            // the commands of the download step after the download that no check of it before them holds back
             let mut used = dl.end.and_then(|end| {
-                let to = validation_offsets(s).into_iter().find(|&o| o >= end).unwrap_or(usize::MAX);
-                artifact_use(s, &dl, &default_wd, end..to).map(|how| (s, how))
+                artifact_use(s, &dl, &default_wd, end, &|off| fates[i].blocks(end, off)).map(|how| (s, how))
             });
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
                 if used.is_some() {
@@ -144,20 +149,18 @@ impl Pass for RuleUntrustedArtifact {
                 let held = checks.iter().any(|&c| {
                     (groups[c] == 0 || groups[c] != groups[j])
                         && background_done_before(&steps, &groups, c, j)
-                        && check_holds(steps[c], s, later, default_shell.as_deref())
+                        && check_holds(steps[c], fates[c].stops_step(0), s, later)
                 });
-                let validates = validation_offsets(later);
                 // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
                 // finish before the artifact is there and cannot vouch for it
-                if !validates.is_empty() && (groups[i] == 0 || groups[j] != groups[i]) {
+                if fates[j].starts().next().is_some() && (groups[i] == 0 || groups[j] != groups[i]) {
                     checks.push(j);
                 }
                 if held || condition_is_guard(later.if_.as_ref()) {
                     continue; // a step a maintainer has to allow does not use the artifact on its own
                 }
-                // a step that validates may use the artifact before its first check
-                let to = validates.first().copied().unwrap_or(usize::MAX);
-                used = artifact_use(later, &dl, &default_wd, 0..to).map(|how| (later, how));
+                // a step that validates may use the artifact where none of its checks holds the use back
+                used = artifact_use(later, &dl, &default_wd, 0, &|off| fates[j].blocks(0, off)).map(|how| (later, how));
             }
             let Some((at, how)) = used else { continue };
             let mut gate = String::new();
@@ -180,21 +183,19 @@ impl Pass for RuleUntrustedArtifact {
     }
 }
 
-use super::untrusted::code::{script_validates, validation_failure_stops, validation_offsets};
-
 /// The step `check`, which validates data, protects the later step `used` from the artifact of the download step `dl`:
 /// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
 /// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used` when that
 /// condition is sure to have the same value at both steps (see [`same_condition`]); it stops the job when it fails
-/// unless `continue-on-error` is set or its script swallows the failure of its checks (see
-/// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). The caller also
+/// unless `continue-on-error` is set or its script swallows the failure of its checks (`stops`, see
+/// [`Checks::stops_step`]); and `used` is skipped after a failure (see [`runs_after_failure`]). The caller also
 /// requires that a check that runs in the background is waited for before `used` (see [`background_done_before`]).
 /// v2 takes any step that validates for a check.
-fn check_holds(check: &Step, dl: &Step, used: &Step, default_shell: Option<&str>) -> bool {
+fn check_holds(check: &Step, stops: bool, dl: &Step, used: &Step) -> bool {
     if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
         return false;
     }
-    if !validation_failure_stops(check, default_shell) {
+    if !stops {
         return false;
     }
     if used.if_.as_ref().is_some_and(runs_after_failure) {
@@ -558,8 +559,16 @@ fn downloads_other_run(c: &Command) -> bool {
 
 /// `artifactUse`: the step runs or extracts something from the artifact, or writes its content to the environment
 /// of later steps, and how.
-/// Only the commands of a run script that start in `span` (offsets in the script) count.
-fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str, span: std::ops::Range<usize>) -> Option<String> {
+/// Only the commands of a run script that start at `from` or after it (offsets in the script), and that a check
+/// does not hold back (`blocked`), count.
+fn artifact_use(
+    s: &Step,
+    dl: &ArtifactDownload,
+    default_wd: &str,
+    from: usize,
+    blocked: &dyn Fn(usize) -> bool,
+) -> Option<String> {
+    let counts = |off: usize| off >= from && !blocked(off);
     let e = match &s.exec {
         Some(Exec::Action(a)) => {
             // an action below the download directory is code of the artifact
@@ -599,7 +608,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str, span: std::op
         // in the directory of the download, or anywhere in the workspace when the artifact is in its root
         let here = walk.in_dir() || (dl.root && !walk.cwd.dirs().is_empty());
         at.push((here, walk.cwd.clone()));
-        if c.name == "cd" || c.name == "pushd" || !span.contains(&c.loc.offset) {
+        if c.name == "cd" || c.name == "pushd" || !counts(c.loc.offset) {
             continue;
         }
         if is_extraction(c) && (dl.raw || under(c, &walk.cwd) || here) {
@@ -616,11 +625,11 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str, span: std::op
         under(c, cwd) || (*here && reads_relative_file(c))
     };
     for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
-        if !span.contains(&w.redirect.loc.offset) {
+        if !counts(w.redirect.loc.offset) {
             continue;
         }
         let writes = || Some(format!("writes its content to ${}", w.var));
-        for &p in w.producers.iter().filter(|&&p| script.commands[p].loc.offset >= span.start) {
+        for &p in w.producers.iter().filter(|&&p| script.commands[p].loc.offset >= from) {
             if reads(p) || script.commands[p].words.iter().any(|word| word.subs.iter().any(|&sub| reads(sub))) {
                 return writes();
             }
@@ -628,7 +637,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str, span: std::op
         // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV. The places of a redirect are those of its command, or of
         // the commands of its group; one attached to neither may be anywhere in the script
         for r in &script.redirects {
-            if r.op != "<" || !span.contains(&r.loc.offset) {
+            if r.op != "<" || !counts(r.loc.offset) {
                 continue;
             }
             let Some(t) = &r.target else { continue };

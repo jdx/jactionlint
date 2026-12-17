@@ -193,9 +193,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   artifact after it.
 - **A use in the step of the download or of a check.** For `untrusted-artifact`, the commands after `gh run download`
   in the same script use the artifact as a later step would (`gh run download ... -D payload; bash payload/run.sh`),
-  up to the first check of that script; and a step that validates uses the artifact in the commands before its first
-  check (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a check for the steps after it. v2 looks
-  only at the steps after the download, and skips a step that validates, so it missed both.
+  unless a check of that script before them holds them back; and a step that validates uses the artifact in the
+  commands that none of its checks holds back (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a
+  check for the steps after it. A check holds a later command back when one of its outcomes ends the script or skips
+  the command (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command
+  is in the same statement (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), not when the script goes on after
+  either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`). v2
+  looks only at the steps after the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the
@@ -208,10 +212,14 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   the same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
   that is not tested under `set -e` (which GitHub's `bash` and `sh` set, and a shell of the step's own like `bash {0}`
   or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
-  `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not); one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
+  `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not), and
+  not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every
+  state that the `set` commands before the check may leave, so a `set +e` in a branch that may run (`if [ -f x ]; then
+  set +e; fi`) or in a function counts; one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
   echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
-  grep -qE ... ; then ...; fi`) only when the handler leaves with a failure (`|| exit 1`, `if ! ...; then exit 1;
-  fi`), not because an `exit 1` is elsewhere in the script. A download step that validates (`gh run download
+  grep -qE ... ; then ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`||
+  exit 1`, `if ! ...; then exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which
+  outcome of a pattern is the bad data), not because an `exit 1` is elsewhere in the script. A download step that validates (`gh run download
   ...` and a check in the same script) is such a check for the steps after it. v2 takes any step that validates for a
   check, and skips a download step that validates, so a skipped check (`if: false`), one beside the use or the
   download, or one that swallows its failure hid the use of the artifact after it.

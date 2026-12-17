@@ -1,0 +1,580 @@
+//! What the outcome of a check in a run script does to the rest of the script and to the step, for
+//! `untrusted-artifact`: whether the step ends with a failure, and which commands after the check do not run.
+//!
+//! The rule cannot tell which outcome of a check is the bad data: `grep -qE '^[0-9]+$' id` succeeds on good data,
+//! `grep -qE '[^0-9]' id` and `[[ ! $id =~ ^[0-9]+$ ]]` on bad data. A check counts when one of its outcomes ends the
+//! step with a failure, or skips the command after it. The script is walked as the shell runs it (the parsed tree,
+//! not the text): `set -e` and `pipefail` as the shell and the `set` commands before the check leave them (with both
+//! states when a `set` may not run), the places where the shell ignores `set -e` (`if`, `while`, `!`, the left of
+//! `&&` and `||`), the branches that run after each outcome, and the subshells, substitutions and background jobs
+//! whose exit and status do not reach the script.
+
+use jactionlint_shell::runscript::{Script, supports_shell};
+use jactionlint_shell::syntax::{
+    BinCmdOperator, CallExpr, CmdSubst, Command as Cmd, File, IfClause, Node, Stmt, Word, parse, walk,
+};
+use jactionlint_workflow::ast::{Exec, Step};
+
+use super::code::{set_options, shell_options, validation_matches, validation_offsets};
+use crate::support::run_context::analyze_run;
+
+/// `set -e` (errexit) and `set -o pipefail`.
+type Opts = (bool, bool);
+
+/// The checks of the run script of a step (see [`super::code::validation_offsets`]) and what their outcomes do.
+#[derive(Default)]
+pub struct Checks {
+    fates: Vec<Fate>,
+}
+
+struct Fate {
+    /// The offset of the check in the script.
+    start: usize,
+    /// One of its outcomes ends the step with a failure, whatever options are on at the check.
+    stops: bool,
+    /// For each state of the options at the check, for each outcome, the ranges of the script that do not run.
+    skipped: Vec<[Vec<(usize, usize)>; 2]>,
+    /// The end of the statement the check is in, in the innermost list of statements that is not a substitution. A
+    /// command of that statement after the check is guarded by it or reads what it lets through (`grep -qE ... &&
+    /// cmd`, `echo "X=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`).
+    sentence_end: usize,
+}
+
+impl Checks {
+    /// The checks of the step, a run step whose shell is its `shell:` or else `default_shell`. A script that cannot
+    /// be analyzed has the checks of its text, each of which counts as stopping the step and skipping all of the
+    /// script after it.
+    pub fn of(s: &Step, default_shell: Option<&str>) -> Checks {
+        let Some(Exec::Run(e)) = &s.exec else { return Checks::default() };
+        let blanket = |starts: Vec<usize>| Checks {
+            fates: starts
+                .into_iter()
+                .map(|start| Fate {
+                    start,
+                    stops: true,
+                    skipped: vec![[vec![(start, usize::MAX)], Vec::new()]],
+                    sentence_end: start,
+                })
+                .collect(),
+        };
+        let shell = e.shell.as_ref().map(|s| s.value.as_str()).or(default_shell).unwrap_or("");
+        let Some(analyzed) = analyze_run(Some(e)).filter(|_| supports_shell(shell)) else {
+            return blanket(validation_offsets(s));
+        };
+        let script = &analyzed.script;
+        let starts: Vec<usize> = validation_matches(script).into_iter().map(|(start, _)| start).collect();
+        let Some(file) = parse_like(script) else { return blanket(starts) };
+        let opts0 = shell_options(shell);
+        let fates = starts
+            .into_iter()
+            .map(|start| {
+                let mut states = vec![opts0];
+                opts_before(&file.stmts, start, &mut states, false);
+                let mut stops = true;
+                let mut skipped = Vec::new();
+                let mut sentence_end = start;
+                for &(errexit, pipefail) in &states {
+                    let mut any_stop = false;
+                    let outcomes = [true, false].map(|fail| {
+                        let mut sim =
+                            Sim { off: start, fail, errexit, pipefail, skipped: Vec::new(), sentence_end: start };
+                        let stop = match sim.list(&file.stmts, false, true) {
+                            Some(Up::Exit { fail, at }) => {
+                                sim.skipped.push((at, usize::MAX));
+                                fail
+                            }
+                            Some(Up::Status(f)) => f,
+                            None => {
+                                // not found in the tree: as the text says
+                                sim.skipped.push((start, usize::MAX));
+                                true
+                            }
+                        };
+                        any_stop |= stop;
+                        sentence_end = sim.sentence_end;
+                        sim.skipped
+                    });
+                    stops &= any_stop;
+                    skipped.push(outcomes);
+                }
+                Fate { start, stops, skipped, sentence_end }
+            })
+            .collect();
+        Checks { fates }
+    }
+
+    /// The offsets of the checks.
+    pub fn starts(&self) -> impl Iterator<Item = usize> + '_ {
+        self.fates.iter().map(|f| f.start)
+    }
+
+    /// A check at the offset `from` or after it ends the step with a failure on one of its outcomes.
+    pub fn stops_step(&self, from: usize) -> bool {
+        self.fates.iter().any(|f| f.start >= from && f.stops)
+    }
+
+    /// A check at the offset `from` or after it, and before `off`, keeps the command at `off` from running on one of
+    /// its outcomes, or is in the same statement.
+    pub fn blocks(&self, from: usize, off: usize) -> bool {
+        self.fates.iter().any(|f| {
+            f.start >= from
+                && f.start < off
+                && (off < f.sentence_end
+                    || f.skipped.iter().all(|o| o.iter().any(|r| r.iter().any(|&(a, b)| a <= off && off < b))))
+        })
+    }
+}
+
+/// The tree of the script, with the offsets of the script: the `${{ }}` expressions are replaced with words of the
+/// same length, as the analyzer does, and the `\r` of a CRLF with a space.
+fn parse_like(script: &Script) -> Option<File> {
+    let mut b = script.source.clone().into_bytes();
+    for e in &script.exprs {
+        if e.loc.end > e.loc.offset && e.loc.end <= b.len() {
+            b[e.loc.offset] = b'X';
+            b[e.loc.offset + 1..e.loc.end].fill(b'_');
+        }
+    }
+    for i in 0..b.len().saturating_sub(1) {
+        if b[i] == b'\r' && b[i + 1] == b'\n' {
+            b[i] = b' ';
+        }
+    }
+    parse(&String::from_utf8(b).ok()?).ok()
+}
+
+fn has(pos: usize, end: usize, off: usize) -> bool {
+    pos <= off && off < end
+}
+
+fn stmt_has(s: &Stmt, off: usize) -> bool {
+    has(s.pos().offset(), s.end().offset(), off)
+}
+
+fn list_has(stmts: &[Stmt], off: usize) -> bool {
+    stmts.iter().any(|s| stmt_has(s, off))
+}
+
+/// The name of a simple command as written, "" when it is not a literal.
+fn call_name(c: &CallExpr) -> String {
+    c.args.first().map(Word::lit).unwrap_or_default()
+}
+
+/// The options at the offset: the `set` commands of the statements before it apply to every state, or add a state
+/// when they may not run (`cond`). Those of a subshell, a pipeline stage or a background job before it do not.
+fn opts_before(stmts: &[Stmt], off: usize, states: &mut Vec<Opts>, cond: bool) -> bool {
+    for st in stmts {
+        if stmt_has(st, off) {
+            opts_in(st, off, states, cond);
+            return true;
+        }
+        if st.pos().offset() > off {
+            break;
+        }
+        apply_sets(st, states, cond);
+    }
+    false
+}
+
+/// [`opts_before`] in the statement that holds the offset.
+fn opts_in(st: &Stmt, off: usize, states: &mut Vec<Opts>, cond: bool) {
+    let Some(c) = &st.cmd else { return };
+    match c {
+        Cmd::Block(b) => {
+            opts_before(&b.stmts, off, states, cond);
+        }
+        Cmd::Subshell(b) => {
+            opts_before(&b.stmts, off, states, cond);
+        }
+        Cmd::IfClause(i) => {
+            let mut i: &IfClause = i;
+            let mut first = true;
+            loop {
+                if opts_before(&i.cond, off, states, cond || !first) {
+                    return;
+                }
+                if list_has(&i.then, off) {
+                    opts_before(&i.then, off, states, true);
+                    return;
+                }
+                let Some(e) = &i.else_ else { return };
+                i = e;
+                first = false;
+            }
+        }
+        Cmd::BinaryCmd(b) => {
+            let pipe = matches!(b.op, BinCmdOperator::Pipe | BinCmdOperator::PipeAll);
+            if stmt_has(&b.x, off) {
+                opts_in(&b.x, off, states, cond);
+            } else {
+                if !pipe {
+                    apply_sets(&b.x, states, cond);
+                }
+                opts_in(&b.y, off, states, cond || !pipe);
+            }
+        }
+        Cmd::WhileClause(w) => {
+            if !opts_before(&w.cond, off, states, cond) {
+                opts_before(&w.do_, off, states, true);
+            }
+        }
+        Cmd::ForClause(f) => {
+            opts_before(&f.do_, off, states, true);
+        }
+        Cmd::CaseClause(cc) => {
+            for item in &cc.items {
+                if list_has(&item.stmts, off) {
+                    opts_before(&item.stmts, off, states, true);
+                }
+            }
+        }
+        Cmd::FuncDecl(f) => opts_in(&f.body, off, states, true),
+        Cmd::TimeClause(t) => {
+            if let Some(s) = &t.stmt {
+                opts_in(s, off, states, cond);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Applies the `set` commands of a statement that runs before the offset (see [`opts_before`]).
+fn apply_sets(st: &Stmt, states: &mut Vec<Opts>, cond: bool) {
+    if st.background || st.coprocess {
+        return;
+    }
+    let Some(c) = &st.cmd else { return };
+    match c {
+        Cmd::CallExpr(ce) if call_name(ce) == "set" => {
+            let words: Vec<String> = ce.args[1..].iter().map(Word::lit).collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let mut next: Vec<Opts> = states
+                .iter()
+                .map(|&(mut e, mut p)| {
+                    set_options(&words, &mut e, &mut p);
+                    (e, p)
+                })
+                .collect();
+            if cond {
+                next.extend(states.iter().copied());
+            }
+            next.sort();
+            next.dedup();
+            *states = next;
+        }
+        Cmd::Block(b) => b.stmts.iter().for_each(|s| apply_sets(s, states, cond)),
+        Cmd::IfClause(i) => {
+            let mut i: &IfClause = i;
+            let mut first = true;
+            loop {
+                i.cond.iter().for_each(|s| apply_sets(s, states, cond || !first));
+                i.then.iter().for_each(|s| apply_sets(s, states, true));
+                let Some(e) = &i.else_ else { break };
+                i = e;
+                first = false;
+            }
+        }
+        Cmd::BinaryCmd(b) if !matches!(b.op, BinCmdOperator::Pipe | BinCmdOperator::PipeAll) => {
+            apply_sets(&b.x, states, cond);
+            apply_sets(&b.y, states, true);
+        }
+        Cmd::WhileClause(w) => {
+            w.cond.iter().for_each(|s| apply_sets(s, states, cond));
+            w.do_.iter().for_each(|s| apply_sets(s, states, true));
+        }
+        Cmd::ForClause(f) => f.do_.iter().for_each(|s| apply_sets(s, states, true)),
+        Cmd::CaseClause(cc) => cc.items.iter().flat_map(|i| &i.stmts).for_each(|s| apply_sets(s, states, true)),
+        // a function may be called before the check
+        Cmd::FuncDecl(f) => apply_sets(&f.body, states, true),
+        Cmd::TimeClause(t) => {
+            if let Some(s) = &t.stmt {
+                apply_sets(s, states, cond);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// How a construct ends after the outcome of the check.
+#[derive(Clone, Copy)]
+enum Up {
+    /// The shell leaves at the offset, with a failure or not (a subshell only leaves itself).
+    Exit { fail: bool, at: usize },
+    /// The construct ends with a failure (true) or not, and the shell goes on.
+    Status(bool),
+}
+
+/// The walk of one outcome of the check at `off` under one state of the options.
+struct Sim {
+    off: usize,
+    /// The outcome: the check fails.
+    fail: bool,
+    errexit: bool,
+    pipefail: bool,
+    skipped: Vec<(usize, usize)>,
+    sentence_end: usize,
+}
+
+impl Sim {
+    /// A command that ends with the status: `set -e` leaves when it fails where the shell does not ignore it (`sup`).
+    fn fresh(&self, fail: bool, sup: bool, at: usize) -> Up {
+        if fail && self.errexit && !sup { Up::Exit { fail: true, at } } else { Up::Status(fail) }
+    }
+
+    fn skip(&mut self, stmts: &[Stmt]) {
+        if let (Some(a), Some(b)) = (stmts.first(), stmts.last()) {
+            self.skipped.push((a.pos().offset(), b.end().offset()));
+        }
+    }
+
+    /// The list of statements that holds the check; `None` when none does. The status of a list is the one of its
+    /// last statement.
+    fn list(&mut self, stmts: &[Stmt], sup: bool, sentence: bool) -> Option<Up> {
+        let k = stmts.iter().position(|s| stmt_has(s, self.off))?;
+        if sentence {
+            self.sentence_end = stmts[k].end().offset();
+        }
+        Some(match self.stmt(&stmts[k], sup)? {
+            Up::Status(f) if k + 1 == stmts.len() => Up::Status(f),
+            Up::Status(_) => Up::Status(false),
+            e => e,
+        })
+    }
+
+    fn stmt(&mut self, st: &Stmt, sup: bool) -> Option<Up> {
+        let sup = sup || st.negated;
+        let r = match &st.cmd {
+            Some(c) => self.cmd(c, sup)?,
+            None => self.fresh(self.fail, sup, st.pos().offset()),
+        };
+        if st.background || st.coprocess {
+            // a job of its own
+            if let Up::Exit { at, .. } = r {
+                self.skipped.push((at, st.end().offset()));
+            }
+            return Some(Up::Status(false));
+        }
+        Some(match r {
+            Up::Status(f) if st.negated => Up::Status(!f),
+            r => r,
+        })
+    }
+
+    fn cmd(&mut self, c: &Cmd, sup: bool) -> Option<Up> {
+        let pos = c.pos().offset();
+        match c {
+            Cmd::Block(b) => self.list(&b.stmts, sup, true),
+            Cmd::Subshell(b) => {
+                let end = b.end().offset();
+                Some(match self.list(&b.stmts, sup, true)? {
+                    Up::Exit { fail, at } => {
+                        self.skipped.push((at, end));
+                        self.fresh(fail, sup, end)
+                    }
+                    Up::Status(f) => self.fresh(f, sup, end),
+                })
+            }
+            Cmd::IfClause(i) => self.if_clause(i, sup),
+            Cmd::BinaryCmd(b) => match b.op {
+                BinCmdOperator::AndStmt | BinCmdOperator::OrStmt => {
+                    let and = b.op == BinCmdOperator::AndStmt;
+                    if !stmt_has(&b.x, self.off) {
+                        return self.stmt(&b.y, sup);
+                    }
+                    let r = self.stmt(&b.x, true)?;
+                    let Up::Status(f) = r else { return Some(r) };
+                    // && runs the right side after a success, || after a failure
+                    if f != and {
+                        return Some(self.run(&b.y, sup));
+                    }
+                    self.skip(std::slice::from_ref(&b.y));
+                    Some(Up::Status(f))
+                }
+                _ => {
+                    // a stage runs in a subshell; the status of the pipeline is the one of the last stage, or with
+                    // pipefail of any that fails
+                    let last = !stmt_has(&b.x, self.off);
+                    let st = if last { &b.y } else { &b.x };
+                    let f = match self.stmt(st, sup)? {
+                        Up::Exit { fail, at } => {
+                            self.skipped.push((at, st.end().offset()));
+                            fail
+                        }
+                        Up::Status(f) => f,
+                    };
+                    Some(self.fresh(f && (last || self.pipefail), sup, b.end().offset()))
+                }
+            },
+            Cmd::WhileClause(w) => {
+                if let Some(r) = self.list(&w.cond, true, true) {
+                    let Up::Status(f) = r else { return Some(r) };
+                    // while stops after a failure, until after a success
+                    if f != w.until {
+                        self.skip(&w.do_);
+                    }
+                    return Some(Up::Status(false));
+                }
+                Some(match self.list(&w.do_, sup, true)? {
+                    Up::Status(_) => Up::Status(false),
+                    e => e,
+                })
+            }
+            Cmd::ForClause(f) => Some(match self.list(&f.do_, sup, true)? {
+                Up::Status(_) => Up::Status(false),
+                e => e,
+            }),
+            Cmd::CaseClause(cc) => {
+                for item in &cc.items {
+                    if let Some(r) = self.list(&item.stmts, sup, true) {
+                        return Some(r);
+                    }
+                }
+                // the case is the check: its branches are what it lets through
+                if self.fail {
+                    self.skipped.push((pos, cc.end().offset()));
+                }
+                Some(self.fresh(self.fail, sup, pos))
+            }
+            Cmd::FuncDecl(f) => Some(match self.stmt(&f.body, sup)? {
+                // the status of the call, which is not known to be tested
+                Up::Status(fl) => self.fresh(fl, false, f.end().offset()),
+                e => e,
+            }),
+            Cmd::TimeClause(t) => match &t.stmt {
+                Some(s) if stmt_has(s, self.off) => self.stmt(s, sup),
+                _ => Some(self.fresh(self.fail, sup, pos)),
+            },
+            Cmd::CoprocClause(_) => Some(Up::Status(false)),
+            Cmd::CallExpr(ce) => {
+                let name = call_name(ce);
+                if !matches!(name.as_str(), "[" | "test")
+                    && let Some((stmts, end)) = subst_at(Node::CallExpr(ce), self.off)
+                {
+                    let f = self.subst(stmts, end);
+                    // an assignment without a command has the status of its substitution; a command its own
+                    return Some(if ce.args.is_empty() { self.fresh(f, sup, pos) } else { Up::Status(false) });
+                }
+                Some(self.fresh(self.fail, sup, pos))
+            }
+            Cmd::DeclClause(d) => {
+                if let Some((stmts, end)) = subst_at(Node::DeclClause(d), self.off) {
+                    self.subst(stmts, end);
+                    return Some(Up::Status(false)); // `local x=$(...)` has the status of `local`
+                }
+                Some(self.fresh(self.fail, sup, pos))
+            }
+            _ => Some(self.fresh(self.fail, sup, pos)),
+        }
+    }
+
+    /// The substitution that holds the check, which runs without `set -e` (bash does not pass it on to a command
+    /// substitution) and whose exit leaves only itself; its status. That of a process substitution (no statements
+    /// here) is lost.
+    fn subst(&mut self, stmts: &[Stmt], end: usize) -> bool {
+        let errexit = std::mem::replace(&mut self.errexit, false);
+        let r = self.list(stmts, false, false);
+        self.errexit = errexit;
+        match r {
+            Some(Up::Exit { fail, at }) => {
+                self.skipped.push((at, end));
+                fail
+            }
+            Some(Up::Status(f)) => f,
+            None => false,
+        }
+    }
+
+    fn if_clause(&mut self, i: &IfClause, sup: bool) -> Option<Up> {
+        if let Some(r) = self.list(&i.cond, true, true) {
+            let Up::Status(f) = r else { return Some(r) };
+            if f {
+                self.skip(&i.then);
+                return Some(match &i.else_ {
+                    Some(e) if e.cond.is_empty() => self.run_list(&e.then, sup),
+                    _ => Up::Status(false), // no else, or an elif whose condition is not known
+                });
+            }
+            if let Some(e) = &i.else_ {
+                self.skipped.push((e.pos().offset(), e.end().offset()));
+            }
+            return Some(self.run_list(&i.then, sup));
+        }
+        if let Some(r) = self.list(&i.then, sup, true) {
+            return Some(r);
+        }
+        self.if_clause(i.else_.as_deref()?, sup)
+    }
+
+    /// A statement that runs because of the outcome, as far as it surely ends: an `exit` or `return` (with a failure
+    /// unless its status is 0), `false`, and the lists, groups and `&&`/`||` of them. Anything else may succeed.
+    fn run(&mut self, st: &Stmt, sup: bool) -> Up {
+        if st.background || st.coprocess {
+            return Up::Status(false);
+        }
+        let sup2 = sup || st.negated;
+        let r = match &st.cmd {
+            Some(Cmd::CallExpr(c)) => match call_name(c).as_str() {
+                "exit" | "return" => {
+                    Up::Exit { fail: c.args.get(1).is_none_or(|w| w.lit() != "0"), at: c.pos().offset() }
+                }
+                "false" => self.fresh(true, sup2, c.pos().offset()),
+                _ => Up::Status(false),
+            },
+            Some(Cmd::Block(b)) => self.run_list(&b.stmts, sup2),
+            Some(Cmd::Subshell(b)) => match self.run_list(&b.stmts, sup2) {
+                Up::Exit { fail, .. } | Up::Status(fail) => self.fresh(fail, sup2, b.end().offset()),
+            },
+            Some(Cmd::BinaryCmd(b)) if matches!(b.op, BinCmdOperator::AndStmt | BinCmdOperator::OrStmt) => {
+                let and = b.op == BinCmdOperator::AndStmt;
+                match self.run(&b.x, true) {
+                    Up::Status(f) if f != and => self.run(&b.y, sup2),
+                    r => r,
+                }
+            }
+            _ => Up::Status(false),
+        };
+        match r {
+            Up::Status(f) if st.negated => Up::Status(!f),
+            r => r,
+        }
+    }
+
+    fn run_list(&mut self, stmts: &[Stmt], sup: bool) -> Up {
+        let mut last = Up::Status(false);
+        for s in stmts {
+            last = self.run(s, sup);
+            if let Up::Exit { .. } = last {
+                return last;
+            }
+        }
+        last
+    }
+}
+
+/// The outermost command or process substitution of the node that holds the offset: its statements and its end.
+/// A process substitution is a job of its own, so it has none.
+fn subst_at(n: Node<'_>, off: usize) -> Option<(&[Stmt], usize)> {
+    let mut found: Option<(&[Stmt], usize)> = None;
+    let mut done = false;
+    walk(n, &mut |n| {
+        let Some(n) = n else { return false };
+        if done {
+            return false;
+        }
+        let (pos, end) = (n.pos().offset(), n.end().offset());
+        match n {
+            Node::CmdSubst(CmdSubst { stmts, .. }) if has(pos, end, off) => {
+                found = Some((stmts, end));
+                done = true;
+                false
+            }
+            Node::ProcSubst(_) if has(pos, end, off) => {
+                found = Some((&[], end));
+                done = true;
+                false
+            }
+            _ => true,
+        }
+    });
+    found
+}

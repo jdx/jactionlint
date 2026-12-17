@@ -1224,7 +1224,7 @@ pub fn validation_offsets(s: &Step) -> Vec<usize> {
 }
 
 /// The matches of `VALIDATION_RE` in the script that are checks, see [`validation_offsets`].
-fn validation_matches(script: &Script) -> Vec<(usize, usize)> {
+pub(super) fn validation_matches(script: &Script) -> Vec<(usize, usize)> {
     let src = script.source.as_str();
     VALIDATION_RE
         .find_iter(src)
@@ -1265,7 +1265,7 @@ fn in_comment(src: &str, off: usize) -> bool {
 /// --noprofile --norc -eo pipefail {0}`, `sh` as `sh -e {0}`, and a run step without `shell:` with the arguments of
 /// `sh`, `-e {0}`, given to bash when it is there (ScriptHandler.cs of actions/runner), so without pipefail; a shell
 /// of the step's own (`bash {0}`, `bash -l {0}`) has only the options it names.
-fn shell_options(shell: &str) -> (bool, bool) {
+pub(super) fn shell_options(shell: &str) -> (bool, bool) {
     let shell = shell.trim_matches(super::conditions::go_space);
     let mut words = shell.split_whitespace();
     let name = words.next().unwrap_or("");
@@ -1283,7 +1283,7 @@ fn shell_options(shell: &str) -> (bool, bool) {
 }
 
 /// Applies the options of `set` or of a shell to errexit and pipefail: `-e`, `+e`, `-o errexit`, `-eo pipefail`.
-fn set_options(words: &[&str], errexit: &mut bool, pipefail: &mut bool) {
+pub(super) fn set_options(words: &[&str], errexit: &mut bool, pipefail: &mut bool) {
     let mut k = 0;
     while k < words.len() {
         let w = words[k];
@@ -1307,74 +1307,22 @@ fn set_options(words: &[&str], errexit: &mut bool, pipefail: &mut bool) {
 }
 
 /// The run script, which validates data (see [`script_validates`]), fails when a validation fails, so that the job
-/// stops. `default_shell` is the shell of `defaults.run` for a step without `shell:`. A check counts when its failure
-/// reaches the end of the step:
+/// stops. `default_shell` is the shell of `defaults.run` for a step without `shell:`. A check counts when one of its
+/// outcomes ends the step with a failure, under every state of `set -e` and `pipefail` that the shell and the `set`
+/// commands before it may leave (see [`super::checks`]):
 ///
 /// - one that is not tested (`grep -qE '^[0-9]+$' pr/id`) under `set -e`, which GitHub's `bash` and `sh` set, unless
-///   it is a stage of a pipeline before the last without `pipefail`; or one that nothing runs after;
+///   it is a stage of a pipeline before the last without `pipefail`, or in a substitution whose status is lost; or
+///   one that nothing runs after;
 /// - one on the left of `&&` (`grep ... && echo ok`) when nothing runs after the list, whose status is then the one of
 ///   the script (`set -e` does not stop there);
-/// - one that is tested (`if`, `||`, `!`) when the commands that handle its failure leave with a failure (`grep ... ||
-///   exit 1`, `if ! grep ...; then exit 1; fi`). An `exit 1` elsewhere in the script, which may not be reached or not
-///   after the check, does not count.
+/// - one that is tested (`if`, `||`, `!`) when the commands that run after one of its outcomes leave with a failure
+///   (`grep ... || exit 1`, `if ! grep ...; then exit 1; fi`). An `exit 1` elsewhere in the script, which may not be
+///   reached or not after the check, does not count.
 ///
 /// A script that cannot be analyzed counts as failing. Not in v2, which takes any step that validates for a check.
 pub fn validation_failure_stops(s: &Step, default_shell: Option<&str>) -> bool {
-    let Some(Exec::Run(e)) = &s.exec else { return true };
-    let shell = e.shell.as_ref().map(|s| s.value.as_str()).or(default_shell).unwrap_or("");
-    if !jactionlint_shell::runscript::supports_shell(shell) {
-        return true;
-    }
-    let Some(analyzed) = analyze_run(Some(e)) else { return true };
-    let script = &analyzed.script;
-    let src = script.source.as_str();
-    let checks = validation_matches(script);
-    if checks.is_empty() {
-        return true;
-    }
-    let (errexit0, pipefail0) = shell_options(shell);
-    // the options at the offset: the shell's, then the `set` commands before it that surely run
-    let options_at = |off: usize| {
-        let (mut errexit, mut pipefail) = (errexit0, pipefail0);
-        for c in script.commands.iter().take_while(|c| c.loc.offset < off) {
-            if c.name == "set" && !c.cond {
-                let words: Vec<&str> = c.args.iter().map(|w| w.value.as_str()).collect();
-                set_options(&words, &mut errexit, &mut pipefail);
-            }
-        }
-        (errexit, pipefail)
-    };
-    // nothing runs for sure after the offset: the status there is the one of the script
-    let last_after = |off: usize| script.commands.iter().all(|n| n.loc.offset < off || n.cond);
-    // the commands that run only because of what comes before the offset, right after it, leave with a failure
-    let leaves_after = |off: usize| {
-        script.commands.iter().skip_while(|n| n.loc.offset < off).take_while(|n| n.cond).any(|n| exits(n, false))
-    };
-    checks.iter().any(|&(start, end)| match innermost_command(script, start) {
-        Some(c) if c.tested && !c.and_only => failure_leaves(script, c.index, false),
-        Some(c) if c.and_only => failure_leaves(script, c.index, false) || last_after(c.loc.end),
-        Some(c) => {
-            let (errexit, pipefail) = options_at(c.loc.offset);
-            let lost = c.pipeline.and_then(|p| script.pipelines.get(p)).is_some_and(|p| c.stage + 1 < p.stages.len());
-            (errexit && (pipefail || !lost)) || (!lost && last_after(c.loc.end))
-        }
-        None => {
-            let line_start = src[..start].rfind('\n').map_or(0, |k| k + 1);
-            let head = src[line_start..start].trim_start_matches(super::conditions::go_space);
-            let rest = &src[end..logical_line_end(src, end)];
-            let tested = ["if", "elif", "while", "until", "!"]
-                .iter()
-                .any(|k| head.strip_prefix(k).is_some_and(|r| r.starts_with(super::conditions::go_space) || *k == "!"))
-                || rest.contains("||");
-            if tested {
-                leaves_after(end)
-            } else if rest.contains("&&") {
-                leaves_after(end) || last_after(end)
-            } else {
-                options_at(start).0 || last_after(end)
-            }
-        }
-    })
+    super::checks::Checks::of(s, default_shell).stops_step(0)
 }
 
 #[cfg(test)]
@@ -1697,6 +1645,19 @@ mod tests {
         assert!(stops("bash", &format!("{check} | tee log\necho done")));
         // without shell:, GitHub runs bash -e {0}, without pipefail
         assert!(!stops("", &format!("{check} | tee log\necho done")));
+        // set +e in a branch that may run: both states count
+        assert!(!stops("", &format!("if [ -f settings ]; then set +e; fi\n{check}; echo done")));
+        assert!(!stops("", &format!("[ -f settings ] && set +e\n{check}; echo done")));
+        assert!(!stops("", &format!("quiet() {{ set +e; }}\n{check}; echo done")));
+        assert!(!stops("bash {0}", &format!("if [ -n \"$CI\" ]; then set -e; fi\n{check}; echo done")));
+        assert!(stops("", &format!("if [ -f settings ]; then set -x; fi\n{check}; echo done")));
+        assert!(stops("", &format!("(set +e)\n{check}; echo done")));
+        // the outcome that leaves may be the success of a check that looks for bad data
+        assert!(stops("", "if grep -qE '[^0-9]' payload/id; then exit 1; fi\necho done"));
+        assert!(stops("", "grep -qE '[^0-9]' payload/id && exit 1\necho done"));
+        // a check whose status a substitution loses
+        assert!(!stops("", "echo \"ID=$(grep -E '^[0-9]+$' payload/id)\"\necho done"));
+        assert!(stops("", "ID=$(grep -E '^[0-9]+$' payload/id)\necho done"));
         // the shell of defaults.run
         let s = run_step("", &format!("{check}; echo done"));
         assert!(!validation_failure_stops(&s, Some("bash {0}")));
