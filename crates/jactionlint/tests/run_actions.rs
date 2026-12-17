@@ -397,6 +397,32 @@ jobs:
     assert!(start.elapsed() < Duration::from_secs(25), "{:?}\n{out}", start.elapsed());
 }
 
+/// A timeout-minutes written as an expression bounds the steps of a composite action as a literal one does. Before,
+/// it was dropped and the action ran on until the job timed out.
+#[test]
+fn composite_step_timeout_expression() {
+    let _serial = one_at_a_time();
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    env:
+      LIMIT: "0.01"
+    steps:
+      - id: a
+        uses: ./act
+        timeout-minutes: ${{ fromJSON(env.LIMIT) }}
+      - if: always()
+        run: echo "outcome=${{ steps.a.outcome }}"
+"#;
+    let act = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: sleep 30\n";
+    let Some(r) = action_repo(wf, &[("act/action.yml", act)]) else { return };
+    let start = Instant::now();
+    let out = r.must_run(1, &[]);
+    assert_has(&out, &["timed out after 0.01 minutes", "outcome=failure"], "output");
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}\n{out}", start.elapsed());
+}
+
 /// `TestReusableWorkflow`.
 #[test]
 fn reusable_workflow() {

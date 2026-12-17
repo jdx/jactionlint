@@ -289,6 +289,19 @@ impl JobRun {
         self.pr.job_start(&self.name);
         let start = Instant::now();
 
+        // The timeout of the job, six hours by default as on GitHub. One written as an expression is evaluated with
+        // the contexts GitHub gives it, and a bad one fails the job before it starts.
+        let timeout = match j.timeout_minutes.as_ref() {
+            None => 360.0,
+            Some(t) => match &t.expression {
+                None => t.value,
+                Some(x) => match crate::step::eval_timeout_minutes(x, &self.job_timeout_env()) {
+                    Ok(m) => m,
+                    Err(err) => return self.fail_job(start, &err),
+                },
+            },
+        };
+
         let seq = e.next_job_seq();
         let (rd, _lock) = match e.rd().job(seq, slot) {
             Ok(x) => x,
@@ -318,7 +331,6 @@ impl JobRun {
             }
         }
 
-        let timeout = j.timeout_minutes.as_ref().filter(|t| t.expression.is_none()).map_or(360.0, |t| t.value);
         let jctx = ctx.with_timeout(crate::step::minutes(timeout));
         self.ctx = jctx.clone();
 
@@ -485,6 +497,14 @@ impl JobRun {
         ev
     }
 
+    /// The contexts of a job's `timeout-minutes`: github, needs, strategy, matrix, vars and inputs.
+    fn job_timeout_env(&self) -> Env {
+        const NAMES: [&str; 6] = ["github", "needs", "strategy", "matrix", "vars", "inputs"];
+        let contexts =
+            self.env.contexts.iter().filter(|(k, _)| NAMES.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone()));
+        Env { contexts: contexts.collect(), status: None, hash_files: None }
+    }
+
     /// The `steps` context.
     pub(crate) fn steps_value(&self) -> Value {
         Value::object(
@@ -539,6 +559,21 @@ impl JobRun {
             );
             return;
         }
+
+        // A timeout-minutes written as an expression is evaluated before the step starts, and a bad one fails it.
+        let step = match &step.exec {
+            Some(Exec::Run(_) | Exec::Action(_)) => match crate::step::with_timeout_evaluated(step, &ev) {
+                Ok(s) => s,
+                Err(err) => {
+                    self.pr.step_start(&n, &name);
+                    self.pr.note(n.indent() + 1, &format!("error: {err}"));
+                    self.finish_step(&n, step, StepResult::of("failure", "bad timeout-minutes"), None, Instant::now());
+                    return;
+                }
+            },
+            _ => std::borrow::Cow::Borrowed(step),
+        };
+        let step: &Step = &step;
 
         match &step.exec {
             Some(Exec::Run(ex)) => {

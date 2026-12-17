@@ -852,6 +852,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   contexts of the job, and a value of the wrong type (not a boolean, not a whole number above zero) fails the job,
   as on GitHub. v2 ignores such a value and uses `true` and the number of cells, so a failed cell stopped the cells
   that were meant to go on, and with `--parallel` cells meant to run one at a time ran together.
+- A `timeout-minutes` written as an expression (`${{ fromJSON(env.LIMIT) }}`) is evaluated before the step or job
+  starts, the one of a step with the contexts of the step, the one of a job with github, needs, strategy, matrix, vars
+  and inputs, and a value that is not a number above zero (a string such as `"5"` too) fails the step or the job, as on
+  GitHub. v2 ignores such a value, so the step ran with no deadline and the job with six hours.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
 - `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that

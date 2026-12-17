@@ -1,12 +1,13 @@
 //! The processes of the steps (step.go, envgh.go): their environment, their sandbox, the workflow commands they print
 //! and the files they write to talk to the runner.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jactionlint_expr::eval::{self, Env};
-use jactionlint_workflow::ast::{ExecRun, Step};
+use jactionlint_workflow::ast::{ExecRun, Float, Step, Str};
 
 use crate::ctx::{Context, CtxError};
 use crate::engine::lock;
@@ -652,11 +653,39 @@ pub(crate) fn path_sep() -> char {
     path_list_sep()
 }
 
-/// The `timeout-minutes` of a step, zero when it has none (or one given by an expression).
+/// The `timeout-minutes` of a step, zero when it has none. One written as an expression must have been evaluated
+/// with [`with_timeout_evaluated`] first; until then it counts as none.
 pub(crate) fn step_timeout(step: &Step) -> Duration {
     match step.timeout_minutes.as_ref() {
         Some(t) if t.expression.is_none() && t.value > 0.0 => minutes(t.value),
         _ => Duration::ZERO,
+    }
+}
+
+/// `step` with a `timeout-minutes` written as an expression replaced by its value, evaluated in `ev` (the step's
+/// contexts), so that [`step_timeout`] gives it wherever the step runs: its script, its action, its post step. The
+/// error of a value that is not a number greater than zero fails the step, as on GitHub.
+pub(crate) fn with_timeout_evaluated<'a>(step: &'a Step, ev: &Env) -> Result<Cow<'a, Step>, String> {
+    let Some(t) = step.timeout_minutes.as_ref() else { return Ok(Cow::Borrowed(step)) };
+    let Some(x) = &t.expression else { return Ok(Cow::Borrowed(step)) };
+    let value = eval_timeout_minutes(x, ev)?;
+    let mut s = step.clone();
+    s.timeout_minutes = Some(Float { value, expression: None, pos: t.pos });
+    Ok(Cow::Owned(s))
+}
+
+/// A `timeout-minutes` written as an expression, evaluated in `ev`: a number greater than zero, as a literal one
+/// must be (a fraction of a minute too). Another value is an error, which shows it as JSON: a string such as `"5"`
+/// (`${{ env.LIMIT }}`) is not a number, as on GitHub, where `fromJSON` makes one of it.
+pub(crate) fn eval_timeout_minutes(x: &Str, ev: &Env) -> Result<f64, String> {
+    match ev.value_of(&x.value) {
+        Ok(eval::Value::Number(n)) if n > 0.0 => Ok(n),
+        Ok(v) => Err(format!(
+            "timeout-minutes: {} is {}, not a number greater than zero",
+            crate::util::trim_space(&x.value),
+            eval::to_json(&v)
+        )),
+        Err(err) => Err(format!("timeout-minutes: {err}")),
     }
 }
 
@@ -711,6 +740,63 @@ mod timeout_tests {
         assert_eq!(minutes(-1.0), Duration::ZERO);
         assert_eq!(minutes(f64::NEG_INFINITY), Duration::ZERO);
         assert_eq!(minutes(f64::NAN), Duration::ZERO);
+    }
+
+    /// A `timeout-minutes` written as an expression whose value is not a number greater than zero fails the job, or
+    /// the step, before it runs, as on GitHub. Before, the value was dropped: the job had six hours and the step no
+    /// deadline. The one of a job sees only its contexts, which `runner` is not among.
+    #[test]
+    fn bad_timeout_expressions_fail_before_anything_runs() {
+        let job = |t: &str| {
+            format!(
+                "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    timeout-minutes: {t}\n    steps:\n      - run: echo never\n"
+            )
+        };
+        for (wf, err) in [
+            (job("${{ 'soon' }}"), "error: timeout-minutes: ${{ 'soon' }} is \"soon\", not a number greater than zero"),
+            (
+                job("${{ runner.os }}"),
+                "error: timeout-minutes: ${{ runner.os }} is null, not a number greater than zero",
+            ),
+            (
+                job("${{ fromJSON('0') }}"),
+                "error: timeout-minutes: ${{ fromJSON('0') }} is 0, not a number greater than zero",
+            ),
+        ] {
+            let (code, out) = crate::bg::tests::run_workflow(&wf, &[]).expect("the run panicked or did not end");
+            assert_eq!(code, crate::cli::EXIT_FAILURE, "{out}");
+            assert!(out.contains(err) && !out.contains("never"), "{out}");
+        }
+
+        // a shell step and an action step: neither the script nor the lookup of the action happens
+        let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    env:\n      LIMIT: '5'\n    steps:\n      - id: s\n        run: echo ran-$((1+1))\n        timeout-minutes: ${{ env.LIMIT }}\n      - id: a\n        if: always()\n        uses: ./missing\n        timeout-minutes: ${{ fromJSON('-1') }}\n";
+        let (code, out) = crate::bg::tests::run_workflow(wf, &[]).expect("the run panicked or did not end");
+        assert_eq!(code, crate::cli::EXIT_FAILURE, "{out}");
+        assert!(
+            out.contains("error: timeout-minutes: ${{ env.LIMIT }} is \"5\", not a number greater than zero"),
+            "{out}"
+        );
+        assert!(out.contains("error: timeout-minutes: ${{ fromJSON('-1') }} is -1, not a number"), "{out}");
+        assert!(!out.contains("ran-2") && out.matches("error:").count() == 2, "{out}");
+    }
+
+    /// A `timeout-minutes` written as an expression bounds the job, or the step, as a literal one does.
+    #[cfg(unix)]
+    #[test]
+    fn timeout_expressions_set_deadlines() {
+        let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    env:\n      LIMIT: '0.01'\n    steps:\n      - id: s\n        run: sleep 30\n        timeout-minutes: ${{ fromJSON(env.LIMIT) }}\n      - if: always()\n        run: echo \"outcome=${{ steps.s.outcome }}\"\n";
+        let start = std::time::Instant::now();
+        let (code, out) = crate::bg::tests::run_workflow(wf, &[]).expect("the run panicked or did not end");
+        assert_eq!(code, crate::cli::EXIT_FAILURE, "{out}");
+        assert!(out.contains("timed out after 0.01 minutes") && out.contains("outcome=failure"), "{out}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}\n{out}", start.elapsed());
+
+        let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    strategy:\n      matrix:\n        limit: [0.01]\n    timeout-minutes: ${{ matrix.limit }}\n    steps:\n      - run: sleep 30\n      - run: echo never\n";
+        let start = std::time::Instant::now();
+        let (code, out) = crate::bg::tests::run_workflow(wf, &[]).expect("the run panicked or did not end");
+        assert_eq!(code, crate::cli::EXIT_FAILURE, "{out}");
+        assert!(out.contains("the job timed out after 0.01 minutes"), "{out}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}\n{out}", start.elapsed());
     }
 }
 
