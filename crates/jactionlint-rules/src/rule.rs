@@ -204,6 +204,10 @@ pub struct RuleEnv<'a> {
     pub local_reusable_workflows: Arc<LocalReusableWorkflowCache>,
     /// The external commands of the run: shellcheck, pyflakes, ruff and node, with their tracking.
     pub external: crate::external::ExternalEnv,
+    /// The Actions lock file of the repository, if it has one (`actionsLock`).
+    pub actions_lock: Option<Arc<jactionlint_dependabot::ActionsLock>>,
+    /// The workflows which run the action, for the Actions lock file, when the file is an action (`lockWorkflows`).
+    pub lock_workflows: Vec<String>,
     /// The factory being run.
     name: &'static str,
 }
@@ -228,6 +232,8 @@ impl<'a> RuleEnv<'a> {
             check_rel: String::new(),
             local_reusable_workflows: Arc::new(LocalReusableWorkflowCache::null(None)),
             external: Default::default(),
+            actions_lock: None,
+            lock_workflows: Vec::new(),
             name: "",
         }
     }
@@ -297,6 +303,7 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 static PORTED: &[&RuleFactory] = &[
     &crate::rules::action::FACTORY,
     &crate::rules::action_input_dependencies::FACTORY,
+    &crate::rules::actions_lock::FACTORY,
     &crate::rules::adhoc_packages::FACTORY,
     &crate::rules::agentic_actions::FACTORY,
     &crate::rules::anonymous_definition::FACTORY,
@@ -443,6 +450,7 @@ pub fn new_builtin_rules(env: &mut RuleEnv<'_>) -> Vec<(&'static RuleFactory, Bo
 /// `missing-action-input` of the rule action). The golden tests compare the findings of these kinds.
 pub fn ported_kinds() -> BTreeSet<&'static str> {
     let mut s: BTreeSet<&'static str> = factories().iter().map(|f| f.name).collect();
+    s.extend(crate::dependabot::factories().iter().map(|f| f.name));
     s.extend(ported_rule_ids());
     s.extend(SOURCE_RULES.iter().map(|r| r.name));
     s.insert(SYNTAX_CHECK_KIND);
@@ -457,6 +465,10 @@ pub fn ported_rule_ids() -> BTreeSet<&'static str> {
     }
     for r in SOURCE_RULES {
         s.extend(r.ids.iter().copied());
+    }
+    s.insert(jactionlint_dependabot::DEPENDABOT_SYNTAX_ID);
+    for f in crate::dependabot::factories() {
+        s.extend(f.ids.iter().copied());
     }
     s
 }

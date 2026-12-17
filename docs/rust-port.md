@@ -104,8 +104,7 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
-  since the run cannot tell whether they still match. The Dependabot configuration and `.github/workflows/actions.lock` are found and listed like in v2
-  but not checked yet (step 10).
+  since the run cannot tell whether they still match.
 - **Fixes.** The rules with a fix report their findings like v2, without the fix and without the reason why a
   finding has none (`fix`, `no_fix` and the SARIF `fixes` and `noFix*` properties, `= fix:` of
   `--show-fix-status`), until step 11: `TODO(step 11)` in the code marks each one.
@@ -535,7 +534,13 @@ On Windows, go-runewidth takes East Asian widths from the code page of the conso
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
 A YAML syntax error in a config file reads `go-yaml load error at L1.C4: <message>` in the port; v2 also names the
 stage and the context of libyaml, and the range from the context mark, as in `go-yaml load error in scanner (while
-scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not keep them.
+scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not keep them. The same goes for an
+`actions.lock` which is not valid YAML (`the lock file is not valid YAML: go-yaml load error at L3.C1: ...`), but
+for the error of the reader (bytes which are not UTF-8), which has no position and reads as in v2.
+
+An alias (`*a`) in `actions.lock` is read as the node it names: the YAML tree of the port resolves aliases. v2 sees
+the alias node and reports that the entry has the wrong shape (for the list of a workflow, `the actions of the
+workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `gh actions-lock` writes no aliases.
 
 ## What v3 drops
 
@@ -580,7 +585,7 @@ that name the Go files they will hold.
 | `jactionlint-data` | generated data | 6 |
 | `jactionlint-rules` | the rules | 8 |
 | `jactionlint-shell` | the analysis of `run:` scripts | 9 |
-| `jactionlint-dependabot` | Dependabot configuration, action metadata, actions.lock | 10 |
+| `jactionlint-dependabot` | Dependabot configuration and `actions.lock` (the metadata of actions is read by `jactionlint_workflow::parse_action` and `jactionlint_rules::support::action_metadata`) | 10 |
 | `jactionlint-fix` | fixes and `update` | 11 |
 | `jactionlint-github` | online checks and their clients | 12 |
 | `jactionlint-runner` | `jactionlint run` | 13 |
@@ -661,7 +666,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
-| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11, the drift of the lock file (`actions-lock-drift`) for step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
@@ -885,7 +890,7 @@ The rules which report nothing without machinery of a later step are ported with
 - step 9 (`process.go`, the external commands): `rule_shellcheck`, `rule_pyflakes`, `rule_github_script_syntax`.
   **Done** (`jactionlint_rules::external`, `rules::shellcheck`, `rules::pyflakes`, `rules::github_script_syntax`);
   `shell-syntax` is silent when shellcheck runs, as in v2.
-- step 10: `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
+- step 10 (done): `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
   update, registry credentials).
 - step 12, online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
   `rule_ref_confusion`, `rule_repojacking`, `rule_stale_action_refs`, `rule_unpinnable_action`,
@@ -902,8 +907,8 @@ rules. `support::github` holds github_names.go and `githubRepositoryOf` of proje
 finding of `errorIDAt` has the kind of its ID (action-input-dependencies reports `missing-action-input` of the rule
 action), and the golden harness makes only the path of a finding portable, not the `\` of its message. What waits:
 
-- step 10: `lockPins` of the rule action (`RuleEnv.workflowLock`, the Actions lock file): a `uses:` which the lock
-  file pins is reported as unpinned. testdata has no such workflow outside testdata/actions_lock.
+- step 10 (done): `lockPins` of the rule action (`RuleEnv.actions_lock`, the Actions lock file): a `uses:` which the
+  lock file pins is not reported as unpinned.
 - step 11: the fixes of artipacked and fail-fast-action-inputs; JSON and SARIF lack their `fix`.
 - step 11 and 12: the fix of missing-version-comment (offline it has v2's `no_fix`), and the `no_fix`
   ("online-required", ...) which v2's linter gives every `unpinned-uses` and `unpinned-images` finding offline
@@ -1184,6 +1189,37 @@ as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
    last rule a fixture needed is ported.
 6. Compare whole runs with v2 on the repositories of testdata (see "Comparing with v2" below), with `--select` of
    the ported IDs.
+
+### Dependabot and actions.lock
+
+Step 10 (`rust/s08-dependabot`). `jactionlint-dependabot` holds dependabot_ast.go and dependabot_parse.go (`parse`,
+with the messages of `dependabot-syntax`; the iterators `parseMapping` and `parseSectionMapping` of the workflow
+parser, whose `Parser` is public for it, are collected into lists) and actions_lock.go (`ActionsLock`). The rules
+are in `jactionlint-rules`: `dependabot` holds the visitor and the factories of dependabot.go, `rules::dependabot_*`
+the five rules (cooldown, execution, missing-actions-update with rule_dependabot_local_actions.go, and
+hardcoded-registry-credentials), `rules::actions_lock` the rule of the workflows, `lockPins`, and the checks of the
+lock file itself (`check_lock_file`). The linter checks `.github/dependabot.y{a,}ml` and the lock file
+(`linter/dependabot.rs`, with `workflowsRunning` of action_graph.go), and gives the workflow rules the lock file and
+the workflows which run an action (`RuleEnv::actions_lock`, `lock_workflows`). The Go tests are in
+`crates/jactionlint/tests/dependabot.rs` and `actions_lock.rs` and next to the code; the goldens of testdata/actions_lock
+(but check_online) and every `dependabot_*` fixture of testdata/ok, err and examples match.
+
+What waits:
+
+- step 11: the fixes of dependabot_fix.go (cooldown, execution, missing-actions-update and its local actions) and
+  actions_lock_fix.go (the prunes of stale entries, `attachPruneFixes`; the entries `attachPinFixes` adds for a listed
+  workflow). The findings have no `fix`, and a reason for having none only where it comes from the options of the
+  rule (cooldown's `option-required` and `option-invalid`) or the shape of the file (missing-actions-update's
+  `unsupported-shape`); `TODO(step 11)` marks the rest.
+- step 12: `actions-lock-drift` and the checks of `checkOnline` (the refs and commits of the lock file read from
+  GitHub, the `sha256` commits), and testdata/actions_lock/check_online.
+
+Compared with v2 by a script like the one below on 1,862 runs of generated repositories (every `dependabot_*`
+fixture of testdata as `.github/dependabot.yml`, 16 generated configurations with every key, wrong types and values,
+anchors, duplicates, YAML and UTF-8 errors, the repositories of testdata/actions_lock and 18 generated lock files,
+each in 9 formats and profiles, with and without `--select` of the ported IDs, plus single files and stdin): 1,246
+identical, 467 more identical but for the fixes and their reasons (step 11), and the others the YAML error text and
+the alias above (70 runs) and, without `--select`, the SARIF properties of shellcheck (step 9).
 
 ## Comparing with v2
 
