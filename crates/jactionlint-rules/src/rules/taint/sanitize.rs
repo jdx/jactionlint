@@ -739,13 +739,7 @@ pub fn sanitized_expansions(raw: &str, dest: &str) -> Vec<String> {
             && !set_has_newline(pat)
         {
             kind = SanitizeKind::Charset;
-        } else if (pat.contains(r"$'\n'")
-            || pat.contains(r"$'\r'")
-            || pat.contains(r"$'\r\n'")
-            || pat.contains("[[:space:]]")
-            || pat.contains("[[:cntrl:]]"))
-            && !pat.starts_with("[^")
-        {
+        } else if matches_every_newline(pat) {
             kind = SanitizeKind::Newline;
         }
         if kind.satisfies(dest) {
@@ -759,6 +753,43 @@ pub fn sanitized_expansions(raw: &str, dest: &str) -> Vec<String> {
         }
     }
     names
+}
+
+static RE_BRACKET_ITEM: GoRe = GoRe::new(|| go_regex(r"\[:[a-z]+:\]|\$'(?:[^'\\]|\\.)*'"));
+
+/// `matchesEveryNewline`: the pattern of `${v//PATTERN/}` matches each newline on its own, so every one is replaced:
+/// `$'\n'`, or a bracket expression that holds it (`[$'\n\r']`, `[[:space:]]`). `$'\r'` leaves the newlines, and
+/// `$'\r\n'` or `x$'\n'` leave a newline that has nothing else before it. Unlike v2, which trusted any pattern that
+/// held one of these.
+fn matches_every_newline(pat: &str) -> bool {
+    if pat == r"$'\n'" {
+        return true;
+    }
+    let Some(inner) = pat.strip_prefix('[').and_then(|p| p.strip_suffix(']')) else { return false };
+    if inner.starts_with(['^', '!']) || RE_BRACKET_ITEM.replace_all(inner, "").contains(['[', ']']) {
+        return false;
+    }
+    RE_BRACKET_ITEM.find_iter(inner).any(|m| match m.as_str() {
+        "[:space:]" | "[:cntrl:]" => true,
+        item => item.starts_with("$'") && ansi_c_has_newline(&item[2..item.len() - 1]),
+    })
+}
+
+/// `ansiCHasNewline`: the text of a `$'...'` string holds a newline: `\n` or `\012`.
+fn ansi_c_has_newline(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' {
+            if b.get(i + 1) == Some(&b'n') || b[i + 1..].starts_with(b"012") {
+                return true;
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// `subtractOnce`: removes one occurrence of each of the items from the list.

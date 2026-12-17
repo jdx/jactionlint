@@ -416,6 +416,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   only the first, `s/\n/ /2g` all but the first, `sed 'N;s/\n/ /'` joins pairs of lines, and `s/\r\n//g` leaves a
   newline that has no return before it. v2 trusted a script when any of its parts held such a substitution and the
   script had `-z` or an `N` anywhere, and refused `s/[[:space:]]\+/ /g`.
+- **A parameter expansion that takes the newlines out.** For the same rules, `${v//PATTERN/}` removes the newlines of a
+  value only when the pattern matches each of them on its own: `$'\n'`, or a bracket expression that holds it
+  (`[$'\n\r']`, `[[:space:]]`). `${v//$'\r'/}` removes only the returns, `${v//$'\r\n'/}` leaves a newline that has no
+  return before it, and `${v/$'\n'/}` replaces only the first. v2 trusted any pattern that held `$'\n'`, `$'\r'`,
+  `[[:space:]]` or `[[:cntrl:]]`, and refused `[$'\n\r']`.
 - **The anchors of a validating pattern with alternatives.** For the same rules, `^` and `$` bind to the alternatives
   at the top of a pattern, so `[[ "$v" =~ ^abc|xyz$ ]]` lets `abc;id` through. Such a pattern validates the value
   only when every alternative is anchored at both ends (`^abc$|^xyz$`) or the alternatives are in one anchored group

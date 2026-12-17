@@ -807,6 +807,13 @@ fn github_env_sanitized_values() {
         ("first line only", "echo \"C=$(printf '%s\\n' \"$TITLE\" | head -n 1)\" >> \"$GITHUB_ENV\"", 0),
         ("expansion removing everything else", "echo \"F=${TITLE//[^a-zA-Z0-9]/}\" >> \"$GITHUB_ENV\"", 0),
         ("expansion removing the newline", "echo \"F=${TITLE//$'\\n'/}\" >> \"$GITHUB_ENV\"", 0),
+        ("expansion removing newlines and returns", "echo \"F=${TITLE//[$'\\n\\r']/}\" >> \"$GITHUB_ENV\"", 0),
+        ("expansion removing white space", "echo \"F=${TITLE//[[:space:]]/}\" >> \"$GITHUB_ENV\"", 0),
+        ("expansion removing only returns", "echo \"F=${TITLE//$'\\r'/}\" >> \"$GITHUB_ENV\"", 1),
+        ("expansion removing only return-newline pairs", "echo \"F=${TITLE//$'\\r\\n'/}\" >> \"$GITHUB_ENV\"", 1),
+        ("expansion removing a newline after a letter", "echo \"F=${TITLE//x$'\\n'/}\" >> \"$GITHUB_ENV\"", 1),
+        ("expansion removing the first newline", "echo \"F=${TITLE/$'\\n'/}\" >> \"$GITHUB_ENV\"", 1),
+        ("expansion removing everything but newlines", "echo \"F=${TITLE//[^$'\\n']/}\" >> \"$GITHUB_ENV\"", 1),
         (
             "sed whitelist and cut",
             "SAFE=$(echo \"$REF\" | sed -e 's/[^a-zA-Z0-9-]/-/g' | cut -c1-63)\n          echo \"SUB=$SAFE\" >> \"$GITHUB_ENV\"",
