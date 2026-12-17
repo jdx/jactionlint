@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use super::super::cache::{CacheEntry, MAX_CACHED_BODY_BYTES, cache_key};
-use super::super::client::{HttpGitHubClient, HttpGitHubOptions, SHARED_VISIBILITY_TTL};
+use super::super::client::{Answer, HttpGitHubClient, HttpGitHubOptions, SHARED_VISIBILITY_TTL};
 use super::fake::{FakeGitHub, Resp};
 use crate::client::{Ctx, GitHubBranchScan, GitHubClient};
 use crate::error::{GhResult, Sentinel};
@@ -296,6 +296,73 @@ fn visibility_comes_from_the_answer_not_the_cache() {
             not_cached(c.file_content(&ctx, "o", "r", "v1", "action.yml")),
             "token {tok:?}: the file of a private repository was shared"
         );
+    }
+}
+
+/// What is shared, and the time it counts from, is the answer that arrived, never what the cache holds. The write of
+/// the answer failed here (the test leaves it out), so the slot of the token still holds the same body, fetched before
+/// the last check of the repository. The repository turned private since: that check, made before the answer arrived,
+/// does not confirm it. The repository is asked again, and nothing is shared. The same for a GraphQL scan, which v2 and
+/// an earlier v3 shared from the cache without comparing it with the scan that just finished.
+#[test]
+fn an_older_copy_in_the_cache_does_not_confirm_the_answer_that_arrived() {
+    let sha = "a".repeat(40);
+    for scan in [false, true] {
+        let f = FakeGitHub::new();
+        let private = Arc::new(AtomicBool::new(false));
+        let p2 = private.clone();
+        f.handle("/repos/o/r", move |_| {
+            Resp::ok(if p2.load(Ordering::SeqCst) {
+                r#"{"private":true,"visibility":"private","default_branch":"main"}"#
+            } else {
+                r#"{"private":false,"visibility":"public","default_branch":"main"}"#
+            })
+        });
+        let dir = f.tempdir();
+        let ctx = Ctx::new();
+        let t0 = SystemTime::now();
+        let now = Arc::new(Mutex::new(t0));
+        let mut a = f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: "a".into(), ..o() });
+        let n2 = now.clone();
+        a.now = Arc::new(move || *n2.lock().unwrap());
+
+        a.repository(&ctx, "o", "r").unwrap(); // public, checked at t0
+        let (u, body) = if scan {
+            (format!("graphql:branch-scan:o/r@{sha}:10"), br#"{"Found":true,"Complete":false}"#.to_vec())
+        } else {
+            (format!("{}/repos/o/r/tags?per_page=100", a.base_string()), tags_json("v1", 'a').into_bytes())
+        };
+        // What the token received a second before the check
+        let mut older = CacheEntry::new(u.clone(), t0 - Duration::from_secs(1), 200);
+        older.body = body.clone();
+        a.cache_put(&cache_key(&a.scope("a"), &u), &older);
+
+        private.store(true, Ordering::SeqCst);
+        let arrived = t0 + MINUTE;
+        *now.lock().unwrap() = arrived;
+        let fresh = Answer { status: 200, body, sent: Some(arrived), received: Some(arrived), ..Answer::default() };
+        a.share_if_public(&ctx, &u, "o", "r", false, &fresh);
+        assert_eq!(f.count("/repos/o/r"), 2, "scan {scan}: the answer needs a check sent after it arrived");
+
+        let later = arrived + Duration::from_secs(1);
+        for tok in ["", "b"] {
+            let c = at(
+                f.client(HttpGitHubOptions {
+                    cache_dir: dir.clone(),
+                    ttl: HOUR,
+                    token: tok.into(),
+                    offline: true,
+                    ..o()
+                }),
+                later,
+            );
+            let shared = if scan {
+                c.commit_on_any_branch(&ctx, "o", "r", &sha, 10).is_ok()
+            } else {
+                c.tags(&ctx, "o", "r").is_ok()
+            };
+            assert!(!shared, "scan {scan}, token {tok:?}: an answer of a private repository was shared");
+        }
     }
 }
 
