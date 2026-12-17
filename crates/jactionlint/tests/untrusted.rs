@@ -744,3 +744,69 @@ fn a_guard_on_the_event_of_the_triggering_run() {
     assert_eq!(lint(&format!("({ev} == 'push') == false")), 1);
     assert_eq!(lint(&format!("{ev} == 'pull_request'")), 1);
 }
+
+/// One artifact downloaded by name without a directory lands in the root of the workspace, not in a directory of its
+/// name: any command of the workspace may run or read it, until a checkout at the root cleans the workspace. v2 takes
+/// the name for the directory (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn an_artifact_in_the_root_of_the_workspace() {
+    let wr = "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n";
+    let action = |uses: &str, with: &str, after: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - uses: {uses}\n        with:\n{with}          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n{after}"
+            ),
+        )
+        .len()
+    };
+    let dl = "actions/download-artifact@v4";
+    let name = "          name: pr\n";
+    assert_eq!(action(dl, name, "      - run: bash run.sh\n"), 1);
+    assert_eq!(action(dl, name, "      - run: echo \"PR=$(cat pr_number.txt)\" >> \"$GITHUB_ENV\"\n"), 1);
+    assert_eq!(action(dl, name, "      - run: npm ci\n"), 1);
+    assert_eq!(action(dl, name, "      - uses: ./.github/actions/comment\n"), 1);
+    assert_eq!(action(dl, &format!("{name}          path: .\n"), "      - run: bash run.sh\n"), 1);
+    assert_eq!(action("dawidd6/action-download-artifact@v6", name, "      - run: bash run.sh\n"), 1);
+    // in a directory, by a regular expression, or all artifacts each in a directory of its name
+    assert_eq!(action(dl, &format!("{name}          path: pr\n"), "      - run: bash run.sh\n"), 0);
+    assert_eq!(
+        action(
+            "dawidd6/action-download-artifact@v6",
+            &format!("{name}          name_is_regexp: true\n"),
+            "      - run: bash run.sh\n"
+        ),
+        0
+    );
+    assert_eq!(action(dl, "          pattern: pr-*\n", "      - run: bash run.sh\n"), 0);
+    // a checkout at the root cleans the workspace
+    assert_eq!(action(dl, name, "      - uses: actions/checkout@v4\n      - run: npm ci\n"), 0);
+    assert_eq!(
+        action(
+            dl,
+            name,
+            "      - uses: actions/checkout@v4\n        with:\n          clean: false\n      - run: npm ci\n"
+        ),
+        1
+    );
+    assert_eq!(
+        action(
+            dl,
+            name,
+            "      - uses: actions/checkout@v4\n        with:\n          path: base\n      - run: npm ci\n"
+        ),
+        1
+    );
+
+    let gh = |cmd: &str| {
+        found(
+            "untrusted-artifact",
+            &format!("{wr}      - run: |\n          {cmd}\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n      - run: bash run.sh\n"),
+        )
+        .len()
+    };
+    let id = "${{ github.event.workflow_run.id }}";
+    assert_eq!(gh(&format!("gh run download {id} -n pr")), 1);
+    assert_eq!(gh(&format!("gh run download {id} -n pr -D pr")), 0);
+    assert_eq!(gh(&format!("gh run download {id} -n pr -n logs")), 0);
+}

@@ -11,7 +11,9 @@ use super::untrusted::code::{
     DirWalk, ScriptDir, command_runs_code, command_touches, default_workdir, find_runs_code_from,
     inline_runs_code_from, normalize_dir, step_workdir, under_dir, word_is_under_from,
 };
-use super::untrusted::conditions::{background_done_before, condition_is_guard, flatten_steps_group, go_space};
+use super::untrusted::conditions::{
+    background_done_before, condition_is_guard, flatten_steps_group, go_space, runs_in_background,
+};
 use super::untrusted::siblings::SiblingWorkflows;
 use super::untrusted::{rule_enabled, upstream_workflows_trusted};
 use crate::pass::{Pass, VisitResult};
@@ -43,6 +45,10 @@ struct ArtifactDownload {
     /// what later commands are linked to the artifact by. It is empty when the artifact lands in the root of the
     /// workspace under unknown names.
     prefixes: Vec<String>,
+    /// The files of the artifact land in the root of the workspace (or where `gh` runs), next to the files there and
+    /// over them: a download of one artifact by name without a directory. Any command that runs or reads files of the
+    /// workspace may then run or read the artifact. v2 takes the name of the artifact for its directory.
+    root: bool,
     /// The artifact comes as an archive that the download did not extract.
     raw: bool,
 }
@@ -116,6 +122,9 @@ impl Pass for RuleUntrustedArtifact {
             // A download step that validates is a check for the steps after it, like a later step that validates
             let mut checks = if script_validates(s) { vec![i] } else { Vec::new() };
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
+                if dl.root && groups[j] == 0 && cleans_workspace(later) {
+                    break; // the files of the artifact are gone
+                }
                 if script_validates(later) {
                     // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
                     // finish before the artifact is there and cannot vouch for it
@@ -374,7 +383,7 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
             if u.kind != UsesKind::Action {
                 return None;
             }
-            let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), raw: false };
+            let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), root: false, raw: false };
             match go_to_lower(&u.canonical_name()).as_str() {
                 "actions/download-artifact" => {
                     // without "run-id", the artifacts of the current run
@@ -421,12 +430,13 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                 && !normalize_dir(p).is_empty()
             {
                 dl.prefixes.push(normalize_dir(p));
-            } else if let Some(n) = action_input(e, "name")
-                && !n.is_empty()
-                && !contains_expression(n)
-                && !n.contains(['*', '?'])
+            } else if action_input(e, "name").is_some_and(|n| !n.is_empty())
+                && !action_input(e, "name_is_regexp").is_some_and(|v| !go_equal_fold(v, "false"))
             {
-                dl.prefixes.push(n.to_string());
+                // one artifact by name is extracted into the path, the root of the workspace by default, and not into
+                // a directory of its name (download-artifact since v2, dawidd6's unless the name is a regular
+                // expression, aochmann's, blablacar's); several artifacts each go to a directory of their name
+                dl.root = true;
             }
             Some(dl)
         }
@@ -442,7 +452,7 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                 if !downloads_other_run(c) {
                     continue;
                 }
-                let mut dl = ArtifactDownload { pos, prefixes: Vec::new(), raw: false };
+                let mut dl = ArtifactDownload { pos, prefixes: Vec::new(), root: false, raw: false };
                 for w in c.flag_values(&["-D", "--dir"]) {
                     let d = normalize_dir(&w.value);
                     if !d.is_empty() {
@@ -450,9 +460,16 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                     }
                 }
                 if dl.prefixes.is_empty() {
-                    for w in c.flag_values(&["-n", "--name"]) {
-                        if !w.dynamic() {
-                            dl.prefixes.push(w.value.clone());
+                    let names = c.flag_values(&["-n", "--name"]);
+                    if names.len() == 1 && !c.has_flag(&["-p", "--pattern"]) {
+                        // one artifact by name is extracted into the directory, the current one by default; several
+                        // each go to a directory of their name
+                        dl.root = true;
+                    } else {
+                        for w in names {
+                            if !w.dynamic() {
+                                dl.prefixes.push(w.value.clone());
+                            }
                         }
                     }
                 }
@@ -462,6 +479,23 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
         }
         _ => None,
     }
+}
+
+/// The step surely checks out the repository at the root of the workspace and cleans it, which removes the files
+/// that a download put there: `actions/checkout` without `path` (or with the root), without `clean: false`, without
+/// `if:` and not in the background. In a directory that is not a repository, it deletes what is there; in one, it
+/// runs `git clean -ffdx` and `git reset --hard`.
+fn cleans_workspace(s: &Step) -> bool {
+    let Some(Exec::Action(e)) = &s.exec else { return false };
+    let Some(uses) = &e.uses else { return false };
+    if s.if_.is_some() || runs_in_background(s) || uses.contains_expression() || e.inputs_unknown() {
+        return false;
+    }
+    let u = UsesRef::parse(&uses.value);
+    u.kind == UsesKind::Action
+        && go_equal_fold(&u.canonical_name(), "actions/checkout")
+        && action_input(e, "path").is_none_or(|p| normalize_dir(p).is_empty())
+        && action_input(e, "clean").is_none_or(|v| go_equal_fold(v, "true"))
 }
 
 /// `isBlanketDownload`: the step downloads artifacts of another run without saying which: no name and no pattern,
@@ -514,7 +548,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<Str
                 return None;
             }
             let v = normalize_dir(&uses.value);
-            if dl.prefixes.iter().any(|p| under_dir(&v, p)) {
+            if dl.root || dl.prefixes.iter().any(|p| under_dir(&v, p)) {
                 return Some(format!("runs the local action {}", uses.value));
             }
             return None;
@@ -542,7 +576,8 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<Str
     let mut at: Vec<(bool, ScriptDir)> = Vec::with_capacity(script.commands.len());
     for (i, c) in script.commands.iter().enumerate() {
         walk.follow(script, i);
-        let here = walk.in_dir();
+        // in the directory of the download, or anywhere in the workspace when the artifact is in its root
+        let here = walk.in_dir() || (dl.root && !walk.cwd.dirs().is_empty());
         at.push((here, walk.cwd.clone()));
         if c.name == "cd" || c.name == "pushd" {
             continue;

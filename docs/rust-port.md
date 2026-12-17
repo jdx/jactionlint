@@ -180,6 +180,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   == 'push' && other` does not. A comparison with a value that is not a literal, another use of the event and `event
   != 'pull_request'` are guards, as in v2. v2 reads only the comparison the event is in, so a negation or an `||`
   around it hid the use of the artifact.
+- **An artifact in the root of the workspace.** For `untrusted-artifact`, one artifact downloaded by name without a
+  directory (`actions/download-artifact` with `name:` and no `path:`, the same for dawidd6's unless `name_is_regexp`,
+  aochmann's and blablacar's, `gh run download <id> -n <name>` without `-D`) lands in the root of the workspace, over
+  the files there, so a later command anywhere in the workspace that runs code, extracts an archive or reads a file
+  into `$GITHUB_ENV` uses it (`bash run.sh`, `npm ci`, a local action, `cat pr_number.txt`), until a checkout at the
+  root without `clean: false` cleans the workspace. v2 takes the name of the artifact for its directory, so it missed
+  `cat pr_number.txt` after a download of `pr` and reported only `pr/...`.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the
