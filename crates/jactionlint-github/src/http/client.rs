@@ -735,7 +735,7 @@ impl HttpGitHubClient {
             } else if is_not_found_status(ans.status) || ans.status == 403 || ans.status == 401 {
                 denied = is_self;
             } else if ans.status == 200 {
-                self.share_if_public(ctx, u, key, &owner, &repo, is_self, sent);
+                self.share_if_public(ctx, u, key, &owner, &repo, is_self, Some(ans), sent);
                 return;
             }
         }
@@ -768,6 +768,12 @@ impl HttpGitHubClient {
     /// `shareIfPublic`: makes the answer just stored under the key of the token available to every other token, when
     /// the repository is public. Fails closed.
     ///
+    /// `fresh` is the answer that just arrived, when there is one (the GraphQL scan stores its own summary). The
+    /// visibility is read from it, never from the cache: the cache may still hold an older answer, because the write
+    /// of this one failed or another request of the same token wrote its own meanwhile, and an older "public" must
+    /// not speak for a repository that the server just called private. What is copied to the shared slot is the
+    /// cache entry, and only when it holds that same answer. v2 reads the visibility back from the cache.
+    ///
     /// The answer of the repository endpoint itself (`is_self`, sent at `sent`) says whether it may be shared. Any
     /// other answer needs a check of the repository that was sent after the answer arrived: one made before it, even
     /// a minute before, does not cover an answer that the server gave after the repository turned private. v2 shares
@@ -777,19 +783,44 @@ impl HttpGitHubClient {
     /// 304 that costs no rate limit while the repository is unchanged, and none is made for a repository that a recent
     /// check found private.
     #[allow(clippy::too_many_arguments)]
-    fn share_if_public(&self, ctx: &Ctx, u: &str, key: &str, owner: &str, repo: &str, is_self: bool, sent: SystemTime) {
+    fn share_if_public(
+        &self,
+        ctx: &Ctx,
+        u: &str,
+        key: &str,
+        owner: &str,
+        repo: &str,
+        is_self: bool,
+        fresh: Option<&Answer>,
+        sent: SystemTime,
+    ) {
         if self.cache.is_none() || self.offline {
-            return;
-        }
-        let Some(e) = self.cache_get(key, u) else { return };
-        if e.status != 200 {
             return;
         }
         let id = format!("{owner}/{repo}").to_lowercase();
         let anon = cache_key(&self.shared_scope(), u);
         if is_self {
-            self.set_visibility(&id, repo_body_public(&e.body), Some(sent));
-        } else if !self.confirms(&id, e.fetched) {
+            // What the server just said, whatever the cache holds now
+            let Some(a) = fresh else {
+                self.cache_remove(&anon);
+                return;
+            };
+            self.set_visibility(&id, a.status == 200 && repo_body_public(&a.body), Some(sent));
+        }
+        let Some(e) = self.cache_get(key, u) else {
+            self.cache_remove(&anon); // the answer was not stored: nothing to share
+            return;
+        };
+        if e.status != 200 {
+            return;
+        }
+        if let Some(a) = fresh
+            && (a.status != e.status || a.body != e.body)
+        {
+            self.cache_remove(&anon); // the cache holds another answer than the one that just arrived
+            return;
+        }
+        if !is_self && !self.confirms(&id, e.fetched) {
             if matches!(self.visibility_of(&id), Some(f) if !f.public) && self.visibility_current(&id) {
                 self.cache_remove(&anon); // private a moment ago: not worth a request
                 return;
@@ -1719,7 +1750,7 @@ impl GitHubClient for HttpGitHubClient {
         let res = self.scan(ctx, &token, owner, repo, sha, limit, &stale);
         if let Ok((_, true)) = &res {
             // Sharing asks for the repository, which needs a slot of its own: after this one is released
-            self.share_if_public(ctx, &name, &key, owner, repo, false, sent);
+            self.share_if_public(ctx, &name, &key, owner, repo, false, None, sent);
         }
         res.map(|(s, _)| s)
     }

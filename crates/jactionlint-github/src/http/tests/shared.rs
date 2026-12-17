@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::super::cache::{CacheEntry, cache_key};
+use super::super::cache::{CacheEntry, MAX_CACHED_BODY_BYTES, cache_key};
 use super::super::client::{HttpGitHubClient, HttpGitHubOptions, SHARED_VISIBILITY_TTL};
 use super::fake::{FakeGitHub, Resp};
 use crate::client::{Ctx, GitHubBranchScan, GitHubClient};
@@ -250,6 +250,52 @@ fn an_older_check_does_not_replace_a_newer_one() {
             let r = c.repository(&Ctx::new(), "o", "r");
             assert!(not_cached(r), "{newer}, token {tok:?}: an older check let the repository be shared");
         }
+    }
+}
+
+/// The visibility comes from the answer that just arrived, not from the cache read back after it. The token's slot
+/// holds an older answer that called the repository public; the server now calls it private, with a body the cache
+/// does not store (too large), so the slot keeps the older answer. Nothing gets shared, and the older answer does not
+/// become a confirmation that the repository is public.
+#[test]
+fn visibility_comes_from_the_answer_not_the_cache() {
+    let f = FakeGitHub::new();
+    let private = format!(
+        r#"{{"private":true,"visibility":"private","default_branch":"main"}}{}"#,
+        " ".repeat(MAX_CACHED_BODY_BYTES + 1)
+    );
+    f.handle("/repos/o/r", move |_| Resp::ok(private.clone()));
+    f.json("/repos/o/r/contents/action.yml", &super::files::contents_json("name: secret\n"));
+    let dir = f.tempdir();
+    let ctx = Ctx::new();
+    let t0 = SystemTime::now();
+    let a = at(f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: "a".into(), ..o() }), t0);
+    // What the token saw two hours ago, expired: the client asks again
+    let u = format!("{}/repos/o/r", a.base_string());
+    let mut old = CacheEntry::new(u.clone(), t0 - 2 * HOUR, 200);
+    old.body = br#"{"private":false,"visibility":"public","default_branch":"main"}"#.to_vec();
+    a.cache_put(&cache_key(&a.scope("a"), &u), &old);
+
+    let r = a.repository(&ctx, "o", "r").unwrap();
+    assert!(r.private, "the server said private");
+    assert_eq!(f.count("/repos/o/r"), 1);
+    // A later answer of the same run is not shared on the strength of the older body either
+    a.file_content(&ctx, "o", "r", "v1", "action.yml").unwrap();
+
+    let later = t0 + Duration::from_secs(1);
+    for tok in ["", "b"] {
+        let c = at(
+            f.client(HttpGitHubOptions { cache_dir: dir.clone(), ttl: HOUR, token: tok.into(), offline: true, ..o() }),
+            later,
+        );
+        assert!(
+            not_cached(c.repository(&ctx, "o", "r")),
+            "token {tok:?}: the older public answer was shared for a repository the server called private"
+        );
+        assert!(
+            not_cached(c.file_content(&ctx, "o", "r", "v1", "action.yml")),
+            "token {tok:?}: the file of a private repository was shared"
+        );
     }
 }
 
