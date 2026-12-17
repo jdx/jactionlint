@@ -1008,6 +1008,10 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check("echo \"ID=$(grep -E '^[0-9]+$' payload/id)\" >> \"$GITHUB_ENV\""), 0);
     // the output of the pipeline is what the check lets through, but a later stage runs whatever it lets through
     assert_eq!(check("grep -E '^[0-9]+$' payload/id | head -n 1 >> \"$GITHUB_ENV\""), 0);
+    assert_eq!(check("grep -E '^[0-9]+$' payload/id | tr -d '\\n' | cut -c 1-8 >> \"$GITHUB_ENV\""), 0);
+    assert_eq!(check("grep -qE '^ok$' payload/x | cat payload/x >> \"$GITHUB_OUTPUT\""), 1);
+    assert_eq!(check("grep -E '^ok$' payload/x | head -n 1 payload/y >> \"$GITHUB_OUTPUT\""), 1);
+    assert_eq!(check("grep -E '^ok$' payload/x | echo \"X=$(cat payload/y)\" >> \"$GITHUB_OUTPUT\""), 1);
     assert_eq!(check("grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh"), 1);
     assert_eq!(check("set -o pipefail\ngrep -Eq '^[0-9]+$' payload/id | tar -xf payload/a.tar"), 1);
     // a check in a function holds back what runs after it in the function, or after the call in the statement of the
