@@ -161,6 +161,9 @@ dependencies = [
 [[package]]
 name = "jactionlint-config"
 version = "0.0.1"
+dependencies = [
+ "jactionlint-core",
+]
 
 [[package]]
 name = "jactionlint-core"
