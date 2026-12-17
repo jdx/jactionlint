@@ -111,3 +111,16 @@ fn an_alternate_workflow_must_start_for_the_branch() {
     let got = lint(cfg, &[("a.yaml", main), ("b.yaml", release)]);
     assert_eq!(got.len(), 1, "{got:?}");
 }
+
+#[test]
+fn blames_a_skipped_job_only_for_a_branch_it_starts_on() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n    branches: [main, release]\n    events: [merge_group]\n";
+    let wf = |cond: &str| {
+        format!(
+            "on:\n  merge_group:\n    branches: [main]\njobs:\n  check:\n    name: Check\n{cond}    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n"
+        )
+    };
+    let skipped = wf("    if: ${{ github.event_name == 'pull_request' }}\n");
+    let got = lint(cfg, &[("a.yaml", &skipped), ("b.yaml", &wf(""))]);
+    assert!(got.is_empty(), "{got:?}");
+}

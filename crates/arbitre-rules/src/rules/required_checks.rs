@@ -1282,8 +1282,12 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
             if runs {
                 continue;
             }
-            for (_, skip) in &subscribed {
+            for (s, skip) in &subscribed {
                 let Some((cj, pos)) = skip else { continue };
+                // Blame a job only for a change its workflow starts for: removing its condition fixes nothing else
+                if starts(s.root, s.w, &sc).0 == Reach::No {
+                    continue;
+                }
                 if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {
                     out.push(CheckProblem {
                         file: cj.file.to_string(),
