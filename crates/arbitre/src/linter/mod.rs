@@ -1246,7 +1246,13 @@ impl Linter {
                     &self.abs_file_path(path),
                 )
                 .unwrap_or_default();
-                self.track_required_checks(c, p, &env.check_rel, Some(w));
+                self.track_required_checks(
+                    c,
+                    p,
+                    &env.check_rel,
+                    Some(w),
+                    c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID),
+                );
             }
             let created = new_builtin_rules(&mut env);
             // The scripts which were counted are in the totals also when the visit fails (a command of shellcheck

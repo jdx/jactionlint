@@ -139,3 +139,20 @@ fn coverage_is_judged_for_each_activity() {
     let sync = "on:\n  pull_request:\n    types: [synchronize]\njobs:\n  check:\n    name: Check\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
     assert_eq!(lint(cfg, &[("a.yaml", skipped), ("b.yaml", sync)]).len(), 1);
 }
+
+#[test]
+fn a_reopened_only_workflow_still_starts() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n";
+    let wf = "on:\n  pull_request:\n    types: [reopened]\njobs:\n  check:\n    name: Check\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    assert_eq!(lint(cfg, &[("ci.yaml", wf)]).len(), 1);
+}
+
+#[test]
+fn a_skipped_reusable_caller_is_no_coverage() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Caller / Child\n";
+    let plain = "on: pull_request\njobs:\n  x:\n    name: Caller / Child\n    if: github.event_name == 'push'\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let called = "on: workflow_call\njobs:\n  child:\n    name: Child\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let caller = "on: pull_request\njobs:\n  caller:\n    name: Caller\n    if: github.event_name == 'push'\n    uses: ./.github/workflows/called.yaml\n";
+    let got = lint(cfg, &[("a.yaml", plain), ("b.yaml", caller), ("called.yaml", called)]);
+    assert_eq!(got.len(), 1, "{got:?}");
+}

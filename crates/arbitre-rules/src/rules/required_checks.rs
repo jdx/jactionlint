@@ -1259,12 +1259,26 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
     let mut seen = HashSet::new();
     let branches: Vec<String> = if rc.branches.is_empty() { vec![String::new()] } else { rc.branches.clone() };
     for event in events_of(rc) {
-        let activities: &[&'static str] =
-            if event == "pull_request" || event == "pull_request_target" { &["opened", "synchronize"] } else { &[""] };
+        let activities: &[&'static str] = if event == "pull_request" || event == "pull_request_target" {
+            &["opened", "synchronize", "reopened"]
+        } else {
+            &[""]
+        };
         // The jobs of the workflows subscribed to the event, with the position of the `if:` that skips them, if any
         let mut subscribed: Vec<(&CheckSource<'_>, Option<(&CheckJob<'_>, Pos)>)> = Vec::new();
         for s in &res.sources {
             if event_hook(s.w, &event).is_none() {
+                continue;
+            }
+            // An expanding caller that never runs for the event means the expanded name is not reported by this source
+            let caller_skipped = s.chain.iter().filter(|cj| cj.expands).any(|cj| {
+                cj.job
+                    .if_
+                    .as_ref()
+                    .and_then(parse_whole_expr)
+                    .is_some_and(|(node, _, _)| eval_for_event(&node, &event) == Reach::No)
+            });
+            if caller_skipped {
                 continue;
             }
             let skip = s.chain.iter().filter(|cj| !cj.expands).find_map(|cj| {
