@@ -1259,7 +1259,8 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
     let mut seen = HashSet::new();
     let branches: Vec<String> = if rc.branches.is_empty() { vec![String::new()] } else { rc.branches.clone() };
     for event in events_of(rc) {
-        let activity = if event == "pull_request" || event == "pull_request_target" { "opened" } else { "" };
+        let activities: &[&'static str] =
+            if event == "pull_request" || event == "pull_request_target" { &["opened", "synchronize"] } else { &[""] };
         // The jobs of the workflows subscribed to the event, with the position of the `if:` that skips them, if any
         let mut subscribed: Vec<(&CheckSource<'_>, Option<(&CheckJob<'_>, Pos)>)> = Vec::new();
         for s in &res.sources {
@@ -1274,18 +1275,31 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
             subscribed.push((s, skip));
         }
         for branch in &branches {
-            let sc = CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
+            // The workflow starts for the change when it does for one of the activities that GitHub sends
+            let start_of = |root: &str, w: &Workflow| {
+                let mut r = Reach::No;
+                for &activity in activities {
+                    let sc =
+                        CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
+                    match starts(root, w, &sc).0 {
+                        Reach::Yes => return Reach::Yes,
+                        Reach::Unknown => r = Reach::Unknown,
+                        Reach::No => {}
+                    }
+                }
+                r
+            };
             // A job that runs reports the check for the change when its workflow starts for it; a job that may
             // report the name counts as one that runs
-            let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && starts(s.root, s.w, &sc).0 != Reach::No)
-                || res.maybe.iter().any(|m| starts(m.root, m.w, &sc).0 != Reach::No);
+            let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && start_of(s.root, s.w) != Reach::No)
+                || res.maybe.iter().any(|m| start_of(m.root, m.w) != Reach::No);
             if runs {
                 continue;
             }
             for (s, skip) in &subscribed {
                 let Some((cj, pos)) = skip else { continue };
                 // Blame a job only for a change its workflow starts for: removing its condition fixes nothing else
-                if starts(s.root, s.w, &sc).0 == Reach::No {
+                if start_of(s.root, s.w) == Reach::No {
                     continue;
                 }
                 if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {

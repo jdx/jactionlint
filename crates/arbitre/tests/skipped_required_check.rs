@@ -124,3 +124,10 @@ fn blames_a_skipped_job_only_for_a_branch_it_starts_on() {
     let got = lint(cfg, &[("a.yaml", &skipped), ("b.yaml", &wf(""))]);
     assert!(got.is_empty(), "{got:?}");
 }
+
+#[test]
+fn a_synchronize_only_workflow_still_starts() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n";
+    let wf = "on:\n  pull_request:\n    types: [synchronize]\njobs:\n  check:\n    name: Check\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    assert_eq!(lint(cfg, &[("ci.yaml", wf)]).len(), 1);
+}
