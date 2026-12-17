@@ -55,12 +55,40 @@ impl SanitizeKind {
 
 static RE_SET_CLASS: GoRe = GoRe::new(|| go_regex(r"\[:(alnum|alpha|digit|lower|upper|xdigit):\]"));
 
-/// `charsetSafe`: a set of characters (the inside of a bracket expression or the argument of tr) holds only
-/// letters, digits, ranges of them and a few punctuation marks that are harmless in a value. For a path the dot,
-/// slash and colon are not.
+/// `charsetSafe`: a literal holds only letters, digits and a few punctuation marks that are harmless in a value. For
+/// a path the dot, slash and colon are not.
 pub fn charset_safe(set: &str, for_path: bool) -> bool {
-    let set = RE_SET_CLASS.replace_all(set, "");
-    set.chars().all(|r| r.is_ascii_alphanumeric() || r == '_' || r == '-' || (!for_path && "./:+@,=".contains(r)))
+    set.chars().all(|r| safe_char(r, for_path))
+}
+
+fn safe_char(r: char, for_path: bool) -> bool {
+    r.is_ascii_alphanumeric() || r == '_' || r == '-' || (!for_path && "./:+@,=".contains(r))
+}
+
+/// `setSafe`: a set of characters (the inside of a bracket expression or the argument of tr) allows only characters
+/// that [`charset_safe`] accepts. A range allows every character between its ends, so `0-z` or `+-=` is unsafe even
+/// though it is spelled with safe characters: it lets `;`, `<` or `` ` `` through. A `-` at either end of the set
+/// (or next to a class such as `[:alnum:]`) is itself. Unlike v2, which checked only how the set is spelled.
+pub fn set_safe(set: &str, for_path: bool) -> bool {
+    RE_SET_CLASS.split(set).all(|part| {
+        let cs: Vec<char> = part.chars().collect();
+        let mut i = 0;
+        while i < cs.len() {
+            if i + 2 < cs.len() && cs[i + 1] == '-' {
+                let (lo, hi) = (cs[i], cs[i + 2]);
+                if lo > hi || !(lo..=hi).all(|r| safe_char(r, for_path)) {
+                    return false;
+                }
+                i += 3;
+            } else {
+                if !safe_char(cs[i], for_path) {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        true
+    })
 }
 
 /// `setHasNewline`: a tr set or a sed/bash pattern names the newline.
@@ -96,7 +124,7 @@ pub fn command_sanitizes(c: &Command, dest: &str) -> SanitizeKind {
             }
             let set1 = &c.positional[0].value;
             if del && comp {
-                if !set_has_newline(set1) && charset_safe(set1, strict_dest(dest)) {
+                if !set_has_newline(set1) && set_safe(set1, strict_dest(dest)) {
                     return SanitizeKind::Charset;
                 }
             } else if del {
@@ -105,7 +133,7 @@ pub fn command_sanitizes(c: &Command, dest: &str) -> SanitizeKind {
                 }
             } else if c.positional.len() == 2 && !c.positional[1].dynamic() {
                 let set2 = &c.positional[1].value;
-                if comp && !set_has_newline(set1) && charset_safe(set1, strict_dest(dest)) && !set_has_newline(set2) {
+                if comp && !set_has_newline(set1) && set_safe(set1, strict_dest(dest)) && !set_has_newline(set2) {
                     return SanitizeKind::Charset;
                 }
                 if !comp && set_has_newline(set1) && !set_has_newline(set2) {
@@ -184,7 +212,7 @@ static RE_SED_NEWLINE: GoRe = GoRe::new(|| go_regex(r"s/(\\n|\\r\\n|\\s|\[\[:spa
 /// still lets a value carry a second line `NAME=value`.
 fn sed_sanitizes(script: &str, nul_separated: bool, dest: &str) -> SanitizeKind {
     if let Some(m) = RE_SED_WHITELIST.captures(script)
-        && charset_safe(&m[1], strict_dest(dest))
+        && set_safe(&m[1], strict_dest(dest))
         && !set_has_newline(&m[2])
         && !m[2].contains('&')
         && (nul_separated || !m[1].contains('='))
@@ -349,7 +377,7 @@ pub fn sanitized_expansions(raw: &str, dest: &str) -> Vec<String> {
         let mut kind = SanitizeKind::None;
         if pat.starts_with("[^")
             && pat.ends_with(']')
-            && charset_safe(&pat[2..pat.len() - 1], strict_dest(dest))
+            && set_safe(&pat[2..pat.len() - 1], strict_dest(dest))
             && !set_has_newline(pat)
         {
             kind = SanitizeKind::Charset;
@@ -417,7 +445,7 @@ pub fn validating_regex(re: &str, dest: &str) -> bool {
     }
     for br in RE_BRACKET.find_iter(inner) {
         let br = br.as_str();
-        if set_has_newline(br) || !charset_safe(&br[1..br.len() - 1], strict_dest(dest)) {
+        if set_has_newline(br) || !set_safe(&br[1..br.len() - 1], strict_dest(dest)) {
             return false;
         }
     }

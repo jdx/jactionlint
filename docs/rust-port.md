@@ -382,6 +382,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   (`set +xe` and `set -x +e` turn it off, as do `set +e` and `set +o errexit`; one in a branch only turns it off),
   and the default of the shell when there is none. v2 took the default of the shell when it was on and missed
   combined flags such as `set +xe`, so the test still validated the value.
+- **A range in a set of characters allows what lies between its ends.** For the rules that follow a value
+  through a bash script, a set that cuts a value down (`tr -cd SET`, `sed 's/[^SET]//g'`, `${v//[^SET]/}`) or a
+  bracket of a validating pattern (`[[ "$v" =~ ^[SET]+$ ]]`) is safe only when every character its ranges allow is
+  harmless, so `0-z` (which allows `;`, `<` and `` ` ``) or `+-=` does not make the value safe. v2 checked only the
+  characters that spell the set, so such a range hid the injection.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and

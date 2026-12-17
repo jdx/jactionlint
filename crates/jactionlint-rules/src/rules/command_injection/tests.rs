@@ -145,6 +145,35 @@ fn command_injection_shell() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// A range in a set allows every character between its ends, not only the two that spell it: `0-z` lets `;`, `<`
+/// and `` ` `` through, `+-=` lets `;` and `<` through.
+#[test]
+fn command_injection_set_ranges() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("tr with a range over punctuation", "V=$(printf %s \"$BODY\" | tr -cd '0-z')\neval \"echo $V\"", 1),
+        ("tr with a range of safe ends", "V=$(printf %s \"$BODY\" | tr -cd 'a-z+-=')\neval \"echo $V\"", 1),
+        ("sed with a range over punctuation", "V=$(echo \"$BODY\" | sed 's/[^0-z]//g')\neval \"echo $V\"", 1),
+        ("an expansion with a range over punctuation", "eval \"echo ${BODY//[^0-z]/}\"", 1),
+        ("a pattern with a range over punctuation", "[[ \"$BODY\" =~ ^[0-z]+$ ]] || exit 1\neval \"echo $BODY\"", 1),
+        ("a reversed range", "V=$(printf %s \"$BODY\" | tr -cd 'z-a')\neval \"echo $V\"", 1),
+        ("ranges of letters and digits", "V=$(printf %s \"$BODY\" | tr -cd 'a-zA-Z0-9_-')\neval \"echo $V\"", 0),
+        ("a dash at the end of a bracket", "eval \"echo ${BODY//[^a-z0-9.-]/}\"", 0),
+        ("a dash next to a class", "eval \"echo ${BODY//[^[:alnum:]-]/}\"", 0),
+        ("a pattern with a dash at the end", "[[ \"$BODY\" =~ ^[a-z0-9-]+$ ]] || exit 1\neval \"echo $BODY\"", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let body: String = script.split('\n').map(|l| format!("          {l}\n")).collect();
+        let src = format!("{HEAD}{body}");
+        let got = count_command_injection(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// `TestCommandInjectionContext`: pwsh and cmd scripts are not parsed, and the rule works the same under a custom
 /// bash.
 #[test]
