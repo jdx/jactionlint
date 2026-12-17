@@ -154,3 +154,13 @@ fn advice_for_release_called_from_another_workflow() {
     let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
     assert!(msg.contains("cancel-in-progress: false") && msg.contains("queue: max"), "{msg}");
 }
+
+/// The advice for a scheduled or manual workflow names a group that no job uses. GitHub compares the names of groups
+/// ignoring case, so a job group that differs only in case is taken too.
+#[test]
+fn scheduled_advice_skips_job_groups_in_any_case() {
+    let src = "on: workflow_dispatch\njobs:\n  a:\n    concurrency: ${{ github.workflow }}\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  b:\n    concurrency: ${{ GitHub.Workflow }}-WORKFLOW\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  c:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let errs = lint(&[&FACTORY], Some(config("profile: pedantic\n")), src);
+    let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
+    assert!(msg.contains("such as \"${{ github.workflow }}-workflow-workflow\""), "{msg}");
+}

@@ -7,6 +7,7 @@
 
 use std::sync::LazyLock;
 
+use jactionlint_core::gofmt::go_to_lower;
 use jactionlint_core::{NoFix, NoFixCode};
 use jactionlint_workflow::ast::{Event, Pos, Workflow, go_space};
 use regex::bytes::Regex;
@@ -54,15 +55,16 @@ fn scheduled_message(w: &Workflow, path: &str) -> String {
         group += &caller_group_suffix(w, path);
     }
     // The group of a workflow and the groups of its jobs are one namespace and at most one run holds a group, so a
-    // job in the group of its own workflow run waits for the run that contains it. Take a group no job uses.
+    // job in the group of its own workflow run waits for the run that contains it. Take a group no job uses. GitHub
+    // compares the names of groups ignoring case, and so are expressions read
     let used: Vec<String> = w
         .jobs
         .iter()
         .flat_map(|m| m.values())
         .filter_map(|j| j.concurrency.as_ref()?.group.as_ref())
-        .map(|g| fields_joined(&g.value.replace("{{", "{{ ").replace("}}", " }}")))
+        .map(|g| go_to_lower(&fields_joined(&g.value.replace("{{", "{{ ").replace("}}", " }}"))))
         .collect();
-    while used.contains(&group) {
+    while used.contains(&go_to_lower(&group)) {
         group += "-workflow";
     }
     let mut msg = format!(
