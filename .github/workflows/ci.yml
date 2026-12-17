@@ -1,0 +1,7 @@
+on: push
+foo: bar
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo
