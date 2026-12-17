@@ -422,13 +422,16 @@ fn find_invisible_runs(src: &[u8]) -> Vec<InvisibleRun> {
 }
 
 /// `invisibleLineContext`: what a line of a YAML file belongs to.
-#[derive(Default, Clone)]
-struct LineContext {
+///
+/// The keys are slices of the source: a block scalar's key is shared by every line of its content, so a copy per line
+/// took 10 GB for a 1 MB key over 10,000 lines.
+#[derive(Default, Clone, Copy)]
+struct LineContext<'a> {
     /// The key of the block scalar the line is the content of.
-    block: Vec<u8>,
+    block: &'a [u8],
     in_block: bool,
     /// The key of the mapping entry the line starts.
-    key: Vec<u8>,
+    key: &'a [u8],
     /// The byte offset of the ":" of the key in the line.
     key_end: Option<usize>,
 }
@@ -466,10 +469,10 @@ fn trim_space(mut s: &[u8]) -> &[u8] {
 
 /// `classifyLines`: the context of every line, from a lightweight reading of the YAML structure: which lines are the
 /// content of a block scalar, and the key which owns it.
-fn classify_lines(lines: &[&[u8]]) -> Vec<LineContext> {
+fn classify_lines<'a>(lines: &[&'a [u8]]) -> Vec<LineContext<'a>> {
     let mut ctx = vec![LineContext::default(); lines.len()];
     let mut in_block = false;
-    let mut block_key: Vec<u8> = Vec::new();
+    let mut block_key: &[u8] = &[];
     let mut block_indent = 0;
     for (i, &line) in lines.iter().enumerate() {
         let trimmed = trim_left_spaces(line);
@@ -477,7 +480,7 @@ fn classify_lines(lines: &[&[u8]]) -> Vec<LineContext> {
         if in_block {
             if trim_space(line).is_empty() || indent > block_indent {
                 ctx[i].in_block = true;
-                ctx[i].block = block_key.clone();
+                ctx[i].block = block_key;
                 continue;
             }
             in_block = false;
@@ -509,10 +512,10 @@ fn classify_lines(lines: &[&[u8]]) -> Vec<LineContext> {
             && val[1..].iter().all(|&b| b == b'+' || b == b'-' || b.is_ascii_digit())
         {
             in_block = true;
-            block_key = key.to_vec();
+            block_key = key;
             block_indent = off;
         }
-        ctx[i].key = key.to_vec();
+        ctx[i].key = key;
     }
     ctx
 }
@@ -554,14 +557,14 @@ fn describe_place(c: &LineContext, byte_off: usize, in_comment: bool, in_expr: b
         return "an expression".to_string();
     }
     let key = if c.in_block {
-        &c.block
+        c.block
     } else {
         if c.key_end.is_some_and(|k| byte_off <= k) {
-            return format!("the key {}", quote_key(&c.key));
+            return format!("the key {}", quote_key(c.key));
         }
-        &c.key
+        c.key
     };
-    match key.as_slice() {
+    match key {
         b"run" => "a run: script".to_string(),
         b"script" => "a script".to_string(),
         b"uses" => "a uses: reference".to_string(),
@@ -1052,6 +1055,25 @@ mod tests {
                 "{}",
                 errs[0].message
             );
+        }
+    }
+
+    #[test]
+    fn long_block_key_with_many_lines() {
+        // Each content line of a block scalar held its own copy of the key: a 1 MB key over 10,000 lines took 10 GB
+        let src = format!("on: push\n\"{}\": |\n{}  a\u{200b}b\n", "k".repeat(1_000_000), "  x\n".repeat(10000));
+        let start = std::time::Instant::now();
+        let errs = check(&src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].message.contains("the value of \"kkkk"), "{}", errs[0].message);
+        // Every line of the block names the key of the source, not a copy of it
+        let lines: Vec<&[u8]> = src.as_bytes().split(|&b| b == b'\n').collect();
+        let ctx = classify_lines(&lines);
+        let key = &lines[1][1..1_000_001];
+        assert_eq!(ctx.iter().filter(|c| c.in_block).count(), 10002);
+        for c in ctx.iter().filter(|c| c.in_block) {
+            assert_eq!((c.block.as_ptr(), c.block.len()), (key.as_ptr(), key.len()));
         }
     }
 
