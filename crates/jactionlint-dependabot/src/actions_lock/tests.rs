@@ -162,9 +162,10 @@ fn read_from_the_disk() {
 }
 
 /// A dependency can hold a deeply nested value in a field the format does not know, which the YAML reader accepts up
-/// to 10,000 levels. The comparable form of the entry is made with a work list, so reading the file does not overflow
-/// the stack of a worker thread (2 MiB, the default of a spawned thread; a recursive walk overflowed it in a debug
-/// build).
+/// to 10,000 levels. The comparable form of the entry is made with a work list, and the YAML nodes are dropped with
+/// one, so reading the file does not overflow the stack of a worker thread (2 MiB, the default of a spawned thread: a
+/// recursive drop overflowed it in debug builds on Windows and macOS). The test runs on 256 KiB, an eighth of that, so
+/// that a recursion fails here on every platform, Linux included.
 #[test]
 fn a_deep_value_of_a_dependency_does_not_overflow_the_stack() {
     const DEPTH: usize = 9_000;
@@ -177,7 +178,7 @@ fn a_deep_value_of_a_dependency_does_not_overflow_the_stack() {
             nest(other)
         );
         let got = std::thread::Builder::new()
-            .stack_size(2 * 1024 * 1024)
+            .stack_size(256 * 1024)
             .spawn(move || {
                 let l = ActionsLock::parse_content("actions.lock", src.as_bytes());
                 (l.problems.len(), l.dependencies.len(), l.is_fatal())
