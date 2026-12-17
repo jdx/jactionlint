@@ -189,12 +189,15 @@ impl Drop for CellHold {
 /// Runs a cell, with the text of a panic in it as the error. A panic in a cell is a failure of the cell: the other
 /// cells and jobs go on and the run fails. v2 has no such case, as a panic in a goroutine ends the program.
 fn catch_cell(run: impl FnOnce() -> JobResult) -> Result<JobResult, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).map_err(|p| {
-        p.downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| p.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a value that is not a string".to_string())
-    })
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).map_err(|p| panic_text(p.as_ref()))
+}
+
+/// The text of the payload of a panic.
+pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a value that is not a string".to_string())
 }
 
 /// What the engine of a run and the engines of the reusable workflows it calls share: what `e.root()` gives in v2.
@@ -350,7 +353,7 @@ impl Engine {
         if self.shared.slots.is_none() {
             let mut ok = true;
             for pj in &jobs {
-                let res = self.run_job(ctx, pj);
+                let res = self.run_job_caught(ctx, pj);
                 if res.bad() {
                     ok = false;
                 }
@@ -381,7 +384,7 @@ impl Engine {
                 let (e, ctx, pj, tx) = (self.clone(), ctx.clone(), pj.clone(), tx.clone());
                 // A job reads YAML (local actions, called workflows) with the stack of the main thread of the command
                 jactionlint_core::stack::spawn(move || {
-                    let res = e.run_job(&ctx, &pj);
+                    let res = e.run_job_caught(&ctx, &pj);
                     let _ = tx.send((i, res));
                 });
             }
@@ -464,7 +467,23 @@ impl Engine {
         (all_ok, any_failed)
     }
 
+    /// `runJob`, with a panic in it as a failure of the job, as [`catch_cell`] does for a cell. Under `--parallel`
+    /// the loop of `runJobs` waits for the result of every job it started, so a job thread that ends by a panic
+    /// without one would keep the run waiting forever.
+    fn run_job_caught(self: &Arc<Engine>, ctx: &Context, pj: &Arc<PlannedJob>) -> JobResult {
+        catch_cell(|| self.run_job(ctx, pj)).unwrap_or_else(|msg| {
+            let name = format!("{}{}", self.prefix, pj.id);
+            self.pr.note(0, &format!("error: job {name}: the runner panicked: {msg}"));
+            self.add_summary(&name, "failure", "the runner panicked");
+            JobResult::new("failure")
+        })
+    }
+
     fn run_job(self: &Arc<Engine>, ctx: &Context, pj: &Arc<PlannedJob>) -> JobResult {
+        #[cfg(test)]
+        if pj.id == tests::PANIC_JOB {
+            panic!("boom in the job");
+        }
         let mut env = self.job_env(pj);
         let (all_ok, any_failed) = self.needs_status(pj);
         env.status = Some(status_fn(all_ok, any_failed, ctx.clone()));
@@ -745,8 +764,29 @@ pub(crate) fn duration_of(start: Instant) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The ID of a job whose `runJob` panics before it runs a cell.
+    pub(crate) const PANIC_JOB: &str = "jactionlint-test-panic-in-job";
+
+    /// A job that panics outside its cells is a failure of the job, and the other jobs run: under `--parallel` its
+    /// thread ended without a result, and the loop that waits for the results of the jobs waited forever.
+    #[test]
+    fn a_panicking_job_fails_and_the_run_ends() {
+        let wf = format!(
+            "on: push\njobs:\n  {PANIC_JOB}:\n    runs-on: self-hosted\n    steps:\n      - run: echo never\n  other:\n    runs-on: self-hosted\n    steps:\n      - run: echo other-ran\n"
+        );
+        for args in [&[][..], &["--parallel", "2"][..]] {
+            let (code, out) = crate::bg::tests::run_workflow(&wf, args).expect("the run panicked or did not end");
+            assert_eq!(code, crate::cli::EXIT_FAILURE, "{args:?}\n{out}");
+            assert!(
+                out.contains(&format!("error: job {PANIC_JOB}: the runner panicked: boom in the job")),
+                "{args:?}\n{out}"
+            );
+            assert!(out.contains("other-ran") && !out.contains("never"), "{args:?}\n{out}");
+        }
+    }
 
     /// A cell that panics under `--parallel` gives back its permit of max-parallel and its slot, and is a failure:
     /// the cells that wait for them run, and the job does not end as skipped or successful.
