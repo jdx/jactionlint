@@ -284,7 +284,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   names skips a group of a job that differs from it only in case (`${{ github.workflow }}-WORKFLOW`). v2 compared
   them with case, and suggested a group in which a job would wait for its own workflow run. The group suggested for
   a workflow of pull requests, or for one that calls reusable workflows, skips the groups of the jobs too, with
-  `-workflow` at its end; v2 suggested it even when a job already used it.
+  `-workflow` at its end; v2 suggested it even when a job already used it. The expressions in the groups are
+  compared by their syntax trees, so a job group written with other spacing
+  (`${{github.event.pull_request.number||github.ref}}`) is skipped too; v2 only evened out the spaces next to `${{`
+  and `}}`.
 - **`concurrency-limits` knows the branch of a push.** It decides whether a workflow releases something in the
   scenarios of `concurrency-cancels-release`, which know the ref of each branch of the `branches:` filter of a push.
   A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==

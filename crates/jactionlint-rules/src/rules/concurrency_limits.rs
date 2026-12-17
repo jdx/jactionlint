@@ -9,13 +9,15 @@ use std::sync::LazyLock;
 
 use jactionlint_core::gofmt::go_to_lower;
 use jactionlint_core::{NoFix, NoFixCode};
-use jactionlint_workflow::ast::{Event, Pos, Workflow, go_space};
+use jactionlint_expr::ExprNode;
+use jactionlint_workflow::ast::{Event, Pos, Str, Workflow, go_space};
 use regex::bytes::Regex;
 
 use super::concurrency_cancels_release::{CALLER_EVENT, push_scenarios, release_signal};
 use super::triggers_util::{config_rule_enabled, tag_filter_matches};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::support::exprs::placeholders;
 use crate::support::helpers::{PULL_REQUEST_EVENTS, first_key_line, is_copilot_setup_steps, only_workflow_call};
 use crate::support::refs::{Scenario, job_ids_in_order};
 
@@ -48,19 +50,106 @@ fn fields_joined(s: &str) -> String {
 /// The group, with "-workflow" added until no job of the workflow uses it. The group of a workflow and the groups
 /// of its jobs are one namespace and at most one run holds a group, so a job in the group of its own workflow run
 /// waits for the run that contains it (GitHub cancels it as a deadlock). GitHub compares the names of groups ignoring
-/// case, and so are expressions read.
+/// case, and the groups are compared in the form of [`group_key`], so that the spacing of an expression does not
+/// matter.
 fn unused_group(w: &Workflow, mut group: String) -> String {
     let used: Vec<String> = w
         .jobs
         .iter()
         .flat_map(|m| m.values())
         .filter_map(|j| j.concurrency.as_ref()?.group.as_ref())
-        .map(|g| go_to_lower(&fields_joined(&g.value.replace("{{", "{{ ").replace("}}", " }}"))))
+        .map(|g| group_key(&g.value))
         .collect();
-    while used.contains(&go_to_lower(&group)) {
+    while used.contains(&group_key(&group)) {
         group += "-workflow";
     }
     group
+}
+
+/// The form in which [`unused_group`] compares groups: the text in lower case with its runs of white space made one
+/// space, and each `${{ }}` written again from its syntax tree by [`canonical_expr`], so that
+/// `${{github.ref||github.sha}}` and `${{ github.ref || github.sha }}` are one group. Two groups that may differ when
+/// the workflow runs can have one key; that only adds "-workflow" to the suggestion. A group with an expression that
+/// does not parse is compared by its text.
+fn group_key(value: &str) -> String {
+    let s = Str { value: value.to_string(), ..Default::default() };
+    let ph = placeholders(&s);
+    if ph.failed {
+        return go_to_lower(&fields_joined(&value.replace("{{", "{{ ").replace("}}", " }}")));
+    }
+    let mut key = String::new();
+    let mut last = 0;
+    for p in &ph.list {
+        key += &value[last..p.after - 3];
+        key += "${{ ";
+        canonical_expr(&p.node, &mut key);
+        key += " }}";
+        last = p.after + p.n;
+    }
+    key += &value[last..];
+    go_to_lower(&fields_joined(&key))
+}
+
+/// Writes the expression without spaces, with every operation in parentheses. Literals are written with their value,
+/// so `'a''b'` and the string it is are one.
+fn canonical_expr(n: &ExprNode, out: &mut String) {
+    match n {
+        ExprNode::Variable { name, .. } => *out += name,
+        ExprNode::Null { .. } => *out += "null",
+        ExprNode::Bool { value, .. } => *out += if *value { "true" } else { "false" },
+        ExprNode::Int { value, .. } => *out += &value.to_string(),
+        ExprNode::Float { value, .. } => *out += &value.to_string(),
+        ExprNode::String { value, .. } => {
+            *out += "'";
+            *out += &value.replace('\'', "''");
+            *out += "'";
+        }
+        ExprNode::ObjectDeref { receiver, property } => {
+            canonical_expr(receiver, out);
+            *out += ".";
+            *out += property;
+        }
+        ExprNode::ArrayDeref { receiver } => {
+            canonical_expr(receiver, out);
+            *out += ".*";
+        }
+        ExprNode::IndexAccess { operand, index } => {
+            canonical_expr(operand, out);
+            *out += "[";
+            canonical_expr(index, out);
+            *out += "]";
+        }
+        ExprNode::NotOp { operand, .. } => {
+            *out += "!(";
+            canonical_expr(operand, out);
+            *out += ")";
+        }
+        ExprNode::CompareOp { kind, left, right } => {
+            *out += "(";
+            canonical_expr(left, out);
+            *out += kind.as_str();
+            canonical_expr(right, out);
+            *out += ")";
+        }
+        ExprNode::LogicalOp { kind, left, right } => {
+            *out += "(";
+            canonical_expr(left, out);
+            *out += kind.as_str();
+            canonical_expr(right, out);
+            *out += ")";
+        }
+        ExprNode::FuncCall { callee, args, .. } => {
+            *out += callee;
+            *out += "(";
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    *out += ",";
+                }
+                canonical_expr(a, out);
+            }
+            *out += ")";
+        }
+    }
 }
 
 /// `scheduledMessage`: the advice for a workflow that only a schedule or a manual run starts and that has no
