@@ -113,9 +113,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   repository there, so an entry for it is not unused when a library call lints only the workflows, which v2
   reports.
 - **The workflows behind "required-checks".** Each run of a `Linter` reads the workflows of a repository again for
-  `unreachable-required-check`, once in the run. v2 reads them once for the life of the linter, so a library which
-  lints again after a workflow it does not lint changed (its only job that reports a required check renamed) still
-  saw the old jobs.
+  `unreachable-required-check`, once in the run. v2 reads them once for the life of the linter, so a library which lints
+  again after a workflow it does not lint changed (its only job that reports a required check renamed) still saw the old
+  jobs. Each run also starts with no declarations of "required-checks": v2 keeps the ones a run which failed (a file it
+  could not read) recorded, and the next run reports them, also when it lints another repository.
 - **The paths of the facts.** `Linter::export_facts` resolves a relative path against the working directory of
   the process, where the file is read; v2 resolves it against the working directory of the linter, so a library
   call which sets another one gets the path of a file it did not read. The command line sets them to the same

@@ -658,3 +658,19 @@ fn each_run_reads_the_workflows_again() {
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].message.contains("\"CI gate\""), "{}", errs[0].message);
 }
+
+#[test]
+fn declarations_of_a_failed_run_are_not_reported_by_the_next() {
+    // A run which fails before its end (a file it cannot read) leaves nothing for the next run on the same linter
+    let a = project("required-checks:\n  - name: missing\n", &[("ci.yaml", GATE_WORKFLOW)]);
+    let b = project("", &[("ci.yaml", GATE_WORKFLOW)]);
+    let l = linter_with(LinterOptions::default());
+    let files = [format!("{a}/.github/workflows/ci.yaml"), format!("{a}/.github/workflows/missing.yaml")];
+    let e = l.lint_files(&files, None).unwrap_err();
+    assert!(e.message.contains("could not read"), "{}", e.message);
+    let errs = of_rule(&l.lint_file(&format!("{b}/.github/workflows/ci.yaml"), None).unwrap(), ID);
+    assert!(errs.is_empty(), "the declaration of the failed run is not reported: {errs:?}");
+    // The run of A itself still reports it
+    let errs = of_rule(&l.lint_file(&files[0], None).unwrap(), ID);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+}
