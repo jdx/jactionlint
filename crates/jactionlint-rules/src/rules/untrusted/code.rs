@@ -1282,13 +1282,18 @@ pub(super) fn shell_options(shell: &str) -> (bool, bool) {
     (errexit, pipefail)
 }
 
-/// Applies the options of `set` or of a shell to errexit and pipefail: `-e`, `+e`, `-o errexit`, `-eo pipefail`.
+/// Applies the options of `set` or of a shell to errexit and pipefail: `-e`, `+e`, `-o errexit`, `-eo pipefail`. The
+/// options end at `--`, `-` or the first word that is not one: the words after them are the positional parameters
+/// (`set -- -e`) or the script of the shell and its arguments (`bash {0} -e`).
 pub(super) fn set_options(words: &[&str], errexit: &mut bool, pipefail: &mut bool) {
     let mut k = 0;
     while k < words.len() {
         let w = words[k];
         let on = w.starts_with('-');
-        if (on || w.starts_with('+')) && w.len() > 1 && !w.starts_with("--") {
+        if w == "--" || w == "-" || !(on || w.starts_with('+')) || w.len() < 2 {
+            break;
+        }
+        if !w.starts_with("--") {
             let letters = &w[1..];
             if letters.contains('e') {
                 *errexit = on;
@@ -1349,6 +1354,24 @@ mod tests {
         assert_eq!(f("tar --extract --absolute-names --file=b.tar").as_deref(), Some("b.tar"));
         assert_eq!(f("unzip -: -d out a.zip").as_deref(), Some("a.zip"));
         assert_eq!(f("unzip a.zip"), None);
+    }
+
+    #[test]
+    fn set_options_stop_at_the_operands() {
+        let f = |words: &[&str]| {
+            let (mut e, mut p) = (false, false);
+            set_options(words, &mut e, &mut p);
+            (e, p)
+        };
+        assert_eq!(f(&["-eo", "pipefail"]), (true, true));
+        assert_eq!(f(&["--noprofile", "--norc", "-e", "{0}"]), (true, false));
+        // the words after `--`, `-` or the first operand are positional parameters, or arguments of the script
+        assert_eq!(f(&["--", "-e"]), (false, false));
+        assert_eq!(f(&["-", "-e"]), (false, false));
+        assert_eq!(f(&["a", "-e"]), (false, false));
+        assert_eq!(f(&["-o", "pipefail", "--", "-e"]), (false, true));
+        assert_eq!(f(&["{0}", "-e"]), (false, false));
+        assert_eq!(shell_options("bash {0} -e"), (false, false));
     }
 
     #[test]

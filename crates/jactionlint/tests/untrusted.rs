@@ -898,6 +898,7 @@ fn the_failure_of_a_check_must_end_its_step() {
     assert_eq!(lint(&format!("{check}; echo done"), ""), 0);
     assert_eq!(lint(&format!("{check}; echo done"), "        shell: bash {0}\n"), 1);
     assert_eq!(lint(&format!("set -e\n{check}; echo done"), "        shell: bash {0}\n"), 0);
+    assert_eq!(lint(&format!("set -- -e\n{check}; echo done"), "        shell: bash {0}\n"), 1);
     assert_eq!(lint(&format!("{check} || true\nexit 0\nexit 1"), ""), 1);
     assert_eq!(lint(&format!("{check} || exit 1\nexit 0"), ""), 0);
     assert_eq!(lint(&format!("{check} && :\n:"), ""), 1);

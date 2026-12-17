@@ -221,7 +221,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
   `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not), and
   not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every
-  state that the `set` commands before the check may leave, so a `set +e` in a branch that may run (`if [ -f x ]; then
+  state that the `set` commands before the check may leave (up to `--` or their first operand: `set -- -e` sets the
+  positional parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then
   set +e; fi`) or in a function counts; one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
   echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
   grep -qE ... ; then ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`||
