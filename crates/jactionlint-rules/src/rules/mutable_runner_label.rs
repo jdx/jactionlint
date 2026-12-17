@@ -13,6 +13,7 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::runner_label::config_or_default;
 use crate::support::exprs::template_exprs;
+use crate::support::matrix::overwritten_include_values;
 use crate::support::refs::chain_of;
 use crate::support::source::SourceIndex;
 
@@ -164,9 +165,11 @@ pub(crate) fn matrix_labels(label: &Str, m: Option<&Matrix>) -> Vec<Str> {
         }
     }
     if let Some(inc) = &m.include {
-        for c in &inc.combinations {
+        // A value which later entries replace in every job it is added to is no label
+        let replaced = overwritten_include_values(m, prop);
+        for (i, c) in inc.combinations.iter().enumerate() {
             for (key, a) in c.assigns.iter().flatten() {
-                if go_equal_fold(key, prop) {
+                if go_equal_fold(key, prop) && !replaced.contains(&i) {
                     add(&a.value);
                 }
             }
@@ -234,6 +237,14 @@ mod tests {
         assert_eq!(current_runner_label("macos-latest-xlarge"), ("macos-26-xlarge".to_string(), ""));
         assert_eq!(current_runner_label("ubuntu-latest-8-cores"), (String::new(), ""));
         assert!(!current_runner_label("Ubuntu-Latest").1.is_empty());
+    }
+
+    #[test]
+    fn include_value_replaced_in_every_job() {
+        // The one job runs on ubuntu-24.04: the second entry replaces the label that the first added
+        let src = "on: push\njobs:\n  a:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      matrix:\n        n: [1]\n        include:\n          - runner: ubuntu-latest\n          - runner: ubuntu-24.04\n    steps:\n      - run: echo\n";
+        let errs = lint_with(&[&FACTORY], test_config("profile: pedantic\n"), None, src);
+        assert!(errs.is_empty(), "{errs:?}");
     }
 
     #[test]

@@ -9,6 +9,7 @@ use jactionlint_workflow::uses::SELF_REPOSITORY_USES_PREFIX;
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::exprs::template_exprs;
+use crate::support::matrix::overwritten_include_values;
 use crate::support::posture::flatten_steps;
 use crate::support::refs::chain_of;
 
@@ -80,12 +81,14 @@ fn ubuntu_slim_matrix_values(label: &Str, m: Option<&Matrix>) -> Option<Vec<Stri
         if inc.expression.is_some() {
             return None;
         }
-        for c in &inc.combinations {
+        // A value which later entries replace in every job it is added to is no label
+        let replaced = overwritten_include_values(m, prop);
+        for (i, c) in inc.combinations.iter().enumerate() {
             if c.expression.is_some() {
                 return None;
             }
             for (key, a) in c.assigns.iter().flatten() {
-                if go_equal_fold(key, prop) {
+                if go_equal_fold(key, prop) && !replaced.contains(&i) {
                     ret.push(plain(&a.value)?.to_string());
                 }
             }
@@ -420,6 +423,12 @@ mod tests {
                 PEDANTIC_SLIM,
             ),
             ("matrix of ubuntu-slim only", matrix_job("\n        os: [ubuntu-slim]\n"), &["container"], ""),
+            (
+                "matrix include of a value which a later entry replaces",
+                matrix_job("\n        n: [1]\n        include:\n          - os: ubuntu-latest\n          - os: ubuntu-slim\n"),
+                &["container"],
+                "",
+            ),
             (
                 "matrix include of ubuntu-slim only",
                 matrix_job("\n        include:\n          - os: ubuntu-slim\n          - os: ubuntu-slim\n            x: 1\n"),

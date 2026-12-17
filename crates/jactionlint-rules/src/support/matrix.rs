@@ -3,7 +3,7 @@
 //! is the cross product of the rows, an `exclude` entry removes the combinations it matches (the unknown "may
 //! match"), and what `include` adds never comes back to a row.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use jactionlint_core::gofmt::{go_equal_fold, go_parse_float, go_to_lower};
@@ -109,6 +109,130 @@ pub fn surviving_row_values(m: &Matrix, name: &str) -> BTreeSet<usize> {
             if j == combo.len() {
                 break;
             }
+        }
+    }
+    out
+}
+
+/// How an `include` entry matches a combination of the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IncludeMatch {
+    No,
+    May,
+    Yes,
+}
+
+/// The bound of the work of [`overwritten_include_values`]: combinations of the rows times `include` entries.
+const OVERWRITE_MAX_WORK: usize = 1 << 20;
+
+/// The indexes in `include` of the entries whose value of the key `name` certainly no job has.
+///
+/// GitHub adds an `include` entry to every combination of the rows whose values it does not change, and makes a new
+/// job of it only when it matches none. What an entry adds to a combination, a later entry added to the same
+/// combination replaces: with `os: [ubuntu]` and the entries `{version: wrong}` and `{version: latest}`, the one job
+/// has `version: latest`. An entry is returned when it is added to some combination, and every combination it may be
+/// added to certainly gets a later entry with `name`.
+///
+/// Only a key which is not a row can be replaced (a row value is never changed: an entry with another value is a new
+/// job). Nothing is returned when the matrix is not fully known: an expression, an `exclude` (which can leave an entry
+/// with no combination, so a new job), a row value which is not a plain string, or more combinations than the bound.
+pub fn overwritten_include_values(m: &Matrix, name: &str) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let Some(include) = &m.include else { return out };
+    let Some(rows) = &m.rows else { return out };
+    if m.expression.is_some() || include.expression.is_some() || rows.is_empty() {
+        return out;
+    }
+    if m.exclude.as_ref().is_some_and(|e| e.expression.is_some() || !e.combinations.is_empty()) {
+        return out;
+    }
+    if rows.keys().any(|k| go_equal_fold(k, name)) {
+        return out;
+    }
+    let mut keys: Vec<String> = Vec::with_capacity(rows.len());
+    let mut values: Vec<Vec<&str>> = Vec::with_capacity(rows.len());
+    let mut size = 1usize;
+    for (k, r) in rows {
+        if r.expression.is_some() || r.values.is_empty() {
+            return out;
+        }
+        let mut vs = Vec::with_capacity(r.values.len());
+        for v in &r.values {
+            match v {
+                RawYamlValue::String { value, .. } if !contains_expression(value) => vs.push(value.as_str()),
+                _ => return out,
+            }
+        }
+        size = size.saturating_mul(vs.len());
+        keys.push(go_to_lower(k));
+        values.push(vs);
+    }
+    let entries = &include.combinations;
+    if size > MATRIX_SURVIVAL_MAX_COMBINATIONS || size.saturating_mul(entries.len()) > OVERWRITE_MAX_WORK {
+        return out;
+    }
+    let sets_name = |e: &MatrixCombination| e.assigns.iter().flatten().any(|(k, _)| go_equal_fold(k, name));
+    // How the entry matches each combination, by the index of the combination (the first row varies fastest)
+    let matches = |e: &MatrixCombination| -> Vec<IncludeMatch> {
+        let mut constraints: Vec<(usize, &RawYamlValue)> = Vec::new();
+        for (k, a) in e.assigns.iter().flatten() {
+            let k = go_to_lower(k);
+            if let Some(r) = keys.iter().position(|rk| *rk == k) {
+                constraints.push((r, &a.value));
+            }
+        }
+        let mut out = Vec::with_capacity(size);
+        let mut digits = vec![0usize; values.len()];
+        for _ in 0..size {
+            let mut m = IncludeMatch::Yes;
+            for &(r, v) in &constraints {
+                let row = values[r][digits[r]];
+                let c = match v {
+                    RawYamlValue::String { value, .. } if contains_expression(value) => IncludeMatch::May,
+                    RawYamlValue::String { value, .. } if value == row => IncludeMatch::Yes,
+                    RawYamlValue::String { value, .. } if scalars_may_be_equal(value, row) => IncludeMatch::May,
+                    _ => IncludeMatch::No, // another string, or an object or an array, which no string equals
+                };
+                if c == IncludeMatch::No {
+                    m = IncludeMatch::No;
+                    break;
+                }
+                if c == IncludeMatch::May {
+                    m = IncludeMatch::May;
+                }
+            }
+            out.push(m);
+            for (d, vs) in digits.iter_mut().zip(&values) {
+                *d += 1;
+                if *d < vs.len() {
+                    break;
+                }
+                *d = 0;
+            }
+        }
+        out
+    };
+    // The last entry with `name` which is certainly added to each combination
+    let mut last: Vec<Option<usize>> = vec![None; size];
+    for (i, e) in entries.iter().enumerate() {
+        if e.expression.is_some() || !sets_name(e) {
+            continue;
+        }
+        for (c, m) in matches(e).into_iter().enumerate() {
+            if m == IncludeMatch::Yes {
+                last[c] = Some(i);
+            }
+        }
+    }
+    for (i, e) in entries.iter().enumerate() {
+        if e.expression.is_some() || !sets_name(e) {
+            continue;
+        }
+        let ms = matches(e);
+        let added = ms.contains(&IncludeMatch::Yes);
+        let replaced = ms.iter().zip(&last).all(|(m, l)| *m == IncludeMatch::No || l.is_some_and(|l| l > i));
+        if added && replaced {
+            out.insert(i);
         }
     }
     out

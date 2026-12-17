@@ -20,6 +20,7 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::rules::runner_label_concat::concatenated_runner_labels;
 use crate::support::helpers::larger_runner_compat;
+use crate::support::matrix::overwritten_include_values;
 
 /// The configuration which stands for none (a nil `*Config` of v2): the default profile and no rule settings.
 pub(crate) fn config_or_default(c: Option<&Config>) -> &Config {
@@ -293,8 +294,12 @@ pub(crate) fn try_to_get_labels_in_matrix(label: &Str, m: Option<&Matrix>) -> Ve
         row.values.iter().for_each(&mut add);
     }
     if let Some(inc) = &m.include {
-        for combi in &inc.combinations {
-            if let Some(a) = combi.assigns.as_ref().and_then(|a| a.get(property)) {
+        // A value which later entries replace in every job it is added to is no label
+        let replaced = overwritten_include_values(m, property);
+        for (i, combi) in inc.combinations.iter().enumerate() {
+            if let Some(a) = combi.assigns.as_ref().and_then(|a| a.get(property))
+                && !replaced.contains(&i)
+            {
                 add(&a.value);
             }
         }
@@ -975,6 +980,41 @@ mod tests {
         ];
         for (what, labels, matrix, known, errs) in cases {
             check(what, run(labels, *matrix, *known, false), errs);
+        }
+    }
+
+    #[test]
+    fn include_values_replaced_in_every_job() {
+        let job = |runs_on: &str, matrix: &str| {
+            format!(
+                "on: push\njobs:\n  a:\n    runs-on: {runs_on}\n    strategy:\n      matrix:\n{matrix}    steps:\n      - run: echo\n"
+            )
+        };
+        // The one job has `version: latest`: the second entry replaces what the first added
+        let replaced =
+            "        os: [ubuntu]\n        include:\n          - version: wrong\n          - version: latest\n";
+        let kept = "        os: [a, b]\n        include:\n          - version: wrong\n          - os: a\n            version: latest\n";
+        for (what, src, want) in [
+            ("concatenated", job("ubuntu-${{ matrix.version }}", replaced), &[][..]),
+            (
+                "whole label",
+                job(
+                    "${{ matrix.version }}",
+                    &replaced.replace(": wrong", ": wrong-label").replace(": latest", ": ubuntu-latest"),
+                ),
+                &[],
+            ),
+            (
+                "kept in the job of b",
+                job("ubuntu-${{ matrix.version }}", kept),
+                &[r#"label "ubuntu-wrong" is unknown"#][..],
+            ),
+        ] {
+            let have: Vec<String> = lint_with(&[&FACTORY], None, Some(test_day("2026-10-13")), &src)
+                .into_iter()
+                .map(|e| e.message)
+                .collect();
+            check(what, have, want);
         }
     }
 

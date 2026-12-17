@@ -143,6 +143,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
     as a valid name but computed in UTC; past the last transition of a zone file, a daylight-saving rule (the
     `TZ`-style string at the end of the file) is not evaluated and the last offset is used; `TZ=` with no space
     after the name, on which v2 panics, takes the rest of the spec as the name.
+  - runner-label, mutable-runner-label and ubuntu-slim-limits leave out a matrix value from `include` which later
+    `include` entries replace in every job it is added to: with `os: [ubuntu]` and the entries `{version: wrong}`
+    and `{version: latest}`, the one job has `version: latest`, as GitHub documents, and `ubuntu-wrong` is not
+    checked. v2 checks every value of `include`. Only a key which is not a row is replaced, and a matrix with an
+    `exclude` or an expression keeps every value.
   - glob reports the first NUL character of a pattern, "error while scanning glob pattern", and not the others. v2
     reports each one, with the whole pattern quoted in every message: 10,000 escaped NULs (`"\0"`, 20 KB of YAML)
     made 400 MB of messages.

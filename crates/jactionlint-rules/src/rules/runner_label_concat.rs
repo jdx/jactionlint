@@ -7,7 +7,9 @@ use jactionlint_core::gofmt::{go_format_float, go_parse_float, go_to_lower};
 use jactionlint_expr::{ExprLexer, ExprNode, ExprParser};
 use jactionlint_workflow::ast::{Matrix, RawYamlValue, Str, contains_expression};
 
-use crate::support::matrix::{YAML_CORE_NUMBER_RE, YAML_CORE_SPECIAL_NUMBER_RE, surviving_row_values};
+use crate::support::matrix::{
+    YAML_CORE_NUMBER_RE, YAML_CORE_SPECIAL_NUMBER_RE, overwritten_include_values, surviving_row_values,
+};
 
 /// `concatenatedRunnerLabels`: resolves a label of `runs-on` which is text and one matrix value written together, such
 /// as `${{ matrix.os }}-latest` or `ubuntu-${{ matrix.version }}`, into the labels that the jobs of the matrix get
@@ -17,7 +19,7 @@ use crate::support::matrix::{YAML_CORE_NUMBER_RE, YAML_CORE_SPECIAL_NUMBER_RE, s
 /// label made of several matrix values is not resolved because `exclude` and `include` decide which pairs run. A
 /// value that is not a string without an expression, or a number that GitHub prints differently from the text of the
 /// file (`20.10` is `20.1`), is skipped. A value of the row is used only when some job certainly has it, after
-/// `exclude`; a value that `include` adds always has a job.
+/// `exclude`; a value that `include` adds has a job unless later entries replace it in every job it is added to.
 pub(crate) fn concatenated_runner_labels(label: &Str, m: &Matrix) -> Vec<Str> {
     if m.expression.is_some() || !label.value.contains("${{") {
         return Vec::new();
@@ -62,9 +64,11 @@ pub(crate) fn concatenated_runner_labels(label: &Str, m: &Matrix) -> Vec<Str> {
         }
     }
     if let Some(inc) = &m.include {
-        for c in &inc.combinations {
+        let replaced = overwritten_include_values(m, &name);
+        for (i, c) in inc.combinations.iter().enumerate() {
             if let Some(a) = c.assigns.as_ref().and_then(|a| a.get(&name))
                 && matches!(a.value, RawYamlValue::String { .. })
+                && !replaced.contains(&i)
             {
                 values.push(&a.value);
             }
