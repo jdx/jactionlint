@@ -216,6 +216,52 @@ fn env_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A value with a line break travels in the environment of the engine's client, on this machine: it is refused for a
+/// name that the client, its loader or its runtime reads, and allowed for any other. A single-line value goes in the
+/// env file, which only the container reads, whatever its name.
+#[test]
+fn multiline_values_stay_off_names_the_client_reads() {
+    let dir = std::env::temp_dir().join(format!("jactionlint-envargs-client-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    for name in [
+        "LD_PRELOAD",
+        "ld_preload",
+        "LD_AUDIT",
+        "DYLD_INSERT_LIBRARIES",
+        "GCONV_PATH",
+        "GLIBC_TUNABLES",
+        "DOCKER_HOST",
+        "DOCKER_CONFIG",
+        "CONTAINERS_CONF",
+        "CONTAINER_HOST",
+        "XDG_CONFIG_HOME",
+        "HOME",
+        "PATH",
+        "TMPDIR",
+        "GODEBUG",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "OPENSSL_CONF",
+        "SSL_CERT_FILE",
+    ] {
+        let kv = format!("{name}=/tmp/payload.so:\n");
+        let err = env_args(&d, "c.env", &[kv]).expect_err(name);
+        assert!(err.contains(name) && err.contains("line break"), "{name}: {err}");
+        // on one line it is only the container's
+        let (args, client) = env_args(&d, "c.env", &[format!("{name}=x")]).unwrap();
+        assert!(client.is_empty() && args[0] == "--env-file", "{name}: {args:?}");
+    }
+    let env: Vec<String> = ["SSH_PRIVATE_KEY=-----BEGIN\nkey\n", "SSL_CERT=a\nb", "CERT=a\nb"].map(String::from).into();
+    let (args, client) = env_args(&d, "c.env", &env).unwrap();
+    assert_eq!(args, ["-e", "SSH_PRIVATE_KEY", "-e", "SSL_CERT", "-e", "CERT"]);
+    assert_eq!(client, env);
+    // nor through a step of a job container
+    let pol = Policy { argv: vec!["true".into()], env: vec!["LD_PRELOAD=/tmp/x.so:\n".into()], ..Policy::default() };
+    assert!(container(Vec::new()).exec_policy(&pol, "/w").is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn ports() {
     let got = parse_ports(

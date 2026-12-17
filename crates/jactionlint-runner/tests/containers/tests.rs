@@ -26,6 +26,7 @@ pub(super) const TESTS: &[super::Test] = &[
     ("unhealthy_service_is_removed", unhealthy_service_is_removed),
     ("failed_setup_stops_the_services", failed_setup_stops_the_services),
     ("step_files_behind_links_are_not_used", step_files_behind_links_are_not_used),
+    ("multiline_loader_variables_stay_off_the_client", multiline_loader_variables_stay_off_the_client),
     ("net_restricts_containers", net_restricts_containers),
     ("timed_out_docker_action_is_removed", timed_out_docker_action_is_removed),
     ("timed_out_docker_action_stops_in_docker", timed_out_docker_action_stops_in_docker),
@@ -663,6 +664,53 @@ jobs:
         std::fs::read_to_string(planted.join("env")).unwrap(),
         "LEAK=host-secret\n",
         "the files of a step were made in a directory of this machine\n{out}"
+    );
+}
+
+/// A value with a line break reaches a container through the environment of the engine's client, which runs on this
+/// machine. `LD_PRELOAD` with a line break, on a step of a container job or on a Docker action, would make the
+/// client load a library that the workflow wrote, outside the container: the step fails and the client never gets
+/// the variable. A multiline value under another name still reaches the container.
+fn multiline_loader_variables_stay_off_the_client() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    let wf = format!(
+        r#"on: push
+jobs:
+  ctr:
+    runs-on: self-hosted
+    container:
+      image: {DIGEST_IMAGE}
+    steps:
+      - run: echo "cert=[$CERT]" | tr '\n' ' '; echo
+        env:
+          CERT: "line one\nline two"
+      - run: echo "ran $((40 + 2))"
+        env:
+          LD_PRELOAD: "/nonexistent-jactionlint/payload.so:\n"
+  act:
+    runs-on: self-hosted
+    steps:
+      - uses: docker://alpine@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+        env:
+          LD_PRELOAD: "/nonexistent-jactionlint/payload.so:\n"
+"#
+    );
+    let dir = action_repo(&mut t, &wf, &[]);
+    let out = must_run(&dir, 1, &["--container-engine", &bin]);
+    let l = read_log(&log);
+    assert!(!l.contains("nonexistent-jactionlint"), "LD_PRELOAD of a step reached the engine's client\n{l}\n{out}");
+    assert!(!out.contains("ran 42"), "the step ran with LD_PRELOAD on the engine's client\n{out}");
+    assert!(!l.contains("create --rm --init"), "the Docker action was created with LD_PRELOAD on the client\n{l}");
+    has_all(
+        "the output",
+        &out,
+        &[
+            "cert=[line one line two]",
+            "the value of LD_PRELOAD has a line break",
+            "[job] ctr: failure",
+            "[job] act: failure",
+        ],
     );
 }
 

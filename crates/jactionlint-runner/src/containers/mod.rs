@@ -477,9 +477,94 @@ pub fn remap_env(env: &[String], mounts: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
+/// Prefixes of the variables that the client of the engine, the libraries it loads or the programs it starts read on
+/// this machine (compared in upper case). Prefixes that secrets commonly have (`SSH_`, `SSL_`) are not listed: a
+/// private key in `SSH_PRIVATE_KEY` is the usual value with line breaks.
+const CLIENT_ENV_PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "DOCKER_",
+    "CONTAINER", // CONTAINER_HOST, CONTAINERS_CONF, CONTAINERS_STORAGE_CONF, CONTAINERD_*
+    "PODMAN_",
+    "BUILDAH_",
+    "BUILDKIT_",
+    "XDG_",
+    "OPENSSL_",
+    "GNUTLS_",
+    "MALLOC_",
+    "GLIBC_",
+    "GCONV_",
+    "SYSTEMD_",
+    "DBUS_",
+    "OTEL_",
+];
+
+/// The same, whole names.
+const CLIENT_ENV_NAMES: &[&str] = &[
+    "HOME",
+    "PATH",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "SHELL",
+    "ENV",
+    "BASH_ENV",
+    "IFS",
+    "GODEBUG",
+    "GOTRACEBACK",
+    "GOMAXPROCS",
+    "GOGC",
+    "GOMEMLIMIT",
+    "GORACE",
+    "GOFIPS140",
+    "LOCPATH",
+    "NLSPATH",
+    "HOSTALIASES",
+    "RES_OPTIONS",
+    "LOCALDOMAIN",
+    "TZ",
+    "TZDIR",
+    "NOTIFY_SOCKET",
+    "LISTEN_FDS",
+    "LISTEN_PID",
+    "LISTEN_FDNAMES",
+    "SSH_AUTH_SOCK",
+    "SSH_ASKPASS_REQUIRE",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REGISTRY_AUTH_FILE",
+    "STORAGE_DRIVER",
+    "STORAGE_OPTS",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+];
+
+/// Whether the client of the engine (docker or podman on this machine), the dynamic loader, the C library, the Go
+/// runtime or a helper it starts reads the variable: what loads code (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
+/// `GCONV_PATH`, `OPENSSL_CONF`), what the client reads its configuration, credentials helpers, plugins and runtime
+/// from (`DOCKER_CONFIG`, `CONTAINERS_CONF`, `HOME`, `XDG_CONFIG_HOME`, `PATH`), and which daemon, proxy or
+/// certificates it talks to (`DOCKER_HOST`, `CONTAINER_HOST`, `HTTPS_PROXY`, `SSL_CERT_FILE`).
+pub(crate) fn client_reads_env(name: &str) -> bool {
+    let u = name.to_ascii_uppercase();
+    crate::sandbox::is_dangerous_env(&u)
+        || CLIENT_ENV_NAMES.contains(&u.as_str())
+        || CLIENT_ENV_PREFIXES.iter().any(|p| u.starts_with(p))
+        || u.ends_with("_PROXY")
+}
+
 /// `envArgs`: passes an environment to docker run or exec without putting values in the process list: single-line
 /// values go in an env file, values with line breaks (which env files cannot hold) are named with -e and travel in the
 /// environment of the client. It returns the arguments and the extra environment for the client.
+///
+/// The client runs on this machine, outside the container, so a value with a line break is refused for a name that
+/// the client reads itself ([`client_reads_env`]): `LD_PRELOAD="/tmp/x.so:\n"` on a step would make the client load
+/// a library that the workflow wrote, outside the container. v2 passes every name.
 pub fn env_args(dir: &str, name: &str, env: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut args = Vec::new();
     let mut client_env = Vec::new();
@@ -490,6 +575,12 @@ pub fn env_args(dir: &str, name: &str, env: &[String]) -> Result<(Vec<String>, V
             _ => continue,
         };
         if kv.contains(['\n', '\r']) {
+            if client_reads_env(k) {
+                return Err(format!(
+                    "the value of {k} has a line break, which only the environment of the container engine's client \
+                     can carry into a container, and the client on this machine reads {k} itself: it is not passed"
+                ));
+            }
             args.push("-e".to_string());
             args.push(k.to_string());
             client_env.push(kv.clone());

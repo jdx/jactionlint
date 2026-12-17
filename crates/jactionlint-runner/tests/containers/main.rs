@@ -164,6 +164,8 @@ fn must_run(dir: &Path, want: i32, args: &[&str]) -> String {
 const FAKE_DOCKER: &str = r#"#!/bin/bash
 log="$FAKE_DOCKER_LOG"
 echo "$*" >> "$log"
+# what the dynamic loader of this machine would load into the client
+if [ -n "${LD_PRELOAD+x}" ]; then printf 'CLIENT LD_PRELOAD=%s\n' "$LD_PRELOAD" >> "$log"; fi
 cmd=$1; shift
 case "$cmd" in
   version) echo 29.0.0 ;;
