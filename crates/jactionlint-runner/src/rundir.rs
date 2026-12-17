@@ -345,7 +345,8 @@ impl std::fmt::Display for WalkError {
 }
 
 /// `copyTree`. The paths still to copy are a work list and not calls, so a tree deeper than the stack does not abort
-/// the runner. The names are those of the file system, not made text.
+/// the runner. The names are those of the file system, not made text, and a directory that cannot be read to its end
+/// stops the copy, as in v2, instead of leaving a part of the tree out.
 fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     // the next pair to copy is the last
     let mut todo = vec![(src.to_path_buf(), dst.to_path_buf())];
@@ -356,11 +357,17 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
             continue;
         }
         crate::util::create_dir_all(&dst)?;
-        let mut names: Vec<OsString> = std::fs::read_dir(&src)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+        let mut names = dir_names(std::fs::read_dir(&src)?)?;
         names.sort();
         todo.extend(names.iter().rev().map(|n| (src.join(n), dst.join(n))));
     }
     Ok(())
+}
+
+/// The names of a directory that `read_dir` opened. An entry that cannot be read is an error, not the end of the
+/// listing.
+fn dir_names(rd: std::fs::ReadDir) -> io::Result<Vec<OsString>> {
+    rd.map(|e| e.map(|e| e.file_name())).collect()
 }
 
 /// `copyEntry`: copies a file, a symlink (as a link) or skips anything else (sockets, devices).
@@ -592,6 +599,38 @@ mod tests {
             let got = std::fs::read_to_string(path(&plain, f));
             assert_eq!(got.ok().as_deref(), Some(body), "{}", f.escape_ascii());
         }
+    }
+
+    /// A directory of .git that cannot be read to its end fails the copy, as in v2, instead of a copy that lacks the
+    /// rest of it. Here the descriptor of the stream that `read_dir` opened is made a regular file before the first
+    /// read, so `readdir` fails (ENOTDIR).
+    // Linux only: /proc/self/fd finds the descriptor, and on macOS the stream keeps reading after the dup2.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_that_cannot_be_read_fails_the_copy() {
+        use std::os::fd::AsRawFd;
+        let t = crate::fetch::tests::TempDir::new();
+        let d = t.0.join("objects");
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("a"), "a").unwrap();
+        assert_eq!(dir_names(std::fs::read_dir(&d).unwrap()).unwrap(), vec![OsString::from("a")]);
+        let real = std::fs::canonicalize(&d).unwrap();
+        let rd = std::fs::read_dir(&d).unwrap();
+        // the descriptor of the stream: the only one open on this directory, which no other test opens
+        let fds: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(|e| {
+                let e = e.ok()?;
+                (std::fs::read_link(e.path()).ok()? == real).then(|| e.file_name().to_str()?.parse().ok())?
+            })
+            .collect();
+        assert_eq!(fds.len(), 1, "{fds:?}");
+        let file = std::fs::File::open(d.join("a")).unwrap();
+        // SAFETY: dup2 replaces the descriptor of the stream with a copy of the file's; no other descriptor is closed
+        // or reused, and the stream closes it when it is dropped
+        assert!(unsafe { libc::dup2(file.as_raw_fd(), fds[0]) } >= 0);
+        let r = dir_names(rd);
+        assert!(r.is_err(), "a failed read of the directory listed {r:?}");
     }
 
     /// `TestCopyWorkspacePlain`.
