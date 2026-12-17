@@ -18,6 +18,7 @@ use jactionlint_workflow::graph::CallGraph;
 
 use crate::pass::{DebugLog, Pass};
 use crate::support::action_metadata::LocalActionsCache;
+use crate::support::reusable_workflow::LocalReusableWorkflowCache;
 
 /// The state every rule has (`RuleBase`): its name and description, the findings it reported, the configuration and
 /// the debug log. A rule embeds it and returns it from [`Rule::base`] and [`Rule::base_mut`].
@@ -198,6 +199,9 @@ pub struct RuleEnv<'a> {
     /// The path of the file relative to the root of the repository, empty when GitHub does not run the file as a
     /// workflow. It is set with `check_workflows` (`checkRel`).
     pub check_rel: String,
+    /// `localReusableWorkflows`: the metadata of the local reusable workflows of the repository, shared by the files
+    /// of a run. A file outside of a repository has a null cache, which finds nothing.
+    pub local_reusable_workflows: Arc<LocalReusableWorkflowCache>,
     /// The factory being run.
     name: &'static str,
 }
@@ -220,6 +224,7 @@ impl<'a> RuleEnv<'a> {
             local_actions: Arc::new(LocalActionsCache::null(None)),
             check_workflows: None,
             check_rel: String::new(),
+            local_reusable_workflows: Arc::new(LocalReusableWorkflowCache::null(None)),
             name: "",
         }
     }
@@ -313,6 +318,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::environment_file_redirect::FACTORY,
     &crate::rules::event_name_never_received::FACTORY,
     &crate::rules::events::FACTORY,
+    &crate::rules::excessive_permissions::FACTORY,
     &crate::rules::fail_fast_action_inputs::FACTORY,
     &crate::rules::forbidden_uses::FACTORY,
     &crate::rules::gate_job_skipped_on_failure::FACTORY,
@@ -325,6 +331,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::insecure_commands::FACTORY,
     &crate::rules::insecure_ssh_keyscan::FACTORY,
     &crate::rules::insecure_url_scheme::FACTORY,
+    &crate::rules::insufficient_permissions::FACTORY,
     &crate::rules::job_needs::FACTORY,
     &crate::rules::local_action_checkout::FACTORY,
     &crate::rules::macos_gnu_flags::FACTORY,
@@ -334,12 +341,17 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::multiline_plain_run::FACTORY,
     &crate::rules::mutable_runner_label::FACTORY,
     &crate::rules::output_clobbering::FACTORY,
+    &crate::rules::overprovisioned_secrets::FACTORY,
     &crate::rules::parallel_steps::FACTORY,
     &crate::rules::paths_filter::FACTORY,
+    &crate::rules::permissions::FACTORY,
     &crate::rules::pipeline_without_pipefail::FACTORY,
+    &crate::rules::require_permissions::FACTORY,
     &crate::rules::required_actions::FACTORY,
     &crate::rules::run_policy::FACTORY,
     &crate::rules::runner_label::FACTORY,
+    &crate::rules::secrets_inherit::FACTORY,
+    &crate::rules::secrets_outside_env::FACTORY,
     &crate::rules::self_hosted_runner::FACTORY,
     &crate::rules::self_repository::FACTORY,
     &crate::rules::shell_name::FACTORY,
@@ -348,6 +360,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::timeout_check::FACTORY,
     &crate::rules::typosquat_uses::FACTORY,
     &crate::rules::ubuntu_slim_limits::FACTORY,
+    &crate::rules::undocumented_permissions::FACTORY,
     &crate::rules::unlocked_install::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unpinned_tools::FACTORY,
@@ -363,7 +376,9 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::unused_workflow_secret::FACTORY,
     &crate::rules::unverified_download::FACTORY,
     &crate::rules::use_trusted_publishing::FACTORY,
+    &crate::rules::workflow_call::FACTORY,
     &crate::rules::workflow_run::FACTORY,
+    &crate::rules::workflow_secret_scope::FACTORY,
 ];
 
 /// A rule which reads the bytes of every file the linter checks instead of the syntax tree (`sourceRule` of

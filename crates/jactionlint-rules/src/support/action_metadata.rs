@@ -110,7 +110,7 @@ impl ActionMetadata {
 }
 
 /// `expectedMapping` (reusable_workflow.go).
-fn expected_mapping(what: &str, n: &Node) -> String {
+pub(crate) fn expected_mapping(what: &str, n: &Node) -> String {
     format!(
         "yaml: {what} must be mapping node but {} node was found at line {}, column {}",
         n.kind.name(),
@@ -118,6 +118,9 @@ fn expected_mapping(what: &str, n: &Node) -> String {
         n.column
     )
 }
+
+/// Decodes the value of a field: called with its name, its key node and its value node.
+pub(crate) type FieldFn<'f> = dyn FnMut(&mut Ctor, &str, &Node, &Node) + 'f;
 
 /// Decodes a mapping into a Go struct or a map with string keys (`mappingStruct` or `mapping`, and `merge`, of
 /// yaml.v4): `field` decodes the value of each field, in the order yaml.v4 decodes them, so that the errors are collected
@@ -131,8 +134,13 @@ pub(crate) fn struct_fields(
     go_type: &str,
     field: &mut dyn FnMut(&mut Ctor, &str, &Node),
 ) -> bool {
+    struct_entries(c, n, go_type, &mut |c, name, _, v| field(c, name, v))
+}
+
+/// [`struct_fields`], which also gives `field` the key node of each field.
+pub(crate) fn struct_entries(c: &mut Ctor, n: &Node, go_type: &str, field: &mut FieldFn) -> bool {
     if n.kind == Kind::Alias {
-        return c.alias(n, |c, t| struct_fields(c, t, go_type, field)).unwrap_or(false);
+        return c.alias(n, |c, t| struct_entries(c, t, go_type, field)).unwrap_or(false);
     }
     let Some(pairs) = c.mapping(n, go_type) else { return false };
     mapping_fields(c, &pairs, go_type, None, field);
@@ -146,7 +154,7 @@ fn mapping_fields(
     pairs: &[(&Node, &Node)],
     go_type: &str,
     mut merged: Option<&mut Vec<String>>,
-    field: &mut dyn FnMut(&mut Ctor, &str, &Node),
+    field: &mut FieldFn,
 ) {
     let mut merge = None;
     for &(k, v) in pairs {
@@ -164,7 +172,7 @@ fn mapping_fields(
             }
             m.push(name.clone());
         }
-        field(c, &name, v);
+        field(c, &name, k, v);
     }
     let Some(m) = merge else { return };
     if c.failed.is_some() {
@@ -198,13 +206,7 @@ fn mapping_fields(
 }
 
 /// Merges one mapping of a merge key, or fails when the node is not a mapping.
-fn merge_mapping(
-    c: &mut Ctor,
-    m: &Node,
-    go_type: &str,
-    merged: &mut Vec<String>,
-    field: &mut dyn FnMut(&mut Ctor, &str, &Node),
-) {
+fn merge_mapping(c: &mut Ctor, m: &Node, go_type: &str, merged: &mut Vec<String>, field: &mut FieldFn) {
     match m.kind {
         Kind::Mapping => {
             if let Some(pairs) = c.mapping(m, go_type) {
