@@ -403,6 +403,14 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   only when every alternative is anchored at both ends (`^abc$|^xyz$`) or the alternatives are in one anchored group
   (`^(abc|xyz)$`). v2 took the first `^` and the last `$` for the anchors of the whole pattern, and refused
   `^abc$|^xyz$`.
+- **A gate of `output-clobbering` must keep the user out.** A step is skipped only when its `if:` or the job's lets
+  through only trusted users: a trusted `author_association`, an actor or a login compared with a constant (with
+  `==`, or found in a `fromJSON` array), a label, or a pull request from the repository itself, following the
+  polarity of the expression (`!=`, `!` and a side of `||` that does not hold let everyone through). In the script,
+  only the writes after a check that leaves unless the permission, the association or the login of the user is a
+  trusted value (`[[ "$PERM" == admin ]] || exit 1`, an `if` or a `case` that exits) are skipped. v2 skipped the
+  whole step when a condition named such a field at all (`github.actor != 'dependabot[bot]'`) or the script named
+  the permission API, even when it only printed the permission.
 - **A direct read next to a substitution that makes the same variable safe.** For the rules that follow a value
   through a bash script, a word that reads a variable itself and also through a substitution that makes it safe
   (`eval "echo $BODY $(printf '%q' "$BODY")"`, `$(echo "$BODY" | tr -cd 'a-z')`) is judged by the direct read. v2

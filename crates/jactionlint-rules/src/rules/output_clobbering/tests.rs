@@ -478,8 +478,8 @@ fn output_clobbering() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// `TestOutputClobberingGates`: a step that only trusted people reach is not reported, the rules cannot judge the
-/// check.
+/// `TestOutputClobberingGates`: a step that only trusted people reach is not reported. A condition or a script that
+/// only reads or prints who the user is keeps nobody out.
 #[test]
 fn output_clobbering_gates() {
     let mk = |job_if: &str, step_if: &str, script: &str| {
@@ -520,11 +520,95 @@ fn output_clobbering_gates() {
         ),
         ("the actor in the step", "", "github.actor == 'maintainer'", "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"", 0),
         (
-            "the permission in the script",
+            "the actor in a list",
+            "contains(fromJSON('[\"alice\",\"bob\"]'), github.actor)",
+            "",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "a label that a maintainer set",
+            "contains(github.event.issue.labels.*.name, 'approved')",
+            "",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "the actor is only kept from one bot",
+            "",
+            "github.actor != 'dependabot[bot]'",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the actor only mentioned",
+            "",
+            "github.event_name == 'issue_comment' || github.actor == 'maintainer'",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the association is only kept from one value",
+            "github.event.comment.author_association != 'NONE'",
+            "",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the actor searched in a string",
+            "",
+            "contains('alice bob', github.actor)",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the permission is only printed",
             "",
             "",
             "gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the permission is checked and the script leaves",
+            "",
+            "",
+            "PERM=$(gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission)\n[[ \"$PERM\" == admin ]] || exit 1\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
             0,
+        ),
+        (
+            "the permission is checked with case",
+            "",
+            "",
+            "PERM=$(gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission)\ncase \"$PERM\" in\n  admin|write) ;;\n  *) exit 1 ;;\nesac\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "the association is checked in the script",
+            "",
+            "",
+            "A=\"${{ github.event.comment.author_association }}\"\nif [[ \"$A\" != MEMBER ]]; then exit 1; fi\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "the check lets anybody through",
+            "",
+            "",
+            "PERM=$(gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission)\n[[ \"$PERM\" != none ]] || exit 1\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the permission is tested without leaving",
+            "",
+            "",
+            "PERM=$(gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission)\n[[ \"$PERM\" == admin ]] || echo no\necho \"body=$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "the write comes before the check",
+            "",
+            "",
+            "echo \"body=$BODY\" >> \"$GITHUB_OUTPUT\"\nPERM=$(gh api \"repos/$R/collaborators/$USER/permission\" --jq .permission)\n[[ \"$PERM\" == admin ]] || exit 1",
+            1,
         ),
     ];
     let mut failed = Vec::new();

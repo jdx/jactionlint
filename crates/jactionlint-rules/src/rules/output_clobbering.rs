@@ -15,17 +15,19 @@
 //!   - `inputs.*` of a composite action does not count.
 
 use jactionlint_core::gofmt::{go_equal_fold, go_to_lower};
+use jactionlint_expr::{CompareOpKind, ExprNode, LogicalOpKind, visit_expr_node};
 use jactionlint_shell::runscript::{Command, Heredoc, Redirect, Script, Write};
-use jactionlint_workflow::ast::{Exec, ExecRun, Job, Step, Workflow};
+use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 
 use super::github_env::rule_enabled;
-use super::taint::flow::{describe_untrusted, expr_may_have_newline};
+use super::taint::flow::{describe_untrusted, errexit_at, expr_may_have_newline};
 use super::taint::run_exprs::{exprs_in, parse_expr_text};
 use super::taint::sanitize::{DEST_OUTPUT, DEST_OUTPUT_LINE, command_sanitizes};
 use super::taint::{Data, Flow, FlowOptions, GoRe, StepCursor, go_regex, quote, trim_space};
+use super::untrusted::conditions::{association_holds, is_association};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
-use crate::support::refs::{ExprRef, RefSet, collect_expr_refs, job_refs, workflow_refs};
+use crate::support::refs::{ExprRef, RefSet, chain_of, collect_expr_refs, condition_exprs, job_refs, workflow_refs};
 use crate::support::run_context::{AnalyzedRun, RunContext};
 
 /// `RuleOutputClobbering`.
@@ -65,16 +67,10 @@ impl Default for RuleOutputClobbering {
     }
 }
 
-/// `reUserCond`: the condition reads who the user is.
-static RE_USER_COND: GoRe = GoRe::new(|| {
-    go_regex(
-        r"author_association|\.user\.(login|type)\b|github\.(triggering_)?actor\b|github\.event\.label\b|\.labels\b|\.head\.repo\b",
-    )
-});
-/// `reUserCheck`: the check of the permission or of the association of a user in a script.
+/// `reUserCheck`: what a script reads to learn the permission or the association of a user, or who the user is.
 static RE_USER_CHECK: GoRe = GoRe::new(|| {
     go_regex(
-        r#"collaborators/[^\s"]*/permission|author_association|get_?[cC]ollaborator_?[pP]ermission|getCollaboratorPermissionLevel"#,
+        r#"collaborators/[^\s"]*/permission|author_association|get_?[cC]ollaborator_?[pP]ermission|getCollaboratorPermissionLevel|github\.(triggering_)?actor\b|\.(user|sender)\.login\b"#,
     )
 });
 /// `reRecordStart`: the first line of a multi-line record: `name<<DELIMITER`.
@@ -113,15 +109,184 @@ struct OutputChunk<'s> {
     name_lines: Vec<usize>,
 }
 
-/// `gated`: the step runs only for people that the workflow trusts: its condition or the condition of the job
-/// reads who the user is, or the script checks the permission of the user.
-fn gated(job: Option<&Job>, n: &Step, run: &ExecRun) -> bool {
-    if n.if_.as_ref().is_some_and(|c| RE_USER_COND.is_match(&c.value))
-        || job.and_then(|j| j.if_.as_ref()).is_some_and(|c| RE_USER_COND.is_match(&c.value))
-    {
-        return true;
+/// `gated`: the step runs only for people that the workflow trusts: its condition or the condition of the job lets
+/// through only trusted users (see [`user_holds`]). A condition that only reads who the user is
+/// (`github.actor != 'dependabot[bot]'`) is none.
+fn gated(job: Option<&Job>, n: &Step) -> bool {
+    [n.if_.as_ref(), job.and_then(|j| j.if_.as_ref())].into_iter().flatten().any(|c| {
+        let (exprs, ok) = condition_exprs(Some(c));
+        ok && exprs.iter().any(|e| user_holds(e, true))
+    })
+}
+
+/// `userHolds`: the expression, when its value is `value`, is only possible for a user that the workflow trusts: the
+/// association is a trusted one (see [`association_holds`]), the actor or the login of the user is a constant
+/// (`github.actor == 'maintainer'`, `contains(fromJSON('["a","b"]'), github.actor)`), a maintainer set a label
+/// (`contains(github.event.pull_request.labels.*.name, 'safe')`), or the pull request comes from the repository
+/// itself (`head.repo.full_name == github.repository`, `!head.repo.fork`). It follows the polarity of the
+/// expression: `!=`, a negation, and `a || b` with a side that does not hold let other people through.
+fn user_holds(n: &ExprNode, value: bool) -> bool {
+    match n {
+        ExprNode::NotOp { operand, .. } => user_holds(operand, !value),
+        ExprNode::LogicalOp { kind, left, right } => {
+            let (l, r) = (user_holds(left, value), user_holds(right, value));
+            if (*kind == LogicalOpKind::And) == value { l || r } else { l && r }
+        }
+        ExprNode::CompareOp { kind, left, right } if kind.is_equality_op() => {
+            let equal = *kind == CompareOpKind::Eq;
+            for (a, b) in [(left, right), (right, left)] {
+                if let ExprNode::Bool { value: bv, .. } = b.as_ref() {
+                    return user_holds(a, value == (equal == *bv)); // `x == false` is `!x`
+                }
+                if is_association(a) {
+                    return association_holds(n, value);
+                }
+                if identity_field(a) {
+                    return value == equal && constant_operand(b);
+                }
+            }
+            false
+        }
+        ExprNode::FuncCall { callee, args, .. } if go_equal_fold(callee, "contains") && args.len() == 2 => {
+            if is_association(&args[1]) {
+                return association_holds(n, value);
+            }
+            let (chain, _, ok) = chain_of(&args[0]);
+            let labels = ok && chain.iter().any(|c| c == "labels");
+            value && (identity_field(&args[1]) && constant_list(&args[0]) || labels && constant_operand(&args[1]))
+        }
+        _ => {
+            // `!github.event.pull_request.head.repo.fork`
+            let (chain, _, ok) = chain_of(n);
+            !value && ok && chain.len() == 6 && chain[3..] == ["head", "repo", "fork"]
+        }
     }
-    run.run.as_ref().is_some_and(|r| RE_USER_CHECK.is_match(&r.value))
+}
+
+/// `identityField`: the expression is who the user is, the label a maintainer set, or the repository a pull request
+/// comes from: what a comparison with a constant restricts to people the workflow trusts.
+fn identity_field(n: &ExprNode) -> bool {
+    let (chain, _, ok) = chain_of(n);
+    if !ok || chain.first().is_none_or(|c| c != "github") {
+        return false;
+    }
+    let c: Vec<&str> = chain.iter().map(String::as_str).collect();
+    matches!(
+        c.as_slice(),
+        ["github", "actor" | "triggering_actor"]
+            | ["github", "event", _, "user" | "sender" | "actor", "login"]
+            | ["github", "event", "sender", "login"]
+            | ["github", "event", "label", "name"]
+            | ["github", "event", _, "head", "repo", "full_name" | "id"]
+            | ["github", "event", _, "head", "repo", "owner", "login"]
+    )
+}
+
+/// `constantOperand`: the other side of a comparison with who the user is: a literal, the repository or its owner,
+/// or a variable of the repository. A value of the event is no constant: the user can choose it.
+fn constant_operand(n: &ExprNode) -> bool {
+    let (chain, _, ok) = chain_of(n);
+    if ok {
+        let c: Vec<&str> = chain.iter().map(String::as_str).collect();
+        return matches!(c.as_slice(), ["github", "repository" | "repository_owner"] | ["vars" | "secrets", ..]);
+    }
+    let mut lits = 0;
+    let mut other = false;
+    visit_expr_node(n, |c, _, entering| {
+        if !entering {
+            return;
+        }
+        match c {
+            ExprNode::String { value, .. } if !value.trim().is_empty() => lits += 1,
+            ExprNode::String { .. } | ExprNode::FuncCall { .. } => {}
+            _ => other = true,
+        }
+    });
+    lits > 0 && !other
+}
+
+/// `constantList`: the list that `contains` searches for who the user is: a JSON array (`fromJSON('["a","b"]')`) or
+/// a variable of the repository. A string is searched for a substring, so `contains('alice bob', github.actor)` lets
+/// `ali` through.
+fn constant_list(n: &ExprNode) -> bool {
+    match n {
+        ExprNode::FuncCall { callee, args, .. } if go_equal_fold(callee, "fromJSON") && args.len() == 1 => {
+            matches!(&args[0], ExprNode::String { value, .. } if value.trim_start().starts_with('['))
+        }
+        _ => {
+            let (chain, _, ok) = chain_of(n);
+            ok && matches!(chain.first().map(String::as_str), Some("vars" | "secrets"))
+        }
+    }
+}
+
+/// `untrustedValues`: the values of a permission, an association or a flag that anybody can have.
+fn untrusted_value(v: &str) -> bool {
+    matches!(
+        go_to_lower(v.trim()).as_str(),
+        "" | "none"
+            | "read"
+            | "triage"
+            | "false"
+            | "null"
+            | "contributor"
+            | "first_timer"
+            | "first_time_contributor"
+            | "mannequin"
+    )
+}
+
+/// `scriptGates`: the offsets in the script up to which a check stops it unless the user is trusted, each with the
+/// offset where it ends (0 for the end of the script): a guard (`[[ "$P" == admin ]] || exit 1`, `if [[ $P != write
+/// ]]; then exit 1; fi`, a `case` with `*) exit 1`) of a variable that holds the permission, the association or the
+/// login of the user (`P=$(gh api "repos/$R/collaborators/$U/permission" --jq .permission)`, an `env:` value
+/// `${{ github.event.comment.author_association }}`), which lets through only values that not anybody has. A script
+/// that only prints the permission, or tests it without leaving, holds nobody back.
+fn script_gates(ctx: &RunContext, n: &Step, s: &Script, errexit: bool) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for g in &s.guards {
+        if g.bare && !errexit_at(s, g.loc.offset, errexit) {
+            continue;
+        }
+        let assigned = s.assignments.iter().rfind(|a| a.name == g.var && a.loc.offset < g.loc.offset);
+        let reads_user = match assigned {
+            Some(a) => a
+                .value
+                .as_ref()
+                .is_some_and(|v| RE_USER_CHECK.is_match(&v.raw) || v.exprs.iter().any(|e| RE_USER_CHECK.is_match(e))),
+            None => ctx.env_context_value(n, &g.var).is_some_and(|v| RE_USER_CHECK.is_match(&v.value)),
+        };
+        if !reads_user {
+            continue;
+        }
+        let allowed = if g.regex.is_empty() {
+            !g.literals.is_empty() && !g.literals.iter().any(|l| untrusted_value(l))
+        } else {
+            regex_values(&g.regex).is_some_and(|vs| !vs.iter().any(|v| untrusted_value(v)))
+        };
+        if allowed {
+            out.push((g.loc.end, g.scope_end));
+        }
+    }
+    out
+}
+
+/// `regexValues`: the words a pattern `^word$` or `^(a|b)$` matches; None for any other pattern.
+fn regex_values(re: &str) -> Option<Vec<&str>> {
+    let inner = re.strip_prefix('^')?.strip_suffix('$')?;
+    let words: Vec<&str> = match inner.strip_prefix('(').and_then(|i| i.strip_suffix(')')) {
+        Some(group) => group.split('|').collect(),
+        None => vec![inner],
+    };
+    words
+        .iter()
+        .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+        .then_some(words)
+}
+
+/// `writeStart`: the offset where a write starts: its first producer, or its redirect.
+fn write_start(s: &Script, w: &Write<'_>) -> usize {
+    w.producers.iter().map(|&i| s.commands[i].loc.offset).chain([w.redirect.loc.offset]).min().unwrap_or(0)
 }
 
 /// `chunksOf`: splits a write into its pieces in the order they are written: the commands that print, then the
@@ -585,12 +750,21 @@ impl Pass for RuleOutputClobbering {
         };
         let Some(a) = self.ctx.script(Some(run)) else { return Ok(()) };
         let s = &a.script;
-        let writes = s.writes_to(&["GITHUB_OUTPUT"]);
-        if writes.is_empty() || gated(self.cursor.job(), n, run) {
+        let mut writes = s.writes_to(&["GITHUB_OUTPUT"]);
+        if writes.is_empty() || gated(self.cursor.job(), n) {
+            return Ok(());
+        }
+        let errexit = self.ctx.shell_errexit(run);
+        let gates = script_gates(&self.ctx, n, s, errexit);
+        writes.retain(|w| {
+            let at = write_start(s, w);
+            !gates.iter().any(|&(from, to)| from <= at && (to == 0 || at < to))
+        });
+        if writes.is_empty() {
             return Ok(());
         }
         let mut f = Flow::new(&self.ctx, &self.cursor, n, self.action, OPTIONS);
-        f.errexit = self.ctx.shell_errexit(run);
+        f.errexit = errexit;
         f.dest = DEST_OUTPUT;
         let step = f.step;
         let mut open: Option<OutputDelimiter> = None;

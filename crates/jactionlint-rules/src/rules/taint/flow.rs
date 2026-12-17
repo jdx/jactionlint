@@ -748,7 +748,7 @@ fn flow_events(s: &Script, name: &str, at: usize, in_loop: bool) -> Vec<FlowEven
 /// `setsErrexitBefore`: errexit is on at the offset: the last `set -e`, `set -o errexit`, `set +e` or `set +o errexit`
 /// before it decides, and the shell's default (`bash -e {0}`) when there is none. A `set` that turns errexit off in a
 /// branch, a loop or a function may have run, so errexit is off after it; one that turns it on there may not have.
-fn errexit_at(s: &Script, off: usize, default: bool) -> bool {
+pub fn errexit_at(s: &Script, off: usize, default: bool) -> bool {
     let mut on = default;
     for c in &s.commands {
         if c.name != "set" || c.loc.offset >= off {
