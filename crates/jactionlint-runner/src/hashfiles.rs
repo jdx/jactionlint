@@ -1,6 +1,9 @@
 //! `hashFiles()` of the expressions of a job (hashfiles.go).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
@@ -26,14 +29,17 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
             None => include.push(p),
         }
     }
-    let mut matched: BTreeSet<String> = BTreeSet::new();
-    walk(root, "", &mut |rel: &str| {
-        let mut ok = include.iter().any(|p| glob_match(p.strip_prefix("./").unwrap_or(p), rel));
-        if exclude.iter().any(|p| glob_match(p.strip_prefix("./").unwrap_or(p), rel)) {
+    // The paths are those of the file system, which on Unix need not be UTF-8: they are kept as they are to open
+    // the file and to order the digests (by their bytes, as v2 sorts them), and matched as text, as v2 matches them.
+    let mut matched: BTreeSet<OsString> = BTreeSet::new();
+    walk(root, &mut |rel: &OsStr| {
+        let text = go_text(rel);
+        let mut ok = include.iter().any(|p| glob_match(p.strip_prefix("./").unwrap_or(p), &text));
+        if exclude.iter().any(|p| glob_match(p.strip_prefix("./").unwrap_or(p), &text)) {
             ok = false;
         }
         if ok {
-            matched.insert(rel.to_string());
+            matched.insert(rel.to_owned());
         }
     });
     if matched.is_empty() {
@@ -41,7 +47,7 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
     }
     let mut all = Sha256::new();
     for f in &matched {
-        let Some(mut fh) = open_regular(&crate::util::join2(root, f)) else { continue };
+        let Some(mut fh) = open_regular(&Path::new(root).join(f)) else { continue };
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
         let mut failed = false;
@@ -64,17 +70,53 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
     Ok(hex(&all.finalize()))
 }
 
+/// A path as Go's doublestar reads it when it matches: a byte that is not part of a UTF-8 sequence is one U+FFFD
+/// (`utf8.DecodeRuneInString`), so `?` matches it. On Windows the names are UTF-16, and one that is not valid has
+/// U+FFFD in its place, as Go converts it.
+fn go_text(p: &OsStr) -> Cow<'_, str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut b = p.as_bytes();
+        if let Ok(s) = std::str::from_utf8(b) {
+            return Cow::Borrowed(s);
+        }
+        let mut out = String::with_capacity(b.len() + 8);
+        while !b.is_empty() {
+            match std::str::from_utf8(b) {
+                Ok(s) => {
+                    out.push_str(s);
+                    break;
+                }
+                Err(e) => {
+                    let (ok, rest) = b.split_at(e.valid_up_to());
+                    // SAFETY: from_utf8 checked these bytes
+                    out.push_str(unsafe { std::str::from_utf8_unchecked(ok) });
+                    out.push(char::REPLACEMENT_CHARACTER);
+                    b = &rest[1..];
+                }
+            }
+        }
+        Cow::Owned(out)
+    }
+    #[cfg(not(unix))]
+    {
+        p.to_string_lossy()
+    }
+}
+
 /// Calls `f` with the slash-separated path of each regular file under the directory, in lexical order like
-/// `filepath.WalkDir`, skipping `.git` directories, symbolic links, special files and what cannot be read. The
-/// directories still to read are a work list and not calls, so a tree deeper than the stack, which a step can make by
-/// changing directories, does not abort the runner.
-fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
+/// `filepath.WalkDir`, skipping `.git` directories, symbolic links, special files and what cannot be read (v2 passes
+/// over the errors of its walk too). The names are those of the file system. The directories still to read are a
+/// work list and not calls, so a tree deeper than the stack, which a step can make by changing directories, does not
+/// abort the runner.
+fn walk(root: &str, f: &mut dyn FnMut(&OsStr)) {
     /// What is left: a directory to read, or a file to give to `f`. The next one is the last.
     enum Todo {
-        Dir(String),
-        File(String),
+        Dir(OsString),
+        File(OsString),
     }
-    let mut todo = vec![Todo::Dir(rel.to_string())];
+    let mut todo = vec![Todo::Dir(OsString::new())];
     while let Some(t) = todo.pop() {
         let rel = match t {
             Todo::File(r) => {
@@ -83,15 +125,20 @@ fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
             }
             Todo::Dir(r) => r,
         };
-        let dir = if rel.is_empty() { root.to_string() } else { crate::util::join2(root, &rel) };
+        let dir = if rel.is_empty() { Path::new(root).to_path_buf() } else { Path::new(root).join(&rel) };
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut ents: Vec<(String, std::fs::FileType)> = rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?)))
-            .collect();
+        let mut ents: Vec<(OsString, std::fs::FileType)> =
+            rd.filter_map(|e| e.ok()).filter_map(|e| Some((e.file_name(), e.file_type().ok()?))).collect();
         ents.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, ft) in ents.into_iter().rev() {
-            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let r = if rel.is_empty() {
+                name.clone()
+            } else {
+                let mut r = rel.clone();
+                r.push("/");
+                r.push(&name);
+                r
+            };
             if ft.is_dir() {
                 if name != ".git" {
                     todo.push(Todo::Dir(r));
@@ -107,7 +154,7 @@ fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
 
 /// Opens a file for reading only if it is a regular file. On Unix the open does not block and does not follow a
 /// symbolic link, so a named pipe put in the place of a file after the walk is skipped too.
-fn open_regular(path: &str) -> Option<std::fs::File> {
+fn open_regular(path: &Path) -> Option<std::fs::File> {
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -156,6 +203,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Names that are not UTF-8 (legal on Linux) are hashed as the files they name, two names with the same text
+    /// once made UTF-8 are two files, and the digests come in the byte order of the paths, as v2 sorts them (`a.txt`
+    /// before `a/b`). A pattern matches such a name as doublestar does, one U+FFFD for each byte that is not UTF-8.
+    // Linux only: APFS on macOS refuses a name that is not UTF-8 (EILSEQ).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_hash_files_of_names_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = crate::fetch::tests::TempDir::new();
+        let files: [(&[u8], &str); 5] = [
+            (b"caf\xe9.txt", "one"),
+            (b"caf\xe8.txt", "two"),
+            (b"a/b", "three"),
+            (b"a.txt", "four"),
+            (b"x\xf0\x9f.txt", "five"),
+        ];
+        std::fs::create_dir(t.0.join("a")).unwrap();
+        for (f, body) in files {
+            std::fs::write(t.0.join(OsStr::from_bytes(f)), body).unwrap();
+        }
+        let root = t.0.to_str().unwrap();
+        // v2: the SHA-256 of the SHA-256 of each file, the paths sorted as Go strings (bytes)
+        let v2 = |names: &[&[u8]]| {
+            let mut names = names.to_vec();
+            names.sort();
+            let mut all = Sha256::new();
+            for n in names {
+                let body = files.iter().find(|(f, _)| *f == n).unwrap().1;
+                all.update(Sha256::digest(body.as_bytes()));
+            }
+            hex(&all.finalize())
+        };
+        let hash = |p: &str| hash_files(root, &[p.to_string()]).unwrap();
+        assert_eq!(hash("caf?.txt"), v2(&[b"caf\xe9.txt", b"caf\xe8.txt"]));
+        assert_eq!(hash("**"), v2(&files.map(|(f, _)| f)));
+        // what hashFiles of v2 printed for these files
+        assert_eq!(hash("**"), "464fe52bd1bb8a0d9506451cb210c68c56cb58d4cc4614711e8d1b617c691582");
+        assert_eq!(hash("x??.txt"), v2(&[b"x\xf0\x9f.txt"]), "a byte that is not UTF-8 is one character");
+        assert_eq!(hash("x?.txt"), "");
+    }
+
     /// A named pipe under the workspace is not hashed: opening it would wait for ever for a writer.
     #[cfg(unix)]
     #[test]
@@ -174,7 +262,7 @@ mod tests {
         want.update(Sha256::digest(b"one"));
         assert_eq!(got, Ok(hex(&want.finalize())));
         // The open itself refuses a pipe, for one put in the place of a file after the walk.
-        assert!(open_regular(&dir.join("pipe").to_string_lossy()).is_none());
+        assert!(open_regular(&dir.join("pipe")).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
