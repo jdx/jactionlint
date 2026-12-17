@@ -795,6 +795,25 @@ fn template_injection_fixes() {
             "      - run: |\n          export GITHUB_HEAD_REF=x\n          echo \"${HEAD_REF}\"\n        env:\n          HEAD_REF: ${{ github.head_ref }}\n",
             "",
         ),
+        // A new variable of the step would change what ${{ env.ISSUE_TITLE }} reads in the step: the name is taken
+        (
+            "a name the step reads through the env context",
+            "      - run: echo \"${{ github.event.issue.title }} / ${{ env.ISSUE_TITLE }}\"\n",
+            "      - run: echo \"${ISSUE_TITLE_2} / ${{ env.ISSUE_TITLE }}\"\n        env:\n          ISSUE_TITLE_2: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "a name the condition of the step reads by index",
+            "      - if: env['Issue_Title'] != ''\n        run: echo \"${{ github.event.issue.title }}\"\n",
+            "      - if: env['Issue_Title'] != ''\n        run: echo \"${ISSUE_TITLE_2}\"\n        env:\n          ISSUE_TITLE_2: ${{ github.event.issue.title }}\n",
+            "",
+        ),
+        (
+            "the step reads the whole env context",
+            "      - if: contains(toJSON(env), 'x')\n        run: echo \"${{ github.event.issue.title }}\"\n",
+            "      - if: contains(toJSON(env), 'x')\n        run: echo \"${{ github.event.issue.title }}\"\n",
+            "",
+        ),
     ];
     for &(name, step, safe, unsafe_) in tests {
         let src = ti_workflow(step);
@@ -844,6 +863,33 @@ fn template_injection_fix_of_an_env_variable_the_script_assigns() {
             e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::NeedsJudgment),
             "the expression has a fix or no reason: {e:?}"
         );
+    }
+}
+
+/// An `env:` of the job or the workflow written as an expression may define the variable a fix would add to the step,
+/// which would then hide it from the script and from the `${{ env.NAME }}` that the fix leaves. No new variable is
+/// made, and the finding says why; a default variable of the runner is still read.
+#[test]
+fn template_injection_fix_with_an_env_from_an_expression() {
+    for (job_env, wf_env) in [("    env: ${{ fromJSON(vars.E) }}\n", ""), ("", "env: ${{ fromJSON(vars.E) }}\n")] {
+        let src = format!(
+            "on: pull_request_target\n{wf_env}jobs:\n  j:\n    runs-on: ubuntu-latest\n{job_env}    steps:\n      - run: echo \"${{{{ github.event.issue.title }}}} / ${{{{ env.ISSUE_TITLE }}}} / ${{{{ github.head_ref }}}}\"\n"
+        );
+        for mode in [FixMode::Safe, FixMode::Unsafe] {
+            let (out, _) = fix_all(Some(ti_config()), &src, mode);
+            assert_eq!(out, src.replace("${{ github.head_ref }}", "${GITHUB_HEAD_REF}"), "{job_env}{wf_env}");
+        }
+        let left: Vec<_> = lint_with_config(Some(ti_config()), &src)
+            .into_iter()
+            .filter(|e| e.id == "template-injection" && e.message.contains("github.event.issue.title"))
+            .collect();
+        assert!(!left.is_empty(), "the expression is not reported");
+        for e in left {
+            assert!(
+                e.fix.is_none() && e.no_fix.as_ref().is_some_and(|n| n.code == NoFixCode::NeedsJudgment),
+                "the expression has a fix or no reason: {e:?}"
+            );
+        }
     }
 }
 

@@ -8,13 +8,15 @@ use jactionlint_config::Config;
 use jactionlint_core::gofmt::go_to_lower;
 use jactionlint_core::{Error, Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_fix::render_yaml_value;
-use jactionlint_workflow::ast::{Env, EnvVar, ExecRun, Job, Str, go_space};
+use jactionlint_workflow::ast::{Env, EnvVar, ExecRun, Job, Step, Str, go_space};
 use regex::Regex;
 
 use super::context::{TiContext, env_name_for, posix_shell, simple_ref_text, ti_enabled};
 use super::shell_scan::{ShPlace, ShQuote, ShSpan, analyze_shell_placeholders};
 use crate::support::exprs::{ExprSpan, scan_exprs};
+use crate::support::refs::RefSet;
 use crate::support::source::SourceIndex;
+use crate::support::walk::walk_step_strings;
 
 static ENV_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
 
@@ -137,6 +139,23 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
             taken.insert(go_to_lower(&v.name.value));
         }
     }
+    // A new variable of the step also changes what the env context holds in the step: it takes none of the names
+    // that an expression of the step reads through it (`env.NAME`, `env['NAME']`), and none is made when an expression
+    // reads the context as a whole or by a computed name, or an env: of the job or the workflow gets its variables
+    // from an expression, which may define any name. Not in v2.
+    let (env_reads, env_read_any) = step_env_reads(step);
+    taken.extend(env_reads);
+    let no_new_var = if env_read_any {
+        Some(
+            "an expression of the step reads the env context as a whole or by a computed name, which a new variable of the step would change. pass the value in the env: of the step by hand",
+        )
+    } else if env_levels(ctx)[1..].iter().flatten().any(|e| e.dynamic()) {
+        Some(
+            "an env: of the job or the workflow gets its variables from an expression, which may define the variable the fix would add to the step and hide from it. pass the value in the env: of the step by hand, under a name you know is free",
+        )
+    } else {
+        None
+    };
 
     for unsafe_ in [false, true] {
         let mut edits = Vec::new();
@@ -186,6 +205,10 @@ pub fn plan_template_injection_fixes(input: &TiFixInput<'_>) -> TiFixPlan {
                             name.clear();
                         }
                         if name.is_empty() {
+                            if let Some(reason) = no_new_var {
+                                plan.why(c.span.start, NoFixCode::NeedsJudgment, reason);
+                                continue;
+                            }
                             name = unique_env_name(&env_name_for(&c.path), &mut taken);
                             new_var.insert(
                                 name.clone(),
@@ -273,6 +296,25 @@ fn step_env_may_set(env: Option<&Env>, path: &[String]) -> bool {
         Some(name) => vars.is_some_and(|v| v.contains_key(&go_to_lower(name))),
         None => vars.is_some_and(|v| !v.is_empty()),
     }
+}
+
+/// The names of the variables that the expressions of the step read through the env context, in lower case, and
+/// whether one of them reads the context as a whole or by a name it computes (`toJSON(env)`, `env[matrix.name]`).
+fn step_env_reads(step: &Step) -> (HashSet<String>, bool) {
+    let mut rs = RefSet::default();
+    walk_step_strings(step, &mut |s| rs.add_string(s));
+    rs.add_condition(step.if_.as_ref());
+    let mut names = HashSet::new();
+    let mut any = false;
+    for r in rs.refs.iter().filter(|r| r.chain.first().is_some_and(|c| c == "env")) {
+        match r.chain.get(1) {
+            Some(n) if n != "*" => {
+                names.insert(n.clone());
+            }
+            _ => any = true,
+        }
+    }
+    (names, any)
 }
 
 /// The `env:` of the step, of its job and of the workflow, from the level that wins to the one that loses.

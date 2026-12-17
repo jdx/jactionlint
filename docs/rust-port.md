@@ -118,6 +118,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `X=${{ env.FOO }}` reads `${Foo}`, though the step's `env:` may define `FOO` and the expression reads that one. The
   port makes no fix for `${{ env.NAME }}` when an `env:` of the step, the job or the workflow is an expression or
   inserts keys with one, and says why (`needs-judgment`).
+- **The template-injection fix and the env context of the step.** A variable that the fix adds to the step's `env:`
+  is also in the env context of the step. v2 takes only the keys of the `env:` blocks into account, so for
+  `echo "${{ github.event.issue.title }} / ${{ env.ISSUE_TITLE }}"` its safe fix adds `ISSUE_TITLE`, and the second
+  expression, which it leaves alone, then reads the issue title instead of the value of a job's
+  `env: ${{ fromJSON(vars.E) }}` or the empty string. The port takes none of the names that an expression of the step
+  reads through the env context (`env.NAME`, `env['NAME']`, also in `if:`) for a new variable. It adds no variable,
+  and says why (`needs-judgment`), when an expression of the step reads the context as a whole or by a computed name
+  (`toJSON(env)`, `env[matrix.name]`), or when the `env:` of the job or the workflow is an expression or inserts keys
+  with one, which may define any name and which the new variable would hide from the script.
 - **The template-injection fix and aliases.** v2 edits a step's `env:` and script where they are written, also when
   an alias repeats them elsewhere: for a step with `env: &shared`, its safe fix adds `ISSUE_TITLE` to the mapping,
   and a later step with `env: *shared` and `echo "${ISSUE_TITLE:-keep}"` then prints the issue title. The same
