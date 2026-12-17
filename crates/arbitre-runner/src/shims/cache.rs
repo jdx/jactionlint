@@ -31,7 +31,7 @@ use crate::job::{JobRun, JobShared, StepResult};
 use crate::printer::{Label, Printer};
 use crate::step::{Effects, Emit};
 use crate::util::{clean, clean_bytes, dir, equal_fold, in_dir, is_abs, join2, os_text, path_error, trim_space};
-use jactionlint_config::gopath;
+use arbitre_config::gopath;
 
 /// `shimCacheSalt`.
 const SHIM_CACHE_SALT: &str = "arbitre-shim-1";
@@ -302,7 +302,7 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
 /// Unix) keeps its bytes.
 fn rel_slash_os(root: &str, p: &OsStr) -> Option<Vec<u8>> {
     match p.to_str() {
-        Some(s) => jactionlint_config::gopath::rel_slash_inside(root, s).map(String::into_bytes),
+        Some(s) => arbitre_config::gopath::rel_slash_inside(root, s).map(String::into_bytes),
         None => rel_os(root, p).map(|r| os_bytes(&r).into_owned()),
     }
 }

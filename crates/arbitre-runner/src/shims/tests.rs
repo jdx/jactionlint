@@ -741,7 +741,7 @@ fn cache_entry_names_with_backslashes() {
 #[cfg(windows)]
 #[test]
 fn cache_of_native_windows_paths() {
-    use jactionlint_config::gopath;
+    use arbitre_config::gopath;
     let t = TempDir::new();
     let root = real(&t);
     let (w, h) = (gopath::join(&[&root, "w"]), gopath::join(&[&root, "h"]));

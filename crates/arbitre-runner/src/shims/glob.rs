@@ -100,7 +100,7 @@ pub(crate) fn glob(root: &str, pattern: &str) -> Result<Vec<OsString>, &'static 
 /// then made `/`-separated (`filepath.ToSlash`), as Go does: on Windows `\` separates (`C:\work\src\**`), and is
 /// no escape; the paths found have the separator of the platform again (`filepath.FromSlash`).
 pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<OsString>, &'static str> {
-    use jactionlint_config::gopath;
+    use arbitre_config::gopath;
     if pattern.is_empty() {
         return Ok(Vec::new());
     }

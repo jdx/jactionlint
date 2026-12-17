@@ -688,19 +688,19 @@ jobs:
           CERT: "line one\nline two"
       - run: echo "ran $((40 + 2))"
         env:
-          LD_PRELOAD: "/nonexistent-jactionlint/payload.so:\n"
+          LD_PRELOAD: "/nonexistent-arbitre/payload.so:\n"
   act:
     runs-on: self-hosted
     steps:
       - uses: docker://alpine@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
         env:
-          LD_PRELOAD: "/nonexistent-jactionlint/payload.so:\n"
+          LD_PRELOAD: "/nonexistent-arbitre/payload.so:\n"
 "#
     );
     let dir = action_repo(&mut t, &wf, &[]);
     let out = must_run(&dir, 1, &["--container-engine", &bin]);
     let l = read_log(&log);
-    assert!(!l.contains("nonexistent-jactionlint"), "LD_PRELOAD of a step reached the engine's client\n{l}\n{out}");
+    assert!(!l.contains("nonexistent-arbitre"), "LD_PRELOAD of a step reached the engine's client\n{l}\n{out}");
     assert!(!out.contains("ran 42"), "the step ran with LD_PRELOAD on the engine's client\n{out}");
     assert!(!l.contains("create --rm --init"), "the Docker action was created with LD_PRELOAD on the client\n{l}");
     has_all(

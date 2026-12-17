@@ -221,7 +221,7 @@ fn env_files() {
 /// env file, which only the container reads, whatever its name.
 #[test]
 fn multiline_values_stay_off_names_the_client_reads() {
-    let dir = std::env::temp_dir().join(format!("jactionlint-envargs-client-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("arbitre-envargs-client-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let d = dir.to_string_lossy().into_owned();
     for name in [
