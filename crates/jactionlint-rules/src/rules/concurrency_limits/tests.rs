@@ -190,6 +190,15 @@ fn pull_request_advice_skips_job_groups_with_other_spacing() {
     );
 }
 
+/// A job group that reads a property with an index of a string literal is the group that reads it with a dot.
+#[test]
+fn scheduled_advice_skips_job_groups_with_index_access() {
+    let src = "on: workflow_dispatch\njobs:\n  a:\n    concurrency: ${{ github['workflow'] }}\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let errs = lint(&[&FACTORY], Some(config("profile: pedantic\n")), src);
+    let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
+    assert!(msg.contains("such as \"${{ github.workflow }}-workflow\""), "{msg}");
+}
+
 /// The group that the advice for pull requests names is not one that a job already uses: the job would wait for its
 /// own workflow run.
 #[test]

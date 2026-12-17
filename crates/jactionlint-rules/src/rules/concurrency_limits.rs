@@ -90,8 +90,8 @@ fn group_key(value: &str) -> String {
     go_to_lower(&fields_joined(&key))
 }
 
-/// Writes the expression without spaces, with every operation in parentheses. Literals are written with their value,
-/// so `'a''b'` and the string it is are one.
+/// Writes the expression without spaces, with every operation in parentheses and an index that is a string literal as
+/// a property (`github['workflow']` is `github.workflow`). Literals are written with their value.
 fn canonical_expr(n: &ExprNode, out: &mut String) {
     match n {
         ExprNode::Variable { name, .. } => *out += name,
@@ -115,9 +115,15 @@ fn canonical_expr(n: &ExprNode, out: &mut String) {
         }
         ExprNode::IndexAccess { operand, index } => {
             canonical_expr(operand, out);
-            *out += "[";
-            canonical_expr(index, out);
-            *out += "]";
+            if let ExprNode::String { value, .. } = index.as_ref() {
+                // github['workflow'] is github.workflow
+                *out += ".";
+                *out += &go_to_lower(value);
+            } else {
+                *out += "[";
+                canonical_expr(index, out);
+                *out += "]";
+            }
         }
         ExprNode::NotOp { operand, .. } => {
             *out += "!(";
