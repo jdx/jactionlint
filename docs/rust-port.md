@@ -275,6 +275,56 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   artifact in the background may still write its files while the next steps run: a check counts only when it starts
   after a wait for the download, and a checkout at the root cleans the files of the artifact away only when it does.
   v2 does not look at `background:`, so a background check hid the use of the artifact or the checkout after it.
+- **`lookup-only` does not stop a cache of credentials from being saved.** For `cache-poisoning` with the option
+  pedantic, a step of `actions/cache` or `actions/cache/save` whose `path` holds credentials is reported when it has
+  `lookup-only: true` too. The input only skips the download: after a miss of the key, the post step of
+  `actions/cache` still saves the path, and `actions/cache/save` does not read it. v2 skipped such a step.
+- **The group that `concurrency-limits` suggests differs from the groups of the jobs in any case.** GitHub compares
+  the names of concurrency groups ignoring case, so the group that the advice for a scheduled or manual workflow
+  names skips a group of a job that differs from it only in case (`${{ github.workflow }}-WORKFLOW`). v2 compared
+  them with case, and suggested a group in which a job would wait for its own workflow run. The group suggested for
+  a workflow of pull requests, or for one that calls reusable workflows, skips the groups of the jobs too, with
+  `-workflow` at its end; v2 suggested it even when a job already used it. The expressions in the groups are
+  compared by their syntax trees, so a job group written with other spacing
+  (`${{github.event.pull_request.number||github.ref}}`) or with an index for a property (`${{ github['workflow'] }}`)
+  is skipped too; v2 only evened out the spaces next to `${{` and `}}`. `${{ github.workflow }}` is compared as the
+  `name:` of the workflow when it has one, so in a workflow named `Deploy` a job with the literal group `deploy` gets
+  `${{ github.workflow }}-workflow`; v2 suggested `${{ github.workflow }}`, the group of that job.
+- **`concurrency-limits` knows the branch of a push.** It decides whether a workflow releases something in the
+  scenarios of `concurrency-cancels-release`, which know the ref of each branch of the `branches:` filter of a push.
+  A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==
+  'refs/heads/main' }}` gets the advice of a release, `cancel-in-progress: false`. v2 did not know the ref in
+  `concurrency-limits`, so it advised `cancel-in-progress: true`, which `concurrency-cancels-release` then reported.
+- **A ref that a group only tests does not make the group one per ref.** `concurrency-cancels-release` lets a tag push,
+  a release or a manual run replace a run for the same ref when the group has the ref, the ref name or the commit (or,
+  for a release or a manual run, the release or an input). Only a reference whose value is in the group counts now: one
+  written in it, in an operand of `||` or `&&` that can be its value, or in an argument of `format()`, `join()` or
+  `toJSON()`. The left operand of `&&` is only a test, as its value is falsy when it is the result, and an operand
+  behind a literal that decides the result (`false && github.ref`, `'all' || github.ref`) is never the value.
+  `release-${{ startsWith(github.ref, 'refs/tags/') }}` is `release-true` and `release-${{ github.ref && 'publish' }}`
+  is `release-publish` for every tag, so with `cancel-in-progress: true` they are reported. v2 counted any reference in
+  the group. `concurrency-cancels-prs` and `duplicate-triggers` count the same references: `ci-${{
+  github.event.pull_request.number && 'pr' }}` is `ci-pr` for every pull request, so it is reported, and `${{
+  github.head_ref && 'pr' || github.ref_name }}` is `pr` for a pull request and the branch for the push, so it does not
+  keep the two runs of a commit to one. v2 took any pull request value in the group, or a group that read both
+  `github.head_ref` and `github.ref_name`, for one that does.
+- **A push without filters runs for branches and for tags.** `concurrency-cancels-release` and `concurrency-limits`
+  look at such a push once for a branch and once for a tag (a push with only `branches-ignore` or only
+  `tags-ignore` for one kind), so the ref type is known: a `docker/build-push-action` with `push: ${{
+  github.ref_type == 'tag' }}` in an `on: push` workflow is a release, and `cancel-in-progress: true` with a group
+  shared by all refs is reported. v2 looked at one push of an unknown ref, in which the condition was unknown, so it
+  did not see the release and `concurrency-limits` advised `cancel-in-progress: true`. With filters of both kinds,
+  each kind follows its own filter, as on GitHub: `branches: [main]` with `tags-ignore: [wip]` runs for the tags
+  other than `wip` too, and `branches-ignore: [wip]` with `tags: ['v*']` for the branches other than `wip`. v2 looked
+  only at the branches of the first and only at the tags of the second.
+- **An export to a registry in `outputs` is a release.** `concurrency-cancels-release` and `concurrency-limits` take a
+  `docker/build-push-action` whose `outputs` has a line with `type=registry`, or with `type=image` and `push=true`, for
+  a publish, as they take `push: true`, the shorthand for `type=registry`. An expression in `push=` is evaluated as the
+  `push` input is, and a comma in it does not end the option (`push=${{ startsWith(github.ref, 'refs/heads/') }}`). One
+  that picks the type is not known, so it does not count. A local export (`type=docker`, `type=local`, `type=tar`,
+  `type=image` without `push=true`, a path) is not a publish. v2 only looked at `push`, so `concurrency-limits` advised
+  `cancel-in-progress: true` for a workflow that pushes an image through `outputs` and `concurrency-cancels-release` did
+  not report the release that setting cancels.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
@@ -714,6 +764,21 @@ check. `TestRustUntrustedCases` (rust_untrusted_cases_test.go) runs those Go tes
 and fails when the file is not what they give; `JACTIONLINT_UPDATE_RUST_UNTRUSTED=1 go test -run
 TestRustUntrustedCases .` writes it again after a change of the rules or of their tests. untrusted-checkout judges every job in `visit_workflow_pre`, where it can hold the workflow (v2 keeps it in
 the rule between `VisitWorkflowPre` and `VisitJobPre`).
+
+**Status of the families:**
+
+- **triggers: done.** Every rule of the row is ported with its Go unit tests, the scenarios of cache_gate.go are in
+  `rules/cache_poisoning/gate.rs`, and the helpers of rule_release_commands.go in `rules/release_commands.rs`. The
+  call graph keeps the concurrency groups of the workflows (`CallGraph::with_groups`, given
+  `concurrency_deadlock::groups_of_workflow` by the linter, since jactionlint-workflow has no expression parser) and
+  the linter sets `Workflow::callee_groups`, v2's `calleeGroups`. The unsafe fixes of concurrency-cancels-release and
+  bot-conditions are attached as in v2. What waits: the fix of concurrency-limits, which edits the source with the
+  `srcDoc` of fix_source.go (step 11). Until then a finding which v2 fixes has no fix, and one for which v2 names a
+  reason found by `srcDoc` (an `on:` it does not understand) has no reason; the reasons found before (another
+  trigger, a job with its own concurrency or a release, anchors) are v2's. Compared with v2 on the 9,073 workflows
+  which the Go tests lint, with `--select` of the ported IDs, in the pedantic and the default profiles: identical but
+  for that fix and its reasons, and for 3 files whose differences are the parser's (a byte order mark, and the limit
+  of aliases above).
 
 **For a family:**
 
