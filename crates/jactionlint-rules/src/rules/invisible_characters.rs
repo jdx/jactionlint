@@ -620,12 +620,21 @@ fn check_invisible_characters(src: &[u8], cfg: &Config) -> Vec<Error> {
         off += l.len() + 1;
     }
     let mut errs = Vec::new();
+    // The runs are in the order of the source, so the columns and the expressions are read in one pass
+    let mut expr = ExpressionState::default();
+    let (mut col_line, mut col_off, mut col_count) = (usize::MAX, 0, 0);
     for run in runs {
         let line = line_start.partition_point(|&s| s <= run.start) - 1;
-        let col = rune_count(&src[line_start[line]..run.start]) + 1;
+        if line != col_line {
+            (col_line, col_off, col_count) = (line, line_start[line], 0);
+        }
+        col_count += rune_count(&src[col_off..run.start]);
+        col_off = run.start;
+        let col = col_count + 1;
         let byte_off = run.start - line_start[line];
         let in_comment = comments.at(line + 1).is_some_and(|c| c.column < col);
-        let in_expr = inside_expression(src, run.start);
+        // A comment is described as one, inside an expression or not
+        let in_expr = !in_comment && expr.inside(src, run.start);
 
         let place = describe_place(&ctx[line], byte_off, in_comment, in_expr);
         let names: Vec<String> = run.chars.iter().take(3).map(|&r| invisible_name(r)).collect();
@@ -675,10 +684,40 @@ fn non_utf8_encoding(src: &[u8]) -> Option<&'static str> {
 }
 
 /// `insideExpression`: the offset is inside `${{ ... }}`, after an opening which is not closed before it.
+#[cfg(test)]
 fn inside_expression(src: &[u8], off: usize) -> bool {
     let head = &src[..off];
     let Some(i) = head.windows(3).rposition(|w| w == b"${{") else { return false };
     find(&head[i..], b"}}").is_none()
+}
+
+/// `insideExpression` for offsets in increasing order, which reads the source once for all of them.
+#[derive(Default)]
+struct ExpressionState {
+    /// The bytes before this offset are read.
+    end: usize,
+    /// The offset of the last `${{` read.
+    open: Option<usize>,
+    /// A `}}` follows the last `${{`.
+    closed: bool,
+}
+
+impl ExpressionState {
+    /// Whether the offset is inside `${{ ... }}`, after an opening which is not closed before it. The offset must not
+    /// be before the one of the previous call.
+    fn inside(&mut self, src: &[u8], off: usize) -> bool {
+        debug_assert!(off >= self.end, "offsets out of order");
+        while self.end < off {
+            self.end += 1;
+            let e = self.end;
+            if e >= 3 && &src[e - 3..e] == b"${{" {
+                (self.open, self.closed) = (Some(e - 3), false);
+            } else if e >= 2 && &src[e - 2..e] == b"}}" && self.open.is_some() {
+                self.closed = true;
+            }
+        }
+        self.open.is_some() && !self.closed
+    }
 }
 
 #[cfg(test)]
@@ -923,6 +962,38 @@ mod tests {
                     let n = r.len_utf8();
                     assert_eq!(neighbors.legitimate(b, i, n, r), legitimate(b, i, n, r), "{src:?} at {i}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn expression_state_agrees_with_inside_expression() {
+        for src in ["a ${{ b }} c ${{ d", "${{{ }}}", "${{}}${{", "}} ${{ x }", "$${{ {{ }} ${", "${{ a }}}} b ${{"] {
+            let b = src.as_bytes();
+            let mut state = ExpressionState::default();
+            for off in 0..=b.len() {
+                assert_eq!(state.inside(b, off), inside_expression(b, off), "{src:?} at {off}");
+            }
+        }
+    }
+
+    #[test]
+    fn many_findings_on_a_line() {
+        // Each finding counted the characters of its line up to it, and read the file up to it for an expression:
+        // 50,000 findings on one line took 19 seconds.
+        for src in [
+            format!("on: push # {}\n", "a\u{200b}".repeat(20000)),
+            format!("on: push\nname: {}\n", "a\u{200b}".repeat(20000)),
+            format!("on: push\nname: ${{{{ x }}}} {}\n", "a\u{200b}".repeat(20000)),
+        ] {
+            let start = std::time::Instant::now();
+            let errs = check(&src);
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+            assert_eq!(errs.len(), 20000);
+            let line = errs[0].line;
+            let first = errs[0].column;
+            for (k, e) in errs.iter().enumerate() {
+                assert_eq!((e.line, e.column), (line, first + 2 * k));
             }
         }
     }
