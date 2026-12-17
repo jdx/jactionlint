@@ -570,6 +570,31 @@ fn command_injection_github_script() {
             "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY;\nif (!/^[a-z0-9-]+$/.test(b)) throw new Error('bad');\nexecSync(`echo ${b}`);",
             0,
         ),
+        (
+            "validated with a match that throws",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY;\nif (!b.match(/^[a-z0-9-]+$/)) throw new Error('bad');\nexecSync(`echo ${b}`);",
+            0,
+        ),
+        (
+            "validated after the call",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nexecSync(`echo ${process.env.BODY}`);\nif (!/^[a-z0-9-]+$/.test(process.env.BODY)) throw new Error('bad');",
+            1,
+        ),
+        (
+            "a test whose result is not used",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\n/^[a-z0-9-]+$/.test(process.env.BODY);\nexecSync(`echo ${process.env.BODY}`);",
+            1,
+        ),
+        (
+            "a match whose result is not used",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY;\nb.match(/^[a-z0-9-]+$/)\nexecSync(`echo ${b}`);",
+            1,
+        ),
+        (
+            "a test that guards the call on the next line",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\n/^[a-z0-9-]+$/.test(process.env.BODY)\n  && execSync(`echo ${process.env.BODY}`);",
+            0,
+        ),
         ("a regular expression exec", "const m = /a(.*)/.exec(process.env.BODY);", 0),
         ("a regular expression object", "const re = /a/;\nre.exec(process.env.BODY);", 0),
         (

@@ -234,8 +234,9 @@ struct JsScan<'e> {
     /// A constant of the script and the source it holds.
     aliases: HashMap<String, Rc<JsSource>>,
     sources: HashMap<String, Option<Rc<JsSource>>>,
-    /// The keys of the sources the script tests with an anchored regular expression.
-    validated: HashSet<String>,
+    /// The keys of the sources the script tests with an anchored regular expression whose result it uses, with the
+    /// offset of the first such test.
+    validated: HashMap<String, usize>,
 }
 
 /// `jsHit`: a place where untrusted input reaches a shell.
@@ -257,7 +258,7 @@ pub fn scan_js_command_sinks(src: &str, env: &mut dyn FnMut(&str) -> Option<Data
     let clean = blank_exprs(src);
     let cls = js_classify(&clean);
     let mut sc =
-        JsScan { clean, cls, env, aliases: HashMap::new(), sources: HashMap::new(), validated: HashSet::new() };
+        JsScan { clean, cls, env, aliases: HashMap::new(), sources: HashMap::new(), validated: HashMap::new() };
     sc.collect_aliases();
     sc.collect_validated();
     sc.find_sinks()
@@ -627,23 +628,56 @@ impl JsScan<'_> {
         -1
     }
 
-    /// `collectValidated`: the sources that the script tests with an anchored regular expression. Any such test
-    /// counts, wherever it is and whatever it does with the result: a script that checks its input is not reported.
+    /// `collectValidated`: the sources that the script tests with an anchored regular expression, with where the first
+    /// test is. A test counts for the reads after it, whatever it does with the result, unless it is a statement of its
+    /// own, whose result nothing uses: a script that checks its input is not reported.
     fn collect_validated(&mut self) {
-        for re in [&RE_JS_TEST_ANCHORED, &RE_JS_MATCH_ANCHORED] {
-            let groups: Vec<(usize, usize)> = re
+        for (test, re) in [(true, &RE_JS_TEST_ANCHORED), (false, &RE_JS_MATCH_ANCHORED)] {
+            let groups: Vec<(usize, usize, usize, usize)> = re
                 .captures_iter(&self.clean)
                 .map(|m| {
-                    let g = m.get(1).unwrap();
-                    (g.start(), g.end())
+                    let (m0, g) = (m.get(0).unwrap(), m.get(1).unwrap());
+                    (m0.start(), m0.end(), g.start(), g.end())
                 })
                 .collect();
-            for (a, b) in groups {
+            for (start, end, a, b) in groups {
+                // the end of the call: the `)` of test(...), or the one that closes match(
+                let end = if test {
+                    end
+                } else {
+                    match self.clean[b..end].find('(').map(|i| self.match_paren(b + i)) {
+                        Some(close) if close >= 0 => close as usize + 1,
+                        _ => end,
+                    }
+                };
+                if self.result_ignored(start, end) {
+                    continue;
+                }
                 for r in self.refs(a, b) {
-                    self.validated.insert(r.src.key.clone());
+                    self.validated.entry(r.src.key.clone()).or_insert(start);
                 }
             }
         }
+    }
+
+    /// The expression from start to end is a statement of its own (`/^a$/.test(v);`), so nothing uses its value.
+    fn result_ignored(&self, start: usize, end: usize) -> bool {
+        let s = self.clean.as_bytes();
+        let mut i = start;
+        while i > 0 && s[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        if i > 0 && !matches!(s[i - 1], b';' | b'{' | b'}') {
+            return false;
+        }
+        let mut j = end;
+        let mut newline = false;
+        while j < s.len() && s[j].is_ascii_whitespace() {
+            newline |= s[j] == b'\n';
+            j += 1;
+        }
+        // a new line that starts with a name starts a new statement, an operator continues the expression
+        j >= s.len() || matches!(s[j], b';' | b'}') || newline && (is_js_ident(s[j]) && !s[j].is_ascii_digit())
     }
 
     /// `cpImports`: what the script imported from child_process: the names of the namespace objects and the local
@@ -788,9 +822,9 @@ impl JsScan<'_> {
 
     /// `untrustedIn`: the first read of an untrusted source in the span that nothing makes harmless.
     fn untrusted_in(&mut self, sp: JsSpan) -> Option<JsRef> {
-        self.refs(sp.from, sp.to)
-            .into_iter()
-            .find(|r| !self.validated.contains(&r.src.key) && !self.sanitized(r, sp.from, sp.to))
+        self.refs(sp.from, sp.to).into_iter().find(|r| {
+            !self.validated.get(&r.src.key).is_some_and(|&at| at < r.start) && !self.sanitized(r, sp.from, sp.to)
+        })
     }
 
     /// `startsWithRef`: the span starts with the read: it is the read, or a string or template whose first element

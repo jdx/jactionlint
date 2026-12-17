@@ -365,6 +365,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   export (`type=docker`, `type=local`, `type=tar`, `type=image` without `push=true`, a path) is not a publish. v2
   only looked at `push`, so `concurrency-limits` advised `cancel-in-progress: true` for a workflow that pushes an
   image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
+- **A check of a value in JavaScript must come before the call.** For `command-injection` in
+  `actions/github-script`, a test of the value with an anchored regular expression (`/^[a-z0-9-]+$/.test(x)`,
+  `x.match(/^...$/)`) holds back only the calls after it, and only when the script uses its result: a test that is
+  a statement of its own does not count. v2 took any such test anywhere in the script, so a check after the call,
+  or one whose result was thrown away, hid the call.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
