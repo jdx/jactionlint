@@ -203,11 +203,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   steps after it. A check holds a later command back when one of its outcomes ends the script or skips the command
   (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command is in the same
   statement after it (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), or after the call of the function the check
-  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on), not when the
-  script goes on after either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without
-  `pipefail`), and not for a command in a later stage of the pipeline of the check, which runs beside it whatever its
-  outcome (`grep -Eq ... f | bash payload/run.sh`; the output of that pipeline is still what the check lets through). v2
-  looks only at the steps after the download, and skips a step that validates, so it missed both.
+  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on), and only a
+  command that does not run either when a part of the script that holds the check does not (`if [ -f pr/sums ]; then
+  sha256sum -c pr/sums; cmd; fi`, not a `cmd` after the `fi`), not when the script goes on after either outcome (`grep
+  -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and not for a command in a
+  later stage of the pipeline of the check, which runs beside it whatever its outcome (`grep -Eq ... f | bash
+  payload/run.sh`; the output of that pipeline is still what the check lets through). v2 looks only at the steps after
+  the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the
@@ -216,28 +218,29 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `github.output`, `github.state` and `github.step_summary`) and stops the job when it fails (no `continue-on-error`),
   and the use is not one that may run after a failure (`always()`, `failure()` or `cancelled()` in its `if:`, or
   `success()` that is negated, compared or beside `||`, like `!success()`). A check in a `parallel:` group runs beside
-  the other steps of the group, so it holds back only the steps after the group, and it is no check of a download in
-  the same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
+  the other steps of the group, so it holds back only the steps after the group, and it is no check of a download in the
+  same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
   that is not tested under `set -e` (which GitHub's `bash` and `sh` set, and a shell of the step's own like `bash {0}`
   or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
   `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not), and
-  not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every
-  state that the `set` commands before the check may leave (up to `--` or their first operand: `set -- -e` sets the
-  positional parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then
-  set +e; fi`) or in a function counts; one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
-  echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
-  grep -qE ... ; then ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`||
-  exit 1`, `if ! ...; then exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which
-  outcome of a pattern is the bad data), not because an `exit 1` is elsewhere in the script; an `exit` without a
-  status leaves with the status of the command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit`
-  does not. A check in a function
-  runs at the first call of the function after its declaration, and the call ends as the body does (`check || exit
-  1`, a `return 1` in the body is the status of the call); a check in a function that is not called is none. A
-  download step that validates (`gh run download
-  ...` and a check after it in the same script) is such a check for the steps after it; a check before the download
-  looked at what was there before, and is none. v2 takes any step that validates for a
-  check, and skips a download step that validates, so a skipped check (`if: false`), one beside the use or the
-  download, or one that swallows its failure hid the use of the artifact after it.
+  not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every state
+  that the `set` commands before the check may leave (up to `--` or their first operand: `set -- -e` sets the positional
+  parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then set +e; fi`) or in a function counts; one that
+  nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... && echo ok`, not `grep ... &&
+  :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then ...; fi`)
+  only when the commands that run after one of its outcomes leave with a failure (`|| exit 1`, `if ! ...; then exit 1;
+  fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which outcome of a pattern is the bad
+  data), not because an `exit 1` is elsewhere in the script; an `exit` without a status leaves with the status of the
+  command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit` does not. A check in a function runs at
+  each call of the function after its declaration, and the call ends as the body does (`check || exit 1`, a `return 1`
+  in the body is the status of the call); a check in a function that is not called is none. A check, or the call of its
+  function, in a part of the script that may not run (a branch of an `if` or a `case`, the right of `&&` or `||`, the
+  body of a loop) stops the step only when the step also fails when that part does not run (`if [ -f sums ]; then
+  sha256sum -c sums; else exit 1; fi`, or `cd pr && sha256sum -c sums` at the end of the script, not `if false; then
+  check; fi`). A download step that validates (`gh run download ...` and a check after it in the same script) is such a
+  check for the steps after it; a check before the download looked at what was there before, and is none. v2 takes any
+  step that validates for a check, and skips a download step that validates, so a skipped check (`if: false`), one
+  beside the use or the download, or one that swallows its failure hid the use of the artifact after it.
 - **Workflows with the same name.** For `untrusted-checkout` and `untrusted-artifact`, a `workflow_run` that waits
   for a name waits for every workflow of the project with that name, so the name counts as started only by trusted
   events (or only by pull requests) when each of them is. v2 keeps the facts of the last file

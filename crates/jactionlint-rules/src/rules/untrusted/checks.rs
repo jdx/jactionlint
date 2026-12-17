@@ -1,13 +1,14 @@
 //! What the outcome of a check in a run script does to the rest of the script and to the step, for
 //! `untrusted-artifact`: whether the step ends with a failure, and which commands after the check do not run.
 //!
-//! The rule cannot tell which outcome of a check is the bad data: `grep -qE '^[0-9]+$' id` succeeds on good data,
-//! `grep -qE '[^0-9]' id` and `[[ ! $id =~ ^[0-9]+$ ]]` on bad data. A check counts when one of its outcomes ends the
-//! step with a failure, or skips the command after it. The script is walked as the shell runs it (the parsed tree,
-//! not the text): `set -e` and `pipefail` as the shell and the `set` commands before the check leave them (with both
-//! states when a `set` may not run), the places where the shell ignores `set -e` (`if`, `while`, `!`, the left of
-//! `&&` and `||`), the branches that run after each outcome, and the subshells, substitutions and background jobs
-//! whose exit and status do not reach the script.
+//! The rule cannot tell which outcome of a check is the bad data: `grep -qE '^[0-9]+$' id` succeeds on good data, `grep
+//! -qE '[^0-9]' id` and `[[ ! $id =~ ^[0-9]+$ ]]` on bad data. A check counts when one of its outcomes ends the step
+//! with a failure, or skips the command after it; a check in a part of the script that may not run (a branch, the right
+//! of `&&` or `||`, the body of a loop, or a function at a call in one) counts only when that also holds when the part
+//! does not run. The script is walked as the shell runs it (the parsed tree, not the text): `set -e` and `pipefail` as
+//! the shell and the `set` commands before the check leave them (with both states when a `set` may not run), the places
+//! where the shell ignores `set -e` (`if`, `while`, `!`, the left of `&&` and `||`), the branches that run after each
+//! outcome, and the subshells, substitutions and background jobs whose exit and status do not reach the script.
 
 use jactionlint_shell::runscript::{Script, supports_shell};
 use jactionlint_shell::syntax::{
@@ -34,6 +35,9 @@ struct Fate {
     stops: bool,
     /// For each state of the options at the check, for each outcome, the ranges of the script that do not run.
     skipped: Vec<[Vec<(usize, usize)>; 2]>,
+    /// For each state of the options at the check and each part of the script that holds it and may not run (see
+    /// [`Gap`]), the ranges of the script that do not run when that part does not.
+    absent: Vec<Vec<(usize, usize)>>,
     /// From the check, and from each call of the function it is in, to the end of the statement it is in, in the
     /// innermost list of statements that is not a substitution. A command of that statement after the check or the
     /// call is guarded by it or reads what it lets through (`grep -qE ... && cmd`, `echo "X=$(grep -E '^[0-9]+$' f)"
@@ -57,6 +61,7 @@ impl Checks {
                     start,
                     stops: true,
                     skipped: vec![[vec![(start, usize::MAX)], Vec::new()]],
+                    absent: Vec::new(),
                     sentences: Vec::new(),
                     concurrent: Vec::new(),
                 })
@@ -72,72 +77,20 @@ impl Checks {
         let opts0 = shell_options(shell);
         let fates = starts
             .into_iter()
-            .map(|start| {
+            .flat_map(|start| {
                 // a check in a function runs where the function is called, and not at all when it is not
-                let Some(chain) = call_chain(&file, start) else {
-                    return Fate {
+                let runs = runs(&file, start);
+                if runs.is_empty() {
+                    return vec![Fate {
                         start,
                         stops: false,
                         skipped: vec![[Vec::new(), Vec::new()]],
+                        absent: Vec::new(),
                         sentences: Vec::new(),
                         concurrent: Vec::new(),
-                    };
-                };
-                let (top, _) = chain[chain.len() - 1];
-                let mut states = vec![opts0];
-                opts_before(&file.stmts, top, &mut states, false);
-                let mut stops = true;
-                let mut skipped = Vec::new();
-                // the same on each walk: that of each place to the statement and the pipeline of it
-                let mut sentences = vec![(0, 0); chain.len()];
-                let mut concurrent = vec![Vec::new(); chain.len()];
-                for &(errexit, pipefail) in &states {
-                    let mut any_stop = false;
-                    let outcomes = [true, false].map(|fail| {
-                        // the check, then each call of the function it is in, which ends as its body does
-                        let mut body = None;
-                        for (k, &(off, func)) in chain.iter().enumerate() {
-                            let mut sim = Sim {
-                                off,
-                                fail,
-                                errexit,
-                                pipefail,
-                                skipped: Vec::new(),
-                                sentence_end: off,
-                                concurrent: Vec::new(),
-                                func,
-                                leaf: body.take(),
-                                body: None,
-                            };
-                            let r = sim.list(&file.stmts, false, true);
-                            sentences[k] = (off, sim.sentence_end);
-                            concurrent[k] = std::mem::take(&mut sim.concurrent);
-                            if func.is_some() {
-                                body = sim.body.take();
-                                continue;
-                            }
-                            let stop = match r {
-                                Some(Up::Exit { fail, at, .. }) => {
-                                    sim.skipped.push((at, usize::MAX));
-                                    fail
-                                }
-                                Some(Up::Status(f)) => f,
-                                None => {
-                                    // not found in the tree: as the text says
-                                    sim.skipped.push((start, usize::MAX));
-                                    true
-                                }
-                            };
-                            any_stop |= stop;
-                            return sim.skipped;
-                        }
-                        Vec::new()
-                    });
-                    stops &= any_stop;
-                    skipped.push(outcomes);
+                    }];
                 }
-                let concurrent = concurrent.concat();
-                Fate { start, stops, skipped, sentences, concurrent }
+                runs.iter().map(|run| fate(&file, start, run, opts0)).collect()
             })
             .collect();
         Checks { fates }
@@ -148,7 +101,8 @@ impl Checks {
         self.fates.iter().map(|f| f.start)
     }
 
-    /// A check at the offset `from` or after it ends the step with a failure on one of its outcomes.
+    /// A check at the offset `from` or after it ends the step with a failure on one of its outcomes, and when the part
+    /// of the script that holds it does not run.
     pub fn stops_step(&self, from: usize) -> bool {
         self.fates.iter().any(|f| f.start >= from && f.stops)
     }
@@ -157,14 +111,16 @@ impl Checks {
     /// its outcomes, or is in the same statement, after it or after the call of the function it is in. A command in a
     /// later stage of the pipeline of the check runs beside it whatever its outcome (`grep -Eq ... f | bash run.sh`);
     /// `output` asks for the output of that pipeline instead (a write of it to `$GITHUB_ENV`), which is what the check
-    /// lets through.
+    /// lets through. A check in a part of the script that may not run (`if [ -f sums ]; then sha256sum -c sums; fi`)
+    /// holds back only a command that does not run either when that part does not.
     pub fn blocks(&self, from: usize, off: usize, output: bool) -> bool {
+        let at = |r: &[(usize, usize)]| r.iter().any(|&(a, b)| a <= off && off < b);
         self.fates.iter().any(|f| {
             f.start >= from
                 && f.start < off
-                && ((f.sentences.iter().any(|&(a, b)| a < off && off < b)
-                    && (output || !f.concurrent.iter().any(|&(a, b)| a <= off && off < b)))
-                    || f.skipped.iter().all(|o| o.iter().any(|r| r.iter().any(|&(a, b)| a <= off && off < b))))
+                && ((f.sentences.iter().any(|&(a, b)| a < off && off < b) && (output || !at(&f.concurrent)))
+                    || f.skipped.iter().all(|o| o.iter().any(|r| at(r))))
+                && f.absent.iter().all(|r| at(r))
         })
     }
 }
@@ -204,21 +160,111 @@ fn call_name(c: &CallExpr) -> String {
     c.args.first().map(Word::lit).unwrap_or_default()
 }
 
-/// The check at the offset, then, when it is in the body of a function, the first call of that function after its
-/// declaration, and so on while the call is in a function, up to a call in the script itself; each with the offset of
-/// the innermost function whose body holds it. `None` when a function on the way is not called.
-fn call_chain(file: &File, start: usize) -> Option<Vec<(usize, Option<usize>)>> {
-    let mut chain = Vec::new();
-    let mut off = start;
-    for _ in 0..8 {
-        let Some(f) = func_at(file, off) else {
-            chain.push((off, None));
-            return Some(chain);
+/// One way the check runs.
+#[derive(Clone, Default)]
+struct Run {
+    /// The check, then, when it is in the body of a function, a call of that function after its declaration, and so on
+    /// while the call is in a function, up to a call in the script itself; each with the offset of the innermost
+    /// function whose body holds it.
+    chain: Vec<(usize, Option<usize>)>,
+    /// The range of the body of the function of each place of `chain` that is in one.
+    bodies: Vec<(usize, usize)>,
+    /// The parts of the script and of the bodies on the way that hold a place of `chain` and may not run.
+    gaps: Vec<Gap>,
+}
+
+/// A part of the script that holds a place where the check runs, and may not run when the command around it does:
+/// a branch of an `if` or a `case`, the right of `&&` or `||`, the body of a loop.
+#[derive(Clone, Copy)]
+struct Gap {
+    /// The index in [`Run::chain`] of the place.
+    level: usize,
+    /// The range of the command around it (the whole `if`, the list, the loop).
+    cmd: (usize, usize),
+    /// The range of the part.
+    part: (usize, usize),
+    /// The status of the command when the part does not run: a failure for the right of `&&`.
+    fails: bool,
+}
+
+/// The ways the check at the offset runs: each call of a function on the way after its declaration (up to 64 places,
+/// 8 functions deep). None when a function on the way is not called.
+fn runs(file: &File, start: usize) -> Vec<Run> {
+    fn go(file: &File, off: usize, mut run: Run, out: &mut Vec<Run>, budget: &mut usize) {
+        if run.chain.len() >= 8 || *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let f = func_at(file, off);
+        let level = run.chain.len();
+        let root = f.map_or(Node::File(file), |f| Node::Stmt(&f.body));
+        run.gaps.extend(gaps(root, off, level));
+        let Some(f) = f else {
+            run.chain.push((off, None));
+            out.push(run);
+            return;
         };
-        chain.push((off, Some(f.pos().offset())));
-        off = first_call(file, f)?;
+        run.chain.push((off, Some(f.pos().offset())));
+        run.bodies.push((f.body.pos().offset(), f.body.end().offset()));
+        for call in calls(file, f) {
+            go(file, call, run.clone(), out, budget);
+        }
     }
-    None
+    let mut out = Vec::new();
+    go(file, start, Run::default(), &mut out, &mut 64);
+    out
+}
+
+/// The parts of the tree that hold the offset, the place at `level`, and may not run when the command around them does.
+fn gaps(root: Node<'_>, off: usize, level: usize) -> Vec<Gap> {
+    let span = |stmts: &[Stmt]| match (stmts.first(), stmts.last()) {
+        (Some(a), Some(b)) => (a.pos().offset(), b.end().offset()),
+        _ => (0, 0),
+    };
+    let mut out = Vec::new();
+    walk(root, &mut |n| {
+        let Some(n) = n else { return false };
+        if !has(n.pos().offset(), n.end().offset(), off) {
+            return false;
+        }
+        let Node::Stmt(Stmt { cmd: Some(c), .. }) = n else { return true };
+        let part = match c {
+            Cmd::IfClause(i) => {
+                // the condition of the `if` runs; a branch, or an `elif` and what follows it, may not
+                let mut i: &IfClause = i;
+                let mut first = true;
+                loop {
+                    if list_has(&i.cond, off) {
+                        break (!first).then(|| ((i.pos().offset(), i.end().offset()), false));
+                    }
+                    if list_has(&i.then, off) {
+                        break Some((span(&i.then), false));
+                    }
+                    let Some(e) = &i.else_ else { break None };
+                    i = e;
+                    first = false;
+                }
+            }
+            Cmd::BinaryCmd(b)
+                if matches!(b.op, BinCmdOperator::AndStmt | BinCmdOperator::OrStmt) && stmt_has(&b.y, off) =>
+            {
+                Some(((b.y.pos().offset(), b.y.end().offset()), b.op == BinCmdOperator::AndStmt))
+            }
+            Cmd::WhileClause(w) if list_has(&w.do_, off) => Some((span(&w.do_), false)),
+            Cmd::ForClause(f) if list_has(&f.do_, off) => Some((span(&f.do_), false)),
+            Cmd::CaseClause(cc) => cc
+                .items
+                .iter()
+                .find(|i| has(i.pos().offset(), i.end().offset(), off))
+                .map(|i| ((i.pos().offset(), i.end().offset()), false)),
+            _ => None,
+        };
+        if let Some((part, fails)) = part {
+            out.push(Gap { level, cmd: (c.pos().offset(), c.end().offset()), part, fails });
+        }
+        true
+    });
+    out
 }
 
 /// The innermost function whose body holds the offset.
@@ -239,22 +285,95 @@ fn func_at(file: &File, off: usize) -> Option<&FuncDecl> {
     found
 }
 
-/// The offset of the first simple command after the declaration of the function that is named like it.
-fn first_call(file: &File, f: &FuncDecl) -> Option<usize> {
-    let name = &f.name.as_ref()?.value;
+/// The offsets of the simple commands after the declaration of the function that are named like it.
+fn calls(file: &File, f: &FuncDecl) -> Vec<usize> {
+    let Some(name) = f.name.as_ref().map(|n| &n.value) else { return Vec::new() };
     let after = f.end().offset();
-    let mut first: Option<usize> = None;
+    let mut out = Vec::new();
     walk(Node::File(file), &mut |n| {
         let Some(n) = n else { return false };
-        if let Node::CallExpr(c) = n {
-            let off = c.pos().offset();
-            if off >= after && call_name(c) == *name && first.is_none_or(|o| off < o) {
-                first = Some(off);
-            }
+        if let Node::CallExpr(c) = n
+            && c.pos().offset() >= after
+            && call_name(c) == *name
+        {
+            out.push(c.pos().offset());
         }
         true
     });
-    first
+    out.sort_unstable();
+    out
+}
+
+/// What the outcomes of the check at `start` do on one way it runs.
+fn fate(file: &File, start: usize, run: &Run, opts0: Opts) -> Fate {
+    let (top, _) = run.chain[run.chain.len() - 1];
+    let mut states = vec![opts0];
+    opts_before(&file.stmts, top, &mut states, false);
+    let mut stops = true;
+    let mut skipped = Vec::new();
+    let mut absent = Vec::new();
+    // the same on each walk: that of each place to the statement and the pipeline of it
+    let mut sentences = vec![(0, 0); run.chain.len()];
+    let mut concurrent = vec![Vec::new(); run.chain.len()];
+    for &(errexit, pipefail) in &states {
+        // the places of the chain from the one at `from`, which ends as the outcome, or as the gap when it does not
+        // run; each call of the function the place is in ends as its body does. The ranges that do not run, and
+        // whether the step ends with a failure.
+        let mut follow = |from: usize, fail: bool, gap: Option<Gap>| {
+            let mut body = None;
+            for (k, &(off, func)) in run.chain.iter().enumerate().skip(from) {
+                let gap = gap.filter(|_| k == from);
+                let mut sim = Sim {
+                    off: gap.map_or(off, |g| g.cmd.0),
+                    fail,
+                    errexit,
+                    pipefail,
+                    skipped: Vec::new(),
+                    sentence_end: off,
+                    concurrent: Vec::new(),
+                    func,
+                    leaf: body.take(),
+                    body: None,
+                    gap,
+                };
+                let r = sim.list(&file.stmts, false, true);
+                if gap.is_none() {
+                    sentences[k] = (off, sim.sentence_end);
+                    concurrent[k] = std::mem::take(&mut sim.concurrent);
+                }
+                if func.is_some() {
+                    body = sim.body.take();
+                    continue;
+                }
+                let stop = match r {
+                    Some(Up::Exit { fail, at, .. }) => {
+                        sim.skipped.push((at, usize::MAX));
+                        fail
+                    }
+                    Some(Up::Status(f)) => f,
+                    None => {
+                        // not found in the tree: as the text says
+                        sim.skipped.push((start, usize::MAX));
+                        true
+                    }
+                };
+                return (sim.skipped, stop);
+            }
+            (Vec::new(), false)
+        };
+        let [(f, f_stop), (p, p_stop)] = [true, false].map(|fail| follow(0, fail, None));
+        let mut stop = f_stop || p_stop;
+        // and when a part that holds it does not run, nor the bodies of the functions it is in below that part
+        for g in &run.gaps {
+            let (mut r, s) = follow(g.level, false, Some(*g));
+            r.extend_from_slice(&run.bodies[..g.level]);
+            stop &= s;
+            absent.push(r);
+        }
+        stops &= stop;
+        skipped.push([f, p]);
+    }
+    Fate { start, stops, skipped, absent, sentences, concurrent: concurrent.concat() }
 }
 
 /// The options at the offset: the `set` commands of the statements before it apply to every state, or add a state
@@ -424,6 +543,9 @@ struct Sim {
     leaf: Option<Body>,
     /// See `func`.
     body: Option<Body>,
+    /// The walk of the gap that does not run instead of the outcome of the check (`off` is the command around it),
+    /// which ends with its status.
+    gap: Option<Gap>,
 }
 
 impl Sim {
@@ -467,6 +589,21 @@ impl Sim {
     fn stmt(&mut self, st: &Stmt, sup: bool) -> Option<Up> {
         let sup = sup || st.negated;
         let r = match &st.cmd {
+            Some(c) if self.gap.is_some_and(|g| g.cmd == (c.pos().offset(), c.end().offset())) => {
+                let g = self.gap?;
+                self.skipped.push(g.part);
+                match c {
+                    // an `if` with two branches runs the other one
+                    Cmd::IfClause(i) => match i.else_.as_deref() {
+                        Some(e) if e.cond.is_empty() && list_has(&i.then, g.part.0) => {
+                            self.run_list(&e.then, sup, true)
+                        }
+                        Some(e) if e.cond.is_empty() => self.run_list(&i.then, sup, false),
+                        _ => Up::Status(false),
+                    },
+                    _ => Up::Status(g.fails),
+                }
+            }
             Some(c) => self.cmd(c, sup)?,
             None => self.leaf(sup, st.pos().offset()),
         };

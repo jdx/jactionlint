@@ -922,6 +922,14 @@ fn the_failure_of_a_check_must_end_its_step() {
     assert_eq!(lint(&format!("check() {{ {check} || exit 1; }}\ncheck || true"), ""), 0);
     assert_eq!(lint(&format!("{func}\nrun() {{ check; }}\nrun\necho done"), ""), 0);
     assert_eq!(lint(&format!("{func}\nrun() {{ check; }}\necho done"), ""), 1);
+    // a check in a part of the script that may not run stops the step only when the step also fails without it
+    assert_eq!(lint(&format!("if [ -f x ]; then {check}; fi"), ""), 1);
+    assert_eq!(lint(&format!("if [ -f x ]; then {check}; else exit 1; fi"), ""), 0);
+    assert_eq!(lint(&format!("[ -f x ] && {check}"), ""), 0);
+    assert_eq!(lint(&format!("[ -f x ] && {check}\necho done"), ""), 1);
+    assert_eq!(lint(&format!("for f in a b; do {check}; done"), ""), 1);
+    assert_eq!(lint(&format!("{func}\nif false; then check; fi"), ""), 1);
+    assert_eq!(lint(&format!("{func}\nif [ -f x ]; then check; fi\ncheck\necho done"), ""), 0);
 }
 
 /// The commands after the download in the same script use the artifact as a later step would, up to the first check
@@ -1013,4 +1021,11 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check("check() { sha256sum -c payload/sums && bash payload/run.sh; }\ncheck || true"), 0);
     assert_eq!(check("check() { grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh; }\ncheck"), 1);
     assert_eq!(check("get() { echo \"ID=$(grep -E '^[0-9]+$' payload/id)\" >> \"$GITHUB_ENV\"; }\nget"), 0);
+    // a check in a part of the script that may not run holds back only what does not run either without it
+    let sums = "sha256sum -c payload/sums";
+    assert_eq!(check(&format!("if [ -f payload/sums ]; then {sums}; fi\nbash payload/run.sh")), 1);
+    assert_eq!(check(&format!("if [ -f payload/sums ]; then {sums}; bash payload/run.sh; fi")), 0);
+    assert_eq!(check(&format!("if [ -f payload/sums ]; then {sums}; else exit 1; fi\nbash payload/run.sh")), 0);
+    assert_eq!(check(&format!("if a; then if b; then {sums}; fi; exit 1; fi\nbash payload/run.sh")), 1);
+    assert_eq!(check(&format!("{func}\nif false; then check; fi\nbash payload/run.sh")), 1);
 }
