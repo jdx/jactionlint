@@ -642,3 +642,19 @@ fn path_ignore_from_another_working_directory() {
     let got = of_rule(&errs, ID);
     assert!(got.is_empty(), "the paths ignore does not apply: {got:?}");
 }
+
+#[test]
+fn each_run_reads_the_workflows_again() {
+    // A linter which is used again sees the workflows as they are now, also the ones it does not lint
+    let cfg = "required-checks:\n  - name: CI gate\n    events: [pull_request, merge_group]\n    branches: [main]\n";
+    let other = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let root = project(cfg, &[("ci.yaml", GATE_WORKFLOW), ("other.yaml", other)]);
+    let l = linter(&root);
+    let file = format!("{root}/.github/workflows/other.yaml");
+    assert!(of_rule(&l.lint_file(&file, None).unwrap(), ID).is_empty());
+    // The only job which reports the check is renamed
+    write(&root, ".github/workflows/ci.yaml", &GATE_WORKFLOW.replace("name: CI gate", "name: CI gate 2"));
+    let errs = of_rule(&l.lint_file(&file, None).unwrap(), ID);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].message.contains("\"CI gate\""), "{}", errs[0].message);
+}

@@ -214,7 +214,7 @@ pub struct Linter {
     /// The rule IDs which the port does not report yet. They count as rules which did not run, so that an ignore or
     /// a baseline entry of one is not reported as unused.
     unported: BTreeSet<String>,
-    /// The workflows of each repository, read once for unreachable-required-check (`checkWorkflows`, see
+    /// The workflows of each repository, read once per run for unreachable-required-check (`checkWorkflows`, see
     /// `check_workflows_of`).
     check_workflows: Mutex<CheckWorkflowsByRoot>,
     /// The configurations which declare "required-checks" in the run (`requiredChecks`).
@@ -760,6 +760,14 @@ impl Linter {
         Ok(())
     }
 
+    /// The start of a run: the state of the previous run is dropped. The workflows which unreachable-required-check
+    /// reads for each repository are read once in the run, so that a linter used again sees the files as they are
+    /// now, also the ones it does not lint.
+    fn begin_run(&self) {
+        self.begin_ignore_run();
+        self.check_workflows.lock().unwrap().clear();
+    }
+
     /// `finishRun`: the results which belong to the run and not to a file: the problems of the ignores of the config
     /// files and the unused entries of the baselines.
     fn finish_run(&self, results: Vec<FileResult>) -> Vec<FileResult> {
@@ -774,7 +782,7 @@ impl Linter {
         project: Option<Arc<Project>>,
     ) -> Result<Vec<FileResult>, LintError> {
         self.log(&format!("Linting {} files", paths.len()));
-        self.begin_ignore_run();
+        self.begin_run();
         // The projects are found first: finding one changes the state of the linter
         let mut projs = Vec::with_capacity(paths.len());
         for p in paths {
@@ -830,7 +838,7 @@ impl Linter {
         };
         let src = gopath::read_file(path).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(path)))?;
         let shown = self.rel_to_cwd(path);
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(project.as_ref());
         let errs = self.check(&shown, &src, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, &shown, src, errs))
@@ -855,7 +863,7 @@ impl Linter {
         {
             project = self.project_at(path)?;
         }
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(project.as_ref());
         let errs = self.check(path, content, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
@@ -864,7 +872,7 @@ impl Linter {
     /// Checks the content as the file at the path, like [`Linter::lint`], without looking for the repository of the
     /// path: no configuration, baseline or call graph of a repository applies.
     pub(crate) fn lint_content(&self, path: &str, content: &[u8]) -> Result<Vec<Error>, LintError> {
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(None);
         let errs = self.check(path, content, None, &actions)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
