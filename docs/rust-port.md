@@ -376,6 +376,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   trigger, as for bash. A variable the script sets or checks with a pattern, or one in single quotes or escaped,
   stays a value that is not a literal. v2 took every variable of these shells for a value that is not a literal,
   which only `pull_request_target` and `workflow_run` report.
+- **errexit at a bare test.** For the rules that follow a value through a bash script (`github-env`,
+  `command-injection`, `argument-injection`, `output-clobbering`), a bare test such as `[[ "$V" =~ ^[a-z]+$ ]]`
+  stops the script only when errexit is on where it runs: the last `set` before it that names the option decides
+  (`set +xe` and `set -x +e` turn it off, as do `set +e` and `set +o errexit`; one in a branch only turns it off),
+  and the default of the shell when there is none. v2 took the default of the shell when it was on and missed
+  combined flags such as `set +xe`, so the test still validated the value.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and

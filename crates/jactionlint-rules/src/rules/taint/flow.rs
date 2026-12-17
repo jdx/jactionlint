@@ -496,7 +496,7 @@ impl<'a> Flow<'a> {
 
     /// `guardHolds`: the guard proves the value harmless for the destination.
     fn guard_holds(&self, s: &Script, g: &Guard, dest: &str) -> bool {
-        if g.bare && !self.errexit && !sets_errexit_before(s, g.loc.offset) {
+        if g.bare && !errexit_at(s, g.loc.offset, self.errexit) {
             return false; // a failing test does not stop a shell that runs without -e
         }
         if !g.regex.is_empty() {
@@ -736,14 +736,18 @@ fn flow_events(s: &Script, name: &str, at: usize, in_loop: bool) -> Vec<FlowEven
     evs
 }
 
-/// `setsErrexitBefore`: the script turns errexit on (`set -e`, `set -o errexit`) before the offset.
-fn sets_errexit_before(s: &Script, off: usize) -> bool {
-    let mut on = false;
+/// `setsErrexitBefore`: errexit is on at the offset: the last `set -e`, `set -o errexit`, `set +e` or `set +o errexit`
+/// before it decides, and the shell's default (`bash -e {0}`) when there is none. A `set` that turns errexit off in a
+/// branch, a loop or a function may have run, so errexit is off after it; one that turns it on there may not have.
+fn errexit_at(s: &Script, off: usize, default: bool) -> bool {
+    let mut on = default;
     for c in &s.commands {
-        if c.name != "set" || c.loc.offset >= off || c.cond {
+        if c.name != "set" || c.loc.offset >= off {
             continue;
         }
-        if let Some(v) = set_option(&c.args, "errexit", Some(b'e')) {
+        if let Some(v) = set_option(&c.args, "errexit", Some(b'e'))
+            && (!c.cond || !v)
+        {
             on = v;
         }
     }
