@@ -599,7 +599,7 @@ This section is for maintainers. Releases are automated with [release-plz](https
    6. Push the Docker image `ghcr.io/jdx/jactionlint` with the tags `X.Y.Z` and `latest` for `linux/amd64` and `linux/arm64`, built from `Dockerfile` with the Linux binaries of the release.
 5. **`enhance-release` rewrites the notes** of the draft with [communique](https://github.com/jdx/communique) (`communique.toml` configures it) and appends a sponsor section. A failure keeps the notes of release-plz and does not stop the release.
 6. **`publish-release` publishes the release** with `gh release edit --draft=false`, once the assets are on it.
-7. **After the release:** `pypi` publishes the wheels; the download check runs `scripts/download-jactionlint.bash` with the new version; a commit to `main` bumps the default version of `scripts/download-jactionlint.bash`, the default `version` of `action.yml`, `docs/.vitepress/version.ts`, and the commit hash and the `# vX.Y.Z` comment of the `jdx/jactionlint` action examples in `README.md`, `docs/index.md`, `docs/ci.md` and `docs/online.md`; and `comment-release-fixes` comments on the issues and pull requests that the release fixes. Release notes stay editable on an immutable release.
+7. **After the release:** `pypi` publishes the wheels; the download check runs `scripts/download-jactionlint.bash` with the new version; a commit to `main` bumps the default version of `scripts/download-jactionlint.bash`, the default `version` of `action.yml`, `docs/.vitepress/version.ts`, and the commit hash and the `# vX.Y.Z` comment of the `jdx/jactionlint` action examples in `README.md`, `docs/index.md` and `docs/ci.md`; and `comment-release-fixes` comments on the issues and pull requests that the release fixes. Release notes stay editable on an immutable release.
 
 ### Wheels and PyPI
 
@@ -623,7 +623,7 @@ After `publish-release`, the release refuses new assets. Finish the remaining st
 The version of the latest release appears in a few places that users copy:
 
 - `action.yml` (the default `version`), `scripts/download-jactionlint.bash` (its default version) and `docs/.vitepress/version.ts`.
-- The `uses: jdx/jactionlint@<commit> # vX.Y.Z` examples of the action in `README.md`, `docs/index.md`, `docs/ci.md` and `docs/online.md`, which pin the release by commit hash, as the default profile asks. They name a commit that exists only after the tag.
+- The `uses: jdx/jactionlint@<commit> # vX.Y.Z` examples of the action in `README.md`, `docs/index.md` and `docs/ci.md`, which pin the release by commit hash, as the default profile asks. They name a commit that exists only after the tag.
 - The image tag of `docs/ci.md`.
 
 The commit after each release rewrites them with `sed` (step 7 of [How a release runs](#how-a-release-runs)), because they name a tag that does not exist until the release is published. The pattern of an action example needs a 40-character hash and a `# v` comment with a version, and the job fails when one of the four files holds no such line: keep at least one action example in that form in each file.

@@ -275,7 +275,7 @@ jobs:
             grep -q "${version}.*x-release-version" "$f"
           done
           # The delimiter of the s command is | because the pattern contains a #
-          for doc in README.md docs/index.md docs/ci.md docs/online.md; do
+          for doc in README.md docs/index.md docs/ci.md; do
             sed -i -E "s|(uses: jdx/jactionlint@)[0-9a-f]{40}( # v)[0-9]+\.[0-9]+\.[0-9]+|\1${sha}\2${version}|" "$doc"
             grep -q "uses: jdx/jactionlint@${sha} # v${version}" "$doc"
           done
