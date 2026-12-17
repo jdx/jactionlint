@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use super::cache::{extract_cache, new_cache_plan, write_cache_archive};
+use super::cache::{entry_name, extract_cache, new_cache_plan, write_cache_archive};
 use super::*;
 use crate::archive::{GzWriter, Header, TYPE_REG, TarWriter};
 use crate::fetch::tests::TempDir;
@@ -211,6 +211,7 @@ fn cache_of_whole_roots_restores() {
     let arch = join2(&root, "a.tgz");
     // w, w/src, w/src/a.txt, h, h/.cache, h/.cache/b.txt
     assert_eq!(write_cache_archive(&arch, &s(&[".", "~"]), &w, &h).unwrap(), 6);
+    assert_eq!(archive_names(&arch), ["h/", "h/.cache/", "h/.cache/b.txt", "w/", "w/src/", "w/src/a.txt"]);
     let (w2, h2) = (join2(&root, "w2"), join2(&root, "h2"));
     std::fs::create_dir_all(&w2).unwrap();
     std::fs::create_dir_all(&h2).unwrap();
@@ -665,4 +666,77 @@ fn cache_of_names_that_are_not_utf8_round_trips() {
     let mut names: Vec<Vec<u8>> = std::fs::read_dir(&w2).unwrap().map(|e| e.unwrap().file_name().into_vec()).collect();
     names.sort();
     assert_eq!(names, [&b"caf\xe8.txt"[..], b"caf\xe9.txt", b"d\xff", b"link\xfe", b"ok.txt"]);
+}
+
+/// The names of the entries of a cache archive, in order.
+fn archive_names(arch: &str) -> Vec<String> {
+    let f = std::fs::File::open(arch).unwrap();
+    let gz = crate::archive::GzReader::new(std::io::BufReader::new(f)).unwrap();
+    let mut tr = crate::archive::TarReader::new(gz);
+    let mut v = Vec::new();
+    while let Some(h) = tr.next().unwrap() {
+        v.push(h.name);
+    }
+    v
+}
+
+/// The name of an entry is cleaned as a `/` path; on Windows a `\` separates too, as v2 makes it a separator, so a
+/// name that leaves the workspace through `\..\` is seen to leave it before anything is written.
+#[test]
+fn cache_entry_names_with_backslashes() {
+    let n = |raw: &[u8], win| String::from_utf8(entry_name(raw, win)).unwrap();
+    assert_eq!(n(br"w/a\..\..\x", true), "x");
+    assert_eq!(n(br"w/a\..\..\x", false), r"w/a\..\..\x");
+    assert_eq!(n(br"w\sub\f.txt", true), "w/sub/f.txt");
+    assert_eq!(n(br"w\sub\", true), "w/sub");
+    assert_eq!(n(b"w/sub/", false), "w/sub");
+    assert_eq!(n(b"w/./sub//f", false), "w/sub/f");
+    // the restore refuses such an entry on Windows, and keeps it as one name in the workspace elsewhere
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let hdr = Header { name: r"w/a\..\..\x".into(), typeflag: TYPE_REG, size: 1, mode: 0o644, ..Header::default() };
+    let arch = join2(&root, "bs.tgz");
+    std::fs::write(&arch, archive_of(&[hdr])).unwrap();
+    let r = extract_cache(&arch, &w, &h);
+    if cfg!(windows) {
+        assert_eq!(
+            r.unwrap_err(),
+            r#"the archive has an entry "w/a\\..\\..\\x" outside the workspace and the home directory"#
+        );
+    } else {
+        r.unwrap();
+        assert!(std::fs::metadata(join2(&w, r"a\..\..\x")).unwrap().is_file());
+    }
+    assert!(std::fs::metadata(join2(&root, "x")).is_err());
+}
+
+/// On Windows the paths of a cache are native (`C:\...\w`, with `\`): `.`, `~` and patterns with `\` match, the
+/// archive names have `/`, and the cache restores. Before, `\` was taken for an escape of the pattern and the names
+/// were made with `/` only, so such a cache matched nothing. (Checked by reading only: no Windows target here.)
+#[cfg(windows)]
+#[test]
+fn cache_of_native_windows_paths() {
+    use jactionlint_config::gopath;
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (gopath::join(&[&root, "w"]), gopath::join(&[&root, "h"]));
+    for (d, rel, body) in [(&w, r"src\a.txt", "a"), (&w, r"src\skip.txt", "s"), (&h, r".cache\b.txt", "b")] {
+        let p = gopath::join(&[d, rel]);
+        std::fs::create_dir_all(gopath::dir(&p)).unwrap();
+        std::fs::write(&p, body).unwrap();
+    }
+    let arch = gopath::join(&[&root, "a.tgz"]);
+    assert_eq!(write_cache_archive(&arch, &s(&[".", "~", r"!src\skip.txt"]), &w, &h).unwrap(), 6);
+    assert_eq!(archive_names(&arch), ["h/", "h/.cache/", "h/.cache/b.txt", "w/", "w/src/", "w/src/a.txt"]);
+    let arch2 = gopath::join(&[&root, "b.tgz"]);
+    assert_eq!(write_cache_archive(&arch2, &s(&[r"src\**"]), &w, &h).unwrap(), 3);
+    assert_eq!(archive_names(&arch2), ["w/src/", "w/src/a.txt", "w/src/skip.txt"]);
+    let (w2, h2) = (gopath::join(&[&root, "w2"]), gopath::join(&[&root, "h2"]));
+    extract_cache(&arch, &w2, &h2).unwrap();
+    assert_eq!(std::fs::read_to_string(gopath::join(&[&w2, r"src\a.txt"])).unwrap(), "a");
+    assert_eq!(std::fs::read_to_string(gopath::join(&[&h2, r".cache\b.txt"])).unwrap(), "b");
+    assert!(std::fs::metadata(gopath::join(&[&w2, r"src\skip.txt"])).is_err());
 }

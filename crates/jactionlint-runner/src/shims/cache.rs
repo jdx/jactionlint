@@ -29,6 +29,7 @@ use crate::job::{JobRun, JobShared, StepResult};
 use crate::printer::{Label, Printer};
 use crate::step::{Effects, Emit};
 use crate::util::{clean, clean_bytes, dir, equal_fold, in_dir, is_abs, join2, os_text, path_error, trim_space};
+use jactionlint_config::gopath;
 
 /// `shimCacheSalt`.
 const SHIM_CACHE_SALT: &str = "jactionlint-shim-1";
@@ -243,30 +244,35 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
     let roots = [("w", work), ("h", home)];
     let name_of = |p: &OsStr| -> Option<Vec<u8>> {
         for (prefix, d) in roots {
-            if let Some(r) = rel_os(d, p) {
-                if r == "." {
+            if let Some(r) = rel_slash_os(d, p) {
+                if r == b"." {
                     return Some(prefix.as_bytes().to_vec());
                 }
-                return Some([prefix.as_bytes(), b"/", &os_bytes(&r)].concat());
+                return Some([prefix.as_bytes(), b"/", &r].concat());
             }
         }
         None
     };
+    // filepath.Join and filepath.Clean of the platform: on Windows `\` separates too, and the path keeps its volume
     let abs = |pat: &str| -> String {
         let pat = trim_space(pat);
         if pat == "~" || pat.starts_with("~/") {
             let p = &pat[1..];
-            return join2(home, p.strip_prefix('/').unwrap_or(p));
+            return gopath::join(&[home, p.strip_prefix('/').unwrap_or(p)]);
         }
-        if is_abs(pat) {
-            return clean(pat);
+        if gopath::is_abs(pat) {
+            return gopath::clean(pat);
         }
-        join2(work, pat.strip_prefix("./").unwrap_or(pat))
+        gopath::join(&[work, pat.strip_prefix("./").unwrap_or(pat)])
     };
     let excludes: Vec<String> = patterns.iter().filter_map(|p| p.strip_prefix('!')).map(abs).collect();
     // The patterns are text: a byte of a name that is not UTF-8 is matched as U+FFFD, which `*` and `?` match, as in
-    // Go, where it is a rune of its own.
-    let excluded = |p: &str| excludes.iter().any(|x| glob_match(x, p) || in_dir(x, p));
+    // Go, where it is a rune of its own. doublestar.PathMatch separates with `\` on Windows and has no escapes there,
+    // which is the match of the paths with `/`.
+    let excluded = |p: &str| {
+        let p_slash = gopath::to_slash(p);
+        excludes.iter().any(|x| glob_match(&gopath::to_slash(x), &p_slash) || in_dir(x, p))
+    };
     for pat in patterns {
         if pat.starts_with('!') {
             continue;
@@ -287,6 +293,16 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
         }
     }
     Ok(files)
+}
+
+/// The path of `p` relative to `root`, with `/` (`filepath.Rel` and `filepath.ToSlash` of the platform: on Windows
+/// `\` separates too), when it is `root` (`.`) or inside it. A path that is not UTF-8 (a name of the file system on
+/// Unix) keeps its bytes.
+fn rel_slash_os(root: &str, p: &OsStr) -> Option<Vec<u8>> {
+    match p.to_str() {
+        Some(s) => jactionlint_config::gopath::rel_slash_inside(root, s).map(String::into_bytes),
+        None => rel_os(root, p).map(|r| os_bytes(&r).into_owned()),
+    }
 }
 
 /// The bytes of a path: on Unix those of the file system; elsewhere its text (Windows names are Unicode).
@@ -487,9 +503,7 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
             Ok(None) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
-        let raw = h.name_bytes();
-        // path.Clean
-        let name = clean_bytes(raw.strip_suffix(b"/").unwrap_or(raw));
+        let name = entry_name(h.name_bytes(), cfg!(windows));
         let (prefix, rest) = match name.iter().position(|&c| c == b'/') {
             Some(i) => (&name[..i], &name[i + 1..]),
             None => (&name[..], &b""[..]),
@@ -524,6 +538,19 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
         let target = join_os(&real, base);
         restore_entry(&h, &mut tr, root, &real, &target)?;
     }
+}
+
+/// The name of an entry, `path.Clean`ed, without the slash of a directory. On Windows (`win`) a `\` in it separates
+/// too, as v2 makes it a separator with `filepath.FromSlash` and `filepath.Join`: it is made a `/` before the name is
+/// cleaned and checked, so that `w/a\..\..\x` leaves the workspace here as it does in v2 (where `resolveInside`
+/// refuses it), and does not pass the check as one name that Windows then resolves outside.
+pub(super) fn entry_name(raw: &[u8], win: bool) -> Vec<u8> {
+    let raw = raw.strip_suffix(b"/").unwrap_or(raw);
+    if win {
+        let slashed: Vec<u8> = raw.iter().map(|&c| if c == b'\\' { b'/' } else { c }).collect();
+        return clean_bytes(slashed.strip_suffix(b"/").unwrap_or(&slashed));
+    }
+    clean_bytes(raw)
 }
 
 /// `filepath.Dir` and `filepath.Base` of a cleaned path with `/` that need not be UTF-8.

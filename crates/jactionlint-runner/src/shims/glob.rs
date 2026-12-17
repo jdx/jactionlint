@@ -9,7 +9,7 @@ use std::ffi::{OsStr, OsString};
 
 use jactionlint_config::glob::{match_unvalidated, validate_pattern};
 
-use crate::util::{clean, join2};
+use crate::util::join2;
 
 /// `doublestar.ErrBadPattern`, which is `path.ErrBadPattern`.
 pub(crate) const ERR_BAD_PATTERN: &str = "syntax error in pattern";
@@ -96,12 +96,15 @@ pub(crate) fn glob(root: &str, pattern: &str) -> Result<Vec<OsString>, &'static 
 }
 
 /// `doublestar.FilepathGlob`: the matching paths of an absolute or relative pattern, as paths. A name that is not
-/// UTF-8 is kept as the file system has it.
+/// UTF-8 is kept as the file system has it. The pattern is a path of the platform, cleaned by `filepath.Clean` and
+/// then made `/`-separated (`filepath.ToSlash`), as Go does: on Windows `\` separates (`C:\work\src\**`), and is
+/// no escape; the paths found have the separator of the platform again (`filepath.FromSlash`).
 pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<OsString>, &'static str> {
+    use jactionlint_config::gopath;
     if pattern.is_empty() {
         return Ok(Vec::new());
     }
-    let pattern = clean(pattern);
+    let pattern = gopath::to_slash(&gopath::clean(pattern));
     let (base, f) = split_pattern(&pattern);
     if f.is_empty() || f == "." || f == ".." {
         if !validate_pattern(&pattern) {
@@ -111,10 +114,15 @@ pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<OsString>, &'static str
         if std::fs::symlink_metadata(&p).is_err() {
             return Ok(Vec::new());
         }
-        return Ok(vec![p.into()]);
+        return Ok(vec![from_slash(p.into())]);
     }
     let matches = glob(&base, f)?;
-    Ok(matches.iter().map(|m| path_join_os(&base, m)).collect())
+    Ok(matches.iter().map(|m| from_slash(path_join_os(&base, m))).collect())
+}
+
+/// `filepath.FromSlash`: on Windows `/` becomes `\` (Windows names are Unicode; what is not is taken as text).
+fn from_slash(p: OsString) -> OsString {
+    if cfg!(windows) { p.to_string_lossy().replace('/', "\\").into() } else { p }
 }
 
 /// `SplitPattern`: the part before the last slash that comes before any meta character (unescaped), and the rest.
