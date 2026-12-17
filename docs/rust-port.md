@@ -325,6 +325,17 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `type=image` without `push=true`, a path) is not a publish. v2 only looked at `push`, so `concurrency-limits` advised
   `cancel-in-progress: true` for a workflow that pushes an image through `outputs` and `concurrency-cancels-release` did
   not report the release that setting cancels.
+- **An export to a registry in `outputs` is a release.** `concurrency-cancels-release` and `concurrency-limits`
+  take a `docker/build-push-action` whose `outputs` has a line with `type=registry`, or with `type=image` and
+  `push=true`, for a publish, as they take `push: true`, the shorthand for `type=registry`. An expression in `push=`
+  is evaluated as the `push` input is, and one that picks the type is not known, so it does not count. A local
+  export (`type=docker`, `type=local`, `type=tar`, `type=image` without `push=true`, a path) is not a publish. v2
+  only looked at `push`, so `concurrency-limits` advised `cancel-in-progress: true` for a workflow that pushes an
+  image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
+- **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
+  archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
+  `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
+  reports such a use as one before any checkout.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
@@ -482,7 +493,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules`, `finishRequiredChecksRun` and the shared findings of reusable workflows with their rules in step 8; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` done |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); `env-var` and the actions family done |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
@@ -714,6 +725,39 @@ The rules which report nothing without machinery of a later step are ported with
   `rule_action_release_cooldown`, `rule_ref_version_mismatch`, and the helpers of `rule_online.go` (its
   `commentVersion` is in `support::popular`).
 
+**The actions family is ported** (`rust/s06-rules-actions`): action, action-input-dependencies, artipacked,
+deprecated-node-runtime, fail-fast-action-inputs, forbidden-uses, local-action-checkout, misfeature,
+missing-version-comment, required-actions, self-repository, superfluous-actions, typosquat-uses and unpinned-images,
+with `docker_cli`, `image_ref`, `runner_labels_static` (runner_labels_static.go, which no family listed; only
+superfluous-actions reads it) and the table of action_input_dependencies.go and action_fail_fast.go next to their
+rules. `support::github` holds github_names.go and `githubRepositoryOf` of project.go, which the untrusted family
+(environment-gate) needs too. `ported_kinds()` has the IDs of the ported rules as well as their names, since a
+finding of `errorIDAt` has the kind of its ID (action-input-dependencies reports `missing-action-input` of the rule
+action), and the golden harness makes only the path of a finding portable, not the `\` of its message. What waits:
+
+- step 10: `lockPins` of the rule action (`RuleEnv.workflowLock`, the Actions lock file): a `uses:` which the lock
+  file pins is reported as unpinned. testdata has no such workflow outside testdata/actions_lock.
+- step 11: the fixes of artipacked and fail-fast-action-inputs; JSON and SARIF lack their `fix`.
+- step 11 and 12: the fix of missing-version-comment (offline it has v2's `no_fix`), and the `no_fix`
+  ("online-required", ...) which v2's linter gives every `unpinned-uses` and `unpinned-images` finding offline
+  (`attachPinFixes`, `attachImageFixes`), missing from JSON, SARIF and `--show-fix-status`.
+- step 12: `checkRemoteAction` (the inputs of an action read from GitHub with --online). The fixtures
+  `err/immutable_release_online` and `err/remote_action_inputs_online` are in the gaps list until then: v2 runs
+  them with the online checks.
+- the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports.
+
+On purpose: typosquat-uses picks the popular action a typo is one edit from in a Go map, so v2 names either of two
+at random; the port names the first in sorted order. `githubRepositoryOf` reads the remote with git without v2's
+10-second timeout. v2 reads the images a job builds or loads when it meets the first `docker run` of the job, the
+port when it enters the job; the findings are the same. `go_url_parse_error` of the rule action (Go's `url.Parse`
+of `docker://{image}`) checks an IP literal for its brackets and port, not as an address.
+
+Compared with v2 as below, with `--select` of the ported IDs: 839 of 896 runs are identical. The others are the 8
+known ones, the `unpinned-uses` findings of reusable workflow calls (the permissions family), the missing fixes and
+`no_fix` above, and two runs which differ by the harness (`-v` logs times, and `--baseline-write=sub/bl.json` reuses
+the file of the Go run). Without `unpinned-uses` in `--select`, 873 of 896 are identical, and the JSON of the
+combined repository is the same as v2's but for `fix` and `no_fix`.
+
 **The shared support**, in `jactionlint_rules::support` unless said otherwise, each module naming its Go file:
 
 - `jactionlint_workflow::uses` (uses.go): `UsesRef` and its kinds, `canon_local_uses_spec`, `self_repository_problem`,
@@ -743,6 +787,20 @@ The rules which report nothing without machinery of a later step are ported with
   helpers which one family defines and another uses: `quote`, `set_option`, `chain_root`, `git_command`,
   `first_key_line`, `larger_runner_compat`, `untrusted_string`, `SECRET_REF_RE`, ...). `RuleBase::pedantic` is
   audit_pedantic.go.
+
+**`unpinnedUsesMessage`** and `usesPolicyFor` (rule_unpinned_uses.go) are `support::unpinned_uses`
+(`unpinned_uses_message`, `uses_policy_for`, `docker_policy`, `reads_actions_lock`), which `workflow-call` of the
+permissions family calls with `workflow_call` true. A rule without a configuration passes `None`, the default
+configuration, as a nil `*Config` of v2.
+
+**`LocalActionsCache`** (action_metadata.go) is `support::action_metadata`, ported by the actions family: the linter
+creates one per repository for a run (`LocalActionsCacheFactory`) and one per file linted alone, and hands it to the
+factories in `RuleEnv::local_actions`. `lookup` and `find_metadata` return what `Lookup` and `FindMetadata` do;
+`ActionMetadata` keeps its inputs and outputs in the order of the file, `runs.steps` and `args` as `construct::Any`
+values. `siblings::<T>()` creates the value of the untrusted family once per cache, whatever its type. action.yml is
+decoded with the `construct` emulation of yaml.v4 (now public in jactionlint-config), with v2's messages; a YAML
+syntax error in it reads `go-yaml load error at L2.C4: <message>`, without the stage and the context of libyaml,
+as for config files.
 
 **Not ported in 8a:** the metadata caches of the linter, `LocalActionsCache` (action_metadata.go: rule_action,
 action-input-dependencies, the expression rule, ubuntu-slim-limits, and `siblings` for untrusted-checkout,

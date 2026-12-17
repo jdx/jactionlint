@@ -4,7 +4,7 @@
 
 pub mod baseline;
 mod config;
-mod construct;
+pub mod construct;
 pub mod glob;
 pub mod gojson;
 pub mod gopath;

@@ -17,6 +17,7 @@ use jactionlint_workflow::ast::Pos;
 use jactionlint_workflow::graph::CallGraph;
 
 use crate::pass::{DebugLog, Pass};
+use crate::support::action_metadata::LocalActionsCache;
 
 /// The state every rule has (`RuleBase`): its name and description, the findings it reported, the configuration and
 /// the debug log. A rule embeds it and returns it from [`Rule::base`] and [`Rule::base_mut`].
@@ -188,6 +189,9 @@ pub struct RuleEnv<'a> {
     pub err: Option<String>,
     /// The verbose log of the linter, if it is on.
     pub log: Option<&'a dyn Fn(&str)>,
+    /// `localActions`: the metadata of the local actions of the repository, shared by the files of a run. A file
+    /// outside of a repository has a null cache, which finds nothing.
+    pub local_actions: Arc<LocalActionsCache>,
     /// The factory being run.
     name: &'static str,
 }
@@ -207,6 +211,7 @@ impl<'a> RuleEnv<'a> {
             observers: Vec::new(),
             err: None,
             log: None,
+            local_actions: Arc::new(LocalActionsCache::null(None)),
             name: "",
         }
     }
@@ -274,28 +279,42 @@ pub const SYNTAX_CHECK_IDS: &[&str] = &[
 /// The rule factories which are ported, in any order. [`factories`] sorts them. Add the `FACTORY` of a rule here
 /// when it is ported (docs/rust-port.md, "How to port a rule").
 static PORTED: &[&RuleFactory] = &[
-    &crate::rules::dangerous_triggers::FACTORY,
-    &crate::rules::env_var::FACTORY,
-    &crate::rules::untrusted_artifact::FACTORY,
-    &crate::rules::untrusted_checkout::FACTORY,
-    &crate::rules::workflow_run::FACTORY,
+    &crate::rules::action::FACTORY,
+    &crate::rules::action_input_dependencies::FACTORY,
+    &crate::rules::artipacked::FACTORY,
+    &crate::rules::bot_conditions::FACTORY,
     &crate::rules::cache_poisoning::FACTORY,
     &crate::rules::checkout_static_credentials::FACTORY,
-    &crate::rules::bot_conditions::FACTORY,
     &crate::rules::concurrency_cancels_prs::FACTORY,
     &crate::rules::concurrency_cancels_release::FACTORY,
     &crate::rules::concurrency_deadlock::FACTORY,
     &crate::rules::concurrency_limits::FACTORY,
+    &crate::rules::dangerous_triggers::FACTORY,
+    &crate::rules::deprecated_node_runtime::FACTORY,
     &crate::rules::duplicate_triggers::FACTORY,
+    &crate::rules::env_var::FACTORY,
     &crate::rules::event_name_never_received::FACTORY,
+    &crate::rules::fail_fast_action_inputs::FACTORY,
+    &crate::rules::forbidden_uses::FACTORY,
     &crate::rules::gate_job_skipped_on_failure::FACTORY,
     &crate::rules::github_app::FACTORY,
+    &crate::rules::local_action_checkout::FACTORY,
+    &crate::rules::misfeature::FACTORY,
+    &crate::rules::missing_version_comment::FACTORY,
+    &crate::rules::required_actions::FACTORY,
+    &crate::rules::self_repository::FACTORY,
+    &crate::rules::superfluous_actions::FACTORY,
+    &crate::rules::typosquat_uses::FACTORY,
+    &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unsound_contains::FACTORY,
     &crate::rules::unsound_prefix_match::FACTORY,
+    &crate::rules::untrusted_artifact::FACTORY,
+    &crate::rules::untrusted_checkout::FACTORY,
     &crate::rules::unused_job_output::FACTORY,
     &crate::rules::unused_needs::FACTORY,
     &crate::rules::unused_workflow_input::FACTORY,
     &crate::rules::unused_workflow_secret::FACTORY,
+    &crate::rules::workflow_run::FACTORY,
 ];
 
 /// The rule factories in the order the rules run (`ruleFactories`): `legacyRuleOrder`, then by name. The order
@@ -324,10 +343,12 @@ pub fn new_builtin_rules(env: &mut RuleEnv<'_>) -> Vec<(&'static RuleFactory, Bo
     rules
 }
 
-/// The kinds of the findings which the port reports like v2: the kind of the parsers and the names of the ported
-/// rules. The golden tests compare the findings of these kinds.
+/// The kinds of the findings which the port reports like v2: the kind of the parsers, the names of the ported
+/// rules and their IDs (a finding of `errorIDAt` has the kind of its ID, and action-input-dependencies reports
+/// `missing-action-input` of the rule action). The golden tests compare the findings of these kinds.
 pub fn ported_kinds() -> BTreeSet<&'static str> {
     let mut s: BTreeSet<&'static str> = factories().iter().map(|f| f.name).collect();
+    s.extend(ported_rule_ids());
     s.insert(SYNTAX_CHECK_KIND);
     s
 }

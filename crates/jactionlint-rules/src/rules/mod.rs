@@ -1,5 +1,8 @@
 //! The rules, one module per rule implementation (one `rule_*.go` file of v2), named after the file.
 
+pub mod action;
+pub mod action_input_dependencies;
+pub mod artipacked;
 pub mod bot_conditions;
 pub mod cache_poisoning;
 pub mod checkout_static_credentials;
@@ -8,15 +11,29 @@ pub mod concurrency_cancels_release;
 pub mod concurrency_deadlock;
 pub mod concurrency_limits;
 pub mod dangerous_triggers;
+pub mod deprecated_node_runtime;
+pub mod docker_cli;
 pub mod duplicate_triggers;
 pub mod env_var;
 pub mod event_name_never_received;
+pub mod fail_fast_action_inputs;
+pub mod forbidden_uses;
 pub mod gate_job_skipped_on_failure;
 pub mod github_app;
+pub mod image_ref;
+pub mod local_action_checkout;
+pub mod misfeature;
+pub mod missing_version_comment;
 pub(crate) mod release_commands;
+pub mod required_actions;
+pub mod runner_labels_static;
+pub mod self_repository;
+pub mod superfluous_actions;
 #[cfg(test)]
 pub(crate) mod triggers_test;
 pub(crate) mod triggers_util;
+pub mod typosquat_uses;
+pub mod unpinned_images;
 pub mod unsound_contains;
 pub mod unsound_prefix_match;
 pub mod untrusted;

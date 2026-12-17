@@ -230,7 +230,7 @@ impl RuleConfig {
                     }
                     // `v.Decode(&val)`: the error which stopped it is located at the rule, and the errors it
                     // collected are added to those of the config
-                    let mut inner = Ctor::default();
+                    let mut inner = c.nested();
                     let val = inner.any(v);
                     if let Some(e) = inner.failed {
                         c.custom_error(n, e);
@@ -399,18 +399,20 @@ pub(crate) fn parse_config_inner(b: &[u8]) -> Result<Config, String> {
     let src = jactionlint_yaml::decode_first_document(b).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let doc = jactionlint_yaml::load(&src).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let root = doc.root.content.first().cloned();
+    // A recursive alias is decoded as yaml.v4 decodes it: the node of its anchor, until it meets itself again
+    let doc_ctor = Ctor::for_document(&doc.root);
 
     if let Some(root) = &root {
-        crate::rules::validate_config_keys(root)?;
+        crate::rules::validate_config_keys(root, &doc_ctor)?;
     }
 
     let mut c = Config::default();
     let mut legacy = crate::rules::LegacyConfig::default();
     if let Some(root) = &root {
-        let mut ctor = Ctor::default();
+        let mut ctor = doc_ctor.nested();
         decode_config(&mut ctor, root, &mut c);
         ctor.result().map_err(|e| e.replace('\n', " "))?;
-        let mut ctor = Ctor::default();
+        let mut ctor = doc_ctor.nested();
         crate::rules::decode_legacy(&mut ctor, root, &mut legacy);
         ctor.result().map_err(|e| e.replace('\n', " "))?;
         c.present = crate::rules::present_keys(root);
@@ -502,139 +504,158 @@ fn decode_config(c: &mut Ctor, root: &Node, cfg: &mut Config) {
     let Some(pairs) = c.mapping(root, "jactionlint.Config") else { return };
     for (k, v) in pairs {
         let Some(key) = c.key(k) else { continue };
-        let null = v.is_null();
-        match key.as_str() {
-            "profile" => {
-                if let Some(s) = c.string(v, "jactionlint.Profile") {
-                    cfg.profile_raw = Some(s).filter(|s| !s.is_empty());
-                } else if null {
-                    cfg.profile_raw = None;
+        c.follow(v, |c, v| decode_config_field(c, &key, v, cfg));
+    }
+}
+
+/// Decodes the value of a key of the configuration.
+fn decode_config_field(c: &mut Ctor, key: &str, v: &Node, cfg: &mut Config) {
+    let null = v.is_null();
+    match key {
+        "profile" => {
+            if let Some(s) = c.string(v, "jactionlint.Profile") {
+                cfg.profile_raw = Some(s).filter(|s| !s.is_empty());
+            } else if null {
+                cfg.profile_raw = None;
+            }
+        }
+        "extends" => cfg.extends = c.strings(v).unwrap_or_default(),
+        "online" => cfg.online = c.bool(v).unwrap_or(if null { false } else { cfg.online }),
+        "baseline" => cfg.baseline = c.string(v, "string").unwrap_or_default(),
+        "online-options" => {
+            if null {
+                cfg.online_options = OnlineOptions::default();
+            } else {
+                OnlineOptions::decode(c, v, &mut cfg.online_options);
+            }
+        }
+        "rules" => {
+            cfg.rules = IndexMap::new();
+            if let Some(rs) = c.mapping(v, "map[string]jactionlint.RuleConfig") {
+                for (rk, rv) in rs {
+                    let Some(id) = c.key(rk) else { continue };
+                    let rc = c.follow(
+                        rv,
+                        |c, rv| {
+                            if rv.is_null() { RuleConfig::default() } else { RuleConfig::decode(c, rv) }
+                        },
+                    );
+                    cfg.rules.insert(id, rc);
                 }
             }
-            "extends" => cfg.extends = c.strings(v).unwrap_or_default(),
-            "online" => cfg.online = c.bool(v).unwrap_or(if null { false } else { cfg.online }),
-            "baseline" => cfg.baseline = c.string(v, "string").unwrap_or_default(),
-            "online-options" => {
-                if null {
-                    cfg.online_options = OnlineOptions::default();
-                } else {
-                    OnlineOptions::decode(c, v, &mut cfg.online_options);
-                }
-            }
-            "rules" => {
-                cfg.rules = IndexMap::new();
-                if let Some(rs) = c.mapping(v, "map[string]jactionlint.RuleConfig") {
-                    for (rk, rv) in rs {
-                        let Some(id) = c.key(rk) else { continue };
-                        let rc = if rv.is_null() { RuleConfig::default() } else { RuleConfig::decode(c, rv) };
-                        cfg.rules.insert(id, rc);
+        }
+        "self-hosted-runner" => {
+            cfg.self_hosted_runner = SelfHostedRunner::default();
+            if let Some(ps) = c.mapping(v, SELF_HOSTED_RUNNER_GO_TYPE) {
+                for (sk, sv) in ps {
+                    let Some(sk) = c.key(sk) else { continue };
+                    match sk.as_str() {
+                        "labels" => cfg.self_hosted_runner.labels = c.strings(sv),
+                        "strict-labels" => cfg.self_hosted_runner.strict_labels = c.bool(sv).unwrap_or(false),
+                        "providers" => cfg.self_hosted_runner.providers = c.strings(sv),
+                        _ => {}
                     }
                 }
             }
-            "self-hosted-runner" => {
-                cfg.self_hosted_runner = SelfHostedRunner::default();
-                if let Some(ps) = c.mapping(v, SELF_HOSTED_RUNNER_GO_TYPE) {
-                    for (sk, sv) in ps {
-                        let Some(sk) = c.key(sk) else { continue };
-                        match sk.as_str() {
-                            "labels" => cfg.self_hosted_runner.labels = c.strings(sv),
-                            "strict-labels" => cfg.self_hosted_runner.strict_labels = c.bool(sv).unwrap_or(false),
-                            "providers" => cfg.self_hosted_runner.providers = c.strings(sv),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            "config-variables" => cfg.config_variables = c.strings(v),
-            "config-secrets" => cfg.config_secrets = c.strings(v),
-            "paths" => {
-                cfg.paths = IndexMap::new();
-                if let Some(ps) = c.mapping(v, "map[string]jactionlint.PathConfig") {
-                    for (pk, pv) in ps {
-                        let Some(pat) = c.key(pk) else { continue };
+        }
+        "config-variables" => cfg.config_variables = c.strings(v),
+        "config-secrets" => cfg.config_secrets = c.strings(v),
+        "paths" => {
+            cfg.paths = IndexMap::new();
+            if let Some(ps) = c.mapping(v, "map[string]jactionlint.PathConfig") {
+                for (pk, pv) in ps {
+                    let Some(pat) = c.key(pk) else { continue };
+                    let pc = c.follow(pv, |c, pv| {
                         let mut pc = PathConfig::default();
                         if let Some(fs) = c.mapping(pv, "jactionlint.PathConfig") {
                             for (fk, fv) in fs {
                                 if c.key(fk).as_deref() == Some("ignore") {
-                                    pc.ignore = decode_ignore_patterns(c, fv).unwrap_or_default();
+                                    pc.ignore = c.follow(fv, decode_ignore_patterns).unwrap_or_default();
                                 }
                             }
                         }
-                        cfg.paths.insert(pat, pc);
-                    }
+                        pc
+                    });
+                    cfg.paths.insert(pat, pc);
                 }
             }
-            "ignores" => {
-                cfg.ignores = Vec::new();
-                if let Some(items) = c.sequence(v, "[]jactionlint.ConfigIgnore") {
-                    for it in items {
+        }
+        "ignores" => {
+            cfg.ignores = Vec::new();
+            if let Some(items) = c.sequence(v, "[]jactionlint.ConfigIgnore") {
+                for it in items {
+                    c.follow(it, |c, it| {
                         if it.is_null() {
                             cfg.ignores.push(ConfigIgnore::default());
-                            continue;
+                            return;
                         }
                         match ConfigIgnore::from_node(it) {
                             Ok(ig) => cfg.ignores.push(ig),
                             Err(e) => c.custom_error(it, e),
                         }
-                    }
+                    });
                 }
             }
-            "required-actions" => {
-                cfg.required_actions = Vec::new();
-                if let Some(items) = c.sequence(v, "[]jactionlint.RequiredActionRule") {
-                    for it in items {
+        }
+        "required-actions" => {
+            cfg.required_actions = Vec::new();
+            if let Some(items) = c.sequence(v, "[]jactionlint.RequiredActionRule") {
+                for it in items {
+                    c.follow(it, |c, it| {
                         if it.is_null() {
                             cfg.required_actions.push(RequiredActionRule::default());
                         } else if let Some(r) = RequiredActionRule::decode(c, it) {
                             cfg.required_actions.push(r);
                         }
-                    }
+                    });
                 }
             }
-            "required-checks" => {
-                cfg.required_checks = Vec::new();
-                if let Some(items) = c.sequence(v, "[]jactionlint.RequiredCheck") {
-                    for it in items {
+        }
+        "required-checks" => {
+            cfg.required_checks = Vec::new();
+            if let Some(items) = c.sequence(v, "[]jactionlint.RequiredCheck") {
+                for it in items {
+                    c.follow(it, |c, it| {
                         if it.is_null() {
                             cfg.required_checks.push(RequiredCheck::default());
-                            continue;
+                            return;
                         }
                         match RequiredCheck::from_node(it) {
                             Ok(r) => cfg.required_checks.push(r),
                             Err(e) => c.custom_error(it, e),
                         }
-                    }
+                    });
                 }
             }
-            "assume-default-permissions" => cfg.assume_default_permissions = c.string(v, "string"),
-            "platform" => cfg.platform = c.string(v, "string"),
-            "generated-files" => cfg.generated_files = c.string(v, "string"),
-            "fix" => {
-                cfg.fix = FixConfig::default();
-                if let Some(fs) = c.mapping(v, "jactionlint.FixConfig") {
-                    for (fk, fv) in fs {
-                        if c.key(fk).as_deref() == Some("rules") {
-                            cfg.fix.rules = c.strings(fv);
-                        }
-                    }
-                }
-            }
-            "update" => {
-                if null {
-                    cfg.update = UpdateConfig::default();
-                } else {
-                    UpdateConfig::decode(c, v, &mut cfg.update);
-                }
-            }
-            "shellcheck" => {
-                if null {
-                    cfg.shellcheck = ShellcheckConfig::default();
-                } else {
-                    ShellcheckConfig::decode(c, v, &mut cfg.shellcheck);
-                }
-            }
-            _ => {}
         }
+        "assume-default-permissions" => cfg.assume_default_permissions = c.string(v, "string"),
+        "platform" => cfg.platform = c.string(v, "string"),
+        "generated-files" => cfg.generated_files = c.string(v, "string"),
+        "fix" => {
+            cfg.fix = FixConfig::default();
+            if let Some(fs) = c.mapping(v, "jactionlint.FixConfig") {
+                for (fk, fv) in fs {
+                    if c.key(fk).as_deref() == Some("rules") {
+                        cfg.fix.rules = c.strings(fv);
+                    }
+                }
+            }
+        }
+        "update" => {
+            if null {
+                cfg.update = UpdateConfig::default();
+            } else {
+                UpdateConfig::decode(c, v, &mut cfg.update);
+            }
+        }
+        "shellcheck" => {
+            if null {
+                cfg.shellcheck = ShellcheckConfig::default();
+            } else {
+                ShellcheckConfig::decode(c, v, &mut cfg.shellcheck);
+            }
+        }
+        _ => {}
     }
 }
 
