@@ -285,14 +285,17 @@ const GIT_LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// `gitListedPaths`: the files that git knows in the working tree of the root: the tracked ones, and the untracked
 /// ones that are not ignored. A submodule is one path, its gitlink.
 fn git_listed_paths(root: &str, max: usize) -> GitListing {
-    git_listed_paths_until(root, max, Instant::now() + GIT_LIST_TIMEOUT)
+    git_listed_paths_within(root, max, GIT_LIST_TIMEOUT)
 }
 
-/// [`git_listed_paths`] with git killed at the deadline.
-fn git_listed_paths_until(root: &str, max: usize, deadline: Instant) -> GitListing {
+/// [`git_listed_paths`] with git killed once the limit has passed. The clock is std's, which `output_until` waits
+/// on, and it is read only when there is a repository to list: the playground (WebAssembly) has no git, and std's
+/// clock panics there.
+fn git_listed_paths_within(root: &str, max: usize, limit: Duration) -> GitListing {
     if std::fs::metadata(gopath::join(&[root, ".git"])).is_err() {
         return GitListing::Unavailable;
     }
+    let deadline = std::time::Instant::now() + limit;
     let mut cmd = git_read_command(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
     let out = match output_until(&mut cmd, deadline) {
         Ok(o) if o.status.success() => o.stdout,

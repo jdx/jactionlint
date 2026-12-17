@@ -285,7 +285,7 @@ fn git_listing_has_a_deadline() {
     // git ls-files asks the fsmonitor hook which files changed, and this one does not answer
     git(&["config", "core.fsmonitor", "sleep 20; false"]);
     let start = Instant::now();
-    let listing = git_listed_paths_until(dir.to_str().unwrap(), 100, start + Duration::from_millis(500));
+    let listing = git_listed_paths_within(dir.to_str().unwrap(), 100, Duration::from_millis(500));
     let elapsed = start.elapsed();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(matches!(listing, GitListing::Unavailable), "the listing is not unavailable");
