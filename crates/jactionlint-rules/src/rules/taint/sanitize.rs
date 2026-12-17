@@ -61,7 +61,8 @@ pub fn charset_safe(set: &str, for_path: bool) -> bool {
     set.chars().all(|r| safe_char(r, for_path))
 }
 
-fn safe_char(r: char, for_path: bool) -> bool {
+/// `safeChar`: one character that [`charset_safe`] accepts.
+pub fn safe_char(r: char, for_path: bool) -> bool {
     r.is_ascii_alphanumeric() || r == '_' || r == '-' || (!for_path && "./:+@,=".contains(r))
 }
 

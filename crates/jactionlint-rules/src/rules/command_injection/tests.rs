@@ -738,6 +738,36 @@ fn command_injection_github_script() {
             0,
         ),
         (
+            "validated with JavaScript escapes and the i flag",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[\\w.\\-]+$|^\\d+$/i.test(process.env.BODY)) throw new Error('bad');\nexecSync(`echo ${process.env.BODY}`);",
+            0,
+        ),
+        (
+            "a range of the pattern allows a semicolon",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[0-z]+$/.test(process.env.BODY)) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a match whose range allows a semicolon",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY;\nif (!b.match(/^[+-=]+$/)) throw new Error('bad');\nexecSync(`echo ${b}`);",
+            1,
+        ),
+        (
+            "the m flag anchors at each line",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/m.test(process.env.BODY)) throw new Error('bad');\nexecSync(`echo ${process.env.BODY}`);",
+            1,
+        ),
+        (
+            "an alternative that is not anchored at both ends",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+|x$/.test(process.env.BODY)) throw new Error('bad');\nexecSync(`echo ${process.env.BODY}`);",
+            1,
+        ),
+        (
+            "a pattern with any character",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^.+$/.test(process.env.BODY)) throw new Error('bad');\nexecSync(`echo ${process.env.BODY}`);",
+            1,
+        ),
+        (
             "validated through a constant",
             "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY;\nif (!/^[a-z0-9-]+$/.test(b)) throw new Error('bad');\nexecSync(`echo ${b}`);",
             0,

@@ -365,11 +365,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   export (`type=docker`, `type=local`, `type=tar`, `type=image` without `push=true`, a path) is not a publish. v2
   only looked at `push`, so `concurrency-limits` advised `cancel-in-progress: true` for a workflow that pushes an
   image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
-- **A check of a value in JavaScript must come before the call.** For `command-injection` in
-  `actions/github-script`, a test of the value with an anchored regular expression (`/^[a-z0-9-]+$/.test(x)`,
-  `x.match(/^...$/)`) holds back only the calls after it, and only when the script uses its result: a test that is
-  a statement of its own does not count. v2 took any such test anywhere in the script, so a check after the call,
-  or one whose result was thrown away, hid the call.
+- **A check of a value in JavaScript must come before the call.** For `command-injection` in `actions/github-script`, a
+  test of the value with an anchored regular expression (`/^[a-z0-9-]+$/.test(x)`, `x.match(/^...$/)`) holds back only
+  the calls after it, and only when the script uses its result: a test that is a statement of its own does not count. v2
+  took any such test anywhere in the script, so a check after the call, or one whose result was thrown away, hid the
+  call. The pattern must also allow only harmless characters, as a validating pattern of bash must: every alternative at
+  its top is anchored at both ends, and its classes, read with the escapes of JavaScript (`\d`, `\w`, `\-`), allow no
+  character outside letters, digits and `_-./:+@,=`, so `/^[0-z]+$/` (which allows `;`), `/^.+$/` and `/^a|b$/` do not
+  count. Nor does a pattern with the flag `m`, whose `^` and `$` match at each line, or `v`. v2 took any pattern that
+  started with `^` and ended with `$`.
 - **Variables of the environment in pwsh and cmd.** For `github-env`, a line of `pwsh`, `powershell` or `cmd` that
   writes `$env:NAME`, `${env:NAME}` or `%NAME%` to `$GITHUB_ENV` or `$GITHUB_PATH` is judged by the `env:` value of
   the variable, so one that holds an outsider's input (`${{ github.event.comment.body }}`) is reported whatever the

@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::rules::taint::run_exprs::{expr_close, expr_reads_untrusted_input};
+use crate::rules::taint::sanitize::{DEST_SHELL, safe_char, validating_regex};
 use crate::rules::taint::{Data, GoRe, go_regex, trim_space};
 
 // Classes of the bytes of a script.
@@ -628,15 +629,16 @@ impl JsScan<'_> {
         -1
     }
 
-    /// `collectValidated`: the sources that the script tests with an anchored regular expression, with where the first
-    /// test is. A test counts for the reads after it, whatever it does with the result, unless it is a statement of its
+    /// `collectValidated`: the sources that the script tests with an anchored regular expression that allows only
+    /// harmless characters (see [`js_validating_regex`]), with where the first test is. A test counts for the reads after it, whatever it does with the result, unless it is a statement of its
     /// own, whose result nothing uses: a script that checks its input is not reported.
     fn collect_validated(&mut self) {
         for (test, re) in [(true, &RE_JS_TEST_ANCHORED), (false, &RE_JS_MATCH_ANCHORED)] {
             let groups: Vec<(usize, usize, usize, usize)> = re
                 .captures_iter(&self.clean)
+                .filter(|m| js_validating_regex(&m[if test { 1 } else { 2 }], &m[if test { 2 } else { 3 }]))
                 .map(|m| {
-                    let (m0, g) = (m.get(0).unwrap(), m.get(1).unwrap());
+                    let (m0, g) = (m.get(0).unwrap(), m.get(if test { 3 } else { 1 }).unwrap());
                     (m0.start(), m0.end(), g.start(), g.end())
                 })
                 .collect();
@@ -1152,9 +1154,89 @@ const JS_PASS_METHODS: &[&str] = &[
     "repeat",
 ];
 
-static RE_JS_TEST_ANCHORED: GoRe = GoRe::new(|| go_regex(r"/\^[^/\n]*\$/[a-z]*\s*\.\s*test\s*\(\s*([^)]+?)\s*\)"));
+/// `jsValidatingRegex`: a JavaScript regular expression with the flags lets only a value of harmless characters
+/// pass, as [`validating_regex`] judges a pattern of bash: each alternative at the top is anchored at both ends and
+/// allows only such characters. The flag `m` lets `^` and `$` match at a line break, so `/^[a-z]+$/m` passes
+/// `a\n;id`, and `v` gives classes a syntax of their own; neither validates. A class is checked here with the escapes
+/// of JavaScript (`\d`, `\w`, `\-`) and the characters its ranges allow (`[0-z]` allows `;`), and handed on as a
+/// class of one harmless letter.
+fn js_validating_regex(pattern: &str, flags: &str) -> bool {
+    if flags.contains(['m', 'v']) {
+        return false;
+    }
+    let cs: Vec<char> = pattern.chars().collect();
+    let mut out = String::with_capacity(pattern.len());
+    let mut i = 0;
+    while i < cs.len() {
+        match cs[i] {
+            '\\' => {
+                out.extend(cs.get(i..i + 2).unwrap_or(&cs[i..]));
+                i += 2;
+            }
+            '[' => {
+                // the class ends at the first `]` that is not escaped; `[]` is an empty class
+                let mut j = i + 1;
+                while j < cs.len() && cs[j] != ']' {
+                    j += if cs[j] == '\\' { 2 } else { 1 };
+                }
+                if j >= cs.len() || !js_class_safe(&cs[i + 1..j]) {
+                    return false;
+                }
+                out.push_str("[a]");
+                i = j + 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    validating_regex(&out, DEST_SHELL)
+}
+
+/// `jsClassSafe`: the inside of a class of a JavaScript regular expression allows only harmless characters. A range
+/// allows every character between its ends, and an escape other than `\d`, `\w` or a punctuation mark is not known.
+fn js_class_safe(cs: &[char]) -> bool {
+    // a character, Some(None) for `\d` or `\w`, None for what is not known
+    fn atom(cs: &[char], i: &mut usize) -> Option<Option<char>> {
+        let c = cs[*i];
+        *i += 1;
+        if c != '\\' {
+            return Some(Some(c));
+        }
+        let e = *cs.get(*i)?;
+        *i += 1;
+        match e {
+            'd' | 'w' => Some(None),
+            e if e.is_ascii_punctuation() => Some(Some(e)),
+            _ => None,
+        }
+    }
+    if cs.is_empty() || cs[0] == '^' {
+        return false;
+    }
+    let mut i = 0;
+    while i < cs.len() {
+        let Some(lo) = atom(cs, &mut i) else { return false };
+        if i + 1 < cs.len() && cs[i] == '-' {
+            i += 1;
+            let Some(hi) = atom(cs, &mut i) else { return false };
+            let (Some(lo), Some(hi)) = (lo, hi) else { return false };
+            if lo > hi || !(lo..=hi).all(|r| safe_char(r, false)) {
+                return false;
+            }
+        } else if lo.is_some_and(|c| !safe_char(c, false)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A test with an anchored regular expression: group 1 is the pattern, 2 its flags and 3 what it tests.
+static RE_JS_TEST_ANCHORED: GoRe = GoRe::new(|| go_regex(r"/(\^[^/\n]*\$)/([a-z]*)\s*\.\s*test\s*\(\s*([^)]+?)\s*\)"));
+/// A match with an anchored regular expression: group 1 is what it tests, 2 the pattern and 3 its flags.
 static RE_JS_MATCH_ANCHORED: GoRe =
-    GoRe::new(|| go_regex(r#"([A-Za-z_$][A-Za-z0-9_$.\[\]'"]*)\s*\.\s*match(?:All)?\s*\(\s*/\^[^/\n]*\$/"#));
+    GoRe::new(|| go_regex(r#"([A-Za-z_$][A-Za-z0-9_$.\[\]'"]*)\s*\.\s*match(?:All)?\s*\(\s*/(\^[^/\n]*\$)/([a-z]*)"#));
 
 static RE_JS_CALL: GoRe =
     GoRe::new(|| go_regex(r"(?:([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*)?([A-Za-z_$][A-Za-z0-9_$]*)\s*\("));
