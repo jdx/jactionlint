@@ -14,10 +14,8 @@
 //! never reported. A `run:` script is never looked at: it is shell. The inputs which hold code (`script`, `command`,
 //! ...) are not looked at either, because the code may use `${...}` for itself.
 //!
-//! The fixes which insert text (`${ x }` and `{{ x }}`) need to know how the scalar is written (`yamlSiteIndex` of
-//! fix_scalar.go), which comes with the fixes in step 11: until then those findings have no fix, unless one of the
-//! reasons found before the scalar is looked at says why there is none. The fix of `$ {{`, which only removes text,
-//! is attached as in v2.
+//! The fixes which insert text (`${ x }` and `{{ x }}`) ask the sites of the source (`yamlSiteIndex` of fix_scalar.go)
+//! how the scalar is written, so that the text is inserted the way the scalar needs it.
 
 use std::sync::LazyLock;
 
@@ -424,18 +422,20 @@ impl RuleExpressionDelimiters {
         };
         let mut fix = Fix { description: description.to_string(), unsafe_: false, edits: Vec::new() };
         for ed in edits {
+            let (start, end) = (base + ed.start - from, base + ed.end - from);
+            let mut text = String::new();
             if !ed.text.is_empty() {
-                // TODO(step 11): `rule.src.sites().at(start)` and `site.Insert` of fix_scalar.go tell how the scalar
-                // is written and how the text is inserted in it ("the fix cannot tell how the scalar is written", "the
-                // scalar is written in a way that cannot hold the text of the fix (a flow collection)"). Until then the
-                // finding has no fix.
-                return FixOutcome::None;
+                let Some(site) = idx.sites().at(start) else {
+                    return FixOutcome::NoFix(delimiter_no_fix("the fix cannot tell how the scalar is written"));
+                };
+                let Some(t) = site.insert(ed.text) else {
+                    return FixOutcome::NoFix(delimiter_no_fix(
+                        "the scalar is written in a way that cannot hold the text of the fix (a flow collection)",
+                    ));
+                };
+                text = t;
             }
-            fix.edits.push(TextEdit {
-                start: base + ed.start - from,
-                end: base + ed.end - from,
-                new_text: String::new(),
-            });
+            fix.edits.push(TextEdit { start, end, new_text: text });
         }
         FixOutcome::Fix(fix)
     }

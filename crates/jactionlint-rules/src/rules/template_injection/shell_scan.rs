@@ -1,5 +1,5 @@
 //! Where a `${{ }}` placeholder sits in a POSIX shell script and how it is quoted (shell_scan.go), which the fixes of
-//! template-injection read (step 11).
+//! template-injection read ([`super::fix`]).
 
 use jactionlint_shell::runscript;
 

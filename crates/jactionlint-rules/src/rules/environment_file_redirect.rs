@@ -3,17 +3,16 @@
 //!
 //! - a redirect or `tee` to the bare word GITHUB_OUTPUT, GITHUB_ENV, GITHUB_PATH, GITHUB_STEP_SUMMARY or GITHUB_STATE
 //!   (`echo "a=b" >> GITHUB_OUTPUT`). The word is a file name, not the variable, so the shell writes a file of that
-//!   name in the working directory and the runner never sees it.
+//!   name in the working directory and the runner never sees it. The fix writes `"$GITHUB_OUTPUT"`.
 //! - a `>` (or `tee` without `-a`) to the file of one of them after the same script has already written to it: `>`
 //!   truncates the file, so what the script wrote before is lost. Each step gets new files, so a lone `>` is harmless
-//!   and is not reported.
+//!   and is not reported. The fix (unsafe, because the reset may be meant) writes `>>`.
 //!
 //! PowerShell (`$env:GITHUB_OUTPUT`) and cmd (`%GITHUB_OUTPUT%`) scripts are not analyzed.
-//!
-//! v2 attaches fixes to both findings (`$` in front of the bare word, `>>` for the `>`); they wait for step 11.
 
 use std::collections::HashSet;
 
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_shell::runscript::Redirect;
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 
@@ -21,6 +20,7 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::quote;
 use crate::support::run_context::{AnalyzedRun, RunContext};
+use crate::support::source::SourceIndex;
 
 const ID: &str = "environment-file-redirect";
 
@@ -35,16 +35,24 @@ fn is_runner_file(name: &str) -> bool {
 pub struct RuleEnvironmentFileRedirect {
     base: RuleBase,
     ctx: RunContext,
+    src: Option<SourceIndex>,
+}
+
+fn no_fix(reason: &str) -> Option<NoFix> {
+    Some(NoFix { code: NoFixCode::UnsupportedShape, reason: reason.to_string(), option: String::new() })
 }
 
 impl RuleEnvironmentFileRedirect {
-    pub fn new() -> RuleEnvironmentFileRedirect {
+    /// `NewRuleEnvironmentFileRedirect`. The source of the file lets the rule attach fixes to its findings. It can be
+    /// `None`.
+    pub fn new(src: Option<&[u8]>) -> RuleEnvironmentFileRedirect {
         RuleEnvironmentFileRedirect {
             base: RuleBase::new(
                 ID,
                 "Checks for writes to GITHUB_OUTPUT and the other environment files that lose the data at \"run:\"",
             ),
             ctx: RunContext::default(),
+            src: src.map(SourceIndex::new),
         }
     }
 
@@ -53,6 +61,7 @@ impl RuleEnvironmentFileRedirect {
         let target = r.target.as_ref().expect("the caller checks the target");
         let name = &target.value;
         let (start, end) = (a.pos(target.loc.offset), a.pos(target.loc.end));
+        let (fix, why) = self.bare_word_fix(a, target);
         let e = self.base.error_id_at(
             ID,
             start,
@@ -64,8 +73,35 @@ impl RuleEnvironmentFileRedirect {
         );
         e.end_line = end.line;
         e.end_column = end.col;
-        // TODO(step 11): the fix adds the `$` in front of the name (inside the quotes when the word is double quoted),
-        // with a NoFix when the word is quoted otherwise or its place in the file is not exact
+        e.fix = fix;
+        e.no_fix = why;
+    }
+
+    /// The fix of [`Self::bare_word`], which adds the `$` in front of the name, inside the quotes when the word is double
+    /// quoted, or the reason why there is none.
+    fn bare_word_fix(
+        &self,
+        a: &AnalyzedRun<'_>,
+        w: &jactionlint_shell::runscript::Word,
+    ) -> (Option<Fix>, Option<NoFix>) {
+        let name = &w.value;
+        if w.raw != *name && w.raw != format!("\"{name}\"") {
+            return (None, no_fix("the name is quoted in a way the fix does not edit, add the $ by hand"));
+        }
+        let prefix = usize::from(w.raw != *name);
+        let p = a.with_origin(|s, o| s.position(o, w.loc.offset + prefix));
+        let not_exact = || (None, no_fix("the position of the name in the file is not exact, add the $ by hand"));
+        let Some(src) = self.src.as_ref().filter(|_| p.exact) else { return not_exact() };
+        let Some(off) = src.offset(p.line, p.col).filter(|&off| src.matches(off, name)) else { return not_exact() };
+        let Some(dollar) = src.sites().at(off).and_then(|site| site.insert("$")) else {
+            return (None, no_fix("the scalar cannot hold the text of the fix, add the $ by hand"));
+        };
+        let fix = Fix {
+            description: format!("Write ${name}"),
+            unsafe_: false,
+            edits: vec![TextEdit { start: off, end: off, new_text: dollar }],
+        };
+        (Some(fix), None)
     }
 
     /// `truncation`: reports a `>` to a file which the script has written to before.
@@ -76,6 +112,7 @@ impl RuleEnvironmentFileRedirect {
         };
         let op = if r.tee { "`tee` without `-a`" } else { "`>`" };
         let append = if r.tee { "`tee -a`" } else { "`>>`" };
+        let fix = self.truncation_fix(a, r);
         let e = self.base.error_id_at(
             ID,
             start,
@@ -85,13 +122,37 @@ impl RuleEnvironmentFileRedirect {
         );
         e.end_line = end.line;
         e.end_column = end.col;
-        // TODO(step 11): an unsafe fix turns a plain `>` of the script into `>>`; anything else gets a NoFix
+        match fix {
+            Some(f) => e.fix = Some(f),
+            None => {
+                e.no_fix = no_fix(
+                    "the redirect is not a plain `>` that the fix can edit exactly, append with `>>` (or `tee -a`) by hand",
+                )
+            }
+        }
     }
-}
 
-impl Default for RuleEnvironmentFileRedirect {
-    fn default() -> RuleEnvironmentFileRedirect {
-        RuleEnvironmentFileRedirect::new()
+    /// The fix of [`Self::truncation`], which turns a plain `>` of the script into `>>`. Only a plain `>` of the script
+    /// is edited; anything else is appended to by hand.
+    fn truncation_fix(&self, a: &AnalyzedRun<'_>, r: &Redirect) -> Option<Fix> {
+        if r.tee || r.op != ">" || !r.fd.is_empty() {
+            return None;
+        }
+        let src = self.src.as_ref()?;
+        let p = a.with_origin(|s, o| s.position(o, r.loc.offset));
+        if !p.exact {
+            return None;
+        }
+        let off = src.offset(p.line, p.col)?;
+        if !src.matches(off, ">") || [">>", ">|", ">&"].iter().any(|t| src.matches(off, t)) {
+            return None;
+        }
+        // the reset may be meant, so the fix is not applied unless it is asked for
+        Some(Fix {
+            description: "Append with >>".to_string(),
+            unsafe_: true,
+            edits: vec![TextEdit { start: off, end: off + 1, new_text: ">>".to_string() }],
+        })
     }
 }
 
@@ -183,7 +244,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &[ID],
     action: ActionScope::Applies,
     action_except: &[],
-    new: |_env| vec![Box::new(RuleEnvironmentFileRedirect::new())],
+    new: |env| vec![Box::new(RuleEnvironmentFileRedirect::new(Some(env.src)))],
 };
 
 #[cfg(test)]

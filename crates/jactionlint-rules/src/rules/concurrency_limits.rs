@@ -1,15 +1,13 @@
 //! The port of rule_concurrency_limits.go: workflows without a concurrency limit. By default GitHub runs every
 //! instance of a workflow at once even when a newer run supersedes the older ones, which wastes runner minutes and
 //! can race on artifacts.
-//!
-//! The fix that adds the block (`fixConcurrencyLimits`) edits the source with the `srcDoc` of fix_source.go, which
-//! comes with the fixes (step 11). Until then a finding which v2 can fix has neither a fix nor a reason why not.
 
 use std::sync::LazyLock;
 
 use jactionlint_core::gofmt::go_to_lower;
-use jactionlint_core::{NoFix, NoFixCode};
+use jactionlint_core::{Fix, NoFix, NoFixCode};
 use jactionlint_expr::ExprNode;
+use jactionlint_fix::source::SrcDoc;
 use jactionlint_workflow::ast::{Event, Pos, Str, Workflow, go_space};
 use regex::bytes::Regex;
 
@@ -311,41 +309,81 @@ fn started_by_pull_request(w: &Workflow) -> bool {
 static ANCHOR_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[^#\n]*(?:[:-][ \t]+[&*][A-Za-z0-9_-]+|<<[ \t]*:)").unwrap());
 
-/// The reason of `fixConcurrencyLimits` when it has no fix, as far as it is known without the `srcDoc` of the fixes
-/// (step 11). It is `None` for a workflow with another trigger than the events of a pull request, which is advice
-/// only, and for one which v2 may fix.
-fn no_fix_concurrency_limits(w: &Workflow) -> Option<NoFix> {
+/// `fixConcurrencyLimits`: the fix which adds a top-level "concurrency:" that cancels the superseded runs of the same
+/// pull request. It is a safe fix, so it is offered only where cancelling cannot hurt:
+///
+/// - every trigger is an event of a pull request, so there is no push, tag, release or manual run to cancel;
+/// - no job releases or deploys anything (an environment, a publish or deploy command or action);
+/// - no job has a "concurrency:" of its own;
+/// - the file is written in a shape the edit understands: no anchors or aliases, and the "on:" entry is a block the
+///   parser and the helpers agree on.
+///
+/// When there is no fix for a workflow of pull requests the second result says why. A workflow with another trigger
+/// is advice only: both results are `None`.
+fn fix_concurrency_limits(w: &Workflow) -> (Option<Fix>, Option<NoFix>) {
     let shape = || {
-        NoFix {
-        code: NoFixCode::UnsupportedShape,
-        reason: "the workflow is not written in a way the fix can edit exactly (anchors, aliases or an \"on:\" it does not understand), add the top-level \"concurrency:\" by hand".to_string(),
-        option: String::new(),
-    }
+        Some(NoFix {
+            code: NoFixCode::UnsupportedShape,
+            reason: "the workflow is not written in a way the fix can edit exactly (anchors, aliases or an \"on:\" it does not understand), add the top-level \"concurrency:\" by hand".to_string(),
+            option: String::new(),
+        })
     };
     let on = w.on.as_deref().unwrap_or_default();
     if on.is_empty() {
-        return Some(shape());
+        return (None, shape());
     }
     if on.iter().any(|e| !PULL_REQUEST_EVENTS.contains(&e.event_name())) {
         // Advice only: the fix is made for pull requests, and whether a push, a tag or a manual run may cancel the
         // older ones is a decision the rule leaves to the person
-        return None;
+        return (None, None);
     }
     let sc = Scenario { event: "pull_request".to_string(), ..Default::default() };
     for j in w.jobs.iter().flat_map(|m| m.values()) {
         if j.concurrency.is_some() || release_signal(j, &sc).is_some() {
-            return Some(NoFix {
-                code: NoFixCode::NeedsJudgment,
-                reason: "a job has a \"concurrency:\" of its own or releases or deploys something, so cancelling superseded runs is a decision. choose the group and cancel-in-progress by hand".to_string(),
-                option: String::new(),
-            });
+            return (
+                None,
+                Some(NoFix {
+                    code: NoFixCode::NeedsJudgment,
+                    reason: "a job has a \"concurrency:\" of its own or releases or deploys something, so cancelling superseded runs is a decision. choose the group and cancel-in-progress by hand".to_string(),
+                    option: String::new(),
+                }),
+            );
         }
     }
-    if ANCHOR_RE.is_match(w.source.as_bytes()) {
-        return Some(shape());
+    let src = w.source.as_bytes();
+    let Some(d) = SrcDoc::new(src) else { return (None, shape()) };
+    if ANCHOR_RE.is_match(src) {
+        return (None, shape());
     }
-    // TODO(step 11): the rest of fixConcurrencyLimits, which edits the source with srcDoc
-    None
+    if d.top_level_key("concurrency").is_some() {
+        return (None, shape()); // the parser did not see it, so the shape is not understood
+    }
+    let Some((line, indent, inline)) = d.top_level_key("on").or_else(|| d.top_level_key("\"on\"")) else {
+        return (None, shape());
+    };
+    if inline.starts_with('&') || inline.starts_with('*') {
+        return (None, shape());
+    }
+    let Some(end) = d.entry_end(line, indent, &inline) else { return (None, shape()) };
+    if (inline.starts_with('{') || inline.starts_with('[')) && end != line {
+        return (None, shape()); // a flow collection over several lines
+    }
+    let pad = " ".repeat(indent);
+    let unit = " ".repeat(d.indent_unit());
+    let lines = [
+        String::new(), // a blank line separates the block from "on:"
+        format!("{pad}concurrency:"),
+        format!("{pad}{unit}group: {}", caller_aware_group(w, "")),
+        format!("{pad}{unit}cancel-in-progress: true"),
+    ];
+    (
+        Some(Fix {
+            description: "Add concurrency that cancels superseded runs of the same pull request".to_string(),
+            unsafe_: false,
+            edits: vec![d.insert_after_line(end, &lines)],
+        }),
+        None,
+    )
 }
 
 static ON_KEY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(?:on|"on"|'on')[ \t]*:"#).unwrap());
@@ -424,8 +462,9 @@ impl Pass for RuleConcurrencyLimits {
         if calls_reusable_workflow(n) {
             msg += ". the workflow has jobs that call reusable workflows, and inside a called workflow \"github.workflow\" is the name of the caller, so a group that the caller and the called workflow both build from \"${{ github.workflow }}\" is the same one and the called workflow is cancelled at once. give the group of the caller its own part, such as \"-caller\", so that it never equals the group of a called workflow";
         }
-        self.base.report_id(ID, pos, msg);
-        if let Some(why) = no_fix_concurrency_limits(n) {
+        let (fix, why) = fix_concurrency_limits(n);
+        self.base.report_with_fix(ID, pos, msg, fix);
+        if let Some(why) = why {
             self.base.no_fix_last(why);
         }
         Ok(())

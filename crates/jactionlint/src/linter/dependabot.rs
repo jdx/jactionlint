@@ -108,9 +108,8 @@ impl Linter {
         Ok(self.finish_check(path, content, all, cfg, bl, start, false, Some(&ic)))
     }
 
-    /// `checkActionsLock`: the findings of the Actions lock file.
-    ///
-    /// TODO(step 11): the fixes which prune the stale entries, attached after the ignores (`attachPruneFixes`).
+    /// `checkActionsLock`: the findings of the Actions lock file. The fixes which prune the stale entries are attached
+    /// after the ignores (`attachPruneFixes`): an entry whose finding an ignore dropped stays.
     pub(super) fn check_actions_lock(
         &self,
         path: &str,
@@ -121,7 +120,7 @@ impl Linter {
         start: Instant,
     ) -> Result<Vec<Error>, String> {
         let graph = project.map(|p| self.call_graph_of(p));
-        let errs = jactionlint_rules::rules::actions_lock::check_lock_file(
+        let (errs, prunes) = jactionlint_rules::rules::actions_lock::check_lock_file(
             path,
             content,
             project.map(|p| p.root_dir()),
@@ -131,7 +130,9 @@ impl Linter {
         )?;
         self.log(&format!("Found {} errors in {} ms for {path}", errs.len(), start.elapsed().as_millis()));
         let ic = IgnoreContext { project: project.cloned(), scopes: None, skipped: BTreeSet::new(), finding: None };
-        Ok(self.finish_check(path, content, errs, cfg, bl, start, false, Some(&ic)))
+        let mut out = self.finish_check(path, content, errs, cfg, bl, start, false, Some(&ic));
+        prunes.attach(&mut out);
+        Ok(out)
     }
 }
 

@@ -328,7 +328,8 @@ fn command(root: &str, args: &[&str]) -> (i32, String) {
     let (out, _) = Output::buffer();
     let (err, eb) = Output::buffer();
     let mut stdin = std::io::empty();
-    let mut cmd = Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: root.to_string() };
+    let mut cmd =
+        Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: root.to_string(), on_rules_created: None };
     let mut a = vec!["jactionlint".to_string()];
     a.extend(args.iter().map(|s| s.to_string()));
     let code = cmd.main(&a);

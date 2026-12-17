@@ -17,10 +17,15 @@
 //! command of the list below, or with an assignment after a command that takes no assignments (`echo a` then `x=1`).
 //! A blank line of the scalar is a real line break in the value, so lines that are separated by one are not looked
 //! at.
+//!
+//! The fix writes the scalar as a literal block (`run: |`) with one line of the scalar on each line. It is offered
+//! only when that is exact: the scalar is the plain value of a `run:` key written on the line of the key, there is no
+//! blank line, no comment and no escape in it, and nothing follows it on its last line.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use jactionlint_core::{Error, Fix, NoFix, NoFixCode, TextEdit};
 use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, go_space};
 use jactionlint_workflow::scalar_map::{byte_col_of, trim_cr};
 use regex::Regex;
@@ -41,7 +46,8 @@ pub struct RuleMultilinePlainRun {
 }
 
 impl RuleMultilinePlainRun {
-    /// The source of the file gives the column of the finding (and, in v2, the fix). It can be empty.
+    /// The source of the file gives the column of the finding and lets the rule attach fixes to its findings. It can
+    /// be empty.
     pub fn new(src: &[u8]) -> RuleMultilinePlainRun {
         RuleMultilinePlainRun {
             base: RuleBase::new(
@@ -95,8 +101,13 @@ struct FoldedScalar {
     texts: Vec<String>,
     /// For each text, the index of its line in `lines`.
     text_line: Vec<usize>,
-    /// The line of the file of the first line of the scalar.
+    /// The lines of the file of the first and the last line of the scalar.
     start_line: usize,
+    end_line: usize,
+    /// The byte offset in the first line where the scalar starts (at the quote of a quoted one), and the byte offset
+    /// in the last line right after its last character (before the closing quote of a quoted one).
+    start_col: usize,
+    end_col: usize,
 }
 
 /// `foldedScalarOf`: the lines of the string when it is a plain or quoted scalar of the file written over several
@@ -115,7 +126,7 @@ fn folded_scalar_of(s: &Str) -> Option<FoldedScalar> {
     if start >= first.len() {
         return None;
     }
-    let mut f = FoldedScalar { start_line: s.pos.line, ..Default::default() };
+    let mut f = FoldedScalar { start_line: s.pos.line, start_col: start, ..Default::default() };
     match first.as_bytes()[start] {
         b'|' | b'>' => return None,
         c @ (b'"' | b'\'') => f.style = c,
@@ -125,6 +136,7 @@ fn folded_scalar_of(s: &Str) -> Option<FoldedScalar> {
     if end_line <= s.pos.line || end_line > lines.len() {
         return None;
     }
+    f.end_line = end_line;
     for l in s.pos.line..=end_line {
         let text = trim_cr(&lines[l - 1]);
         let mut from = 0;
@@ -147,6 +159,7 @@ fn folded_scalar_of(s: &Str) -> Option<FoldedScalar> {
         let part = String::from_utf8_lossy(&text.as_bytes()[from..to]);
         f.lines.push(part.trim_matches(go_space).to_string());
     }
+    f.end_col = end_col;
     let n = f.lines.len();
     for (i, l) in f.lines.iter().enumerate() {
         if l.is_empty() && f.style != 0 && (i == 0 || i == n - 1) {
@@ -294,6 +307,147 @@ fn opens_more(text: &str) -> bool {
     single || double || backtick || depth > 0
 }
 
+/// `keyPrefix`: the text in front of the value of a `run:` key written on one line: the indentation, an optional `- `
+/// of a sequence item and the key.
+static KEY_PREFIX: LazyLock<regex::bytes::Regex> =
+    LazyLock::new(|| regex::bytes::Regex::new(r"^( *)(- +)?run:( +)$").unwrap());
+
+/// `fix` of `RuleMultilinePlainRun`: attaches the fix which writes the scalar as a literal block, or the reason why
+/// there is none.
+fn attach_fix(x: &SourceIndex, e: &mut Error, f: &FoldedScalar) {
+    let mut no = |why: &str| {
+        e.no_fix = Some(NoFix { code: NoFixCode::UnsupportedShape, reason: why.to_string(), option: String::new() })
+    };
+    if !x.valid {
+        return;
+    }
+    if f.end_line > x.line_starts.len() {
+        no(
+            "the position of the script in the file is unknown, add `|` after `run:` and put each command on its own line by hand",
+        );
+        return;
+    }
+    let first = &x.src[x.line_starts[f.start_line - 1]..x.line_end(f.start_line)];
+    if f.start_col > first.len() {
+        return;
+    }
+    let Some(m) = KEY_PREFIX.captures(&first[..f.start_col]) else {
+        no(
+            "the script does not start on the line of the `run:` key, add `|` after `run:` and put each command on its own line by hand",
+        );
+        return;
+    };
+    let last = &x.src[x.line_starts[f.end_line - 1]..x.line_end(f.end_line)];
+    let mut end = f.end_col;
+    if f.style != 0 {
+        if end >= last.len() || last[end] != f.style {
+            no("the end of the quoted script is not where the fix expects it, add `|` by hand");
+            return;
+        }
+        end += 1;
+    }
+    if !String::from_utf8_lossy(&last[end..]).trim_matches(go_space).is_empty() {
+        no(
+            "a comment follows the script, so the fix would move it into the script. add `|` after `run:` and put each command on its own line by hand",
+        );
+        return;
+    }
+    if f.texts.iter().any(String::is_empty) {
+        no("the script has a blank line, which YAML keeps as a line break, so the fix is not exact. add `|` by hand");
+        return;
+    }
+    if !fixable_lines(&f.texts) {
+        no(
+            "the fix is offered only when every line is a complete command that starts with a well-known command (no assignment, operator, open quote or bracket, heredoc or backslash), and this script is not like that. add `|` after `run:` and put each command on its own line by hand",
+        );
+        return;
+    }
+    let mut body = Vec::with_capacity(f.texts.len());
+    for l in &f.texts {
+        if l.is_empty() {
+            no(
+                "the script has a blank line, which YAML keeps as a line break, so the fix is not exact. add `|` by hand",
+            );
+            return;
+        }
+        if f.style == b'"' && l.contains('\\') {
+            no(
+                "the quoted script has an escape, so the fix is not exact. add `|` after `run:` and put each command on its own line by hand",
+            );
+            return;
+        }
+        if l.contains(" #") || l.starts_with('#') {
+            no(
+                "the script has a `#`, which is a comment in the shell but could be one in YAML too, so the fix is not exact. add `|` by hand",
+            );
+            return;
+        }
+        body.push(if f.style == b'\'' { l.replace("''", "'") } else { l.clone() });
+    }
+    let nl = x.newline();
+    let width = m.get(1).map_or(0, |g| g.len()) + m.get(2).map_or(0, |g| g.len()) + 2;
+    let indent = " ".repeat(width);
+    let mut text = String::from("|");
+    for l in &body {
+        text.push_str(nl);
+        text.push_str(&indent);
+        text.push_str(l);
+    }
+    let start = x.line_starts[f.start_line - 1] + f.start_col;
+    let stop = x.line_starts[f.end_line - 1] + end;
+    e.fix = Some(Fix {
+        description: "Write the script as a block scalar".to_string(),
+        unsafe_: false,
+        edits: vec![TextEdit { start, end: stop, new_text: text }],
+    });
+}
+
+/// `fixWords`: the closed list of commands that a line must start with for the fix to rewrite the lines: well-known
+/// commands which are not assignments, keywords, wrappers, launchers or shells, so each line is a plain command of its
+/// own.
+static FIX_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    word_set(
+        "echo cd mkdir rm cp mv cat ls chmod chown touch ln tar unzip zip curl wget npm npx yarn pnpm bun pip pip3 pipx uv poetry make cmake cargo rustup go git gh apt apt-get dpkg brew choco dotnet mvn gradle ./gradlew pytest tox nox flake8 black ruff mypy rsync scp sleep printf pwd mkdocs sphinx-build",
+    )
+});
+
+/// `fixableLines`: the lines are in the narrow shape the fix rewrites: every line starts with a command of
+/// [`FIX_WORDS`], ends complete (no backslash, operator or keyword at its end, no quote, bracket, backtick or `$(` left
+/// open), has no heredoc, and each one is a command of its own. When in doubt it is false.
+fn fixable_lines(lines: &[String]) -> bool {
+    if !every_line_starts_a_command(lines) {
+        return false;
+    }
+    lines.iter().all(|l| {
+        let w = first_word(l);
+        FIX_WORDS.contains(w)
+            && !ASSIGNMENT_RE.is_match(w)
+            && !l.contains("<<")
+            && !opens_more(l)
+            && !CONTINUATION_END.iter().any(|end| l.ends_with(end))
+            && !l.split_whitespace().last().is_some_and(|w| CONTINUATION_WORDS.contains(w))
+    })
+}
+
+/// `everyLineStartsACommand`: each line after the first one is a command of its own, so that writing the lines one
+/// below the other keeps what each line does. A script where some lines continue the command before them (`make test`
+/// then `CC=gcc`) and others do not cannot be rewritten without a guess.
+fn every_line_starts_a_command(lines: &[String]) -> bool {
+    if lines.len() < 2 {
+        return false;
+    }
+    let mut cmd = effective_word(&lines[0]);
+    let mut text = lines[0].as_str();
+    for l in &lines[1..] {
+        if !is_new_command(cmd, text, first_word(l)) {
+            return false;
+        }
+        cmd = effective_word(l);
+        text = l;
+    }
+    true
+}
+
 impl Default for RuleMultilinePlainRun {
     fn default() -> RuleMultilinePlainRun {
         RuleMultilinePlainRun::new(&[])
@@ -340,9 +494,9 @@ impl Pass for RuleMultilinePlainRun {
         let e = self.base.error_id_at(ID, Pos::new(line, col), folded_message(&f, shown));
         e.end_line = end.line;
         e.end_column = end.col;
-        // TODO(step 11): v2 attaches the fix which writes the scalar as a literal block (`run: |`) with one line of
-        // the scalar on each line when that is exact, and else a NoFix which says why (`RuleMultilinePlainRun.fix`,
-        // with `fixableLines` and `everyLineStartsACommand`).
+        if let Some(x) = &self.src {
+            attach_fix(x, e, &f);
+        }
         Ok(())
     }
 }

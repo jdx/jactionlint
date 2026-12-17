@@ -2,11 +2,8 @@
 //! (`lockScope`, `workflowLock`). The rule `actions-lock` holds the workflows of a repository which has the Actions
 //! lock file of GitHub, `.github/workflows/actions.lock`, to it: every action of a workflow which the lock file lists
 //! must be listed for it. The checks of the lock file itself ([`check_lock_file`]) run when the linter lints that
-//! file.
-//!
-//! TODO(step 11): the fixes which prune the stale entries (`attachPruneFixes` and the lock editor of
-//! actions_lock_fix.go). The findings are reported; v2 attaches the fixes, or a reason for having none, after the
-//! ignores.
+//! file. The fixes which prune the stale entries (actions_lock_fix.go) are in the module `fix`: the linter attaches
+//! them after the ignores ([`LockPrunes::attach`]).
 //! With --online, `checkOnline` (the rule `actions-lock-drift`) compares the pins of the lock file with GitHub.
 
 use std::collections::{HashMap, HashSet};
@@ -29,6 +26,8 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleEnv, RuleFactory};
 use crate::support::github::{valid_github_owner, valid_github_repo};
 use crate::support::helpers::rule_enabled;
 use crate::support::popular::comment_version;
+use fix::LockPrune;
+pub use fix::{LockPrunes, lock_no_fix_shape};
 use jactionlint_github::OnlineSession;
 use jactionlint_github::session::{CommitOrigin, DEFAULT_IMPOSTOR_MAX_BRANCHES, short_sha};
 
@@ -321,14 +320,19 @@ struct LockFileChecks<'a> {
     /// The root of the repository, if the file is in one (`project`).
     root: Option<&'a str>,
     graph: Option<&'a CallGraph>,
+    /// The findings of the entries which nothing uses. They get their fixes once the ignores have dropped what they
+    /// drop: a fix must not delete an entry whose finding was ignored.
+    prunes: Vec<LockPrune>,
+    /// What a workflow which stays uses was not read: a fix then keeps the dependencies, which that workflow may use.
+    unknown_usage: bool,
 }
 
 /// The online session of the linter for the lock file, asked for only when actions-lock-drift runs: `None` without
 /// the online checks, an error when they cannot run.
 pub type OnlineOf<'a> = &'a dyn Fn() -> Result<Option<Arc<OnlineSession>>, String>;
 
-/// `checkActionsLock` without the fixes: the findings of the lock file at the path with the content. The linter adds
-/// what every file gets.
+/// `checkActionsLock`: the findings of the lock file at the path with the content, and those of the entries which
+/// nothing uses, whose fixes the linter attaches after it added what every file gets (the ignores).
 pub fn check_lock_file(
     path: &str,
     content: &[u8],
@@ -336,12 +340,14 @@ pub fn check_lock_file(
     graph: Option<&CallGraph>,
     cfg: Option<&Arc<Config>>,
     online: OnlineOf<'_>,
-) -> Result<Vec<Error>, String> {
+) -> Result<(Vec<Error>, LockPrunes), String> {
     let mut c = LockFileChecks {
         base: RuleBase::new(ID, "Checks the Actions lock file"),
         lock: ActionsLock::parse_content(path, content),
         root,
         graph,
+        prunes: Vec::new(),
+        unknown_usage: false,
     };
     if let Some(cfg) = cfg {
         c.base.set_config(cfg.clone());
@@ -355,7 +361,8 @@ pub fn check_lock_file(
     {
         c.check_online(&sess);
     }
-    Ok(c.base.take_errs())
+    let errs = c.base.take_errs();
+    Ok((errs, LockPrunes::new(c.lock, content, c.prunes, !c.unknown_usage)))
 }
 
 /// `reFullVersion`: a version with all three numbers, v4.2.1, which names one release for good.
@@ -460,6 +467,23 @@ impl LockFileChecks<'_> {
         if let Some(why) = why {
             self.base.no_fix_last(why);
         }
+    }
+
+    /// A finding of an entry which nothing uses (`reportFix` without a fix and a reason, and its `lockPrune`), whose
+    /// fix the linter attaches after the ignores.
+    fn report_prune(&mut self, line: usize, col: usize, msg: String, entry: impl FnOnce(&mut LockPrune)) {
+        let mut p = LockPrune {
+            line: line.max(1),
+            col: col.max(1),
+            message: msg.clone(),
+            desc: String::new(),
+            workflows: Vec::new(),
+            pins: Vec::new(),
+            deps: Vec::new(),
+        };
+        entry(&mut p);
+        self.report_fix(None, line, col, msg);
+        self.prunes.push(p);
     }
 
     fn run(&mut self) {
@@ -727,9 +751,10 @@ impl LockFileChecks<'_> {
             }
         }
         let workflows = self.lock.workflows.clone();
-        for w in &workflows {
+        for (wi, w) in workflows.iter().enumerate() {
             if !check_lock_workflow_path(&w.key).is_empty() {
                 all_known = false;
+                self.unknown_usage = true;
                 continue;
             }
             let Some(usage) = self.workflow_usage(root, &w.key) else {
@@ -737,8 +762,10 @@ impl LockFileChecks<'_> {
                     "the workflow {} does not exist, so its entry is stale. run `gh actions-lock` to prune it",
                     go_quote(&w.key)
                 );
-                // TODO(step 11): the fix which removes the entry (`lockPrune`)
-                self.report_fix(None, w.line, w.col, m);
+                self.report_prune(w.line, w.col, m, |p| {
+                    p.desc = format!("Remove the entry of the workflow {}, which does not exist", w.key);
+                    p.workflows = vec![wi];
+                });
                 all_known = false; // The dependencies it left are pruned with it: they are not reported one by one
                 continue;
             };
@@ -747,9 +774,10 @@ impl LockFileChecks<'_> {
             }
             if !usage.complete {
                 all_known = false;
+                self.unknown_usage = true;
                 continue;
             }
-            for p in &w.pins {
+            for (i, p) in w.pins.iter().enumerate() {
                 if usage.keys.contains(&p.key) {
                     continue;
                 }
@@ -767,8 +795,10 @@ impl LockFileChecks<'_> {
                     go_quote(&p.raw),
                     go_quote(&w.key)
                 );
-                // TODO(step 11): the fix which removes the pin (`lockPrune`)
-                self.report_fix(None, p.line, p.col, m);
+                self.report_prune(p.line, p.col, m, |x| {
+                    x.desc = format!("Remove {} from the actions of {}", p.raw, w.key);
+                    x.pins = vec![(wi, i)];
+                });
             }
         }
         if !all_known {
@@ -781,8 +811,10 @@ impl LockFileChecks<'_> {
                     "dependency {} is not used by any workflow. run `gh actions-lock` to prune it",
                     go_quote(&d.pin.raw)
                 );
-                // TODO(step 11): the fix which removes the dependency (`lockPrune`)
-                self.report_fix(None, d.line, d.col, m);
+                self.report_prune(d.line, d.col, m, |p| {
+                    p.desc = format!("Remove the dependency {}, which no workflow uses", d.pin.raw);
+                    p.deps = vec![d.pin.key.clone()];
+                });
             }
         }
     }
@@ -797,6 +829,8 @@ fn action_reads_clean(g: &CallGraph, dir: &str) -> bool {
         Err(_) => false,
     }
 }
+
+mod fix;
 
 #[cfg(test)]
 mod tests;

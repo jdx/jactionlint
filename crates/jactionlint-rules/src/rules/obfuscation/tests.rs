@@ -3,7 +3,7 @@
 use jactionlint_expr::{ExprLexer, ExprNode, ExprParser};
 
 use super::*;
-use crate::rules::triggers_test::{apply, config, lint};
+use crate::rules::triggers_test::{config, lint};
 
 fn parse(expr: &str) -> ExprNode {
     let src = format!("{expr}}}}}");
@@ -46,15 +46,23 @@ fn obfuscated_uses_path_cases() {
     }
 }
 
-// TestObfuscationUsesFix, without applyFixes of the fix engine (step 11): the edits of the unsafe fixes.
+/// `TestObfuscationUsesFix`: the fixes are unsafe, so the safe mode applies none; the unsafe mode fixes both paths and
+/// the result is not reported.
 #[test]
 fn uses_fix() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
     let src = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout/a/../b@v4\n      - uses: \"./.github/./actions/x\"\n";
-    let errs = lint(&[&FACTORY], Some(config("rules:\n  obfuscation: warn\n")), src);
+    let cfg = || Some(config("rules:\n  obfuscation: warn\n"));
+    let errs = lint(&[&FACTORY], cfg(), src);
     assert_eq!(errs.len(), 2, "{errs:?}");
     assert!(errs.iter().all(|e| e.fix.as_ref().is_some_and(|f| f.unsafe_)));
+    assert_eq!(apply_fixes(src.as_bytes(), &errs, FixMode::Safe), (src.as_bytes().to_vec(), 0), "the fix is unsafe");
+    let (out, n) = apply_fixes(src.as_bytes(), &errs, FixMode::Unsafe);
+    let got = String::from_utf8(out).unwrap();
     let want = "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout/b@v4\n      - uses: \"./.github/actions/x\"\n";
-    assert_eq!(apply(src, &errs), want);
+    assert_eq!((n, got.as_str()), (2, want));
+    let rest = lint(&[&FACTORY], cfg(), &got);
+    assert!(rest.is_empty(), "still reported: {rest:?}");
     assert_eq!(
         errs[0].message,
         "path of \"actions/checkout/a/../b@v4\" has redundant or empty segments (\"//\", \".\" or \"..\"). write it as \"actions/checkout/b@v4\""

@@ -1,6 +1,6 @@
 //! The tests of rule_unreachable_required_check_test.go: the rule unreachable-required-check and the findings of the
 //! declarations of "required-checks" which the linter reports at the end of the run (`finishRequiredChecksRun`).
-//! TestParseRequiredChecks is in jactionlint-config, and TestRequiredCheckDeclarationsWithFix waits for the fixes.
+//! TestParseRequiredChecks is in jactionlint-config.
 
 mod common;
 
@@ -673,4 +673,17 @@ fn declarations_of_a_failed_run_are_not_reported_by_the_next() {
     // The run of A itself still reports it
     let errs = of_rule(&l.lint_file(&files[0], None).unwrap(), ID);
     assert_eq!(errs.len(), 1, "{errs:?}");
+}
+
+/// `TestRequiredCheckDeclarationsWithFix`: `--diff` reports the finding of the declaration once.
+#[test]
+fn declarations_with_fix() {
+    let root = project("required-checks:\n  - name: missing\n", &[("ci.yaml", GATE_WORKFLOW)]);
+    let opts = jactionlint::linter::fix::FixOptions {
+        dry_run: true,
+        ..jactionlint::linter::fix::FixOptions::new(jactionlint_fix::FixMode::Safe)
+    };
+    let res = linter(&root).fix_files(&[format!("{root}/.github/workflows/ci.yaml")], None, &opts).unwrap();
+    let got = of_rule(&res.errors, ID);
+    assert_eq!(got.len(), 1, "--fix reports {} findings of the declaration, want 1", got.len());
 }

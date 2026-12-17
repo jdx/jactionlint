@@ -294,3 +294,151 @@ fn pull_request_advice_skips_job_groups() {
         "{msg}"
     );
 }
+
+/// `TestConcurrencyLimitsScheduledPedantic`: a workflow that only a schedule or a manual run starts is reported with
+/// the option pedantic only, with advice that never cancels a run.
+#[test]
+fn scheduled_pedantic() {
+    let cron = "on:\n  schedule:\n    - cron: '0 6 * * 1'\n";
+    let job = &["jobs:\n  a:\n", BATCH_A_JOB].concat();
+    let reusable = "jobs:\n  a:\n    uses: octo/repo/.github/workflows/w.yaml@v1\n";
+    let deploy =
+        "jobs:\n  a:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: echo deploy\n";
+    let c = |parts: &[&str]| parts.concat();
+    // what, source, path, lines reported by default, lines reported with pedantic
+    type Case<'a> = (&'a str, String, &'a str, Vec<usize>, Vec<usize>);
+    let tests: Vec<Case> = vec![
+        ("cron only", c(&[cron, job]), "", vec![], vec![1]),
+        ("manual only", c(&["on: workflow_dispatch\n", job]), "", vec![], vec![1]),
+        ("cron and manual", c(&[cron, "  workflow_dispatch:\n", job]), "", vec![], vec![1]),
+        (
+            "manual with inputs",
+            c(&["on:\n  workflow_dispatch:\n    inputs:\n      env:\n        type: string\n", job]),
+            "",
+            vec![],
+            vec![1],
+        ),
+        ("bare group on cron", c(&[cron, "concurrency: g\n", job]), "", vec![], vec![4]),
+        ("bare group on manual only", c(&["on: workflow_dispatch\nconcurrency: g\n", job]), "", vec![], vec![2]),
+        ("mapping with a group", c(&[cron, "concurrency:\n  group: g\n", job]), "", vec![], vec![]),
+        (
+            "mapping that cancels",
+            c(&[cron, "concurrency:\n  group: g\n  cancel-in-progress: true\n", job]),
+            "",
+            vec![],
+            vec![],
+        ),
+        (
+            "mapping that does not cancel",
+            c(&[cron, "concurrency:\n  group: g\n  cancel-in-progress: false\n", job]),
+            "",
+            vec![],
+            vec![],
+        ),
+        ("every job is limited", c(&[cron, "jobs:\n  a:\n    concurrency: g\n", BATCH_A_JOB]), "", vec![], vec![]),
+        (
+            "one job is not limited",
+            c(&[cron, "jobs:\n  a:\n    concurrency:\n      group: g\n", BATCH_A_JOB, "  b:\n", BATCH_A_JOB]),
+            "",
+            vec![],
+            vec![1],
+        ),
+        (
+            "a schedule that deploys has a bare group on purpose",
+            c(&[cron, "concurrency: g\n", deploy]),
+            "",
+            vec![],
+            vec![],
+        ),
+        ("calls a reusable workflow", c(&[cron, reusable]), "", vec![], vec![1]),
+        ("a reusable workflow itself", c(&["on: workflow_call\n", reusable]), "", vec![], vec![]),
+        ("a schedule and a push is a regular finding", c(&[cron, "  push:\n", job]), "", vec![1], vec![1]),
+        (
+            "copilot setup steps",
+            c(&["on: workflow_dispatch\n", job]),
+            ".github/workflows/copilot-setup-steps.yml",
+            vec![],
+            vec![],
+        ),
+    ];
+    let regular = "profile: default\nrules:\n  concurrency-limits: error\n";
+    let option = "profile: default\nrules:\n  concurrency-limits:\n    level: error\n    pedantic: true\n";
+    let profile = "profile: pedantic\nrules:\n  concurrency-limits: error\n";
+    let off = "profile: pedantic\nrules:\n  concurrency-limits:\n    level: error\n    pedantic: false\n";
+    for (what, src, path, regular_lines, lines) in &tests {
+        let path = if path.is_empty() { "ci.yaml" } else { path };
+        for (cfg, want) in [(regular, regular_lines), (option, lines), (profile, lines), (off, regular_lines)] {
+            let errs = lint_path(&[&FACTORY], Some(config(cfg)), path, src);
+            assert_eq!(&crate::rules::triggers_test::lines(&errs, ID), want, "{what} with {cfg:?}");
+        }
+    }
+}
+
+/// `TestConcurrencyLimitsScheduledAdvice`: the advice for a workflow that a schedule or a person starts never
+/// suggests to cancel runs, and no fix is offered: the group is the choice of the author, and a cancelled scheduled
+/// run can lose work.
+#[test]
+fn scheduled_advice() {
+    let cfg = "profile: default\nrules:\n  concurrency-limits:\n    level: error\n    pedantic: true\n";
+    let job = &["jobs:\n  a:\n", BATCH_A_JOB].concat();
+    let reusable = "jobs:\n  a:\n    uses: octo/repo/.github/workflows/w.yaml@v1\n";
+    let msg = |src: &str| -> jactionlint_core::Error {
+        let errs = lint_path(&[&FACTORY], Some(config(cfg)), "ci.yaml", src);
+        let errs: Vec<_> = errs.into_iter().filter(|e| e.id == ID).collect();
+        assert_eq!(errs.len(), 1, "want one finding, got {errs:?}");
+        errs.into_iter().next().unwrap()
+    };
+
+    let e = msg(&["on:\n  schedule:\n    - cron: '0 6 * * 1'\n", job].concat());
+    for want in
+        ["${{ github.workflow }}", "a new run waits for the running one", "do not add \"cancel-in-progress: true\""]
+    {
+        assert!(e.message.contains(want), "message lacks {want:?}: {}", e.message);
+    }
+    assert!(!e.message.contains("pull request"), "advice for a pull request where there is none: {}", e.message);
+    // Only one run can be pending: a newer pending run replaces the older one, so an occurrence can be skipped
+    for want in ["replaces the older one that is waiting", "\"queue: max\"", "every occurrence"] {
+        assert!(e.message.contains(want), "message lacks {want:?}: {}", e.message);
+    }
+    assert!(e.fix.is_none() && e.no_fix.is_none(), "a fix is offered: {:?}", e.fix);
+
+    let e = msg(&["on:\n  workflow_dispatch:\n    inputs:\n      env:\n        type: string\n", job].concat());
+    assert!(e.message.contains("add them to the group") && e.message.contains("\"queue: max\""), "{}", e.message);
+
+    // The called workflows see the name of the caller in github.workflow, so the group of the caller has its own part
+    let e = msg(&["on: workflow_dispatch\n", reusable].concat());
+    assert!(
+        e.message.contains("${{ github.workflow }}-caller") && e.message.contains("cancelled at once"),
+        "no advice on the group of a caller: {}",
+        e.message
+    );
+
+    // A group is shared by the workflow and its jobs, and one run holds it: the group that is suggested must not be
+    // one that a job already uses
+    let job_group =
+        |group: &str| format!("jobs:\n  a:\n    concurrency:\n      group: {group}\n{BATCH_A_JOB}  b:\n{BATCH_A_JOB}");
+    let cron = "on:\n  schedule:\n    - cron: '0 6 * * 1'\n";
+    for (group, want) in [
+        ("${{ github.workflow }}", "such as \"${{ github.workflow }}-workflow\""),
+        ("${{github.workflow}}", "such as \"${{ github.workflow }}-workflow\""),
+        ("other-${{ github.workflow }}", "such as \"${{ github.workflow }}\""),
+    ] {
+        let e = msg(&format!("{cron}{}", job_group(group)));
+        assert!(e.message.contains(want), "{group}: {}", e.message);
+    }
+    let e = msg(&format!(
+        "{cron}jobs:\n  a:\n    concurrency: ${{{{ github.workflow }}}}\n{BATCH_A_JOB}  b:\n    concurrency:\n      group: ${{{{ github.workflow }}}}-workflow\n{BATCH_A_JOB}  c:\n{BATCH_A_JOB}"
+    ));
+    assert!(
+        e.message.contains("such as \"${{ github.workflow }}-workflow-workflow\""),
+        "the second choice is used by a job too: {}",
+        e.message
+    );
+
+    let e = msg(&["on: workflow_dispatch\nconcurrency: g\n", job].concat());
+    assert!(
+        e.message.contains("cancel-in-progress: false") && !e.message.contains("cancel-in-progress: true"),
+        "a bare group on a schedule is asked to say that it does not cancel: {}",
+        e.message
+    );
+}

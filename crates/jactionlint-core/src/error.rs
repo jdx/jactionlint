@@ -85,6 +85,62 @@ pub struct TextEdit {
     pub new_text: String,
 }
 
+/// `editsConflict`: whether two edits cannot be applied together. Identical edits do not conflict, since tools
+/// apply them once.
+pub fn edits_conflict(a: &TextEdit, b: &TextEdit) -> bool {
+    if a == b {
+        return false;
+    }
+    let (a, b) = if a.start > b.start { (b, a) } else { (a, b) };
+    b.start < a.end || (b.start == a.start && (a.end == a.start || b.end == b.start))
+}
+
+/// `editSet`: edits which do not conflict with each other, ordered by start and then by end, so that whether another
+/// edit conflicts with one of them is found without looking at all of them. Edits which start at one offset are
+/// identical or come from one fix: insertions there and at most one replacement, which is last as it ends furthest.
+#[derive(Default)]
+pub struct EditSet {
+    sorted: Vec<TextEdit>,
+}
+
+impl EditSet {
+    pub fn find(&self, start: usize) -> usize {
+        self.sorted.partition_point(|e| e.start < start)
+    }
+
+    pub fn has(&self, e: &TextEdit) -> bool {
+        self.sorted[self.find(e.start)..].iter().take_while(|s| s.start == e.start).any(|s| s == e)
+    }
+
+    pub fn conflicts(&self, e: &TextEdit) -> bool {
+        if self.has(e) {
+            return false;
+        }
+        let mut i = self.find(e.start);
+        // The edits are disjoint, so only the one just before can reach into e: of the edits which start where it
+        // does, the one which ends furthest (v2 inserts each edit first among them, so an insertion of a fix could
+        // hide its replacement here)
+        if i > 0 && edits_conflict(&self.sorted[i - 1], e) {
+            return true;
+        }
+        // Every edit which starts inside e, or where e starts, conflicts (the identical edit is excluded above)
+        while i < self.sorted.len() && self.sorted[i].start < e.end.max(e.start + 1) {
+            if edits_conflict(&self.sorted[i], e) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    pub fn add(&mut self, e: &TextEdit) {
+        if !self.has(e) {
+            let i = self.sorted.partition_point(|s| (s.start, s.end) <= (e.start, e.end));
+            self.sorted.insert(i, e.clone());
+        }
+    }
+}
+
 /// Why a finding has no [`Fix`] although its rule can fix such findings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoFix {
@@ -217,5 +273,52 @@ mod tests {
         let order: Vec<_> =
             errs.iter().map(|e| e.fix.as_ref().map(|f| (f.unsafe_, f.edits[0].new_text.as_str()))).collect();
         assert_eq!(order, [Some((true, "z")), Some((false, "a")), Some((false, "b")), None]);
+    }
+
+    /// `TestFixValidFor` of diagnostic_test.go (a negative offset cannot be written in Rust).
+    #[test]
+    fn fix_valid_for() {
+        let src = b"0123456789";
+        let edit = |start, end, t: &str| TextEdit { start, end, new_text: t.to_string() };
+        let fix = |edits: Vec<TextEdit>| Fix { edits, ..Default::default() };
+        let tests = [
+            ("no edit", fix(vec![]), false),
+            ("insert", fix(vec![edit(3, 3, "x")]), true),
+            ("delete", fix(vec![edit(3, 5, "")]), true),
+            ("whole file", fix(vec![edit(0, 10, "x")]), true),
+            ("out of range", fix(vec![edit(3, 11, "x")]), false),
+            ("reversed", fix(vec![edit(5, 3, "x")]), false),
+            ("adjacent", fix(vec![edit(4, 6, "x"), edit(2, 4, "y")]), true),
+            ("overlap", fix(vec![edit(2, 5, "x"), edit(4, 6, "y")]), false),
+        ];
+        for (name, f, want) in tests {
+            assert_eq!(f.valid_for(src), want, "{name}");
+        }
+        let e = Error { filepath: "f".into(), kind: "k".into(), ..Error::new("k", "", 1, 2, "m") };
+        assert!(e.to_string().contains("[k]"), "the one-line form must keep showing the kind");
+    }
+
+    /// `TestDuplicateErrorsKeepTheUnsafeFixWhateverTheOrder` of error_test.go: of the same finding with fixes which
+    /// differ only in whether they are safe, sorting and removing the duplicates as the linter does keeps the unsafe
+    /// one.
+    #[test]
+    fn duplicate_errors_keep_the_unsafe_fix_whatever_the_order() {
+        let mk = |unsafe_: bool| Error {
+            filepath: "a.yml".into(),
+            fix: Some(Fix {
+                description: "d".into(),
+                unsafe_,
+                edits: vec![TextEdit { start: 1, end: 1, new_text: "x".into() }],
+            }),
+            ..Error::new("", "", 3, 4, "m")
+        };
+        for order in [[false, true, false], [true, false, false], [false, false, true]] {
+            let mut errs: Vec<Error> = order.iter().map(|u| mk(*u)).collect();
+            errs.sort_by(compare);
+            errs.dedup_by(|a, b| {
+                a.filepath == b.filepath && a.line == b.line && a.column == b.column && a.message == b.message
+            });
+            assert!(errs.len() == 1 && errs[0].fix.as_ref().unwrap().unsafe_, "order {order:?}: {errs:?}");
+        }
     }
 }

@@ -1,14 +1,11 @@
 //! The port of command.go: the command line of jactionlint. [`main`] runs what the options ask for and returns the
 //! exit status.
-//!
-//! The subcommand `update` stops with an error which says it is not ported, before its options are read: its command
-//! line comes with its machinery. The options which the port does not have yet, `--fix` and `--diff`, parse like v2
-//! and then stop with such an error, at the point where v2 would start the work (docs/rust-port.md lists them).
 
 pub mod completion;
 pub mod explain;
 pub mod options;
 mod run;
+pub mod update;
 
 use std::io::Read;
 
@@ -20,6 +17,7 @@ use jactionlint_core::gofmt::go_quote;
 use jactionlint_core::{Error, Severity};
 
 use crate::format::summary::count_noun;
+use crate::linter::fix::{FixOptions, FixResult};
 use crate::linter::hint::hints_disabled_by_env;
 use crate::linter::timeouts::TimeoutOptions;
 use crate::linter::{ColorOption, LintError, Linter, LinterOptions};
@@ -55,13 +53,6 @@ const INSTALLED_FROM: &str = "installed by building from source";
 
 /// `onlineEnvName`.
 const ONLINE_ENV: &str = "JACTIONLINT_ONLINE";
-
-/// The error of a feature which the Rust port does not have yet. Its exit status is [`EXIT_FAILURE`].
-pub fn not_ported(what: &str) -> LintError {
-    LintError::new(format!(
-        "{what} is not ported to this version of jactionlint yet. use jactionlint v2 for it (see docs/rust-port.md)"
-    ))
-}
 
 /// The OS and the architecture, with the names of Go (`runtime.GOOS` and `runtime.GOARCH`).
 fn go_platform() -> (&'static str, &'static str) {
@@ -126,6 +117,10 @@ struct Run<'a> {
     export_facts: bool,
     suggest: Option<TimeoutOptions>,
     fix: FixMode,
+    /// `--diff`: the fixes are printed as a diff, not written
+    diff: bool,
+    /// `--fix-rules`
+    fix_rules: Vec<String>,
     baseline_write: &'a OptionalValue,
     online_report: String,
     working_dir: String,
@@ -138,7 +133,14 @@ pub struct Command<'a> {
     pub stderr: Output,
     /// The working directory, the one of the process when empty.
     pub working_dir: String,
+    /// `onRulesCreated`: passed to [`LinterOptions::on_rules_created`]. Tests use it to add rules with fixes.
+    pub on_rules_created: Option<CommandRulesHook>,
 }
+
+/// The hook of [`Command::on_rules_created`], which every run of the command shares.
+pub type CommandRulesHook = std::sync::Arc<
+    dyn Fn(Vec<Box<dyn jactionlint_rules::Rule>>) -> Vec<Box<dyn jactionlint_rules::Rule>> + Send + Sync,
+>;
 
 impl Command<'_> {
     fn eprintln(&self, s: &str) {
@@ -146,14 +148,19 @@ impl Command<'_> {
     }
 
     /// `runLinter`, with the number of the lookups which were skipped when `--online=strict` fails the run.
-    fn run_linter(&mut self, opts: LinterOptions, r: Run) -> (Result<Vec<Error>, LintError>, usize) {
+    fn run_linter(
+        &mut self,
+        opts: LinterOptions,
+        r: Run,
+        fixed: &mut Option<FixResult>,
+    ) -> (Result<Vec<Error>, LintError>, usize) {
         let format = opts.format.clone();
         let l = match Linter::new(self.stdout.clone(), self.stderr.clone(), opts) {
             Ok(l) => l,
             Err(e) => return (Err(e), 0),
         };
         let report = r.online_report.clone();
-        let res = self.run_with(&l, &format, r);
+        let res = self.run_with(&l, &format, r, fixed);
         let failed = if l.online_failed() { l.online_skipped() } else { 0 };
         if !report.is_empty()
             && let Err(e) = l.write_online_report(&report)
@@ -163,7 +170,13 @@ impl Command<'_> {
         (res, failed)
     }
 
-    fn run_with(&mut self, l: &Linter, format: &str, r: Run) -> Result<Vec<Error>, LintError> {
+    fn run_with(
+        &mut self,
+        l: &Linter,
+        format: &str,
+        r: Run,
+        fixed: &mut Option<FixResult>,
+    ) -> Result<Vec<Error>, LintError> {
         let stdin_only = r.args.len() == 1 && r.args[0] == "-";
 
         if r.init_config {
@@ -255,7 +268,16 @@ impl Command<'_> {
                     "--fix cannot be used with stdin because the fixed file would not be saved",
                 ));
             }
-            return Err(not_ported("--fix and --diff"));
+            let mode = if r.fix == FixMode::Unsafe {
+                jactionlint_fix::FixMode::Unsafe
+            } else {
+                jactionlint_fix::FixMode::Safe
+            };
+            let fo = FixOptions { mode, rules: r.fix_rules, dry_run: r.diff, max_passes: 0 };
+            let res = if args.is_empty() { l.fix_repository("", &fo)? } else { l.fix_files(&args, None, &fo)? };
+            let errs = res.errors.clone();
+            *fixed = Some(res);
+            return Ok(errs);
         }
         if args.is_empty() {
             return l.lint_repository("");
@@ -271,9 +293,8 @@ impl Command<'_> {
         if let Some(code) = run::main(args, &self.stdout, &self.stderr) {
             return code;
         }
-        if let Some(sub) = args.get(1).filter(|a| a.as_str() == "update") {
-            self.eprintln(&not_ported(&format!("the subcommand {}", go_quote(sub))).message);
-            return EXIT_FAILURE;
+        if update::is_update_command(args) {
+            return self.update_main(&args[2..]);
         }
         let mut f = match CommandFlags::parse(&args[1.min(args.len())..]) {
             Ok(f) => f,
@@ -367,6 +388,9 @@ impl Command<'_> {
             shellcheck_rc_file: f.shellcheck_rcfile.clone(),
             ..Default::default()
         };
+        if let Some(h) = self.on_rules_created.clone() {
+            opts.on_rules_created = Some(Box::new(move |rules| h(rules)));
+        }
 
         match Severity::parse(&f.min_severity) {
             Some(s) if s != Severity::Off => opts.min_severity = s,
@@ -560,12 +584,12 @@ impl Command<'_> {
         if f.diff && fix == FixMode::None {
             fix = FixMode::Safe;
         }
+        let mut fix_rules = Vec::new();
         if !f.fix_rules.is_empty() {
             if fix == FixMode::None {
                 self.eprintln("--fix-rules can be used only with --fix or --diff");
                 return EXIT_USAGE;
             }
-            let mut n = 0;
             for id in f.fix_rules.split(',') {
                 let id = id.trim();
                 if id.is_empty() {
@@ -575,9 +599,9 @@ impl Command<'_> {
                     self.eprintln(&format!("unknown rule ID {} in --fix-rules{}", go_quote(id), suggest_rule_id(id)));
                     return EXIT_USAGE;
                 }
-                n += 1;
+                fix_rules.push(id.to_string());
             }
-            if n == 0 {
+            if fix_rules.is_empty() {
                 self.eprintln(&format!("--fix-rules={} lists no rule ID", go_quote(&f.fix_rules)));
                 return EXIT_USAGE;
             }
@@ -593,11 +617,14 @@ impl Command<'_> {
                 .suggest_timeouts
                 .then_some(TimeoutOptions { runs: f.timeout_history_runs as usize, buffer: f.timeout_buffer }),
             fix,
+            diff: f.diff,
+            fix_rules,
             baseline_write: &f.baseline_write,
             online_report: f.online_report.clone(),
             working_dir: self.working_dir.clone(),
         };
-        let (res, online_failed) = self.run_linter(opts, run);
+        let mut fixed = None;
+        let (res, online_failed) = self.run_linter(opts, run, &mut fixed);
         let errs = match res {
             Ok(errs) => errs,
             Err(e) => {
@@ -606,10 +633,19 @@ impl Command<'_> {
             }
         };
         if online_failed > 0 {
+            // Printed before the early return of a refused fix: the lookups were skipped either way
             self.eprintln(&format!(
                 "online=strict: {online_failed} GitHub lookups were skipped, so the online checks are incomplete"
             ));
+        }
+        if fixed.as_ref().is_some_and(|r| !r.failures.is_empty()) {
             return EXIT_FAILURE;
+        }
+        if online_failed > 0 {
+            return EXIT_FAILURE;
+        }
+        if f.diff && fixed.as_ref().is_some_and(|r| !r.diff.is_empty()) {
+            return EXIT_PROBLEMS;
         }
         exit_status_of(&errs, f.strict_exit)
     }
@@ -623,7 +659,8 @@ mod tests {
         let (out, ob) = Output::buffer();
         let (err, eb) = Output::buffer();
         let mut stdin = std::io::empty();
-        let mut cmd = Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: String::new() };
+        let mut cmd =
+            Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: String::new(), on_rules_created: None };
         let mut a = vec!["jactionlint".to_string()];
         a.extend(args.iter().map(|s| s.to_string()));
         let code = cmd.main(&a);
@@ -656,21 +693,6 @@ mod tests {
         assert!(err.contains("cannot be combined"));
     }
 
-    #[test]
-    fn not_ported_features_fail() {
-        let (code, _, err) = run(&["update"]);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(err.contains("not ported"), "{err}");
-        // A subcommand stops before its options are read, as docs/rust-port.md says: its help and its options come
-        // with its machinery
-        for args in [&["update", "--help"][..], &["update", "-h"], &["update", "--min-age=x"]] {
-            let (code, out, err) = run(args);
-            assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""), "{args:?}");
-            let sub = args[0];
-            assert!(err.starts_with(&format!("the subcommand \"{sub}\" is not ported")), "{args:?}: {err}");
-        }
-    }
-
     /// `--online-report` does not change what runs no rule: v2 writes the config or prints the facts with it, and
     /// writes the report once that work is done. (A tool named on the command line is looked up first, as in v2.)
     #[test]
@@ -689,7 +711,13 @@ mod tests {
             let (out, ob) = Output::buffer();
             let (err, eb) = Output::buffer();
             let mut stdin = std::io::empty();
-            let mut cmd = Command { stdin: &mut stdin, stdout: out, stderr: err, working_dir: dir.clone() };
+            let mut cmd = Command {
+                stdin: &mut stdin,
+                stdout: out,
+                stderr: err,
+                working_dir: dir.clone(),
+                on_rules_created: None,
+            };
             let mut a = vec!["jactionlint".to_string()];
             a.extend(args.iter().map(|s| s.to_string()));
             let code = cmd.main(&a);

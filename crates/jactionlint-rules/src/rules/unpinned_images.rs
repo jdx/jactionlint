@@ -150,7 +150,8 @@ impl RuleUnpinnedImages {
             return;
         }
 
-        // TODO(step 11): the fix which pins the image to its digest
+        // The fix which pins the image to its digest is attached by the linter (`attachImageFixes`, in
+        // `linter::image_pin`), after the ignores
         let msg = if !r.digest.is_empty() {
             format!(
                 "{what} has the digest {}, which is not a valid sha256 digest like \"sha256:{{64 hex digits}}\"",

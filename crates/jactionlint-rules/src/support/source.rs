@@ -11,7 +11,8 @@ use super::exprs::value_pos;
 /// The index of the lines of a source (`sourceIndex`), which converts the positions of the syntax tree (a line and a
 /// column counted in code points) into the byte offsets which the edits of a fix use.
 ///
-/// `sites` (the YAML structure of the source, `yamlSiteIndex` of fix_scalar.go) comes with the fixes (step 11).
+/// [`SourceIndex::sites`] is the YAML structure of the source (`yamlSiteIndex` of fix_scalar.go), built when it is first
+/// asked for.
 #[derive(Debug, Clone)]
 pub struct SourceIndex {
     pub src: Vec<u8>,
@@ -22,19 +23,21 @@ pub struct SourceIndex {
     pub valid: bool,
     /// The source has a line break written as "\r\n" anywhere.
     pub crlf: bool,
+    sites: std::sync::OnceLock<jactionlint_fix::SiteIndex>,
 }
 
-/// `hasUnicodeLineBreak`: the source has NEL, LS or PS, which the YAML parser counts as line breaks and the helpers
-/// which split a source into lines do not.
-pub fn has_unicode_line_break(src: &[u8]) -> bool {
-    let has = |n: &str| src.windows(n.len()).any(|w| w == n.as_bytes());
-    has("\u{85}") || has("\u{2028}") || has("\u{2029}")
-}
+pub use jactionlint_fix::source::has_unicode_line_break;
 
 impl SourceIndex {
     /// `newSourceIndex`.
     pub fn new(src: &[u8]) -> SourceIndex {
-        let mut idx = SourceIndex { src: src.to_vec(), line_starts: vec![0], valid: true, crlf: false };
+        let mut idx = SourceIndex {
+            src: src.to_vec(),
+            line_starts: vec![0],
+            valid: true,
+            crlf: false,
+            sites: std::sync::OnceLock::new(),
+        };
         for (i, &b) in src.iter().enumerate() {
             if b == b'\n' {
                 idx.line_starts.push(i + 1);
@@ -49,6 +52,12 @@ impl SourceIndex {
             idx.valid = false;
         }
         idx
+    }
+
+    /// `sites`: the YAML structure of the source, which tells how the scalar at an offset is written. It is parsed
+    /// once, when it is first needed.
+    pub fn sites(&self) -> &jactionlint_fix::SiteIndex {
+        self.sites.get_or_init(|| jactionlint_fix::SiteIndex::new(&self.src))
     }
 
     /// `offset`: the byte offset of a line and a column (both 1-based, the column in code points). `None` when the

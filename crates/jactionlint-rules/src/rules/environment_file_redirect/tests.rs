@@ -6,7 +6,7 @@ use crate::pass::Visitor;
 fn lint(src: &str) -> Vec<Error> {
     let (w, errs) = jactionlint_workflow::parse(src);
     assert!(errs.is_empty(), "{errs:?}");
-    let mut r = RuleEnvironmentFileRedirect::new();
+    let mut r = RuleEnvironmentFileRedirect::new(Some(src.as_bytes()));
     let mut v = Visitor::new();
     v.add_pass(&mut r);
     v.visit(&w.unwrap()).unwrap();
@@ -91,6 +91,7 @@ fn environment_file_redirect_positions() {
         e.message,
         "writing to \"GITHUB_OUTPUT\" creates a file with that name in the working directory, because without a `$` it is not the variable: the runner never sees it, so nothing is set as an output of the step. write `\"$GITHUB_OUTPUT\"`"
     );
+    assert!(e.fix.is_some(), "the fix is expected");
 }
 
 #[test]
@@ -102,4 +103,67 @@ fn environment_file_redirect_truncation_message() {
         errs[0].message,
         "`tee` without `-a` empties $GITHUB_OUTPUT before it writes, so what this script wrote to it before is lost. append with `tee -a`"
     );
+}
+
+/// `TestEnvironmentFileRedirectFix`: the fixes of the findings applied by the engine of jactionlint-fix.
+#[test]
+fn environment_file_redirect_fix() {
+    use jactionlint_fix::engine::{FixMode, apply_fixes};
+    // the result of the safe fixes ("" when there is no fix) and of all the fixes ("" when it is the same)
+    let tests = [
+        ("bare word", "echo a=b >> GITHUB_OUTPUT", "echo a=b >> $GITHUB_OUTPUT", ""),
+        ("double quoted", "echo a=b >> \"GITHUB_ENV\"", "echo a=b >> \"$GITHUB_ENV\"", ""),
+        (
+            "truncation",
+            "|\n          echo a=b >> \"$GITHUB_OUTPUT\"\n          echo c=d > \"$GITHUB_OUTPUT\"",
+            "|\n          echo a=b >> \"$GITHUB_OUTPUT\"\n          echo c=d > \"$GITHUB_OUTPUT\"",
+            "|\n          echo a=b >> \"$GITHUB_OUTPUT\"\n          echo c=d >> \"$GITHUB_OUTPUT\"",
+        ),
+        ("single quoted", "echo a=b >> 'GITHUB_OUTPUT'", "", ""),
+    ];
+    for (what, run, safe, unsafe_) in tests {
+        let src = step(&format!("{run}\n"));
+        let errs = lint(&src);
+        for (mode, want) in [(FixMode::Safe, safe), (FixMode::Unsafe, unsafe_)] {
+            let want = [want, safe, run].into_iter().find(|w| !w.is_empty()).unwrap();
+            let (out, n) = apply_fixes(src.as_bytes(), &errs, mode);
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out, step(&format!("{want}\n")), "{what} {mode:?}");
+            if n > 0 {
+                assert!(lint(&out).is_empty(), "{what} {mode:?}: findings are left: {:?}", lint(&out));
+            }
+        }
+    }
+}
+
+/// The descriptions of the fixes and the reasons of the findings without one.
+#[test]
+fn environment_file_redirect_fix_fields() {
+    let errs = lint(&step("echo a=b >> GITHUB_OUTPUT\n"));
+    let f = errs[0].fix.as_ref().unwrap();
+    assert!(!f.unsafe_ && f.description == "Write $GITHUB_OUTPUT", "{f:?}");
+
+    let errs = lint(&step("echo a=b >> 'GITHUB_OUTPUT'\n"));
+    let why = errs[0].no_fix.as_ref().unwrap();
+    assert_eq!(why.code, NoFixCode::UnsupportedShape);
+    assert_eq!(why.reason, "the name is quoted in a way the fix does not edit, add the $ by hand");
+
+    let errs = lint(&step(&block(&["echo a=b >> \"$GITHUB_OUTPUT\"", "echo c=d > \"$GITHUB_OUTPUT\""])));
+    let f = errs[0].fix.as_ref().unwrap();
+    assert!(f.unsafe_ && f.description == "Append with >>", "{f:?}");
+
+    for redirect in
+        ["echo c=d | tee \"$GITHUB_OUTPUT\"", "echo c=d 1> \"$GITHUB_OUTPUT\"", "echo c=d >| \"$GITHUB_OUTPUT\""]
+    {
+        let errs = lint(&step(&block(&["echo a=b >> \"$GITHUB_OUTPUT\"", redirect])));
+        assert!(errs.len() == 1 && errs[0].fix.is_none(), "{redirect}: {errs:?}");
+        assert_eq!(
+            errs[0].no_fix.as_ref().unwrap().reason,
+            "the redirect is not a plain `>` that the fix can edit exactly, append with `>>` (or `tee -a`) by hand"
+        );
+    }
+
+    // a double quoted scalar holds the `$` as it is
+    let errs = lint(&step("\"echo a=b >> GITHUB_OUTPUT\"\n"));
+    assert_eq!(errs[0].fix.as_ref().unwrap().edits[0].new_text, "$");
 }

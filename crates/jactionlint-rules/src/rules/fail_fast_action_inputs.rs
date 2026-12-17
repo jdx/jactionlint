@@ -2,8 +2,9 @@
 //! does not fail by default when the thing it exists for did not happen (`actions/upload-artifact` only warns when its
 //! `path` matches no file, a test report action passes when it found no test result).
 //!
-//! TODO(step 11): the fix which adds the input to the `with:` of the step (`attachFix`, `withInputEdit`,
-//! `inputFixesHold`) comes with the fixes.
+//! The fix adds the input to the `with:` of the step, creating it when there is none (the fix of artipacked, in
+//! [`crate::rules::artipacked::fix`]). It is unsafe: a build that was green without the files fails with it, which is
+//! the point, but it changes what the workflow does.
 
 use std::sync::OnceLock;
 
@@ -18,6 +19,7 @@ use regex::Regex;
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
+use crate::rules::artipacked::fix::InputFixer;
 use crate::support::exprs::parse_whole_expr;
 use crate::support::popular::comment_version;
 use crate::support::posture::step_action;
@@ -202,16 +204,24 @@ pub struct RuleFailFastActionInputs {
     base: RuleBase,
     /// The comments of the workflow, for the version comment of `uses:`.
     comments: CommentIndex,
+    fixer: InputFixer,
 }
 
+/// `failFastNoFix`: the reason for a step whose YAML the fix does not edit.
+const NO_FIX_REASON: &str =
+    "the step is not written in a way the fix can edit exactly, add the input under with: by hand";
+
 impl RuleFailFastActionInputs {
-    pub fn new() -> RuleFailFastActionInputs {
+    /// `NewRuleFailFastActionInputs`. The source of the file is needed to attach fixes. It can be `None`, in which
+    /// case findings carry no fix.
+    pub fn new(src: Option<&[u8]>) -> RuleFailFastActionInputs {
         RuleFailFastActionInputs {
             base: RuleBase::new(
                 "fail-fast-action-inputs",
                 "Checks that actions which pass by default when nothing was produced or found are told to fail",
             ),
             comments: CommentIndex::default(),
+            fixer: InputFixer::new(src, NO_FIX_REASON),
         }
     }
 
@@ -239,7 +249,10 @@ impl RuleFailFastActionInputs {
                 continue;
             }
             let Some(uses) = &a.uses else { continue };
-            self.base.report_id(
+            // Unsafe: a build which is green without the files is red with the input. That is the point of the
+            // finding, but it changes what the workflow does.
+            self.fixer.report(
+                &mut self.base,
                 "fail-fast-action-inputs",
                 uses.pos,
                 format!(
@@ -248,20 +261,17 @@ impl RuleFailFastActionInputs {
                     go_quote(&format!("{}: {}", entry.name, entry.value)),
                     go_quote(entry.default)
                 ),
+                a,
+                (entry.name, entry.value),
+                format!("Set {}: {}", entry.name, entry.value),
+                true,
             );
-            // TODO(step 11): attachFix, which adds the input under `with:`
         }
     }
 
     /// `comment`: the comment at the end of the line of `uses:`.
     fn comment(&self, a: &ExecAction) -> &str {
         a.uses.as_ref().and_then(|u| self.comments.inline(u.pos.line)).map_or("", |c| c.text.as_str())
-    }
-}
-
-impl Default for RuleFailFastActionInputs {
-    fn default() -> RuleFailFastActionInputs {
-        RuleFailFastActionInputs::new()
     }
 }
 
@@ -281,6 +291,12 @@ impl Pass for RuleFailFastActionInputs {
         self.check_steps(n.steps.as_deref().unwrap_or_default());
         Ok(())
     }
+
+    /// Verifies the fixes: the file must still be YAML with the input in the same step.
+    fn visit_workflow_post(&mut self, _n: &Workflow) -> VisitResult {
+        self.fixer.verify(&mut self.base);
+        Ok(())
+    }
 }
 
 impl Rule for RuleFailFastActionInputs {
@@ -298,7 +314,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ids: &["fail-fast-action-inputs"],
     action: ActionScope::Applies,
     action_except: &[],
-    new: |_env| vec![Box::new(RuleFailFastActionInputs::new())],
+    new: |env| vec![Box::new(RuleFailFastActionInputs::new(Some(env.src)))],
 };
 
 #[cfg(test)]

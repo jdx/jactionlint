@@ -1,7 +1,7 @@
 //! What the template injection checks share (template_injection.go): which contexts are attacker controlled, how a
 //! value flows through `env:`, and how an expansion in a script is classified. The fixes, which move an expansion into
-//! an environment variable (`planTemplateInjectionFixes`), wait for step 11; the helpers they use which do not edit
-//! anything ([`simple_ref_text`], [`env_name_for`], [`posix_shell`]) are here.
+//! an environment variable (`planTemplateInjectionFixes`), are in [`super::fix`]; the helpers they use which do not
+//! edit anything ([`simple_ref_text`], [`env_name_for`], [`posix_shell`]) are here.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

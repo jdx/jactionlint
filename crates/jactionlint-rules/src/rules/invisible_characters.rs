@@ -911,6 +911,30 @@ mod tests {
         assert!(errs[0].message.starts_with("the file is encoded in UTF-16 (little endian), not in UTF-8"), "{errs:?}");
     }
 
+    /// `TestNonUTF8EncodingIsOneFinding` of robustness_test.go: a file in another encoding is one finding on line 1,
+    /// without a fix.
+    #[test]
+    fn non_utf8_encoding_is_one_finding() {
+        let mut cfg = Config::default();
+        cfg.profile = Some(jactionlint_config::registry::Profile::Default);
+        let cases: [(&str, Vec<u8>); 4] = [
+            ("UTF-16 (little endian)", [b"\xff\xfe".to_vec(), b"a\x00".repeat(50)].concat()),
+            ("UTF-16 (big endian)", [b"\xfe\xff".to_vec(), b"\x00a".repeat(50)].concat()),
+            ("UTF-32 (little endian)", [b"\xff\xfe\x00\x00".to_vec(), b"a\x00\x00\x00".repeat(50)].concat()),
+            ("UTF-32 (big endian)", [b"\x00\x00\xfe\xff".to_vec(), b"\x00\x00\x00a".repeat(50)].concat()),
+        ];
+        for (enc, src) in cases {
+            let errs = check_invisible_characters(&src, &cfg);
+            assert!(
+                errs.len() == 1 && errs[0].message.contains(enc) && errs[0].line == 1 && errs[0].fix.is_none(),
+                "{enc}: want one finding without a fix, got {errs:?}"
+            );
+        }
+        // A UTF-8 byte order mark is fine
+        let errs = check_invisible_characters(b"\xef\xbb\xbfname: t\n", &cfg);
+        assert!(errs.is_empty(), "a UTF-8 BOM is not reported: {errs:?}");
+    }
+
     /// A variation selector next to a character that is no emoji hides in a script: the backtick and the caret are
     /// modifier symbols, the digits, "#" and "*" take the selector only in a keycap sequence.
     #[test]

@@ -1,19 +1,17 @@
 //! The port of rule_anonymous_definition.go: workflows and jobs without a `name:`. GitHub shows such a workflow with
 //! its file path in the UI, which makes it hard to tell which definition runs.
 //! <https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#name>
-//!
-//! TODO(step 11): the fixes which add the `name:` (they need `RenderYAMLValue` of fix_scalar.go). The findings and
-//! the reasons why a finding has no fix are ported; where v2 attaches a fix, the port attaches nothing yet.
 
 use jactionlint_config::Config;
 use jactionlint_core::gofmt::go_quote;
-use jactionlint_core::{NoFix, NoFixCode};
+use jactionlint_core::{Fix, NoFix, NoFixCode, TextEdit};
+use jactionlint_fix::render_yaml_value;
 use jactionlint_workflow::ast::{Job, Pos, Workflow};
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::{first_key_line, is_copilot_setup_steps, next_line_start};
-use crate::support::sites::{src_line_end, src_line_start};
+use crate::support::sites::{src_line_break, src_line_end, src_line_start};
 
 const ID: &str = "anonymous-definition";
 
@@ -65,20 +63,21 @@ impl RuleAnonymousDefinition {
         }
     }
 
-    /// `jobNameEdit`: whether the fix can put "name: {id}" as the first key of the job, which must be a block
-    /// mapping starting on the line after its key.
-    fn job_name_editable(&self, n: &Job) -> bool {
+    /// `jobNameEdit`: the edit which puts "name: {id}" as the first key of the job. The job must be a block mapping
+    /// which starts on the line after its key. GitHub shows the ID of a job without a name, so the fix does not change
+    /// how the job is displayed.
+    fn job_name_edit(&self, n: &Job) -> Option<TextEdit> {
         let src = self.src.as_slice();
-        let Some(start) = src_line_start(src, n.id.pos.line) else { return false };
+        let start = src_line_start(src, n.id.pos.line)?;
         if src.is_empty() || start > src.len() {
-            return false;
+            return None;
         }
         let end = src_line_end(src, start);
         let line = &src[start..end];
         let indent = line.iter().take_while(|&&b| b == b' ').count();
         let trimmed = &line[indent..];
         if indent == 0 || n.id.pos.col != indent + 1 {
-            return false;
+            return None;
         }
         // "id:" with an optional comment and nothing else
         let trim_right = |s: &[u8]| -> Vec<u8> {
@@ -92,7 +91,7 @@ impl RuleAnonymousDefinition {
         let id = &n.id.value;
         let key = String::from_utf8_lossy(&key);
         if key != format!("{id}:") && key != format!("{}:", go_quote(id)) && key != format!("'{id}':") {
-            return false;
+            return None;
         }
         // The indentation of the first child
         let mut off = next_line_start(src, end);
@@ -105,9 +104,15 @@ impl RuleAnonymousDefinition {
                 off = next_line_start(src, e);
                 continue;
             }
-            return child_indent > indent;
+            if child_indent <= indent {
+                return None;
+            }
+            let at = next_line_start(src, end)?;
+            let new_text =
+                format!("{}name: {}{}", " ".repeat(child_indent), render_yaml_value(&n.id.value), src_line_break(src));
+            return Some(TextEdit { start: at, end: at, new_text });
         }
-        false
+        None
     }
 
     /// `deriveName`: a name for the workflow from its file name, or else the ID of its only job.
@@ -140,7 +145,8 @@ impl Pass for RuleAnonymousDefinition {
             return Ok(());
         };
         let pos = Pos::new(line, 1);
-        if self.derive_name(n).is_empty() {
+        let name = self.derive_name(n);
+        if name.is_empty() {
             self.base.report_id(ID, pos, MSG);
             self.base.no_fix_last(no_fix(
                 NoFixCode::NeedsJudgment,
@@ -148,8 +154,21 @@ impl Pass for RuleAnonymousDefinition {
             ));
             return Ok(());
         }
-        // TODO(step 11): the fix which inserts "name: <name>" at the line of the first key
-        self.base.report_id(ID, pos, MSG);
+        let Some(at) = src_line_start(&self.src, line) else {
+            self.base.report_id(ID, pos, MSG);
+            return Ok(());
+        };
+        let text = format!("name: {}{}", render_yaml_value(&name), src_line_break(&self.src));
+        self.base.report_with_fix(
+            ID,
+            pos,
+            MSG,
+            Some(Fix {
+                description: format!("Add name: {name}"),
+                unsafe_: false,
+                edits: vec![TextEdit { start: at, end: at, new_text: text }],
+            }),
+        );
         Ok(())
     }
 
@@ -162,9 +181,13 @@ impl Pass for RuleAnonymousDefinition {
             "job {} has no \"name:\", so the Actions UI shows only its ID. add a \"name:\" to describe what the job does",
             go_quote(&n.id.value)
         );
-        if self.job_name_editable(n) {
-            // TODO(step 11): the fix which inserts "name: <id>" as the first key of the job
-            self.base.report_id(ID, n.id.pos, msg);
+        if let Some(edit) = self.job_name_edit(n) {
+            let fix = Fix {
+                description: format!("Add name: {} to job {}", n.id.value, n.id.value),
+                unsafe_: false,
+                edits: vec![edit],
+            };
+            self.base.report_with_fix(ID, n.id.pos, msg, Some(fix));
             return Ok(());
         }
         self.base.report_id(ID, n.id.pos, msg);

@@ -89,22 +89,66 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
   editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
   and the new entries of "rules" would differ, as in v2 nothing else changes.
-- **What is not ported yet stops the command.** The subcommand `update` stops at once, before its options are read
-  (so `--help` after it does not print its help either): its command line comes with its machinery in step 12. The
-  command exits with status 3 and `the subcommand "update" is not ported to this version of jactionlint yet. use
-  jactionlint v2 for it (see docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later
-  step parse like v2 and are validated like v2 (with the same messages and exit status 2 for a wrong value), and then
-  the command exits with status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2
-  for it (see docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without
-  these options the command runs what is ported. The external tools (step 9), the online checks (step 12, see [The
-  online checks](#the-online-checks)) and `jactionlint run` and `jactionlint run cache` (step 13) are ported.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
   since the run cannot tell whether they still match.
-- **Fixes.** The rules with a fix report their findings like v2, without the fix and without the reason why a
-  finding has none (`fix`, `no_fix` and the SARIF `fixes` and `noFix*` properties, `= fix:` of
-  `--show-fix-status`), until step 11: `TODO(step 11)` in the code marks each one.
+- **Fixes** (step 11, see [Fixes and `update`](#fixes-and-update)): where v2 picks among equal choices in the
+  random order of a Go map, the port takes the first in the order of the file: the variable of the step's `env:`
+  which template-injection reuses when several are set from the same expression, the job which a missing-permissions
+  reason names among flow-style jobs on one line, the reason kept for a finding which a step shared through an alias
+  gets twice, and the order of the failures of several rules refused in one pass (sorted by rule ID). A fix refused
+  because its result is not valid YAML reads `go-yaml load error at L20.C1: <problem>`, without the stage and the
+  context of libyaml, as for config files. The findings of actions.lock which a prune fix belongs to are matched after
+  the ignores by rule, position and message, where v2 compares pointers.
+- **The template-injection fix and the variables of the script.** v2 chooses the shell variable which replaces an
+  expression from the `env:` blocks only, so with `ISSUE_TITLE=local` in the script, its safe fix of
+  `echo "${{ github.event.issue.title }}"` reads `${ISSUE_TITLE}`, which by then holds `local`. The port takes none of
+  the names in the script for a new variable, and does not read a variable which the script may assign (a word
+  followed by `=`, `+=`, `[` or `:=`, or written without `$`, as after `read` or `export`) in place of the expression:
+  not a variable of the step's `env:` set from it, not the variable of `${{ env.NAME }}`, and not a default variable
+  such as `GITHUB_HEAD_REF`. It defines a new variable instead (`ISSUE_TITLE_2`, `ENV_NAME`, `HEAD_REF`). For
+  `${{ env.NAME }}` it does so only when the step's `env:` does not set `NAME`: a value of an `env:` cannot read the
+  other variables of it, so the new variable would read the `NAME` of the job or the workflow. Then it makes no fix and
+  says why (`needs-judgment`).
+- **The template-injection fix and an `env:` from an expression.** The expression reads `${{ env.NAME }}` without
+  case, the shell reads the variable as the runner exports it, so the fix reads the variable spelled as the `env:` key
+  that defines it. v2 looks only at the keys written in the `env:` of the step, the job and the workflow, so with
+  `Foo: ...` in the `env:` of the job and `env: ${{ fromJSON(vars.E) }}` on the step, its safe fix of
+  `X=${{ env.FOO }}` reads `${Foo}`, though the step's `env:` may define `FOO` and the expression reads that one. The
+  port makes no fix for `${{ env.NAME }}` when an `env:` of the step, the job or the workflow is an expression or
+  inserts keys with one, and says why (`needs-judgment`).
+- **The template-injection fix and the env context of the step.** A variable that the fix adds to the step's `env:`
+  is also in the env context of the step. v2 takes only the keys of the `env:` blocks into account, so for
+  `echo "${{ github.event.issue.title }} / ${{ env.ISSUE_TITLE }}"` its safe fix adds `ISSUE_TITLE`, and the second
+  expression, which it leaves alone, then reads the issue title instead of the value of a job's
+  `env: ${{ fromJSON(vars.E) }}` or the empty string. The port takes none of the names that an expression of the step
+  reads through the env context (`env.NAME`, `env['NAME']`, also in `if:`) for a new variable. It adds no variable,
+  and says why (`needs-judgment`), when an expression of the step reads the context as a whole or by a computed name
+  (`toJSON(env)`, `env[matrix.name]`), or when the `env:` of the job or the workflow is an expression or inserts keys
+  with one, which may define any name and which the new variable would hide from the script.
+- **The template-injection fix and aliases.** v2 edits a step's `env:` and script where they are written, also when
+  an alias repeats them elsewhere: for a step with `env: &shared`, its safe fix adds `ISSUE_TITLE` to the mapping,
+  and a later step with `env: *shared` and `echo "${ISSUE_TITLE:-keep}"` then prints the issue title. The same
+  happens when the step's `env:` is the alias, or when the step or its job has the anchor. The port makes no fix when
+  an edit falls inside a node with an anchor that an alias names, and says why (`unsupported-shape`); an anchor
+  elsewhere in the file does not matter.
+- **The fixes that add an input under `with:` and aliases.** v2 adds `persist-credentials: false` (artipacked) or the
+  input of fail-fast-action-inputs to the `with:` of a step where it is written, also when an alias repeats that
+  mapping elsewhere: for a checkout with `with: &shared`, its safe fix also turned off the credential of a checkout
+  with `with: *shared` in a job that pushes. The same happens when the step, or the steps of its job, have the
+  anchor. The port makes no fix then, and says why (`unsupported-shape`); an anchor elsewhere in the file does not
+  matter.
+- **The missing-permissions fix and `parallel:`.** v2 decides whether "contents: read" is enough from the actions of
+  a job's direct steps only, so an unknown action inside a `parallel:` group still gets a safe fix; the port looks at
+  the steps of the groups too, and such an action makes the fix unsafe.
+- **`update` and `parallel:`.** v2 reads the `uses:` of a job's direct steps only, so `update --check` and
+  `--apply` miss an action used inside a `parallel:` group; the port walks the steps of the groups too.
+- **`update` and aliases.** v2 reads the `uses:` values as written, so `update --check` passes over a step, a list
+  of steps or a `uses:` value written as an alias (`- *step`, `steps: *steps`, `uses: *ref`). The port resolves the
+  aliases: a value reached again through an alias is checked (and edited) once, where it is written, and a `uses:`
+  which is an alias of a value that is not a `uses:` (such as an `env:` entry) is reported as `update-unverified`,
+  since editing the anchor would change the other users of the value too.
 - **Several files which cannot be read.** v2 reads the files in parallel and reports the error of the one that fails
   first, at random. The port reports the first one in the order of the arguments.
 - **Unused and expired entries of "ignores".** Each run of a `Linter` starts with no state about the entries: v2
@@ -592,7 +636,7 @@ that name the Go files they will hold.
 | `jactionlint-rules` | the rules | 8 |
 | `jactionlint-shell` | the analysis of `run:` scripts | 9 |
 | `jactionlint-dependabot` | Dependabot configuration and `actions.lock` (the metadata of actions is read by `jactionlint_workflow::parse_action` and `jactionlint_rules::support::action_metadata`) | 10 |
-| `jactionlint-fix` | fixes and `update` | 11 |
+| `jactionlint-fix` | the helpers of fixes (diff, YAML scalars, `srcDoc`, verify, plan and apply); the passes of `--fix` and `update` need the linter and live in `jactionlint::linter::{fix, update}` | 11 |
 | `jactionlint-github` | online checks and their clients | 12 |
 | `jactionlint-runner` | `jactionlint run` | 13 |
 
@@ -668,12 +712,12 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
-| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
+| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) with step 11, and the generators for the switch |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2 (`--fix`, `--diff` and `update` came with step 11). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
-| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
-| 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile`, which needs `--fix` (it lints a file again; `ExternalTools::record` counts the scripts of a path once), came with step 11 |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` came with step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
+| 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | done, see [Fixes and `update`](#fixes-and-update): the helpers in `jactionlint-fix`, the fix of every rule, `--fix`, `--diff` and `jactionlint update` in `jactionlint` |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
@@ -1120,7 +1164,7 @@ action), and the golden harness makes only the path of a finding portable, not t
 
 - step 10 (done): `lockPins` of the rule action (`RuleEnv.actions_lock`, the Actions lock file): a `uses:` which the
   lock file pins is not reported as unpinned.
-- step 11: the fixes of artipacked and fail-fast-action-inputs; JSON and SARIF lack their `fix`.
+- step 11 (done): the fixes of artipacked and fail-fast-action-inputs.
 - step 12 (done): the fix of missing-version-comment with the online checks (`fixFor`), and the fixes and `no_fix`
   of `unpinned-uses` and `unpinned-images` which the linter attaches (`attachPinFixes` in `linter::pin`,
   `attachImageFixes` in `linter::image_pin`, after the ignores in `finish_check`), with their lookups, warnings and
@@ -1154,9 +1198,9 @@ with a `workflow_call` trigger and to which it writes `None` (`write_cache`) for
 golden harness counts a regular expression whose kind is an alternation (`\[(expression|workflow-call)\]` of
 workflow_call_not_found) as ported when one of the kinds is. What waits:
 
-- step 11: the fix of missing-permissions with its `no_fix` reasons, `jobCommandNeeds` of
-  rule_insufficient_permissions.go (which only that fix reads) and `fix_permissions_table.go`; the `no_fix` of the
-  `unpinned-uses` findings of calls. JSON, SARIF and `--show-fix-status` lack them.
+- step 11 (done): the fix of missing-permissions with its `no_fix` reasons, `jobCommandNeeds` of
+  rule_insufficient_permissions.go (which only that fix reads) and `fix_permissions_table.go`
+  (`rules::require_permissions::fix`); the `no_fix` of the `unpinned-uses` findings of calls.
 - step 12 (done): `checkWorkflowCallUsesRemote` (a workflow of another repository read from GitHub with --online).
 - the expression family: v2's expression rule runs first and reports `invalid-local-workflow` for the same call,
   and the linter keeps the first of the two, so v2's finding has the kind `expression` where the port's has
@@ -1267,10 +1311,8 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   call graph keeps the concurrency groups of the workflows (`CallGraph::with_groups`, given
   `concurrency_deadlock::groups_of_workflow` by the linter, since jactionlint-workflow has no expression parser) and
   the linter sets `Workflow::callee_groups`, v2's `calleeGroups`. The unsafe fixes of concurrency-cancels-release and
-  bot-conditions are attached as in v2. What waits: the fix of concurrency-limits, which edits the source with the
-  `srcDoc` of fix_source.go (step 11). Until then a finding which v2 fixes has no fix, and one for which v2 names a
-  reason found by `srcDoc` (an `on:` it does not understand) has no reason; the reasons found before (another
-  trigger, a job with its own concurrency or a release, anchors) are v2's. Compared with v2 on the 9,073 workflows
+  bot-conditions are attached as in v2. The fix of concurrency-limits, which edits the source with the
+  `srcDoc` of fix_source.go, is done (step 11). Compared with v2 on the 9,073 workflows
   which the Go tests lint, with `--select` of the ported IDs, in the pedantic and the default profiles: identical but
   for that fix and its reasons, and for 3 files whose differences are the parser's (a byte order mark, and the limit
   of aliases above).
@@ -1294,7 +1336,7 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   `crates/jactionlint/tests/expression.rs`. The golden harness reads Go regular expressions with literal braces and
   compares a regular expression without a kind when it matches a finding of a ported rule; `invalid-local-workflow`, which expression and workflow-call both report, is compared since the permissions family
   ported workflow-call. The format goldens print from the port's own linting but the SARIF template, whose rules are the kinds of
-  every rule of v2. What waits: the fixes of template-injection, of the `${ x }` and `{{ x }}` delimiters (step 11); the outputs and inputs of
+  every rule of v2. The fixes of template-injection and of the `${ x }` and `{{ x }}` delimiters are done (step 11); the outputs and inputs of
   remote actions and workflows and the environment gates of agentic-actions, read with --online, are done (step 12). v2
   walks the children of a `*` of the untrusted inputs in the random order of a map; the port walks them sorted.
   Compared with v2 on the 1,503 workflows of testdata/realworld with `--select` of the ported IDs: identical in the
@@ -1347,8 +1389,8 @@ family differs from v2 (the gaps lists stayed empty). The modules are named afte
   unmatched-paths-filter keeps the files. Its Go tests, which lint in real clones of new repositories, are in
   `crates/jactionlint/tests/branch_filter.rs`. Its online part is done (step 12).
 
-What waits: the fixes of anonymous-definition (they need `RenderYAMLValue`) and timeout-check (11); mutable-runner-label
-and invisible-characters have theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
+The fixes of anonymous-definition and timeout-check are done (step 11); mutable-runner-label and invisible-characters
+had theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
 ported, and reports nothing for them, as v2 without the cache. Of these rules only unmatched-branch-filter has an
 online check (12, done).
 
@@ -1406,7 +1448,7 @@ On purpose:
 - v2 runs some lookups in parallel, so when several "was not found" warnings are due it prints the first that
   finishes. The port prints the one that v2 prints most of the time.
 
-**For step 11** (`--fix`, `--diff` and `update`):
+**Used by step 11** (`--fix`, `--diff` and `update`):
 
 - The pin fixes are already attached to the findings: `linter::pin::pin_fix`, `linter::image_pin::image_fix` and the
   fix of missing-version-comment.
@@ -1415,10 +1457,6 @@ On purpose:
 - The lookups are on the session: `tag_commit`, `branch_commit`, `tags` (a `TagIndex` by name and by SHA),
   `image_digest` and `parse_registry_image`.
 - The pick of a version comment is `support::pin_version::{pick_version_tag, specific_version_tag}`.
-
-**What waits:**
-
-- The fixes of the other rules: step 11.
 
 On the 16 `testdata/err/*_online.yaml`, both binaries were run against a fake GitHub REST API built from
 `testdata/online/github.json`, in 6 modes (plain, json, sarif, `--online=strict`, `--online-report` and `-v`), with
@@ -1431,6 +1469,37 @@ their configs, and with `--suggest-timeouts`. With the `fix` fields of step 11 a
 
 A live run with `--online`, read-only, on five projects of testdata/projects gave the same findings, the same pin
 fixes, the same stderr apart from step 9's notes, and the same `--online-report`.
+
+## Fixes and `update`
+
+Step 11 (`rust/s09-fix`). `jactionlint-fix` holds what needs no linter: `unified_diff` (fix_diff.go),
+`render_yaml_value` and the insertion sites (fix_scalar.go), `SrcDoc` (fix_source.go), `verify_fix` (fix_verify.go,
+on `jactionlint_yaml::load_all_raw`, which keeps aliases as nodes as yaml.v4 does), `plan_fixes`, `apply_fixes` and
+`apply_verified` (fix.go) and the writes which keep a file's mode. `EditSet` moved to `jactionlint_core::error`. The
+pass loop of `--fix` and `--diff` (`fixOne`, ten passes at most, a state seen before stops it, a refused rule is
+banned) is `jactionlint::linter::fix`; `jactionlint update` is `jactionlint::linter::update` and `cli::update`, on
+`OnlineSession`. The fix of each rule sits with the rule (`rules/<rule>/fix.rs` where it is large), the fixes of
+Dependabot in `dependabot::source`, the prunes of actions.lock in `rules/actions_lock/fix.rs`, and the permissions
+table of fix_permissions_table.go in `rules::require_permissions::fix`. The Go tests are ported: `tests/fix.rs`
+(the command, the passes, `TestToolScriptsAreCountedOncePerFile`, the write invariants), `fix_rules.rs` (the goldens of
+testdata/fix), `no_fix.rs` (testdata/nofix), `rule_fixes.rs`, `format_fixes.rs`, `fix_source.rs` and `update.rs`, and
+the unit tests of the helpers in `jactionlint-fix`.
+
+Compared with v2, fix output included, each binary run in a fresh copy of the same directory:
+
+- the 1,503 workflows of testdata/realworld, one at a time, with `--fix`, `--fix=unsafe`, `--diff`,
+  `--diff --fix=unsafe`, and with a pedantic config (`--fix=unsafe`, `--diff` and `--format=json`): 10,521 of 10,521
+  runs give the same stdout, stderr, exit status and rewritten file;
+- the e2e script of step 7 with about 880 more runs of `--fix` and `--diff` (the projects of testdata, the files of
+  testdata/err, examples and format, ignores and `--fix-rules`): 1,723 of 1,760 identical and every rewritten tree
+  identical; the 37 others are v2's random kind of `invalid-local-workflow` (30), the interleaved `-v` lines of v2's
+  goroutines (2), which of two missing files v2 names (1) and Go templates (4);
+- `--online` against the fake GitHub API of step 12, on the 16 `testdata/err/*_online.yaml` in 8 fix modes with and
+  without their configs, `--online=strict`, and the projects of testdata: 304 runs, every rewritten file identical,
+  289 identical once reqwest's text for a refused proxy, timings and the order of stderr are masked; the 15 others
+  are `oldestFetched` seconds, a cache count which depends on timing, and the one warning v2 picks at random;
+- `update` against an extended fake API: 457 of 468 identical; the others are Go templates (6), the wording of an
+  invalid format (2), a second of `oldestFetched` (2) and the context of a YAML error (1).
 
 ## How to port a rule
 
@@ -1500,11 +1569,10 @@ the workflows which run an action (`RuleEnv::actions_lock`, `lock_workflows`). T
 
 What waits:
 
-- step 11: the fixes of dependabot_fix.go (cooldown, execution, missing-actions-update and its local actions) and
-  actions_lock_fix.go (the prunes of stale entries, `attachPruneFixes`; the entries `attachPinFixes` adds for a listed
-  workflow). The findings have no `fix`, and a reason for having none only where it comes from the options of the
-  rule (cooldown's `option-required` and `option-invalid`) or the shape of the file (missing-actions-update's
-  `unsupported-shape`); `TODO(step 11)` marks the rest.
+- step 11 (done): the fixes of dependabot_fix.go (cooldown, execution, missing-actions-update and its local actions,
+  in `dependabot::source`) and actions_lock_fix.go (the prunes of stale entries, `rules/actions_lock/fix.rs`, which the
+  linter attaches after the ignores). v2 writes no lock entries for a pin fix: a workflow which the lock file lists
+  gets the reason to run `gh actions-lock` instead, which step 12 ported.
 - step 12 (done): `actions-lock-drift`, `checkOnline` in `rules::actions_lock` on the online session (the identity
   of the repository, a moved version tag and an impostor commit; a `sha256` commit is checked for the identity
   only, as v2's client looks commits up by SHA-1), with testdata/actions_lock/check_online, and `lockListsWorkflow`

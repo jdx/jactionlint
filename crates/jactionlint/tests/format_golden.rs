@@ -271,7 +271,12 @@ fn lint_and_print() {
     let mut gaps = Vec::new();
     for (name, file, format) in cases() {
         let want = read(&format!("testdata/format/{file}"));
-        if !same(file, &want, &lint_and_print_with(&format)) {
+        let mut have = lint_and_print_with(&format);
+        if file.ends_with(".sarif") {
+            // The golden has the version of v2 under `go test`
+            have = have.replace(&format!("\"version\": \"{}\"", jactionlint::VERSION), "\"version\": \"(devel)\"");
+        }
+        if !same(file, &want, &have) {
             gaps.push(name.to_string());
         }
     }
