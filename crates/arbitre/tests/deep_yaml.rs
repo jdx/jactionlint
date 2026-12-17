@@ -119,10 +119,7 @@ fn deep_rule_options_in_the_configuration_are_reported() {
         ".github/workflows/ok.yaml",
         "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
     );
-    r.write(
-        ".github/arbitre.yaml",
-        &format!("rules:\n  forbidden-uses:\n    images-deny:\n      - {}\n", nested()),
-    );
+    r.write(".github/arbitre.yaml", &format!("rules:\n  forbidden-uses:\n    images-deny:\n      - {}\n", nested()));
     let out = r.lint(&[], None);
     assert_status(&out, 3);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -136,10 +133,7 @@ fn deep_rule_options_are_read_by_migrate_config() {
         ".github/workflows/ok.yaml",
         "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
     );
-    r.write(
-        ".github/arbitre.yaml",
-        &format!("rules:\n  forbidden-uses:\n    images-deny:\n      - {}\n", nested()),
-    );
+    r.write(".github/arbitre.yaml", &format!("rules:\n  forbidden-uses:\n    images-deny:\n      - {}\n", nested()));
     let out = r.run(&["--migrate-config"], None);
     assert_status(&out, 3);
     let stderr = String::from_utf8_lossy(&out.stderr);
