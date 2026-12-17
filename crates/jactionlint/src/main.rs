@@ -7,6 +7,12 @@ use jactionlint::Output;
 use jactionlint::cli::Command;
 
 fn main() -> ExitCode {
+    // Off the main thread, whose stack is too small for the walkers of a deeply nested YAML file (only 1 MiB on
+    // Windows): see jactionlint_core::stack
+    jactionlint_core::stack::run(command)
+}
+
+fn command() -> ExitCode {
     let args = match jactionlint::cli::args_from_os(std::env::args_os()) {
         Ok(a) => a,
         Err(e) => {

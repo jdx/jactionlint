@@ -768,18 +768,15 @@ impl Linter {
         let results: Vec<Mutex<Option<Result<FileResult, String>>>> = paths.iter().map(|_| Mutex::new(None)).collect();
         let next = AtomicUsize::new(0);
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(paths.len());
-        std::thread::scope(|s| {
-            for _ in 0..workers {
-                s.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= paths.len() {
-                            break;
-                        }
-                        let r = self.lint_one_quietly(&paths[i], projs[i].as_ref());
-                        *results[i].lock().unwrap() = Some(r);
-                    }
-                });
+        // With the stack that a deeply nested file needs, as the main thread of the command
+        jactionlint_core::stack::run_workers(workers, || {
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= paths.len() {
+                    break;
+                }
+                let r = self.lint_one_quietly(&paths[i], projs[i].as_ref());
+                *results[i].lock().unwrap() = Some(r);
             }
         });
         let mut ws = Vec::with_capacity(paths.len());
