@@ -133,7 +133,13 @@ pub fn command_sanitizes(c: &Command, dest: &str) -> SanitizeKind {
                 }
             } else if c.positional.len() == 2 && !c.positional[1].dynamic() {
                 let set2 = &c.positional[1].value;
-                if comp && !set_has_newline(set1) && set_safe(set1, strict_dest(dest)) && !set_has_newline(set2) {
+                // the characters outside set1 become those of set2, so they must be as harmless as the kept ones
+                if comp
+                    && !set_has_newline(set1)
+                    && set_safe(set1, strict_dest(dest))
+                    && !set_has_newline(set2)
+                    && set_safe(set2, strict_dest(dest))
+                {
                     return SanitizeKind::Charset;
                 }
                 if !comp && set_has_newline(set1) && !set_has_newline(set2) {
@@ -209,13 +215,15 @@ static RE_SED_NEWLINE: GoRe = GoRe::new(|| go_regex(r"s/(\\n|\\r\\n|\\s|\[\[:spa
 
 /// `sedSanitizes`: judges the script of sed. sed works on one line at a time, so a whitelist replaces every
 /// character of a line but never its newline (unless -z puts the whole input in one line): a set that holds `=`
-/// still lets a value carry a second line `NAME=value`.
+/// still lets a value carry a second line `NAME=value`. The replacement is held to the same set as the kept
+/// characters: `s/[^a-z]/;/g` keeps every `;` of the value, and `s/[^a-z]/./g` writes dots to a path.
 fn sed_sanitizes(script: &str, nul_separated: bool, dest: &str) -> SanitizeKind {
     if let Some(m) = RE_SED_WHITELIST.captures(script)
         && set_safe(&m[1], strict_dest(dest))
+        && charset_safe(&m[2], strict_dest(dest))
         && !set_has_newline(&m[2])
         && !m[2].contains('&')
-        && (nul_separated || !m[1].contains('='))
+        && (nul_separated || !m[1].contains('=') && !m[2].contains('='))
     {
         return SanitizeKind::Charset;
     }
@@ -378,6 +386,7 @@ pub fn sanitized_expansions(raw: &str, dest: &str) -> Vec<String> {
         if pat.starts_with("[^")
             && pat.ends_with(']')
             && set_safe(&pat[2..pat.len() - 1], strict_dest(dest))
+            && charset_safe(repl, strict_dest(dest))
             && !set_has_newline(pat)
         {
             kind = SanitizeKind::Charset;

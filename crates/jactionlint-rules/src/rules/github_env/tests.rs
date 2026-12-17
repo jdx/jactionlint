@@ -58,6 +58,42 @@ fn github_env_data_flow() {
             "the set holds .",
         ),
         (
+            "sed whitelist that writes dots for the path",
+            "V=$(echo \"$REF\" | sed 's/[^a-z]/./g')\necho \"$V\" >> \"$GITHUB_PATH\"",
+            1,
+            "the replacement is a dot",
+        ),
+        (
+            "tr complement that writes dots for the path",
+            "V=$(echo \"$REF\" | tr -c 'a-z' '.')\necho \"$V\" >> \"$GITHUB_PATH\"",
+            1,
+            "the replacement is a dot",
+        ),
+        (
+            "expansion that writes dots for the path",
+            "V=${REF//[^a-z]/.}\necho \"$V\" >> \"$GITHUB_PATH\"",
+            1,
+            "the replacement is a dot",
+        ),
+        (
+            "tr complement that writes dashes for the path",
+            "V=$(echo \"$REF\" | tr -c 'a-z' '-')\necho \"$V\" >> \"$GITHUB_PATH\"",
+            0,
+            "the replacement is a dash",
+        ),
+        (
+            "expansion that writes dashes for the path",
+            "V=${REF//[^a-z]/-}\necho \"$V\" >> \"$GITHUB_PATH\"",
+            0,
+            "the replacement is a dash",
+        ),
+        (
+            "sed whitelist that writes = on each line",
+            "V=$(echo \"$TITLE\" | sed 's/[^a-z]/=/g')\necho \"V=$V\" >> \"$GITHUB_ENV\"",
+            1,
+            "a second line NAME=value keeps its =",
+        ),
+        (
             "charset then sed that adds dots for the path",
             "V=$(echo \"$REF\" | tr -cd 'a-z' | sed 's/a/..\\//g')\necho \"$V\" >> \"$GITHUB_PATH\"",
             1,
