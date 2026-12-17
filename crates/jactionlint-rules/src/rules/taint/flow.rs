@@ -377,18 +377,29 @@ impl<'a> Flow<'a> {
             // What a pipeline of the substitution or an expansion has made safe does not count.
             let cover = sanitized_commands(s, w, self.dest);
             if !cover.is_empty() {
-                subs = Vec::new();
-                for &c in &w.subs {
-                    if !cover.contains(&c) {
-                        subs.push(c);
-                        continue;
-                    }
-                    // `Word::exprs` lists the expressions inside the substitutions too, `Word::vars` only the
-                    // direct reads: those stay, whatever the covered command reads (`$BODY $(printf '%q' "$BODY")`)
-                    for a in &s.commands[c].words {
-                        exprs = subtract_once(exprs, &a.exprs);
-                    }
-                }
+                subs = w.subs.iter().copied().filter(|c| !cover.contains(c)).collect();
+                // `Word::exprs` lists the expressions inside the substitutions too, `Word::vars` only the direct
+                // reads: those stay, whatever the covered command reads (`$BODY $(printf '%q' "$BODY")`). An
+                // expression in a word of a covered command is taken away once, by its place in the script: the
+                // words of the outer and the inner command of a nested substitution both hold it, and the same
+                // expression read directly next to them stays. Unlike v2, which took it away by its text, once for
+                // each word that held it.
+                let covered: Vec<&str> = s
+                    .exprs
+                    .iter()
+                    .filter(|e| {
+                        e.loc.offset >= w.loc.offset
+                            && e.loc.end <= w.loc.end
+                            && cover.iter().any(|&c| {
+                                s.commands[c]
+                                    .words
+                                    .iter()
+                                    .any(|a| e.loc.offset >= a.loc.offset && e.loc.end <= a.loc.end)
+                            })
+                    })
+                    .map(|e| e.text.as_str())
+                    .collect();
+                exprs = subtract_once(exprs, &covered);
             }
             vars = subtract_once(vars, &sanitized_expansions(&w.raw, self.dest));
         }

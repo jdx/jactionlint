@@ -904,6 +904,39 @@ fn github_env_sed_joins_lines() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// An expression inside a substitution that makes it safe is taken away once, by its place in the word: a nested
+/// substitution lists it in the words of both commands, and the same expression read directly next to it stays.
+#[test]
+fn github_env_expression_next_to_nested_copy() {
+    const HEAD: &str = "on: pull_request_target\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        (
+            "only in a nested substitution",
+            "echo \"X=$(echo \"$(echo '${{ github.event.pull_request.title }}')\" | tr -d '\\n')\" >> \"$GITHUB_ENV\"",
+            0,
+        ),
+        (
+            "read directly next to a nested substitution",
+            "echo \"X=${{ github.event.pull_request.title }}$(echo \"$(echo '${{ github.event.pull_request.title }}')\" | tr -d '\\n')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        (
+            "read directly next to a substitution",
+            "echo \"X=${{ github.event.pull_request.title }}$(echo '${{ github.event.pull_request.title }}' | tr -d '\\n')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let src = format!("{HEAD}          {script}\n");
+        let got = count_github_env(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 #[test]
 fn github_env_minted_token() {
     let src = "on:\n  workflow_run:\n    workflows: [CI]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n      - run: echo \"GH_TOKEN=${{ steps.app.outputs.token }}\" >> \"$GITHUB_ENV\"\n      - id: other\n        run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo \"X=${{ steps.other.outputs.x }}\" >> \"$GITHUB_ENV\"\n";

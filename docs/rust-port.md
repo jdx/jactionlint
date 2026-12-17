@@ -430,6 +430,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   through a bash script, a word that reads a variable itself and also through a substitution that makes it safe
   (`eval "echo $BODY $(printf '%q' "$BODY")"`, `$(echo "$BODY" | tr -cd 'a-z')`) is judged by the direct read. v2
   took the variables of the substitution away from those the word reads by name, so the direct read went unreported.
+- **An expression next to a nested substitution that makes it safe.** For `github-env` and `output-clobbering`, a `${{
+  }}` expression inside a substitution that makes it safe is set aside once, by its place in the script. In `"X=${{ x
+  }}$(echo "$(echo '${{ x }}')" | tr -d '\n')"` the words of both the outer and the inner `echo` hold the nested one,
+  and v2, which set expressions aside by their text, once for each word, also set aside the one read directly, so the
+  write went unreported.
 - **A one-line input written as a whole line of `$GITHUB_OUTPUT`.** For `output-clobbering`, a title, a branch
   name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
   "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output

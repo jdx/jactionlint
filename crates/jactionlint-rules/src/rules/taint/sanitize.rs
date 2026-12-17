@@ -743,13 +743,13 @@ pub fn sanitized_expansions(raw: &str, dest: &str) -> Vec<String> {
 }
 
 /// `subtractOnce`: removes one occurrence of each of the items from the list.
-pub fn subtract_once(list: Vec<String>, items: &[String]) -> Vec<String> {
+pub fn subtract_once<S: AsRef<str>>(list: Vec<String>, items: &[S]) -> Vec<String> {
     if items.is_empty() || list.is_empty() {
         return list;
     }
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for it in items {
-        *counts.entry(it).or_default() += 1;
+        *counts.entry(it.as_ref()).or_default() += 1;
     }
     let mut out = Vec::with_capacity(list.len());
     for s in list {
