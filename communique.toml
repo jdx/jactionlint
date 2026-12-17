@@ -1,4 +1,8 @@
-context = "jactionlint is a static checker for GitHub Actions workflow files, maintained as a fork of rhysd/actionlint. It validates workflow syntax, ${{ }} expressions, action inputs and outputs, reusable workflows, runner labels and security issues, and integrates shellcheck and pyflakes for run scripts."
+context = """
+jactionlint is a static checker for GitHub Actions workflow files, maintained as a fork of rhysd/actionlint. It validates workflow syntax, ${{ }} expressions, action inputs and outputs, reusable workflows, runner labels and security issues, and integrates shellcheck and pyflakes for run scripts.
+
+v2 is written in Go and tagged `v2.*`. v3 is a rewrite in Rust, published to crates.io as the `jactionlint` crate and released as `jactionlint-v3.*` pre-releases while it is ported. Notes for a `jactionlint-v3.*` tag describe the progress of the port: what the Rust command checks now and how its output matches v2, not v2 features.
+"""
 
 system_extra = """
 Do not include a 'Sponsor jactionlint' section, sponsorship blurb, or any funding callout in the generated notes. A sponsor section is appended by a separate CI step; emitting one here causes a duplicate.
@@ -8,3 +12,9 @@ Credit only people other than @jdx. @jdx maintains jactionlint and writes most c
 
 [defaults]
 emoji = false
+
+# The Rust rewrite, released by release-plz.yaml as `jactionlint-v3.*` pre-releases. Only the changes of the port are
+# described, and the previous release is the previous Rust one, not a v2 release.
+[packages.rust]
+paths = ["crates", "Cargo.toml", "Cargo.lock"]
+tag_pattern = "jactionlint-v*"

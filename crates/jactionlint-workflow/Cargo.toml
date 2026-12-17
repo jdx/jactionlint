@@ -1,0 +1,16 @@
+[package]
+name = "jactionlint-workflow"
+version = "0.0.1"
+description = "Internal crate of jactionlint: the syntax tree and parser of workflow files. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+indexmap.workspace = true
+jactionlint-core.workspace = true
+jactionlint-yaml.workspace = true

@@ -1,0 +1,3 @@
+# Workflow fixtures whose ported findings differ from the Go golden files. See tests/golden.rs.
+# Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test --test golden
+err/inline_ignore

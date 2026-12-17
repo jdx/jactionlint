@@ -68,6 +68,9 @@
         "docs/ci.md",
         "docs/hooks.md",
         "docs/.vitepress/version.ts"
+      ],
+      "exclude-paths": [
+        "crates"
       ]
     }
   }
