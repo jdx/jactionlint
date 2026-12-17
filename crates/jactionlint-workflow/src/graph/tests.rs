@@ -407,11 +407,11 @@ fn standard_action_dirs_uses_git_listing() {
     run_git(r, &["add", "action.yml", ".github", ".gitignore"]);
     // The global config of the developer could hide untracked files
     run_git(r, &["config", "status.showUntrackedFiles", "normal"]);
-    assert_eq!(standard_action_dirs(r), [".github/actions/tracked", ".", "untracked"]);
+    assert_eq!(standard_action_dirs(r).0, [".github/actions/tracked", ".", "untracked"]);
 
     // A home directory kept as a repository of dotfiles hides its untracked files
     run_git(r, &["config", "status.showUntrackedFiles", "no"]);
-    assert_eq!(standard_action_dirs(r), [".github/actions/tracked", "."]);
+    assert_eq!(standard_action_dirs(r).0, [".github/actions/tracked", "."]);
 }
 
 #[test]
@@ -422,7 +422,62 @@ fn standard_action_dirs_walk_skips_nested_repositories() {
     for m in ["clone/.git", "jj/.jj"] {
         fs::create_dir_all(format!("{r}/{m}")).unwrap();
     }
-    assert_eq!(standard_action_dirs(r), ["a", "."]);
+    assert_eq!(standard_action_dirs(r).0, ["a", "."]);
+}
+
+/// An action file below a name which is not valid UTF-8 is found by the walk and kept apart, rather than skipped when
+/// the changed name cannot be opened, and the directory of the changed name is not read in its place. Linux only:
+/// macOS does not allow such names.
+#[cfg(target_os = "linux")]
+#[test]
+fn action_files_whose_paths_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = TempDir::new();
+    let r = root.path();
+    let raw = |n: &[u8]| Path::new(r).join(std::ffi::OsStr::from_bytes(n));
+    write_action_tree(r, &["ok", "a\u{FFFD}"]);
+    let action = fs::read(format!("{r}/ok/action.yml")).unwrap();
+    for d in [&b"a\xff"[..], b"x\xff/sub", b"node_modules/p\xff"] {
+        fs::create_dir_all(raw(d)).unwrap();
+        fs::write(raw(d).join("action.yml"), &action).unwrap();
+    }
+    let want_dirs = ["a\u{FFFD}", "ok"];
+    let want_not_utf8 = ["a\u{FFFD}/action.yml", "x\u{FFFD}/sub/action.yml"];
+
+    // The walk, in the byte order of the names, which puts the lossy twin (EF BF BD) before a\xff
+    let walked = walk_action_files(r);
+    assert_eq!(walked.files, ["a\u{FFFD}/action.yml", "ok/action.yml"]);
+    assert_eq!(walked.not_utf8, ["a\u{FFFD}/action.yml", "x\u{FFFD}/sub/action.yml"]);
+    let (dirs, not_utf8) = standard_action_dirs(r);
+    assert_eq!(dirs, want_dirs);
+    assert_eq!(not_utf8, want_not_utf8);
+    let g = CallGraph::new(r);
+    assert_eq!(g.not_utf8_action_paths(), want_not_utf8.map(|f| gopath::join(&[r, f])));
+    assert_eq!(g.action_paths(), want_dirs.map(|d| gopath::join(&[r, d, "action.yml"])));
+
+    // The listing of git, which is bytes
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("git is not installed");
+        return;
+    }
+    run_git(r, &["init", "-q"]);
+    run_git(r, &["config", "status.showUntrackedFiles", "normal"]);
+    let listed = git_action_files(r).unwrap();
+    assert_eq!(listed.files, ["a\u{FFFD}/action.yml", "ok/action.yml"]);
+    assert_eq!(
+        listed.not_utf8,
+        ["a\u{FFFD}/action.yml", "node_modules/p\u{FFFD}/action.yml", "x\u{FFFD}/sub/action.yml"]
+    );
+    let (dirs, not_utf8) = standard_action_dirs(r);
+    assert_eq!(dirs, want_dirs);
+    assert_eq!(not_utf8, want_not_utf8);
+    // A tracked file which was deleted is not listed, whatever its name
+    run_git(r, &["add", "."]);
+    fs::remove_file(raw(b"a\xff/action.yml")).unwrap();
+    assert_eq!(
+        git_action_files(r).unwrap().not_utf8,
+        ["node_modules/p\u{FFFD}/action.yml", "x\u{FFFD}/sub/action.yml"]
+    );
 }
 
 #[test]

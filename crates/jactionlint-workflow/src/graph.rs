@@ -257,6 +257,27 @@ fn workflow_files(dir: &str, strict: bool) -> io::Result<Vec<String>> {
     Ok(files)
 }
 
+/// The action.yml and action.yaml files found in the tree of a repository, relative to its root with "/".
+///
+/// Paths are text in the port. On Unix a file name need not be valid UTF-8, and v2, whose strings are bytes, lints
+/// the action of such a directory. The port cannot name it, so it is kept apart in `not_utf8`, shown with U+FFFD in
+/// place of the bytes which are not UTF-8, and never opened by that name: the linter reports it rather than skip the
+/// action or read another directory whose name is the changed one.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ActionFiles {
+    /// The files whose paths are valid UTF-8.
+    pub files: Vec<String>,
+    /// The files whose paths are not, as shown.
+    pub not_utf8: Vec<String>,
+}
+
+impl ActionFiles {
+    fn sort(&mut self) {
+        self.files.sort();
+        self.not_utf8.sort();
+    }
+}
+
 /// The directories of the actions of the repository (`standardActionDirs`): the root, any directory under
 /// .github/actions and any other directory with an action.yml or action.yaml, such as the actions of a repository
 /// that keeps several of them in its subdirectories (`hassfest/action.yml`), also below ".github/workflows".
@@ -266,20 +287,39 @@ fn workflow_files(dir: &str, strict: bool) -> io::Result<Vec<String>> {
 /// When the root is a git work tree, the files are the ones git lists, so an ignored tree (build output, a cache) and
 /// a repository cloned inside the root are not read at all. Otherwise the tree is walked, which does not enter a
 /// nested repository either.
-pub fn standard_action_dirs(root: &str) -> Vec<String> {
-    let files = git_action_files(root).unwrap_or_else(|| walk_action_files(root));
+///
+/// The second list holds the action files in those places whose paths are not valid UTF-8, as [`ActionFiles`] shows
+/// them.
+pub fn standard_action_dirs(root: &str) -> (Vec<String>, Vec<String>) {
+    let found = git_action_files(root).unwrap_or_else(|| walk_action_files(root));
+    // An action.yml directly in .github/workflows is a workflow for GitHub, which is_action_path knows. The names
+    // which are skipped are ASCII, which U+FFFD replaces no byte of, so the shown path of a file tells it as well.
+    let searched = |rel: &str| {
+        is_action_path(rel) && !gopath::dir(rel).split('/').any(|s| SKIPPED_ACTION_SEARCH_DIRS.contains(&s))
+    };
     let mut dirs: Vec<String> = Vec::new();
-    for rel in &files {
-        // An action.yml directly in .github/workflows is a workflow for GitHub, which is_action_path knows
+    for rel in found.files.iter().filter(|rel| searched(rel)) {
         let d = gopath::dir(rel);
-        if !is_action_path(rel) || d.split('/').any(|s| SKIPPED_ACTION_SEARCH_DIRS.contains(&s)) {
-            continue;
-        }
         if !dirs.contains(&d) {
             dirs.push(d);
         }
     }
-    dirs
+    let not_utf8 = found.not_utf8.into_iter().filter(|rel| searched(rel)).collect();
+    (dirs, not_utf8)
+}
+
+/// The path of the file of git's listing `rel` (bytes, relative to root with "/") as the file system names it.
+#[cfg(unix)]
+fn listed_path(root: &str, rel: &[u8]) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::path::Path::new(root).join(std::ffi::OsStr::from_bytes(rel)))
+}
+
+/// The path of the file of git's listing `rel` (bytes, relative to root with "/") as the file system names it. Git
+/// lists the paths of Windows as UTF-8, so a path which is not is not one of its files.
+#[cfg(not(unix))]
+fn listed_path(root: &str, rel: &[u8]) -> Option<std::path::PathBuf> {
+    std::str::from_utf8(rel).ok().map(|r| std::path::Path::new(root).join(r))
 }
 
 /// The action.yml and action.yaml files which git lists in the work tree of root, relative to root with "/" in sorted
@@ -287,7 +327,10 @@ pub fn standard_action_dirs(root: &str) -> Vec<String> {
 /// ones are left out when the repository says not to show them (status.showUntrackedFiles=no), as a repository of
 /// dotfiles in a home directory does, since git would otherwise read the whole home directory. `None` when git cannot
 /// list the files.
-pub fn git_action_files(root: &str) -> Option<Vec<String>> {
+///
+/// The listing is bytes (`-z` does not quote names), and a file is checked by the name git gives, so a path which is
+/// not valid UTF-8 is one of [`ActionFiles::not_utf8`] when the file exists.
+pub fn git_action_files(root: &str) -> Option<ActionFiles> {
     fs::metadata(gopath::join(&[root, ".git"])).ok()?;
     let deadline = std::time::Instant::now() + GRAPH_READ_TIMEOUT;
     let mut args = vec!["ls-files", "-z", "--cached"];
@@ -300,57 +343,70 @@ pub fn git_action_files(root: &str) -> Option<Vec<String>> {
     if !out.status.success() {
         return None;
     }
-    let mut files: Vec<String> = Vec::new();
-    for f in String::from_utf8_lossy(&out.stdout).split('\0') {
-        if f.is_empty() || files.iter().any(|g| g == f) {
+    let mut found = ActionFiles::default();
+    let mut seen: HashSet<&[u8]> = HashSet::new();
+    for f in out.stdout.split(|&b| b == 0) {
+        if f.is_empty() || !seen.insert(f) {
             continue; // a file with a merge conflict is listed once for each stage
         }
-        if !fs::metadata(gopath::join(&[root, f])).is_ok_and(|m| !m.is_dir()) {
-            continue; // a tracked file which was deleted
+        if let Ok(f) = std::str::from_utf8(f) {
+            if !fs::metadata(gopath::join(&[root, f])).is_ok_and(|m| !m.is_dir()) {
+                continue; // a tracked file which was deleted
+            }
+            found.files.push(f.to_string());
+        } else {
+            if listed_path(root, f).is_some_and(|p| !fs::metadata(p).is_ok_and(|m| !m.is_dir())) {
+                continue; // likewise, checked by its real name rather than the one shown
+            }
+            found.not_utf8.push(String::from_utf8_lossy(f).into_owned());
         }
-        files.push(f.to_string());
     }
-    files.sort();
-    Some(files)
+    found.sort();
+    Some(found)
 }
 
 /// Walks the tree of root for action.yml and action.yaml files when git cannot list them, and returns them relative
 /// to root with "/" (`walkActionFiles`), in the lexical order of `filepath.WalkDir`. It does not enter the directories
 /// which are never searched for actions nor another repository below root (a directory with .git or .jj), whose
-/// actions are not the ones of this one. Links are not followed.
-pub fn walk_action_files(root: &str) -> Vec<String> {
-    fn walk(dir: &str, rel: &str, files: &mut Vec<String>) {
+/// actions are not the ones of this one. Links are not followed. The walk opens the directories by the names the file
+/// system gives, so a file below a name which is not valid UTF-8 is one of [`ActionFiles::not_utf8`].
+pub fn walk_action_files(root: &str) -> ActionFiles {
+    use std::path::Path;
+
+    /// Walks `dir`, whose path relative to root is shown as `rel`; `utf8` is whether that is its real path.
+    fn walk(dir: &Path, rel: &str, utf8: bool, found: &mut ActionFiles) {
         let Ok(rd) = fs::read_dir(dir) else { return };
-        let mut entries: Vec<(String, fs::FileType)> = rd
-            .filter_map(Result::ok)
-            .filter_map(|e| Some((e.file_name().to_string_lossy().to_string(), e.file_type().ok()?)))
-            .collect();
+        let mut entries: Vec<(std::ffi::OsString, fs::FileType)> =
+            rd.filter_map(Result::ok).filter_map(|e| Some((e.file_name(), e.file_type().ok()?))).collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, ft) in entries {
-            let p = gopath::join(&[dir, &name]);
-            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let p = dir.join(&name);
+            let text = name.to_str();
+            let shown = name.to_string_lossy();
+            let r = if rel.is_empty() { shown.to_string() } else { format!("{rel}/{shown}") };
+            let r_utf8 = utf8 && text.is_some();
             if ft.is_dir() {
-                if SKIPPED_ACTION_SEARCH_DIRS.contains(&name.as_str()) {
+                if text.is_some_and(|n| SKIPPED_ACTION_SEARCH_DIRS.contains(&n)) {
                     continue;
                 }
-                if REPOSITORY_MARKERS.iter().any(|m| fs::symlink_metadata(gopath::join(&[&p, m])).is_ok()) {
+                if REPOSITORY_MARKERS.iter().any(|m| fs::symlink_metadata(p.join(m)).is_ok()) {
                     continue;
                 }
-                walk(&p, &r, files);
-            } else if ACTION_FILE_NAMES.contains(&name.as_str()) {
-                files.push(r);
+                walk(&p, &r, r_utf8, found);
+            } else if text.is_some_and(|n| ACTION_FILE_NAMES.contains(&n)) {
+                if r_utf8 { found.files.push(r) } else { found.not_utf8.push(r) }
             }
         }
     }
 
-    let mut files = Vec::new();
+    let mut found = ActionFiles::default();
     match fs::symlink_metadata(root) {
-        Ok(m) if m.is_dir() => walk(root, "", &mut files),
+        Ok(m) if m.is_dir() => walk(Path::new(root), "", true, &mut found),
         // filepath.WalkDir calls the function with the root itself when it is not a directory
-        Ok(_) if ACTION_FILE_NAMES.contains(&gopath::base(root).as_str()) => files.push(".".to_string()),
+        Ok(_) if ACTION_FILE_NAMES.contains(&gopath::base(root).as_str()) => found.files.push(".".to_string()),
         _ => {}
     }
-    files
+    found
 }
 
 /// What the queries of the graph fill in as they go: the triggers of the workflows, read again when the first caller
@@ -375,6 +431,8 @@ pub struct CallGraph {
     actions: HashMap<String, Option<Workflow>>,
     /// The files the actions were read from, relative to the root with "/".
     action_files: HashMap<String, String>,
+    /// The action files in the usual places whose paths are not valid UTF-8, as [`ActionFiles`] shows them.
+    not_utf8_action_files: Vec<String>,
     /// The reverse of `callees`, each sorted by path.
     callers: HashMap<GraphNode, Vec<GraphNode>>,
     /// The steps of a node that run the local action of another node.
@@ -403,6 +461,7 @@ impl CallGraph {
             workflow_files: HashMap::new(),
             actions: HashMap::new(),
             action_files: HashMap::new(),
+            not_utf8_action_files: Vec::new(),
             callers: HashMap::new(),
             calls: HashMap::new(),
             not_inheriting: HashSet::new(),
@@ -440,9 +499,11 @@ impl CallGraph {
         }
 
         // Actions in the usual places have no caller necessarily, but they are nodes of the graph.
-        for d in standard_action_dirs(root) {
+        let (dirs, not_utf8) = standard_action_dirs(root);
+        for d in dirs {
             g.add_node(&GraphNode::action(d), &mut queue);
         }
+        g.not_utf8_action_files = not_utf8;
 
         // Load the actions the workflows call, and the ones those call, until nothing is new. This also terminates on
         // a cycle because every directory is loaded once.
@@ -546,6 +607,16 @@ impl CallGraph {
     /// which a local `uses:` refers to. The paths are the root joined with their relative paths, sorted.
     pub fn action_paths(&self) -> Vec<String> {
         let mut ret: Vec<String> = self.action_files.values().map(|rel| gopath::join(&[&self.root, rel])).collect();
+        ret.sort();
+        ret
+    }
+
+    /// The metadata files of the actions in the usual places whose paths are not valid UTF-8 (on Unix), as
+    /// [`ActionFiles`] shows them, joined to the root and sorted. v2 lints them; the port cannot name them, so they are
+    /// not in [`CallGraph::action_paths`], and a run of the repository is an error rather than one which skips them.
+    pub fn not_utf8_action_paths(&self) -> Vec<String> {
+        let mut ret: Vec<String> =
+            self.not_utf8_action_files.iter().map(|rel| gopath::join(&[&self.root, rel])).collect();
         ret.sort();
         ret
     }

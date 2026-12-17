@@ -139,6 +139,9 @@ impl Linter {
             all.insert(gopath::clean(&abs_path(&f)));
         }
         let graph = self.call_graph_of(p);
+        if graph.get().is_some_and(|g| !g.not_utf8_action_paths().is_empty()) {
+            return None; // a run of the repository is an error, as for a workflow file whose name is not UTF-8
+        }
         for f in graph.get().map(|g| g.action_paths()).unwrap_or_default() {
             all.insert(gopath::clean(&abs_path(&f)));
         }

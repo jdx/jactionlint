@@ -693,6 +693,15 @@ impl Linter {
         files.extend(p.dependabot_files());
         files.extend(p.actions_lock_files());
         let graph = self.call_graph_of(&p);
+        // v2 lints an action whose path is not valid UTF-8; paths are text in the port, so it is an error, as for a
+        // workflow file of such a name, rather than an action which is skipped
+        if let Some(f) = graph.get().and_then(|g| g.not_utf8_action_paths().into_iter().next()) {
+            return Err(LintError::new(format!(
+                "could not read actions in {}: {}: the path is not valid UTF-8",
+                go_quote(p.root_dir()),
+                go_quote(&f)
+            )));
+        }
         files.extend(graph.get().map(|g| g.action_paths()).unwrap_or_default());
         if files.is_empty() {
             return Err(LintError::new(format!("no YAML file was found in {}", go_quote(&p.workflows_dir()))));
@@ -1551,6 +1560,36 @@ mod tests {
         let shown = gopath::join(&[&wfs, "a\u{FFFD}.yml"]);
         let want =
             format!("could not read files in {}: {}: the path is not valid UTF-8", go_quote(&wfs), go_quote(&shown));
+        assert_eq!(l.lint_repository("").unwrap_err().message, want);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A run of the repository stops at an action whose directory is not UTF-8, which v2 lints, rather than pass
+    /// without checking it or check the directory of the replaced name in its place. Linux only: macOS does not allow
+    /// such names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn repository_run_rejects_actions_which_are_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let d = temp_dir("repo-action-non-utf8");
+        let wf = d.join(".github").join("workflows");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap(); // not a work tree git can list, so the tree is walked
+        std::fs::write(wf.join("ci.yml"), "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo\n")
+            .unwrap();
+        let action = "name: a\nruns:\n  using: composite\n  steps: []\n";
+        for name in [&b"a\xff"[..], "a\u{FFFD}".as_bytes()] {
+            let dir = d.join(OsStr::from_bytes(name));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("action.yml"), action).unwrap();
+        }
+        let ds = d.to_string_lossy().into_owned();
+        let opts = LinterOptions { working_dir: ds.clone(), config: Some(Config::default()), ..Default::default() };
+        let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+        let shown = gopath::join(&[&ds, "a\u{FFFD}", "action.yml"]);
+        let want =
+            format!("could not read actions in {}: {}: the path is not valid UTF-8", go_quote(&ds), go_quote(&shown));
         assert_eq!(l.lint_repository("").unwrap_err().message, want);
         std::fs::remove_dir_all(&d).unwrap();
     }
