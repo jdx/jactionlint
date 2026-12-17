@@ -322,7 +322,7 @@ required-checks:
 | `required-checks[].events` | list of `pull_request`, `pull_request_target`, `merge_group` and `push` | `[pull_request]` | The events that must report the check. Add `merge_group` when the branch uses a merge queue. |
 | `required-checks[].branches` | list of strings | none | The literal names of the base branches that the requirement protects. With them, the `branches` and `branches-ignore` filters of the workflows are judged. Without them, a branch filter is reported as something the rule cannot decide. Patterns such as `release/*` are rejected. |
 
-A name that no job reports is reported at its line in the config file. A filter that keeps the check from reporting is reported in the workflow. When the rule cannot decide, it reports at level `info` and says why. [Required checks that never report](./checks.md#check-unreachable-required-check) has the details and the limits.
+A name that no job reports is reported at its line in the config file. A filter that keeps the check from reporting is reported in the workflow. When the rule cannot decide, it reports at level `info` and says why. [Required checks that never report](./checks.md#check-unreachable-required-check) has the details and the limits. In the `pedantic` profile, the rule [`skipped-required-check`](./checks.md#check-skipped-required-check) also reports a job whose `if:` provably skips it for one of the `events` of the declaration, because a skipped job passes branch protection without running.
 
 ### Permissions
 

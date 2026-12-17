@@ -1681,6 +1681,18 @@ pub static RULES: &[RuleInfo] = &[
         options: &[],
     },
     RuleInfo {
+        id: "skipped-required-check",
+        group: RuleGroup::Policy,
+        summary: "The job that reports a check listed in required-checks is skipped by its if: for an event the check is required for, and a skipped job passes branch protection.",
+        default_level: Severity::Warn,
+        profile: Some(Profile::Pedantic),
+        online: false,
+        opt_in: false,
+        fixable: false,
+        docs_anchor: "check-skipped-required-check",
+        options: &[],
+    },
+    RuleInfo {
         id: "stale-action-refs",
         group: RuleGroup::Security,
         summary: "A hash-pinned action uses a commit which no tag of the repository points to.",

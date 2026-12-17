@@ -1208,6 +1208,94 @@ pub fn analyze_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
     v
 }
 
+// --- job conditions ------------------------------------------------------------------------
+
+/// The value of a job condition for a workflow run that an event starts: `Yes` or `No` only when the condition has
+/// that value whatever else it reads. It understands the booleans, `!`, `&&`, `||` and the comparison of
+/// `github.event_name` with a string (GitHub compares strings without regard to case).
+fn eval_for_event(n: &arbitre_expr::ExprNode, event: &str) -> Reach {
+    use arbitre_expr::{CompareOpKind, ExprNode, LogicalOpKind};
+    let tri = |b: bool| if b { Reach::Yes } else { Reach::No };
+    let is_event_name = |n: &ExprNode| {
+        matches!(n, ExprNode::ObjectDeref { receiver, property }
+            if property == "event_name" && matches!(receiver.as_ref(), ExprNode::Variable { name, .. } if name == "github"))
+    };
+    match n {
+        ExprNode::Bool { value, .. } => tri(*value),
+        ExprNode::NotOp { operand, .. } => match eval_for_event(operand, event) {
+            Reach::Yes => Reach::No,
+            Reach::No => Reach::Yes,
+            Reach::Unknown => Reach::Unknown,
+        },
+        ExprNode::LogicalOp { kind, left, right } => {
+            let (l, r) = (eval_for_event(left, event), eval_for_event(right, event));
+            match kind {
+                LogicalOpKind::And if l == Reach::No || r == Reach::No => Reach::No,
+                LogicalOpKind::And if l == Reach::Yes && r == Reach::Yes => Reach::Yes,
+                LogicalOpKind::Or if l == Reach::Yes || r == Reach::Yes => Reach::Yes,
+                LogicalOpKind::Or if l == Reach::No && r == Reach::No => Reach::No,
+                _ => Reach::Unknown,
+            }
+        }
+        ExprNode::CompareOp { kind, left, right } if kind.is_equality_op() => {
+            let lit = match (left.as_ref(), right.as_ref()) {
+                (l, ExprNode::String { value, .. }) if is_event_name(l) => value,
+                (ExprNode::String { value, .. }, r) if is_event_name(r) => value,
+                _ => return Reach::Unknown,
+            };
+            tri(go_equal_fold(lit, event) == (*kind == CompareOpKind::Eq))
+        }
+        _ => Reach::Unknown,
+    }
+}
+
+/// The jobs of the paths that report the check for sure which GitHub skips for an event by their `if:`, so that the
+/// check does not run its steps although it is required for the event. A skipped job counts as passing for branch
+/// protection. Only an event the workflow is subscribed to counts (the other is `unreachable-required-check`), and
+/// only when no other path reports the check.
+pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, declared: &str) -> Vec<CheckProblem> {
+    let res = resolve_check(ws, &rc.name);
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for event in events_of(rc) {
+        let sc = CheckScenario { event: event.clone(), ..Default::default() };
+        let mut skips: Vec<CheckProblem> = Vec::new();
+        let mut runs = false;
+        for s in &res.sources {
+            if event_hook(s.w, &event).is_none() {
+                continue;
+            }
+            let skip = s.chain.iter().filter(|cj| !cj.expands).find_map(|cj| {
+                let c = cj.job.if_.as_ref()?;
+                let (node, _, _) = parse_whole_expr(c)?;
+                (eval_for_event(&node, &event) == Reach::No).then_some((cj, c.pos))
+            });
+            match skip {
+                Some((cj, pos)) => skips.push(CheckProblem {
+                    file: cj.file.to_string(),
+                    pos,
+                    msg: format!(
+                        "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
+                        go_quote(&rc.name),
+                        go_quote(&event)
+                    ),
+                }),
+                None => runs = true,
+            }
+        }
+        // A job that may report the name counts as one that runs
+        if runs || res.maybe.iter().any(|m| starts(m.root, m.w, &sc).0 != Reach::No) {
+            continue;
+        }
+        for p in skips {
+            if seen.insert((p.file.clone(), p.pos.line, p.pos.col, event.clone())) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// `matchesEveryPath`: an entry of `paths` matches every file.
 fn matches_every_path(pat: &str) -> bool {
     pat == "**" || pat == "**/*" || pat == "**/**"

@@ -1,0 +1,96 @@
+//! The tests of the rule skipped-required-check: a required job that its `if:` skips for a required event.
+
+mod common;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use arbitre::{Linter, LinterOptions, Output};
+
+const ID: &str = "skipped-required-check";
+
+fn lint(cfg: &str, workflows: &[(&str, &str)]) -> Vec<String> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let root = common::temp_dir(&format!("skipped-required-check-{}", N.fetch_add(1, Ordering::Relaxed)));
+    let root = root.to_string_lossy().into_owned();
+    std::fs::create_dir_all(Path::new(&root).join(".git")).unwrap();
+    for (name, body) in workflows {
+        let p = Path::new(&root).join(".github/workflows").join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    std::fs::write(Path::new(&root).join(".github/arbitre.yaml"), cfg).unwrap();
+    let opts = LinterOptions {
+        working_dir: root.clone(),
+        config_file: format!("{root}/.github/arbitre.yaml"),
+        ..Default::default()
+    };
+    let errs = Linter::new(Output::discard(), Output::discard(), opts).unwrap().lint_repository(&root).unwrap();
+    errs.iter()
+        .filter(|e| e.id == ID)
+        .map(|e| format!("{}:{}: {}", e.filepath.replace('\\', "/"), e.line, e.message))
+        .collect()
+}
+
+const CFG: &str = "profile: pedantic\nrequired-checks:\n  - name: Check\n    events: [merge_group, pull_request]\n";
+
+fn workflow(cond: &str) -> String {
+    let cond = if cond.is_empty() { String::new() } else { format!("    if: {cond}\n") };
+    format!(
+        "on:\n  merge_group:\n  pull_request:\njobs:\n  check:\n    name: Check\n{cond}    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n"
+    )
+}
+
+#[test]
+fn reports_a_condition_that_skips_a_required_event() {
+    for cond in [
+        "${{ github.event_name == 'pull_request' }}",
+        "github.event_name == 'pull_request'",
+        "github.event_name != 'merge_group'",
+        "github.event_name == 'Pull_Request'",
+        "${{ !(github.event_name == 'merge_group') }}",
+        "${{ github.event_name == 'pull_request' && github.actor != 'bot' }}",
+        "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}",
+    ] {
+        let got = lint(CFG, &[("ci.yaml", &workflow(cond))]);
+        assert_eq!(got.len(), 1, "{cond}: {got:?}");
+        assert!(got[0].starts_with(".github/workflows/ci.yaml:7:"), "{cond}: {got:?}");
+        assert!(got[0].contains(r#"required check "Check" is skipped on "merge_group" by its job condition"#));
+    }
+}
+
+#[test]
+fn leaves_alone_what_it_cannot_prove() {
+    for cond in [
+        "",
+        "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
+        "${{ github.event_name != 'push' }}",
+        "${{ github.ref == 'refs/heads/main' }}",
+        "${{ github.event_name == 'pull_request' || github.actor == 'bot' }}",
+        "${{ always() }}",
+        "true",
+    ] {
+        let got = lint(CFG, &[("ci.yaml", &workflow(cond))]);
+        assert!(got.is_empty(), "{cond}: {got:?}");
+    }
+}
+
+#[test]
+fn only_the_declared_events_count() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n";
+    let got = lint(cfg, &[("ci.yaml", &workflow("${{ github.event_name == 'pull_request' }}"))]);
+    assert!(got.is_empty(), "{got:?}"); // pull_request is the default event, and the job runs for it
+}
+
+#[test]
+fn another_job_reporting_the_check_counts() {
+    let other = "on: merge_group\njobs:\n  check:\n    name: Check\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let got = lint(CFG, &[("ci.yaml", &workflow("${{ github.event_name == 'pull_request' }}")), ("other.yaml", other)]);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[test]
+fn off_outside_pedantic() {
+    let cfg = CFG.replace("profile: pedantic\n", "");
+    assert!(lint(&cfg, &[("ci.yaml", &workflow("${{ github.event_name == 'pull_request' }}"))]).is_empty());
+}

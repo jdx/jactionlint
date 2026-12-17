@@ -145,6 +145,7 @@ rules:
 | [self-repository](#self-repository) | A local action or workflow is referenced as ./path instead of $/path. | security | info | pedantic | yes |
 | [shell-syntax](#shell-syntax) | A shell script at "run:" has a syntax error (found without shellcheck). | correctness | error | default | no |
 | [shellcheck](#shellcheck) | shellcheck reported an issue in a shell script. | correctness | error | correctness | no |
+| [skipped-required-check](#skipped-required-check) | The job that reports a check listed in required-checks is skipped by its if: for an event the check is required for, and a skipped job passes branch protection. | policy | warn | pedantic | no |
 | [stale-action-refs](#stale-action-refs) | A hash-pinned action uses a commit which no tag of the repository points to. | security | info | only with `--online` | no |
 | [superfluous-actions](#superfluous-actions) | An action does what a tool of the runner image does as well, such as gh release create. | security | error | default | no |
 | [template-injection](#template-injection) | A potentially untrusted input is expanded in a script, a container option or the prompt of an AI agent. With the option pedantic, so is any other expression. | security | error | correctness | yes |
@@ -1318,6 +1319,15 @@ shellcheck reported an issue in a shell script.
 - Default level: error
 - Profile: correctness
 - [Details and examples](./checks.md#check-shellcheck-integ)
+
+## skipped-required-check
+
+The job that reports a check listed in required-checks is skipped by its if: for an event the check is required for, and a skipped job passes branch protection.
+
+- Group: policy
+- Default level: warn
+- Profile: pedantic
+- [Details and examples](./checks.md#check-skipped-required-check)
 
 ## stale-action-refs
 

@@ -1237,7 +1237,8 @@ impl Linter {
             }
             if let (false, Some(p), Some(c)) = (is_action, project, &cfg)
                 && !c.required_checks.is_empty()
-                && c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID)
+                && (c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID)
+                    || c.rule_enabled(arbitre_rules::rules::skipped_required_check::ID))
             {
                 env.check_workflows = Some(self.check_workflows_of(p));
                 env.check_rel = arbitre_rules::rules::unreachable_required_check::check_workflow_rel(

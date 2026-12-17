@@ -68,6 +68,7 @@ arbitre reports every finding with the ID of the rule that found it at the end o
 - [Concurrency that cancels a release](#check-concurrency-cancels-release)
 - [Gate jobs that are skipped when a job fails](#check-gate-job-skipped-on-failure)
 - [Required checks that never report](#check-unreachable-required-check)
+- [Required checks skipped by a job condition](#check-skipped-required-check)
 - [Failures hidden by continue-on-error (pedantic)](#check-continue-on-error)
 - [Unused job outputs](#check-unused-job-output)
 - [Needs entries that do nothing (pedantic)](#check-unused-needs)
@@ -3303,6 +3304,47 @@ A matrix job or a reusable workflow call that GitHub skips reports its bare name
 **Path filters of actions.** Only the trigger filters of `on:` are evaluated, here and in [`unmatched-paths-filter`](#check-unmatched-paths-filter). The YAML that a step passes to an action input, such as the `filters` input of a paths-filter action, is a value of that action. It is not a GitHub trigger filter, and its globs follow the rules of that action. Neither rule reads or validates it. A job that such a step skips still reports its check.
 
 **Fix.** Add the event, activity or branch to the trigger, or remove the filter and skip the work inside the job: a skipped job reports success. Or correct the name or the scope in `required-checks`.
+
+<a id="check-skipped-required-check"></a>
+## Required checks skipped by a job condition
+
+The rule `skipped-required-check` (group `policy`, level `warn`, profile `pedantic`) reports a job that reports a required check, whose `if:` provably skips the job for an event that the check is required for. GitHub treats a skipped job as passing, so a change merges without the validation running, for example in the merge queue when the job is limited to `pull_request`. The rule runs when the [configuration file](config.md#required-checks) lists the required checks under `required-checks`, and reports only the events of the declaration (`pull_request` when it names none). It understands conditions made of `github.event_name == '...'`, `!=`, `!`, `&&`, `||` and the literals `true` and `false`; a condition it cannot decide is not reported. A conditional required job can be intentional, so the rule belongs to `pedantic`. It does not report a job when another job reports the same check for the event, or a job that expands the check name (a matrix), and it leaves the checks that never report to [`unreachable-required-check`](#check-unreachable-required-check). `rules: {skipped-required-check: off}` turns it off.
+
+Example input:
+
+```yaml
+# file: .github/workflows/ci.yaml
+# select: skipped-required-check
+on:
+  merge_group:
+  pull_request:
+jobs:
+  check:
+    name: Check
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: make test
+```
+
+Example config:
+
+```yaml
+required-checks:
+  - name: Check
+    events: [pull_request, merge_group]
+```
+
+Output:
+
+```
+.github/workflows/ci.yaml:9:9: warning: required check "Check" is skipped on "merge_group" by its job condition; a skipped job can satisfy branch protection without running validation (declared at "required-checks") [skipped-required-check]
+  |
+9 |     if: ${{ github.event_name == 'pull_request' }}
+  |         ^~~
+```
+
+<!-- Skip playground link -->
 
 <a id="check-continue-on-error"></a>
 ## Failures hidden by continue-on-error (pedantic)
@@ -10444,7 +10486,7 @@ When no local workflow calls the action (it is published for other repositories,
 
 - **Applies** to the steps (and the metadata) of an action: `action-release-cooldown`, `action-syntax`, `actions-lock`, `actions-lock-drift`, `adhoc-packages`, `archived-uses`, `argument-injection`, `artipacked`, `background-step-not-waited`, `checkout-static-credentials`, `command-injection`, `conflicting-action-inputs`, `constant-condition`, `context-availability`, `continue-on-error`, `deprecated-action-input`, `deprecated-commands`, `deprecated-node-runtime`, `duplicate-key`, `duplicate-step-id`, `environment-file-redirect`, `expired-ignore`, `expression-syntax`, `expression-type`, `fail-fast-action-inputs`, `forbidden-uses`, `github-app`, `github-script-syntax`, `if-always-true`, `impostor-commit`, `insecure-commands`, `insecure-ssh-keyscan`, `insecure-url-scheme`, `invalid-env-var-name`, `invalid-function-call`, `invalid-id`, `invalid-ignore-comment`, `invalid-local-action`, `invalid-parallel-step`, `invalid-shell-name`, `invalid-uses`, `invisible-characters`, `known-vulnerable-actions`, `malformed-expression-delimiters`, `max-run-lines`, `merge-key`, `misfeature`, `missing-action-input`, `missing-version-comment`, `multiline-plain-run`, `obfuscation`, `outdated-action-runner`, `output-clobbering`, `pipeline-without-pipefail`, `pyflakes`, `recursive-alias`, `ref-confusion`, `ref-version-mismatch`, `repojacking`, `require-expression-wrapping`, `self-repository`, `shell-syntax`, `shellcheck`, `stale-action-refs`, `superfluous-actions`, `template-injection`, `typosquat-uses`, `undefined-function`, `undefined-property`, `unknown-action-input`, `unlocked-install`, `unpinnable-action`, `unpinned-images`, `unpinned-tools`, `unpinned-uses`, `unsound-contains`, `unsound-prefix-match`, `unsound-ternary`, `unused-anchor`, `unused-ignore`, `unverified-download`, `use-trusted-publishing`, `yaml-syntax`.
 - **Caller-dependent**: `agentic-actions`, `bot-conditions`, `cache-poisoning`, `github-env` (its findings about untrusted input do not depend on the caller), `untrusted-artifact` and `untrusted-checkout`.
-- **Not applicable** because an action does not have what the rule checks, or because only the calling job can decide (`unused-baseline-entry` is about the baseline file, not about a workflow or an action): `anonymous-definition`, `comment-trigger-authorization`, `concurrency-cancels-prs`, `concurrency-cancels-release`, `concurrency-deadlock`, `concurrency-limits`, `conflicting-runner-labels`, `cron-too-frequent`, `cyclic-job-needs`, `dangerous-triggers`, `dependabot-cooldown`, `dependabot-execution`, `dependabot-missing-actions-update`, `dependabot-syntax`, `deprecated-runner-label`, `duplicate-job-id`, `duplicate-job-needs`, `duplicate-triggers`, `event-name-never-received`, `excessive-permissions`, `gate-job-skipped-on-failure`, `gh-without-token`, `hardcoded-container-credentials`, `hardcoded-registry-credentials`, `insufficient-permissions`, `invalid-activity-type`, `invalid-cron`, `invalid-event-config`, `invalid-event-filter`, `invalid-glob`, `invalid-label-pattern`, `invalid-local-workflow`, `invalid-permissions`, `invalid-timezone`, `invalid-workflow-call`, `invalid-workflow-call-input`, `invalid-workflow-dispatch-input`, `local-action-checkout`, `macos-gnu-flags`, `matrix-duplicate-value`, `matrix-invalid-exclude`, `missing-permissions`, `missing-timeout`, `missing-workflow-input`, `missing-workflow-secret`, `mutable-runner-label`, `overprovisioned-secrets`, `require-shell`, `required-actions`, `secrets-inherit`, `secrets-outside-env`, `self-hosted-runner`, `timeout-too-long`, `ubuntu-slim-limits`, `undefined-job-needs`, `undocumented-permissions`, `unknown-event`, `unknown-runner-label`, `unknown-workflow-input`, `unknown-workflow-secret`, `unmatched-branch-filter`, `unmatched-paths-filter`, `unreachable-required-check`, `unredacted-secrets`, `unused-baseline-entry`, `unused-job-output`, `unused-needs`, `unused-workflow-input`, `unused-workflow-secret`, `workflow-call-permissions`, `workflow-input-type`, `workflow-run-names`, `workflow-secret-scope`, `workflow-syntax`.
+- **Not applicable** because an action does not have what the rule checks, or because only the calling job can decide (`unused-baseline-entry` is about the baseline file, not about a workflow or an action): `anonymous-definition`, `comment-trigger-authorization`, `concurrency-cancels-prs`, `concurrency-cancels-release`, `concurrency-deadlock`, `concurrency-limits`, `conflicting-runner-labels`, `cron-too-frequent`, `cyclic-job-needs`, `dangerous-triggers`, `dependabot-cooldown`, `dependabot-execution`, `dependabot-missing-actions-update`, `dependabot-syntax`, `deprecated-runner-label`, `duplicate-job-id`, `duplicate-job-needs`, `duplicate-triggers`, `event-name-never-received`, `excessive-permissions`, `gate-job-skipped-on-failure`, `gh-without-token`, `hardcoded-container-credentials`, `hardcoded-registry-credentials`, `insufficient-permissions`, `invalid-activity-type`, `invalid-cron`, `invalid-event-config`, `invalid-event-filter`, `invalid-glob`, `invalid-label-pattern`, `invalid-local-workflow`, `invalid-permissions`, `invalid-timezone`, `invalid-workflow-call`, `invalid-workflow-call-input`, `invalid-workflow-dispatch-input`, `local-action-checkout`, `macos-gnu-flags`, `matrix-duplicate-value`, `matrix-invalid-exclude`, `missing-permissions`, `missing-timeout`, `missing-workflow-input`, `missing-workflow-secret`, `mutable-runner-label`, `overprovisioned-secrets`, `require-shell`, `required-actions`, `secrets-inherit`, `secrets-outside-env`, `self-hosted-runner`, `skipped-required-check`, `timeout-too-long`, `ubuntu-slim-limits`, `undefined-job-needs`, `undocumented-permissions`, `unknown-event`, `unknown-runner-label`, `unknown-workflow-input`, `unknown-workflow-secret`, `unmatched-branch-filter`, `unmatched-paths-filter`, `unreachable-required-check`, `unredacted-secrets`, `unused-baseline-entry`, `unused-job-output`, `unused-needs`, `unused-workflow-input`, `unused-workflow-secret`, `workflow-call-permissions`, `workflow-input-type`, `workflow-run-names`, `workflow-secret-scope`, `workflow-syntax`.
 
 Example input:
 
