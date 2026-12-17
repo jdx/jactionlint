@@ -857,7 +857,8 @@ pub(crate) mod tests {
 
     /// `fail-fast` and `max-parallel` written as expressions are evaluated: `${{ false }}` lets the other cells run
     /// after one fails, and `${{ 1 }}` is one cell at a time. Before, both were ignored, as true and the number of
-    /// cells. A value of the wrong type fails the job.
+    /// cells. The steps run `sh`, so this needs a platform where steps run.
+    #[cfg(unix)]
     #[test]
     fn strategy_limits_written_as_expressions_are_evaluated() {
         let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    strategy:\n      fail-fast: ${{ false }}\n      max-parallel: ${{ 1 }}\n      matrix:\n        x: [1, 2]\n    steps:\n      - run: echo \"cell=${{ matrix.x }} ff=${{ strategy.fail-fast }} mp=${{ strategy.max-parallel }}\"; test ${{ matrix.x }} = 2\n";
@@ -867,6 +868,12 @@ pub(crate) mod tests {
             assert!(out.contains("cell=1 ff=false mp=1"), "{args:?}\n{out}");
             assert!(out.contains("cell=2 ff=false mp=1"), "the second cell did not run: {args:?}\n{out}");
         }
+    }
+
+    /// A `fail-fast` or `max-parallel` expression whose value has the wrong type fails the job before any step runs,
+    /// on every platform.
+    #[test]
+    fn strategy_limits_of_the_wrong_type_fail_the_job() {
         for (field, value, err) in [
             ("fail-fast", "${{ 'no' }}", "fail-fast: ${{ 'no' }} is no, not a boolean"),
             ("max-parallel", "${{ 0 }}", "max-parallel: ${{ 0 }} is 0, not a number greater than zero"),
