@@ -182,7 +182,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   around it hid the use of the artifact.
 - **An artifact in the root of the workspace.** For `untrusted-artifact`, one artifact downloaded by name without a
   directory (`actions/download-artifact` with `name:` and no `path:`, the same for dawidd6's unless `name_is_regexp`,
-  aochmann's and blablacar's, `gh run download <id> -n <name>` without `-D`) lands in the root of the workspace, over
+  aochmann's and blablacar's, `gh run download <id> -n <name>` without `-D`), and the artifacts that
+  `actions/download-artifact` merges with `merge-multiple: true` without `path:`, land in the root of the workspace, over
   the files there, so a later command anywhere in the workspace that runs code, extracts an archive or reads a file
   into `$GITHUB_ENV` uses it (`bash run.sh`, `npm ci`, a local action, `cat pr_number.txt`), until a checkout at the
   root without `clean: false` cleans the workspace. That checkout may fail before it cleans, so it does not count with

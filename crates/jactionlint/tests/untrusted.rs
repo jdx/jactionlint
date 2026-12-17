@@ -794,6 +794,11 @@ fn an_artifact_in_the_root_of_the_workspace() {
         0
     );
     assert_eq!(action(dl, "          pattern: pr-*\n", "      - run: bash run.sh\n"), 0);
+    // several artifacts merged into the root, or into a directory
+    let merged = "          pattern: pr-*\n          merge-multiple: true\n";
+    assert_eq!(action(dl, merged, "      - run: bash run.sh\n"), 1);
+    assert_eq!(action(dl, &format!("{merged}          path: pr\n"), "      - run: bash run.sh\n"), 0);
+    assert_eq!(action(dl, &format!("{merged}          path: pr\n"), "      - run: bash pr/run.sh\n"), 1);
     // a checkout at the root cleans the workspace
     assert_eq!(action(dl, name, "      - uses: actions/checkout@v4\n      - run: npm ci\n"), 0);
     assert_eq!(

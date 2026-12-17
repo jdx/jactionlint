@@ -416,7 +416,8 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                 return None;
             }
             let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), root: false, raw: false, end: None };
-            match go_to_lower(&u.canonical_name()).as_str() {
+            let name = go_to_lower(&u.canonical_name());
+            match name.as_str() {
                 "actions/download-artifact" => {
                     // without "run-id", the artifacts of the current run
                     let input = e.inputs.as_ref()?.get("run-id")?;
@@ -468,6 +469,11 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                 // one artifact by name is extracted into the path, the root of the workspace by default, and not into
                 // a directory of its name (download-artifact since v2, dawidd6's unless the name is a regular
                 // expression, aochmann's, blablacar's); several artifacts each go to a directory of their name
+                dl.root = true;
+            } else if name == "actions/download-artifact"
+                && action_input(e, "merge-multiple").is_some_and(|v| contains_expression(v) || go_equal_fold(v, "true"))
+            {
+                // with merge-multiple (v4), the artifacts are all extracted into the path itself
                 dl.root = true;
             }
             Some(dl)
