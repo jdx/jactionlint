@@ -567,6 +567,21 @@ fn a_check_of_an_artifact_in_the_background_must_be_waited_for() {
     assert_eq!(lint(&format!("{check}      - cancel: sum\n      - wait-all:\n{use_}")), ["9"]);
     // a check that does not run in the background
     assert_eq!(lint(&format!("{}{use_}", check.replace("true", "false"))), [""; 0]);
+
+    // a download in the background: a check counts only when it starts after a wait for the download
+    let bg = |steps: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - id: dl\n        uses: actions/download-artifact@v4\n        background: true\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n{steps}"
+            ),
+        )
+        .len()
+    };
+    let check = "      - run: sha256sum -c pr/checksums\n";
+    let wait = "      - wait: dl\n";
+    assert_eq!(bg(&format!("{check}{wait}{use_}")), 1);
+    assert_eq!(bg(&format!("{wait}{check}{use_}")), 0);
 }
 
 /// A permission check with `background: true` holds back only the steps after a wait for it, in the job, in a job that
@@ -797,6 +812,19 @@ fn an_artifact_in_the_root_of_the_workspace() {
         ),
         1
     );
+    // a download in the background may put the files back after the checkout, unless it is waited for before
+    let bg = |steps: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - id: dl\n        uses: {dl}\n        background: true\n        with:\n{name}          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n{steps}"
+            ),
+        )
+        .len()
+    };
+    let checkout = "      - uses: actions/checkout@v4\n";
+    assert_eq!(bg(&format!("{checkout}      - wait: dl\n      - run: npm ci\n")), 1);
+    assert_eq!(bg(&format!("      - wait: dl\n{checkout}      - run: npm ci\n")), 0);
 
     let gh = |cmd: &str| {
         found(

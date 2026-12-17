@@ -141,8 +141,10 @@ impl Pass for RuleUntrustedArtifact {
                 if used.is_some() {
                     break;
                 }
-                if dl.root && groups[j] == 0 && cleans_workspace(later) {
-                    break; // the files of the artifact are gone
+                // the files of the artifact are gone, unless a download in the background may still put them back
+                if dl.root && groups[j] == 0 && background_done_before(&steps, &groups, i, j) && cleans_workspace(later)
+                {
+                    break;
                 }
                 // the steps from here on may rely on a check that runs before them and stops the job when it fails.
                 // The steps of a parallel group run together: a check in a group does not hold back the steps beside
@@ -153,9 +155,12 @@ impl Pass for RuleUntrustedArtifact {
                         && background_done_before(&steps, &groups, c, j)
                         && check_holds(steps[c], fates[c].stops_step(if c == i { after } else { 0 }), s, later)
                 });
-                // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
+                // a check beside the download in a parallel group, or while a download in the background goes on, may
                 // finish before the artifact is there and cannot vouch for it
-                if fates[j].starts().next().is_some() && (groups[i] == 0 || groups[j] != groups[i]) {
+                if fates[j].starts().next().is_some()
+                    && (groups[i] == 0 || groups[j] != groups[i])
+                    && background_done_before(&steps, &groups, i, j)
+                {
                     checks.push(j);
                 }
                 if held || condition_is_guard(later.if_.as_ref()) {

@@ -248,8 +248,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   back only the steps after a `wait-all`, or a `wait` that names its ID, that comes after it, and not when a `cancel`
   that may stop it comes before that wait. This holds for a check of an artifact, a permission check in the job, one
   in a job that the job needs (where a check that is never waited for may still run when that job ends), and one in a
-  local composite action (which fails the step that calls it only when the action waits for it). v2 does not look at
-  `background:`, so a background check hid the use of the artifact or the checkout after it.
+  local composite action (which fails the step that calls it only when the action waits for it). A download of an
+  artifact in the background may still write its files while the next steps run: a check counts only when it starts
+  after a wait for the download, and a checkout at the root cleans the files of the artifact away only when it does.
+  v2 does not look at `background:`, so a background check hid the use of the artifact or the checkout after it.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
