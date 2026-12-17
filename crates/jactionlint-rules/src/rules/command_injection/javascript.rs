@@ -235,9 +235,9 @@ struct JsScan<'e> {
     /// A constant of the script and the source it holds.
     aliases: HashMap<String, Rc<JsSource>>,
     sources: HashMap<String, Option<Rc<JsSource>>>,
-    /// The keys of the sources the script tests with an anchored regular expression whose result it uses, with the
-    /// offset of the first such test.
-    validated: HashMap<String, usize>,
+    /// The keys of the sources the script tests with an anchored regular expression, with the parts of the script
+    /// that run only when such a test passes.
+    validated: HashMap<String, Vec<(usize, usize)>>,
 }
 
 /// `jsHit`: a place where untrusted input reaches a shell.
@@ -630,8 +630,10 @@ impl JsScan<'_> {
     }
 
     /// `collectValidated`: the sources that the script tests with an anchored regular expression that allows only
-    /// harmless characters (see [`js_validating_regex`]), with where the first test is. A test counts for the reads after it, whatever it does with the result, unless it is a statement of its
-    /// own, whose result nothing uses: a script that checks its input is not reported.
+    /// harmless characters (see [`js_validating_regex`]), with the parts of the script that run only when the test
+    /// passes (see [`JsScan::guarded`]). The test may also be the value of a constant that such a place checks
+    /// (`const ok = /^a$/.test(v); if (!ok) throw ...`). A test whose failure does not keep the script from going on
+    /// (a statement of its own, a constant that nothing checks) makes nothing safe.
     fn collect_validated(&mut self) {
         for (test, re) in [(true, &RE_JS_TEST_ANCHORED), (false, &RE_JS_MATCH_ANCHORED)] {
             let groups: Vec<(usize, usize, usize, usize)> = re
@@ -643,6 +645,10 @@ impl JsScan<'_> {
                 })
                 .collect();
             for (start, end, a, b) in groups {
+                // not in a comment or a string
+                if !self.is_code(a) {
+                    continue;
+                }
                 // the end of the call: the `)` of test(...), or the one that closes match(
                 let end = if test {
                     end
@@ -652,34 +658,320 @@ impl JsScan<'_> {
                         _ => end,
                     }
                 };
-                if self.result_ignored(start, end) {
+                let mut ranges: Vec<(usize, usize)> = self.guarded(start, end).into_iter().collect();
+                if ranges.is_empty()
+                    && let Some(name) = self.const_of(start, end)
+                {
+                    let s = self.clean.as_bytes();
+                    for (i, _) in self.clean[end..].match_indices(name.as_str()) {
+                        let (o, oe) = (end + i, end + i + name.len());
+                        let whole = !(o > 0 && (is_js_ident(s[o - 1]) || s[o - 1] == b'.'))
+                            && !(oe < s.len() && is_js_ident(s[oe]));
+                        if whole && self.is_code(o) {
+                            ranges.extend(self.guarded(o, oe));
+                        }
+                    }
+                }
+                if ranges.is_empty() {
                     continue;
                 }
                 for r in self.refs(a, b) {
-                    self.validated.entry(r.src.key.clone()).or_insert(start);
+                    self.validated.entry(r.src.key.clone()).or_default().extend(ranges.iter().copied());
                 }
             }
         }
     }
 
-    /// The expression from start to end is a statement of its own (`/^a$/.test(v);`), so nothing uses its value.
-    fn result_ignored(&self, start: usize, end: usize) -> bool {
+    /// The offset of the last byte before i that is neither a space nor text (a string, a comment, a regular
+    /// expression).
+    fn prev_code(&self, i: usize) -> Option<usize> {
+        (0..i.min(self.cls.len())).rev().find(|&j| self.cls[j] != JS_TEXT && !is_space(self.b(j)))
+    }
+
+    /// The offset of the first byte from i on that is neither a space nor text.
+    fn next_code(&self, i: usize) -> Option<usize> {
+        (i..self.cls.len()).find(|&j| self.cls[j] != JS_TEXT && !is_space(self.b(j)))
+    }
+
+    /// The code at i starts with the operator.
+    fn op_at(&self, i: Option<usize>, op: &str) -> bool {
+        i.is_some_and(|i| self.is_code(i) && self.clean.as_bytes()[i..].starts_with(op.as_bytes()))
+    }
+
+    /// The identifier that ends at i (exclusive), when it is not a property (`a.if`).
+    fn word_before(&self, i: usize) -> &str {
         let s = self.clean.as_bytes();
-        let mut i = start;
-        while i > 0 && s[i - 1].is_ascii_whitespace() {
-            i -= 1;
+        let mut k = i;
+        while k > 0 && is_js_ident(s[k - 1]) {
+            k -= 1;
         }
-        if i > 0 && !matches!(s[i - 1], b';' | b'{' | b'}') {
+        if k > 0 && s[k - 1] == b'.' {
+            return "";
+        }
+        &self.clean[k..i]
+    }
+
+    /// The offset of the `(` that the `)` at i closes.
+    fn open_paren(&self, i: usize) -> Option<usize> {
+        let mut depth = 0;
+        for j in (0..=i).rev() {
+            if !self.is_code(j) {
+                continue;
+            }
+            match self.b(j) {
+                b')' => depth += 1,
+                b'(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The offset after the `}` that closes the `{` at i.
+    fn block_end(&self, i: usize) -> Option<usize> {
+        let mut depth = 0;
+        for j in i..self.cls.len() {
+            if !self.is_code(j) {
+                continue;
+            }
+            match self.b(j) {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(j + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// A statement starts at i: after `;` or a block, or on a new line after a call (not after the condition of an
+    /// `if` or a loop, whose statement it is).
+    fn stmt_start(&self, i: usize) -> bool {
+        let Some(p) = self.prev_code(i) else { return true };
+        if !self.is_code(p) {
             return false;
         }
+        match self.b(p) {
+            b';' | b'{' | b'}' => true,
+            b')' if self.clean.as_bytes()[p..i].contains(&b'\n') => self.open_paren(p).is_some_and(|o| {
+                !matches!(self.word_before(self.prev_code(o).map_or(0, |q| q + 1)), "if" | "for" | "while" | "with")
+            }),
+            _ => false,
+        }
+    }
+
+    /// The end of the statement or expression that starts at i: a `;`, a bracket it does not open, or a new line
+    /// that starts a name after a complete expression.
+    fn stmt_end(&self, i: usize) -> usize {
+        let s = self.clean.as_bytes();
+        let mut depth = 0;
+        let mut last = 0u8;
+        for j in i..s.len() {
+            match self.cls[j] {
+                JS_CODE => {}
+                JS_TPL_OPEN => depth += 1,
+                JS_TPL_CLOSE if depth == 0 => return j,
+                JS_TPL_CLOSE => depth -= 1,
+                _ => {}
+            }
+            if !self.is_code(j) {
+                continue;
+            }
+            match s[j] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    if depth == 0 {
+                        return j;
+                    }
+                    depth -= 1;
+                }
+                b';' if depth == 0 => return j + 1,
+                b'\n'
+                    if depth == 0
+                        && last != 0
+                        && !b"&|+-*/%=,(?:!<>.".contains(&last)
+                        && self.next_code(j).is_some_and(|k| is_js_ident(s[k]) && !s[k].is_ascii_digit()) =>
+                {
+                    return j;
+                }
+                _ => {}
+            }
+            if !is_space(s[j]) {
+                last = s[j];
+            }
+        }
+        s.len()
+    }
+
+    /// The statement from i to end leaves the script or the function: `throw`, `return` or `process.exit(...)`, or a
+    /// block with such a statement at its top.
+    fn exits(&self, i: usize, end: usize) -> bool {
+        let s = self.clean.as_bytes();
+        let leaves = |j: usize| {
+            let w = &s[j..];
+            let word = |kw: &[u8]| w.starts_with(kw) && !w.get(kw.len()).is_some_and(|&c| is_js_ident(c));
+            word(b"throw") || word(b"return") || w.starts_with(b"process.exit(")
+        };
+        if s[i] != b'{' {
+            return leaves(i);
+        }
+        let mut depth = 0;
+        for j in i + 1..end.saturating_sub(1) {
+            if !self.is_code(j) {
+                continue;
+            }
+            match s[j] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                _ if depth == 0 && !is_js_ident(s[j - 1]) && leaves(j) && self.stmt_start(j) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The part of the script that runs only when the operand from s to e (a test, or a constant that holds its
+    /// result) is true: the statement of an `if` whose condition joins it with `&&` (`if (t && u) {...}`), or the
+    /// rest of the script after an `if` whose condition joins `!t` with `||` and whose statement leaves
+    /// (`if (!t) throw ...`); the right of `t && ...` or `!t || ...` in a statement of its own, or the rest of the script
+    /// after `t || process.exit(1)`.
+    fn guarded(&self, s: usize, e: usize) -> Option<(usize, usize)> {
+        let b = self.clean.as_bytes();
+        let mut from = s;
+        let mut neg = false;
+        if let Some(p) = self.prev_code(s)
+            && self.is_code(p)
+            && b[p] == b'!'
+        {
+            if self.prev_code(p).is_some_and(|q| b[q] == b'!') {
+                return None;
+            }
+            (from, neg) = (p, true);
+        }
+        let after = self.next_code(e);
+        // the `(` of the condition the operand is in, or the start of its statement
+        let mut depth = 0;
+        let mut j = from;
+        let open = loop {
+            if j == 0 {
+                break None;
+            }
+            j -= 1;
+            match self.cls[j] {
+                JS_TEXT => continue,
+                JS_CODE => {}
+                JS_TPL_CLOSE => {
+                    depth += 1;
+                    continue;
+                }
+                _ if depth > 0 => {
+                    depth -= 1;
+                    continue;
+                }
+                _ => return None,
+            }
+            match b[j] {
+                b')' | b']' => depth += 1,
+                b'[' if depth > 0 => depth -= 1,
+                b'(' if depth > 0 => depth -= 1,
+                b'(' => break Some(j),
+                b'[' => return None,
+                b';' | b'{' | b'}' if depth == 0 => break None,
+                _ => {}
+            }
+        };
+        let Some(open) = open else {
+            // a statement of its own
+            if !self.stmt_start(from) {
+                return None;
+            }
+            let rhs = after? + 2;
+            if self.op_at(after, "&&") && !neg || self.op_at(after, "||") && neg {
+                return Some((rhs, self.stmt_end(rhs)));
+            }
+            let k = self.next_code(rhs)?;
+            if self.op_at(after, "||") && !neg && self.clean.as_bytes()[k..].starts_with(b"process.exit(") {
+                return Some((self.stmt_end(k), usize::MAX));
+            }
+            return None;
+        };
+        // the condition of an if, of which the operand is one of the terms
+        if self.word_before(self.prev_code(open).map_or(0, |q| q + 1)) != "if" {
+            return None;
+        }
+        let close = self.match_paren(open);
+        if close < 0 || (close as usize) < e {
+            return None;
+        }
+        let close = close as usize;
+        let joined = |i: Option<usize>| self.op_at(i, "&&") || self.op_at(i, "||");
+        let left = self.prev_code(from);
+        if !(left == Some(open) || left.is_some_and(|l| l > 0 && joined(Some(l - 1)))) {
+            return None;
+        }
+        if !(after == Some(close) || joined(after)) {
+            return None;
+        }
+        let (mut and, mut or) = (false, false);
+        let mut depth = 0;
+        for k in open + 1..close {
+            if !self.is_code(k) {
+                continue;
+            }
+            match b[k] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                b'?' if depth == 0 => return None,
+                _ if depth == 0 && b[k..].starts_with(b"&&") => and = true,
+                _ if depth == 0 && b[k..].starts_with(b"||") => or = true,
+                _ => {}
+            }
+        }
+        let body = self.next_code(close + 1)?;
+        let body_end = if b[body] == b'{' { self.block_end(body)? } else { self.stmt_end(body) };
+        if !neg && !or {
+            return Some((body, body_end));
+        }
+        if neg && !and && self.exits(body, body_end) {
+            return Some((body_end, usize::MAX));
+        }
+        None
+    }
+
+    /// The name of the constant whose value is the expression from start to end (`const ok = /^a$/.test(v);`).
+    fn const_of(&self, start: usize, end: usize) -> Option<String> {
+        let b = self.clean.as_bytes();
+        let eq = self.prev_code(start)?;
+        if !self.is_code(eq) || b[eq] != b'=' || eq > 0 && b"=!<>+-*/%&|^?".contains(&b[eq - 1]) {
+            return None;
+        }
+        let name_end = self.prev_code(eq)? + 1;
+        let name = self.word_before(name_end);
+        if name.is_empty() || name.as_bytes()[0].is_ascii_digit() {
+            return None;
+        }
+        let kw_end = self.prev_code(name_end - name.len())? + 1;
+        if self.word_before(kw_end) != "const" {
+            return None;
+        }
+        // the expression is the whole value
         let mut j = end;
         let mut newline = false;
-        while j < s.len() && s[j].is_ascii_whitespace() {
-            newline |= s[j] == b'\n';
+        while j < b.len() && is_space(b[j]) {
+            newline |= b[j] == b'\n';
             j += 1;
         }
-        // a new line that starts with a name starts a new statement, an operator continues the expression
-        j >= s.len() || matches!(s[j], b';' | b'}') || newline && (is_js_ident(s[j]) && !s[j].is_ascii_digit())
+        let whole = j >= b.len() || b[j] == b';' || newline && is_js_ident(b[j]) && !b[j].is_ascii_digit();
+        whole.then(|| name.to_string())
     }
 
     /// `cpImports`: what the script imported from child_process: the names of the namespace objects and the local
@@ -825,7 +1117,8 @@ impl JsScan<'_> {
     /// `untrustedIn`: the first read of an untrusted source in the span that nothing makes harmless.
     fn untrusted_in(&mut self, sp: JsSpan) -> Option<JsRef> {
         self.refs(sp.from, sp.to).into_iter().find(|r| {
-            !self.validated.get(&r.src.key).is_some_and(|&at| at < r.start) && !self.sanitized(r, sp.from, sp.to)
+            !self.validated.get(&r.src.key).is_some_and(|v| v.iter().any(|&(a, b)| a <= r.start && r.start < b))
+                && !self.sanitized(r, sp.from, sp.to)
         })
     }
 

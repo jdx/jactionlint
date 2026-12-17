@@ -367,10 +367,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
 - **A check of a value in JavaScript must come before the call.** For `command-injection` in `actions/github-script`, a
   test of the value with an anchored regular expression (`/^[a-z0-9-]+$/.test(x)`, `x.match(/^...$/)`) holds back only
-  the calls after it, and only when the script uses its result: a test that is a statement of its own does not count. v2
-  took any such test anywhere in the script, so a check after the call, or one whose result was thrown away, hid the
-  call. The pattern must also allow only harmless characters, as a validating pattern of bash must: every alternative at
-  its top is anchored at both ends, and its classes, read with the escapes of JavaScript (`\d`, `\w`, `\-`), allow no
+  the calls that run only when it passes: the calls after an `if` whose statement leaves when it fails
+  (`if (!re.test(x)) throw ...`, or a block with `return` or `process.exit(...)` at its top, also when `||` joins other
+  terms to it, or through a constant that holds its result: `const ok = re.test(x); if (!ok) return`), the statement of
+  an `if` whose condition needs it (`if (re.test(x) && y) {...}`), the right of `re.test(x) && ...`, and the rest of the
+  script after `re.test(x) || process.exit(1)`. A test that is a statement of its own, one in a comment, one whose
+  result a constant holds that nothing checks, or one whose failure only warns does not count. v2 took any such test
+  anywhere in the script, so a check after the call, or one whose result was thrown away or not acted on, hid the call.
+  The pattern must also allow only harmless characters, as a validating pattern of bash must: every alternative at its
+  top is anchored at both ends, and its classes, read with the escapes of JavaScript (`\d`, `\w`, `\-`), allow no
   character outside letters, digits and `_-./:+@,=`, so `/^[0-z]+$/` (which allows `;`), `/^.+$/` and `/^a|b$/` do not
   count. Nor does a pattern with the flag `m`, whose `^` and `$` match at each line, or `v`. v2 took any pattern that
   started with `^` and ended with `$`.

@@ -797,6 +797,81 @@ fn command_injection_github_script() {
             "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\n/^[a-z0-9-]+$/.test(process.env.BODY)\n  && execSync(`echo ${process.env.BODY}`);",
             0,
         ),
+        (
+            "a constant holds a test that nothing checks",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst ok = /^[a-z]+$/.test(process.env.BODY);\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a constant holds a test that is checked before the call",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst ok = /^[a-z]+$/.test(process.env.BODY);\nif (!ok) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            0,
+        ),
+        (
+            "a constant holds a test that is checked after the call",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst ok = /^[a-z]+$/.test(process.env.BODY);\nexecSync('echo ' + process.env.BODY);\nif (!ok) throw new Error('bad');",
+            1,
+        ),
+        (
+            "a test in a choice of a value",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst v = /^[a-z]+$/.test(process.env.BODY) ? 'a' : 'b';\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a failed test only warns",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) core.warning('bad');\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a failed test fails the step but goes on",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) {\n  core.setFailed('bad');\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a failed test returns from a block",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) {\n  core.setFailed('bad')\n  return\n}\nexecSync('echo ' + process.env.BODY);",
+            0,
+        ),
+        (
+            "a failed test returns only under another condition",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) {\n  if (process.env.STRICT)\n    return\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a failed test or another one throws",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY) || !process.env.REPO) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            0,
+        ),
+        (
+            "a failed test and another one throw",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY) && process.env.STRICT) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a failed test exits",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\n/^[a-z]+$/.test(process.env.BODY) || process.exit(1);\nexecSync('echo ' + process.env.BODY);",
+            0,
+        ),
+        (
+            "the call is in the block of a passed test",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (/^[a-z]+$/.test(process.env.BODY)) {\n  execSync('echo ' + process.env.BODY);\n}",
+            0,
+        ),
+        (
+            "the call is after the block of a passed test",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (/^[a-z]+$/.test(process.env.BODY)) {\n  core.info('ok');\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test in a comment",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\n// if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a block that returns after a name that is not ASCII",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) {\n  const café = ü('é')\n  return\n}\nexecSync('echo ' + process.env.BODY);",
+            0,
+        ),
         ("a regular expression exec", "const m = /a(.*)/.exec(process.env.BODY);", 0),
         ("a regular expression object", "const re = /a/;\nre.exec(process.env.BODY);", 0),
         (
