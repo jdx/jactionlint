@@ -478,6 +478,52 @@ fn exits_with_failure(script: &str) -> bool {
     RE_PROCESS_EXIT.captures_iter(script).any(|c| !matches!(c[1].trim_matches(go_space), "" | "0"))
 }
 
+/// The JavaScript without its comments (`// ...` to the end of the line, `/* ... */`), each of which becomes a space.
+/// The strings (`'...'`, `"..."`, `` `...` ``) are kept as they are, with what looks like a comment in them, and a
+/// backslash keeps the character after it, so that the regular expression `/https?:\/\//` is no comment. Only a `//`
+/// in a character class of a regular expression (`/[//]/`) is taken for a comment. v2 reads the comments too.
+fn strip_js_comments(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => {
+                out.extend_from_slice(&b[i..(i + 2).min(b.len())]);
+                i += 2;
+            }
+            q @ (b'\'' | b'"' | b'`') => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != q && (q == b'`' || b[i] != b'\n') {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = (i + 1).min(b.len());
+                out.extend_from_slice(&b[start..i]);
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                out.push(b' ');
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i < b.len() && !(b[i] == b'*' && b.get(i + 1) == Some(&b'/')) {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+                out.push(b' ');
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// `isPermissionGate`: the step stops the job unless the user who started it, the author of the comment, has the
 /// right to write: an action that checks the permission and fails (not with `continue-on-error`, not with an option
 /// that turns the failure off), or a `github-script` that checks the permission or the membership of the user and
@@ -519,12 +565,29 @@ pub fn is_permission_gate(s: &Step) -> bool {
             level("require", "") && go_equal_fold(v, "true")
         }
         "actions/github-script" => {
-            let script = action_input(e, "script").unwrap_or("");
-            if !RE_SCRIPT_CHECKS_USER.is_match(script) {
+            // what the comments say is not done
+            let script = strip_js_comments(action_input(e, "script").unwrap_or(""));
+            if !RE_SCRIPT_CHECKS_USER.is_match(&script) {
                 return false;
             }
-            script.contains("throw ") || script.contains("setFailed") || exits_with_failure(script)
+            script.contains("throw ") || script.contains("setFailed") || exits_with_failure(&script)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_comments() {
+        assert_eq!(strip_js_comments("a // b\nc /* d\ne */ f"), "a  \nc   f");
+        assert_eq!(strip_js_comments("x = 'a // b' + \"/* c */\"; // d"), "x = 'a // b' + \"/* c */\";  ");
+        assert_eq!(
+            strip_js_comments("u = `http://x`; r = /https?:\\/\\//; throw e"),
+            "u = `http://x`; r = /https?:\\/\\//; throw e"
+        );
+        assert_eq!(strip_js_comments("s = 'it\\'s // not'; t"), "s = 'it\\'s // not'; t");
     }
 }

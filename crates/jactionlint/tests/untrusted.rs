@@ -286,6 +286,30 @@ fn a_permission_check_that_exits_with_success_is_no_gate() {
     assert_eq!(lint("process.exit( 0 );"), ["15"]);
 }
 
+/// A `github-script` whose permission check is in a comment is no gate. v2 reads the comments (see "v3 differs from
+/// v2" in docs/rust-port.md).
+#[test]
+fn a_permission_check_in_a_comment_is_no_gate() {
+    let lint = |script: &str| {
+        let script = script.replace('\n', "\n            ");
+        found(
+            "untrusted-checkout",
+            &format!(
+                "on: issue_comment\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/github-script@v7\n        with:\n          script: |\n            {script}\n      - id: pr\n        uses: xt0rted/pull-request-comment-branch@v3\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{{{ steps.pr.outputs.head_sha }}}}\n      - run: make\n"
+            ),
+        )
+        .len()
+    };
+    let check = "const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner: context.repo.owner, repo: context.repo.repo, username: context.actor });";
+    let deny = "if (data.permission !== 'admin') { throw new Error('not allowed'); }";
+    assert_eq!(lint(&format!("{check}\n{deny}")), 0);
+    assert_eq!(lint(&format!("// {check}\n// {deny}\ncore.info('no check for now')")), 1);
+    assert_eq!(lint(&format!("/*\n{check}\n{deny}\n*/\ncore.info('no check for now')")), 1);
+    assert_eq!(lint(&format!("{check}\n// {deny}\ncore.info(data.permission)")), 1);
+    // a string that looks like a comment
+    assert_eq!(lint(&format!("core.info('see https://docs.github.com');\n{check}\n{deny}")), 0);
+}
+
 /// Workflows that share a name are all started by a `workflow_run` that waits for that name: the name is trusted only
 /// when each of them is. v2 keeps the facts of the last file (see "v3 differs from v2" in docs/rust-port.md).
 #[test]
