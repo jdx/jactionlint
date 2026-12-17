@@ -203,7 +203,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   steps after it. A check holds a later command back when one of its outcomes ends the script or skips the command
   (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command is in the same
   statement after it (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), or after the call of the function the check
-  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on), and only a
+  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on; a command of
+  the function only when the check holds it back at every call of the function, not `check || true; check`), and only a
   command that does not run either when a part of the script that holds the check does not (`if [ -f pr/sums ]; then
   sha256sum -c pr/sums; cmd; fi`, not a `cmd` after the `fi`), not when the script goes on after either outcome (`grep
   -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and not for a command in a

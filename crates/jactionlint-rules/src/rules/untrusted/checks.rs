@@ -46,6 +46,9 @@ struct Fate {
     /// The stages of a pipeline after the stage of the check, or of a call of the function it is in, which run beside
     /// it, whatever its outcome: only the output of the pipeline is what the check lets through.
     concurrent: Vec<(usize, usize)>,
+    /// The bodies of the functions on the way (see [`Run::bodies`]). A command in one runs at each call of the
+    /// function, and the ranges above hold it back only at the call of this way.
+    bodies: Vec<(usize, usize)>,
 }
 
 impl Checks {
@@ -64,6 +67,7 @@ impl Checks {
                     absent: Vec::new(),
                     sentences: Vec::new(),
                     concurrent: Vec::new(),
+                    bodies: Vec::new(),
                 })
                 .collect(),
         };
@@ -88,6 +92,7 @@ impl Checks {
                         absent: Vec::new(),
                         sentences: Vec::new(),
                         concurrent: Vec::new(),
+                        bodies: Vec::new(),
                     }];
                 }
                 runs.iter().map(|run| fate(&file, start, run, opts0)).collect()
@@ -112,15 +117,21 @@ impl Checks {
     /// later stage of the pipeline of the check runs beside it whatever its outcome (`grep -Eq ... f | bash run.sh`);
     /// `output` asks for the output of that pipeline instead (a write of it to `$GITHUB_ENV`), which is what the check
     /// lets through. A check in a part of the script that may not run (`if [ -f sums ]; then sha256sum -c sums; fi`)
-    /// holds back only a command that does not run either when that part does not.
+    /// holds back only a command that does not run either when that part does not. A command in the body of a function
+    /// that holds the check runs at each call of the function, so each way the check runs through that body must hold
+    /// it back (`check || true; check` does not).
     pub fn blocks(&self, from: usize, off: usize, output: bool) -> bool {
         let at = |r: &[(usize, usize)]| r.iter().any(|&(a, b)| a <= off && off < b);
-        self.fates.iter().any(|f| {
+        let holds = |f: &Fate| {
             f.start >= from
                 && f.start < off
                 && ((f.sentences.iter().any(|&(a, b)| a < off && off < b) && (output || !at(&f.concurrent)))
                     || f.skipped.iter().all(|o| o.iter().any(|r| at(r))))
                 && f.absent.iter().all(|r| at(r))
+        };
+        let inside = |f: &Fate| at(&f.bodies);
+        self.fates.iter().any(|f| {
+            holds(f) && (!inside(f) || self.fates.iter().filter(|g| g.start == f.start && inside(g)).all(holds))
         })
     }
 }
@@ -373,7 +384,7 @@ fn fate(file: &File, start: usize, run: &Run, opts0: Opts) -> Fate {
         stops &= stop;
         skipped.push([f, p]);
     }
-    Fate { start, stops, skipped, absent, sentences, concurrent: concurrent.concat() }
+    Fate { start, stops, skipped, absent, sentences, concurrent: concurrent.concat(), bodies: run.bodies.clone() }
 }
 
 /// The options at the offset: the `set` commands of the statements before it apply to every state, or add a state
