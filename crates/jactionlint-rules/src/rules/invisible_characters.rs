@@ -557,7 +557,7 @@ fn describe_place(c: &LineContext, byte_off: usize, in_comment: bool, in_expr: b
         &c.block
     } else {
         if c.key_end.is_some_and(|k| byte_off <= k) {
-            return format!("the key {}", go_quote(&String::from_utf8_lossy(&c.key)));
+            return format!("the key {}", quote_key(&c.key));
         }
         &c.key
     };
@@ -568,7 +568,21 @@ fn describe_place(c: &LineContext, byte_off: usize, in_comment: bool, in_expr: b
         b"if" => "a condition".to_string(),
         b"shell" => "a shell: value".to_string(),
         b"" => "a value".to_string(),
-        k => format!("the value of {}", go_quote(&String::from_utf8_lossy(k))),
+        k => format!("the value of {}", quote_key(k)),
+    }
+}
+
+/// The most characters of a key that a message quotes.
+const KEY_EXCERPT: usize = 40;
+
+/// The key quoted for a message, or its first [`KEY_EXCERPT`] characters and "..." for a longer one: each finding in a key or
+/// its value names the key, so 10,000 findings in a 30 KB key quoted it whole in about 1 GB of messages. The range of the
+/// finding locates the character.
+fn quote_key(k: &[u8]) -> String {
+    let k = String::from_utf8_lossy(k);
+    match k.char_indices().nth(KEY_EXCERPT) {
+        Some((i, _)) => format!("{}...", go_quote(&k[..i])),
+        None => go_quote(&k),
     }
 }
 
@@ -975,6 +989,28 @@ mod tests {
                 assert_eq!(state.inside(b, off), inside_expression(b, off), "{src:?} at {off}");
             }
         }
+    }
+
+    #[test]
+    fn long_keys_are_quoted_in_part() {
+        // 10,000 findings in a 30 KB key quoted it whole in each message
+        let key = "a\u{200b}".repeat(10000);
+        for (src, place) in [
+            (format!("on: push\n\"{key}\": x\n"), "the key \"a\\u200ba"),
+            (format!("on: push\n{}: {key}\n", "k".repeat(40000)), "the value of \"kkkk"),
+        ] {
+            let errs = check(&src);
+            assert_eq!(errs.len(), 10000);
+            for e in &errs {
+                assert!(
+                    e.message.len() < 1000 && e.message.contains(place) && e.message.contains("\"...:"),
+                    "{}",
+                    e.message
+                );
+            }
+        }
+        let errs = check("on: push\nname: a\u{200b}b\n");
+        assert!(errs[0].message.contains("in the value of \"name\":"), "{}", errs[0].message);
     }
 
     #[test]

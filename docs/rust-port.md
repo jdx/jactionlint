@@ -158,6 +158,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   - glob reports the first NUL character of a pattern, "error while scanning glob pattern", and not the others. v2
     reports each one, with the whole pattern quoted in every message: 10,000 escaped NULs (`"\0"`, 20 KB of YAML)
     made 400 MB of messages.
+  - invisible-characters quotes the first 40 characters of a longer key in a message, followed by `...`, where it
+    names the key of a finding or the key whose value it is in. v2 quotes the whole key in each message: 10,000
+    zero width spaces in a 30 KB key (60 KB of YAML) made about 1 GB of messages.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
