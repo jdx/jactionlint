@@ -174,6 +174,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   where it works names that directory: `context` or `file` of docker/build-push-action (`context: ./pr`),
   `working-directory`, `workdir`, `path`, `package-dir` or `build-root-directory` of the others that have one. v2
   counts such an action only after a checkout at the root of the workspace, so it missed `context: ./pr`.
+- **A guard on the event of the triggering run reads the whole condition.** For `untrusted-checkout` and
+  `untrusted-artifact`, a condition that reads `github.event.workflow_run.event` is a guard when the whole condition
+  keeps out the events of pull requests: `!(event == 'push')` and `event == 'push' || other` let them through, `event
+  == 'push' && other` does not. A comparison with a value that is not a literal, another use of the event and `event
+  != 'pull_request'` are guards, as in v2. v2 reads only the comparison the event is in, so a negation or an `||`
+  around it hid the use of the artifact.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the

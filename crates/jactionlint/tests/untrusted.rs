@@ -691,3 +691,32 @@ fn a_workspace_action_on_the_directory_of_a_checkout() {
     assert_eq!(lint("          context: base/../pr2\n"), 0);
     assert_eq!(lint("          push: false\n"), 0);
 }
+
+/// A condition on the event of the triggering run is a guard when the whole condition keeps out the events of pull
+/// requests: the negation and `||` count. v2 reads only the comparison the event is in (see "v3 differs from v2" in
+/// docs/rust-port.md).
+#[test]
+fn a_guard_on_the_event_of_the_triggering_run() {
+    let lint = |cond: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    if: {cond}\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: payload\n          path: payload\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: bash payload/run.sh\n"
+            ),
+        )
+        .len()
+    };
+    let ev = "github.event.workflow_run.event";
+    let other = "github.event.workflow_run.conclusion == 'success'";
+    assert_eq!(lint(&format!("{ev} == 'push'")), 0);
+    assert_eq!(lint(&format!("{ev} == 'push' && {other}")), 0);
+    assert_eq!(lint(&format!("{ev} == 'push' || {ev} == 'schedule'")), 0);
+    assert_eq!(lint(&format!("!({ev} != 'push')")), 0);
+    assert_eq!(lint(&format!("({ev} == 'push') == true")), 0);
+    assert_eq!(lint(&format!("{ev} != 'pull_request'")), 0); // as in v2
+    // the condition lets a pull request through
+    assert_eq!(lint(&format!("${{{{ !({ev} == 'push') }}}}")), 1);
+    assert_eq!(lint(&format!("{ev} == 'push' || {other}")), 1);
+    assert_eq!(lint(&format!("({ev} == 'push') == false")), 1);
+    assert_eq!(lint(&format!("{ev} == 'pull_request'")), 1);
+}

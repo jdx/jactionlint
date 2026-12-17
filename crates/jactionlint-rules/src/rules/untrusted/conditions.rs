@@ -12,9 +12,7 @@ use regex::Regex;
 
 use crate::support::gate::{Tri, eval_gate};
 use crate::support::posture::{action_input, step_action};
-use crate::support::refs::{
-    ExprRef, RefParent, calls_status_function, chain_of, collect_expr_refs, condition_exprs, ref_covers,
-};
+use crate::support::refs::{calls_status_function, chain_of, collect_expr_refs, condition_exprs, ref_covers};
 
 /// `guardContexts`: the contexts that a condition reads to restrict a job or a step to code that someone trusted:
 /// the repository the pull request comes from, the labels a maintainer set, the event that started the upstream run
@@ -64,7 +62,7 @@ pub fn condition_is_guard(s: Option<&Str>) -> bool {
             }
             if r.chain.len() == 4
                 && ref_covers(&r.chain, &["github", "event", "workflow_run", "event"])
-                && !workflow_run_event_is_guard(r)
+                && !event_restricts(&exprs)
             {
                 continue;
             }
@@ -77,16 +75,55 @@ pub fn condition_is_guard(s: Option<&Str>) -> bool {
     false
 }
 
-/// `workflowRunEventIsGuard`: a comparison of the event of the triggering run restricts it to events that people with
-/// write access cause. `== 'pull_request'` does the opposite.
-fn workflow_run_event_is_guard(r: &ExprRef) -> bool {
-    let Some(RefParent::Compare { kind, other }) = &r.parent else { return true };
-    if !kind.is_equality_op() {
-        return true;
+/// `workflowRunEventIsGuard`: a condition that reads the event of the triggering run restricts it to events that
+/// people with write access cause. It follows the polarity of the expression, like [`association_restricts`]:
+/// `event == 'push'` restricts, and so does `event != 'pull_request'` as in v2, but `!(event == 'push')` and `event ==
+/// 'pull_request'` do not; `a && b` restricts when one side does, and `a || b` only when both do. A comparison with a
+/// value that is not a literal, or another use of the event (`contains(...)`), is given the benefit of the doubt, as
+/// in v2. v2 reads only the comparison the event is in, so `!(event == 'push')` and `event == 'push' || x` were
+/// guards.
+fn event_restricts(exprs: &[ExprNode]) -> bool {
+    exprs.iter().any(|e| event_holds(e, true))
+}
+
+/// The expression is the event of the triggering run.
+fn is_workflow_run_event(n: &ExprNode) -> bool {
+    let (chain, _, ok) = chain_of(n);
+    ok && chain == ["github", "event", "workflow_run", "event"]
+}
+
+/// The expression reads the event of the triggering run.
+fn reads_workflow_run_event(n: &ExprNode) -> bool {
+    let mut found = false;
+    visit_expr_node(n, |c, _, entering| found |= entering && is_workflow_run_event(c));
+    found
+}
+
+/// The expression, when its value is `value`, is only possible for a trusted event of the triggering run.
+fn event_holds(n: &ExprNode, value: bool) -> bool {
+    match n {
+        ExprNode::NotOp { operand, .. } => event_holds(operand, !value),
+        ExprNode::LogicalOp { kind, left, right } => {
+            let (l, r) = (event_holds(left, value), event_holds(right, value));
+            if (*kind == LogicalOpKind::And) == value { l || r } else { l && r }
+        }
+        ExprNode::CompareOp { kind, left, right } if kind.is_equality_op() => {
+            let equal = *kind == CompareOpKind::Eq;
+            for (a, b) in [(left, right), (right, left)] {
+                if let ExprNode::Bool { value: bv, .. } = b.as_ref() {
+                    return event_holds(a, value == (equal == *bv)); // `x == false` is `!x`
+                }
+                if is_workflow_run_event(a) {
+                    let ExprNode::String { value: lit, .. } = b.as_ref() else { return true };
+                    let trusted = trusted_upstream_event(&go_to_lower(lit));
+                    // the event is the literal, or is not it
+                    return if value == equal { trusted } else { !trusted };
+                }
+            }
+            reads_workflow_run_event(n)
+        }
+        _ => reads_workflow_run_event(n),
     }
-    let ExprNode::String { value, .. } = other else { return true };
-    let trusted = trusted_upstream_event(&go_to_lower(value));
-    if *kind == CompareOpKind::Eq { trusted } else { !trusted }
 }
 
 /// `trustedAssociations`: the associations of someone who can write; the others (`NONE`, `CONTRIBUTOR`,
