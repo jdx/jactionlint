@@ -288,12 +288,22 @@ struct Frame {
     anchor: Option<(String, usize)>,
     /// The number of nodes of the document before this one, see [`MAX_ALIASED_NODES`].
     start: u64,
+    /// The levels of nodes below this one so far, with an alias counted as the levels of its node, see
+    /// [`libyaml::MAX_ALIASED_DEPTH`].
+    height: usize,
+}
+
+impl Frame {
+    fn new(node: Node, anchor: Option<(String, usize)>, start: u64) -> Frame {
+        Frame { node, anchor, start, height: 0 }
+    }
 }
 
 enum AnchorState {
     InProgress(usize),
-    /// The node, the index of the anchor, and the number of nodes in the node with its descendants.
-    Done(NodeRef, usize, u64),
+    /// The node, the index of the anchor, the number of nodes in the node with its descendants, and its levels (1 for
+    /// a scalar).
+    Done(NodeRef, usize, u64, usize),
 }
 
 /// How many nodes aliases may add to a document. An alias stands for its whole anchored node, so a few lines which
@@ -472,7 +482,7 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
             E::StreamStart => {}
             E::StreamEnd => break,
             E::DocumentStart => {
-                stack.push(Frame { node: Node::new(Kind::Document, line, column), anchor: None, start: nodes });
+                stack.push(Frame::new(Node::new(Kind::Document, line, column), None, nodes));
             }
             E::DocumentEnd => {
                 root = stack.pop().map(|f| f.node);
@@ -494,7 +504,7 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                     let message = format!("unknown anchor '{}' referenced", event.anchor);
                     return Err(YamlError { message, line, column });
                 }
-                if let Some(AnchorState::Done(_, i, _) | AnchorState::InProgress(i)) = by_name.get(&event.anchor)
+                if let Some(AnchorState::Done(_, i, _, _) | AnchorState::InProgress(i)) = by_name.get(&event.anchor)
                     && let Some(a) = anchors.get_mut(*i)
                 {
                     a.used = true;
@@ -503,11 +513,11 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                 let mut n = Node::new(Kind::Alias, line, column);
                 n.value = event.anchor.clone();
                 n.alias = event.anchor;
-                push_child(&mut stack, Rc::new(n));
+                push_child(&mut stack, Rc::new(n), 1);
             }
             E::Alias => {
-                let node = match by_name.get(&event.anchor) {
-                    Some(AnchorState::Done(n, i, size)) => {
+                let (node, height) = match by_name.get(&event.anchor) {
+                    Some(AnchorState::Done(n, i, size, height)) => {
                         anchors[*i].used = true;
                         nodes = nodes.saturating_add(*size);
                         aliased = aliased.saturating_add(*size);
@@ -515,7 +525,15 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                             let message = "document contains excessive aliasing".to_string();
                             return Err(YamlError { message, line, column });
                         }
-                        n.clone()
+                        // The collections the alias is in, without the document
+                        if stack.len().saturating_sub(1) + height > libyaml::MAX_ALIASED_DEPTH {
+                            let message = format!(
+                                "aliases nest the document more than {} levels deep",
+                                libyaml::MAX_ALIASED_DEPTH
+                            );
+                            return Err(YamlError { message, line, column });
+                        }
+                        (n.clone(), *height)
                     }
                     Some(AnchorState::InProgress(i)) => {
                         // The placeholder is a node of the anchor's value: a later alias of it stands for it too
@@ -531,14 +549,14 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                         });
                         let mut n = Node::new(Kind::Alias, line, column);
                         n.alias = a.name.clone();
-                        Rc::new(n)
+                        (Rc::new(n), 1)
                     }
                     None => {
                         let message = format!("unknown anchor '{}' referenced", event.anchor);
                         return Err(YamlError { message, line, column });
                     }
                 };
-                push_child(&mut stack, node);
+                push_child(&mut stack, node, height);
             }
             E::Scalar => {
                 nodes += 1;
@@ -557,14 +575,14 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                     None => resolve(&n.value).to_string(),
                 };
                 if event.anchor.is_empty() {
-                    push_child(&mut stack, Rc::new(n));
+                    push_child(&mut stack, Rc::new(n), 1);
                 } else {
                     n.anchor = event.anchor;
                     let i = anchors.len();
                     anchors.push(Anchor { name: n.anchor.clone(), line, column, used: false });
                     let rc = Rc::new(n);
-                    by_name.insert(rc.anchor.clone(), AnchorState::Done(rc.clone(), i, 1));
-                    push_child(&mut stack, rc);
+                    by_name.insert(rc.anchor.clone(), AnchorState::Done(rc.clone(), i, 1, 1));
+                    push_child(&mut stack, rc, 1);
                 }
             }
             E::SequenceStart | E::MappingStart => {
@@ -583,18 +601,19 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
                     n.anchor = event.anchor.clone();
                     anchor = Some((event.anchor, i));
                 }
-                stack.push(Frame { node: n, anchor, start: nodes });
+                stack.push(Frame::new(n, anchor, nodes));
                 nodes += 1;
             }
             E::SequenceEnd | E::MappingEnd => {
                 let f = stack.pop().expect("collection end without start");
+                let height = f.height + 1;
                 let rc = Rc::new(f.node);
                 if let Some((name, i)) = f.anchor
                     && matches!(by_name.get(&name), Some(AnchorState::InProgress(j)) if *j == i)
                 {
-                    by_name.insert(name, AnchorState::Done(rc.clone(), i, nodes - f.start));
+                    by_name.insert(name, AnchorState::Done(rc.clone(), i, nodes - f.start, height));
                 }
-                push_child(&mut stack, rc);
+                push_child(&mut stack, rc, height);
             }
         }
     }
@@ -604,9 +623,11 @@ fn compose_docs(parser: &mut libyaml::Parser, all: bool, raw: bool) -> Result<Ve
     Ok(docs)
 }
 
-fn push_child(stack: &mut [Frame], node: NodeRef) {
+/// Adds the node to the collection being read, with its levels (see [`Frame::height`]).
+fn push_child(stack: &mut [Frame], node: NodeRef, height: usize) {
     if let Some(top) = stack.last_mut() {
         top.node.content.push(node);
+        top.height = top.height.max(height);
     }
 }
 
@@ -1368,6 +1389,46 @@ d: e
             src.push_str(&format!("  j{i}: *base\n"));
         }
         assert!(load(&src).is_ok());
+    }
+
+    /// Anchors that each nest an alias of the one before stop at [`libyaml::MAX_ALIASED_DEPTH`] levels, at the alias
+    /// which passes it, though each is under the limit of the text and the aliases add few nodes.
+    #[test]
+    fn chained_aliases_stop_at_the_depth_limit() {
+        // `levels` sequences around the alias of the anchor before, in `count` anchors
+        let chain = |count: usize, levels: usize| {
+            let mut src = String::from("a0: &a0 x\n");
+            for i in 1..=count {
+                src.push_str(&format!("a{i}: &a{i} {}*a{}{}\n", "[".repeat(levels), i - 1, "]".repeat(levels)));
+            }
+            src
+        };
+        let limit = libyaml::MAX_ALIASED_DEPTH;
+        let levels = limit / 20;
+        // 20 anchors of limit/20 levels each, under a mapping, and the scalar: the alias in the last one passes the
+        // limit by two
+        let e = load(&chain(20, levels)).expect_err("too deep");
+        assert_eq!(
+            (e.message, e.line, e.column),
+            (format!("aliases nest the document more than {limit} levels deep"), 21, 11 + levels)
+        );
+        // Under it: the mapping, 19 anchors and the scalar
+        let d = load(&chain(19, levels)).unwrap();
+        let mut n = &d.root.content[0].content[39];
+        let mut depth = 1;
+        while let Some(c) = n.content.first() {
+            (n, depth) = (c, depth + 1);
+        }
+        assert_eq!((n.value.as_str(), depth), ("x", 19 * levels + 1), "the levels from the value of a19");
+        // The levels of the text around an alias count too
+        let src = format!(
+            "a: &a {}x{}\nb: {}*a{}\n",
+            "[".repeat(levels),
+            "]".repeat(levels),
+            "[".repeat(limit - levels),
+            "]".repeat(limit - levels)
+        );
+        assert!(load(&src).is_err());
     }
 
     /// The alias of an anchor whose value aliases itself stands for the alias in it too: `*r` is two nodes, so

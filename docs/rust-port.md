@@ -53,7 +53,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   is expanded in a loop and has no limit, as in v2.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
-  memory.
+  memory. A document whose aliases nest its nodes more than 20,000 levels deep (400 in the playground), as anchors
+  that each hold the alias of the one before do, is a YAML syntax error too, `aliases nest the document more than
+  20000 levels deep`: the text alone nests at most that deep, and the walkers of the nodes recurse once per level,
+  so about 100,000 levels overflowed even the big stack of the command, and a few thousand trapped the playground.
+  v2 has no such limit; Go grows its stacks.
 - **Constant `format()` results.** `obfuscation` computes the result of `format()` with literal arguments up to
   64 KiB. Past that, a call which is the whole expression is reported as a constant expression, without its value,
   and a call inside an expression is not reported. v2 builds the whole result, so a format which repeats a long
