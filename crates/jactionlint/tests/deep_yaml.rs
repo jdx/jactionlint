@@ -169,6 +169,32 @@ fn a_matrix_value_as_deep_as_the_reader_accepts_is_linted() {
     assert!(out.contains("deeper.yaml:8:60001: could not parse as YAML: exceeded max depth of 10000"), "{out}");
 }
 
+/// Anchors that each nest the alias of the one before in 9,990 levels of flow mappings, each under the limit of the
+/// reader and all of them under the limit of the nodes that aliases add, and a matrix value that aliases the last: a
+/// tree about 100,000 levels deep once the aliases are replaced, which overflowed even the big stack.
+#[test]
+fn chained_aliases_past_the_depth_limit_are_a_syntax_error() {
+    const LEVELS: usize = 9_990;
+    let mut lines = vec!["on: push".to_string(), "x-anchors:".to_string()];
+    for i in 0..9 {
+        let inner = if i == 0 { "x".to_string() } else { format!("*a{}", i - 1) };
+        lines.push(format!("  a{i}: &a{i} {}{inner}{}", "{a: ".repeat(LEVELS), "}".repeat(LEVELS)));
+    }
+    let value = format!("        x: [{}*a8{}]", "{a: ".repeat(LEVELS), "}".repeat(LEVELS));
+    let job = ["jobs:", "  test:", "    runs-on: ubuntu-latest", "    strategy:", "      matrix:"];
+    lines.extend(job.map(str::to_string));
+    lines.extend([value, "    steps:".to_string(), "      - run: echo hi".to_string(), String::new()]);
+    let r = Repo::new("chained-aliases");
+    r.write(".github/workflows/deep.yaml", &lines.join("\n"));
+    let out = assert_status(&r.lint(&[".github/workflows/deep.yaml"], None), 1);
+    // a2 holds the alias of a1, which already nests 19,981 levels
+    let want = format!(
+        "deep.yaml:5:{}: could not parse as YAML: aliases nest the document more than 20000 levels deep",
+        "  a2: &a2 ".len() + 4 * LEVELS + 1
+    );
+    assert!(out.contains(&want), "{}", &out[..out.len().min(2000)]);
+}
+
 #[test]
 fn rule_options_as_deep_as_the_reader_accepts_are_reported() {
     let r = Repo::new("deepest-config");

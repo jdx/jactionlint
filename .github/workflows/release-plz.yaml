@@ -4,8 +4,8 @@ name: release-plz
 #
 # On every push to main, release-plz opens or updates a release pull request that bumps the versions and writes the
 # changelogs. Merging it runs the release job: it publishes the crates to crates.io with trusted publishing, tags
-# them and drafts a GitHub pre-release of `jactionlint`. communique then rewrites the notes of the draft and the
-# last job publishes it.
+# them and drafts a GitHub pre-release of `jactionlint`. release-v3.yaml then attaches the binaries and pushes the
+# image, communique rewrites the notes of the draft, and the last job publishes it.
 #
 # v2 is still released from the Go code by release-please (release-please.yaml and release.yaml). The Rust tags
 # (`jactionlint-v3.0.0-alpha.1`) do not match the `v*.*.*` that starts the Go release, and the Rust release is never
@@ -79,6 +79,29 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "jactionlint tag: ${tag:-<not released>}"
 
+  # The archives, the checksums, the packslip and the image of the release (release-v3.yaml), on the draft before
+  # it is published, as GoReleaser does for v2
+  upload-assets:
+    name: Upload assets
+    needs: release
+    if: ${{ needs.release.outputs.tag != '' }}
+    permissions:
+      # A called workflow gets at most the permissions of its caller
+      contents: write
+      id-token: write
+      attestations: write
+      packages: write
+    uses: ./.github/workflows/release-v3.yaml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    # The macOS binaries are signed and notarized, as in release.yaml
+    secrets:
+      CERTIFICATES_P12: ${{ secrets.CERTIFICATES_P12 }}
+      CERTIFICATES_P12_PASS: ${{ secrets.CERTIFICATES_P12_PASS }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+
   # release-plz drafts the release with its changelog. communique replaces that with notes written from the commits,
   # pull requests and diffs of the port (the `rust` package of communique.toml: crates/ and the `jactionlint-v*`
   # tags). It improves the release and does not gate it: when it fails, the release-plz notes stay.
@@ -125,7 +148,8 @@ jobs:
 
   publish-release:
     name: Publish release
-    needs: [release, enhance-release]
+    # Not without its assets: a published release is immutable
+    needs: [release, upload-assets, enhance-release]
     if: ${{ needs.release.outputs.tag != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -136,6 +160,28 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
           TAG: ${{ needs.release.outputs.tag }}
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  # The wheels of release-v3.yaml, for pip, pipx and uv. Off until the switch to Rust: v2 publishes the PyPI project
+  # (release.yaml), and a pre-release of the port is never published. A trusted publisher on PyPI cannot name a
+  # called workflow, so this job is here and not in release-v3.yaml; at the switch, the trusted publisher on PyPI
+  # names this file and the environment pypi, and the variable JACTIONLINT_V3_PYPI is set to true (docs/rust-port.md).
+  pypi:
+    name: Publish to PyPI
+    needs: [release, upload-assets]
+    if: ${{ needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-') && vars.JACTIONLINT_V3_PYPI == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          skip-existing: true
 
   release-pr:
     name: Release PR

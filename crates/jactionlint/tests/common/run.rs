@@ -5,42 +5,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jactionlint::Output;
 use jactionlint_runner::sandbox::{self, Net};
 
-/// A name no other test of any process uses.
-fn unique(prefix: &str) -> String {
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    format!(
-        "{prefix}{}-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::SeqCst),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
-    )
-}
-
-/// A directory that is removed with its content when dropped (`t.TempDir`).
-pub struct TempDir(pub PathBuf);
-
-impl TempDir {
-    pub fn new() -> TempDir {
-        let p = std::env::temp_dir().join(unique("jactionlint-run-test-"));
-        std::fs::create_dir_all(&p).unwrap();
-        TempDir(p)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub use super::TempDir;
+use super::unique;
 
 /// `repoWith`: a repository (a `.git` directory) with the given workflows in `.github/workflows`.
 pub fn repo_with(files: &[(&str, &str)]) -> TempDir {

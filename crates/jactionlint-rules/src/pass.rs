@@ -1,8 +1,7 @@
 //! The traversal of the syntax tree of a workflow (pass.go): the callbacks of a [`Pass`] and the [`Visitor`] which
 //! calls them in depth-first order.
 
-use std::time::Instant;
-
+use jactionlint_core::time::Instant;
 use jactionlint_workflow::ast::{Exec, Job, Step, Workflow};
 
 /// What a callback returns: `Err` is an internal error which stops the check of the file (not a finding).

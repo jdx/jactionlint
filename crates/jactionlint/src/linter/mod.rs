@@ -23,7 +23,7 @@ pub mod update;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use jactionlint_config::baseline::BaselineFlags;
 use jactionlint_config::ignores::ScopeIndex;
@@ -34,6 +34,7 @@ use jactionlint_config::{
     Config, IgnorePattern, PathConfig, gopath, ignore_patterns_match, load_global_config, read_config_file,
 };
 use jactionlint_core::gofmt::go_quote;
+use jactionlint_core::time::Instant;
 use jactionlint_core::{Error, Severity, error};
 use jactionlint_rules::external::{ConcurrentProcess, ExternalEnv, ExternalTools};
 use jactionlint_rules::support::action_metadata::{LocalActionsCache, LocalActionsCacheFactory};

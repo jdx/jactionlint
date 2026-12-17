@@ -15,6 +15,16 @@ categories = ["command-line-utilities", "development-tools"]
 [[bin]]
 name = "jactionlint"
 path = "src/main.rs"
+required-features = ["run", "http"]
+
+# Both are on for the command. The WebAssembly playground (crates/jactionlint-wasm) turns them off, since it has
+# no processes, sockets or files.
+[features]
+default = ["run", "http"]
+# `jactionlint run` and `jactionlint cache`
+run = ["dep:jactionlint-runner"]
+# The HTTP clients of the online checks
+http = ["jactionlint-github/http"]
 
 [dependencies]
 indexmap.workspace = true
@@ -23,9 +33,9 @@ jactionlint-core.workspace = true
 jactionlint-data.workspace = true
 jactionlint-dependabot.workspace = true
 jactionlint-fix.workspace = true
-jactionlint-github = { workspace = true, features = ["http"] }
+jactionlint-github.workspace = true
 jactionlint-rules.workspace = true
-jactionlint-runner.workspace = true
+jactionlint-runner = { workspace = true, optional = true }
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
 regex.workspace = true

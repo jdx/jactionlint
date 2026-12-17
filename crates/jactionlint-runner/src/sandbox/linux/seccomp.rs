@@ -110,6 +110,12 @@ impl Asm {
     }
 }
 
+/// `SYS_kexec_file_load`, which the libc crate does not have for musl on aarch64: 294, as for glibc.
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+#[cfg(not(all(target_arch = "aarch64", target_env = "musl")))]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+
 /// `deniedSyscalls`: refused with EPERM for every step. They are the ways out of the sandbox that a step could
 /// otherwise take, and the ways to read or write another process.
 pub(crate) const DENIED_SYSCALLS: &[libc::c_long] = &[
@@ -128,7 +134,7 @@ pub(crate) const DENIED_SYSCALLS: &[libc::c_long] = &[
     libc::SYS_add_key,
     libc::SYS_request_key,
     libc::SYS_kexec_load,
-    libc::SYS_kexec_file_load,
+    SYS_KEXEC_FILE_LOAD,
     libc::SYS_reboot,
     libc::SYS_init_module,
     libc::SYS_finit_module,

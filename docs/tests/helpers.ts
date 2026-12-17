@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { hooks, loadLinter, runLint, type LintError } from "../.vitepress/theme/playground/wasm";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { hooks, loadLinter, loadRustLinter, runLint, type LintError, type RustGlue } from "../.vitepress/theme/playground/wasm";
 
 const docsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const wasmDir = resolve(docsDir, "public/playground");
+/** The build of the Rust port (`mise run docs:wasm-rust`), which JACTIONLINT_PLAYGROUND=rust tests instead. */
+export const rustWasmDir = resolve(docsDir, "public/playground-rust");
 export const checksMd = resolve(docsDir, "checks.md");
 
 /** Load the real main.wasm (built by `mise run docs:wasm`) the way the browser page does. */
@@ -22,6 +24,7 @@ export function exampleDay(): string {
 }
 
 export async function loadRealLinter(): Promise<(source: string, day?: string) => LintError[]> {
+  if (process.env.JACTIONLINT_PLAYGROUND === "rust") return loadRustRealLinter();
   const wasm = resolve(wasmDir, "main.wasm");
   const wasmExec = resolve(wasmDir, "wasm_exec.js");
   if (!existsSync(wasm) || !existsSync(wasmExec)) {
@@ -45,6 +48,32 @@ export async function loadRealLinter(): Promise<(source: string, day?: string) =
   // go.run() is not awaited; wait for the startup lint
   for (let i = 0; i < 500 && current === null; i++) await new Promise((r) => setTimeout(r, 10));
   if (current === null) throw new Error("wasm did not finish starting");
+
+  return (source, day) => {
+    current = null;
+    runLint(source, win, day);
+    if (current === null) throw new Error("runActionlint did not report a result");
+    return current;
+  };
+}
+
+/** Load the Rust build (crates/jactionlint-wasm) the way the browser page does, with the interface of main.wasm. */
+async function loadRustRealLinter(): Promise<(source: string, day?: string) => LintError[]> {
+  const glueFile = resolve(rustWasmDir, "jactionlint_wasm.js");
+  const wasm = resolve(rustWasmDir, "jactionlint_wasm_bg.wasm");
+  if (!existsSync(wasm) || !existsSync(glueFile)) {
+    throw new Error(`${wasm} and jactionlint_wasm.js are missing. Build them first: mise run docs:wasm-rust`);
+  }
+  const glue = (await import(pathToFileURL(glueFile).href)) as RustGlue;
+  const win: Record<string, unknown> = {};
+  let current: LintError[] | null = null;
+  hooks.onCheckCompleted = (errs) => (current = errs);
+  hooks.showError = (msg) => {
+    throw new Error(`wasm reported: ${msg}`);
+  };
+  hooks.getSource = () => "on: push\njobs: {}\n";
+  await loadRustLinter(glue, readFileSync(wasm), win);
+  if (current === null) throw new Error("wasm did not lint on startup");
 
   return (source, day) => {
     current = null;

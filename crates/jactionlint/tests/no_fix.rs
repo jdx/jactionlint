@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
@@ -17,6 +16,8 @@ use jactionlint_rules::support::helpers::PULL_REQUEST_EVENTS;
 use jactionlint_workflow::ast::{Exec, Workflow, walk_steps};
 use serde_json::Value;
 
+/// The binary needs both features.
+#[cfg(all(feature = "run", feature = "http"))]
 const BIN: &str = env!("CARGO_BIN_EXE_jactionlint");
 
 /// `mustParseConfig`, with the correctness profile of the Go tests when the configuration sets none.
@@ -651,6 +652,7 @@ fn real_world_corpus() -> Option<Vec<(String, Vec<u8>)>> {
 /// `fixStatusWorkflow`: a finding with a safe fix (missing-permissions), one with an unsafe fix (insecure-commands),
 /// one whose fix needs an option (missing-timeout) and one that is advice only (concurrency-limits of a push
 /// workflow), in a repository.
+#[cfg(all(feature = "run", feature = "http"))]
 fn fix_status_workflow() -> std::path::PathBuf {
     let root = common::temp_dir("fix-status");
     let wd = root.join(".github").join("workflows");
@@ -666,7 +668,8 @@ fn fix_status_workflow() -> std::path::PathBuf {
 }
 
 /// `runDocURLs`: the standard output of the command with the arguments.
-fn run_cmd(args: &[&str], f: &Path) -> String {
+#[cfg(all(feature = "run", feature = "http"))]
+fn run_cmd(args: &[&str], f: &std::path::Path) -> String {
     let xdg = common::temp_dir("fix-status-xdg");
     let out = Command::new(BIN)
         .args(["--no-color", "--profile", "default", "--shellcheck=", "--pyflakes="])
@@ -682,6 +685,7 @@ fn run_cmd(args: &[&str], f: &Path) -> String {
 }
 
 #[test]
+#[cfg(all(feature = "run", feature = "http"))]
 fn show_fix_status() {
     let f = fix_status_workflow();
 

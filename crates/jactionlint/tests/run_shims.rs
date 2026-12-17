@@ -3,6 +3,8 @@
 //! because the sandbox starts it again as its helper, and they are skipped where v2 skips them: on Windows, where steps
 //! do not run, and where the sandbox is not available.
 #![cfg(unix)]
+// `jactionlint run`, through the binary, which needs both features
+#![cfg(all(feature = "run", feature = "http"))]
 
 mod common;
 

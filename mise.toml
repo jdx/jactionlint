@@ -149,12 +149,26 @@ run = "go run ./scripts/fix-corpus -jactionlint ./jactionlint"
 description = "Remove build outputs"
 run = [
   "rm -f ./jactionlint ./jactionlint.exe ./coverage.out ./coverage.html ./jactionlint_fuzz-fuzz.zip ./man/jactionlint.1 ./man/jactionlint.1.html ./jactionlint-workflow-ast",
-  "rm -rf ./corpus ./crashers ./docs/public/playground ./docs/.vitepress/dist ./docs/.vitepress/cache",
+  "rm -rf ./corpus ./crashers ./docs/public/playground ./docs/public/playground-rust ./docs/.vitepress/dist ./docs/.vitepress/cache",
 ]
 
 [tasks."docs:wasm"]
 description = "Build the playground WebAssembly (docs/public/playground/main.wasm and wasm_exec.js)"
 run = "bash ./scripts/build-wasm.bash"
+
+[tasks."docs:wasm-rust"]
+description = "Build the playground WebAssembly of the Rust port (docs/public/playground-rust), which the site uses when built with VITE_JACTIONLINT_PLAYGROUND=rust"
+# The command must have the version of the wasm-bindgen crate in Cargo.lock
+tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.130" }
+run = "bash ./scripts/build-wasm-rust.bash"
+
+[tasks."docs:test-rust"]
+description = "Test the playground tests of the wasm (docs/tests/wasm.test.ts) against the Rust port instead of the Go build"
+depends = ["docs:wasm-rust"]
+dir = "docs"
+env = { JACTIONLINT_PLAYGROUND = "rust" }
+run = ["bash ../scripts/upstream/run-node.sh npm ci", "bash ../scripts/upstream/run-node.sh npm run test:wasm"]
+run_windows = ["pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm ci", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm run test:wasm"]
 
 [tasks."docs:dev"]
 description = "Run the documentation site (VitePress) with live reload"

@@ -36,8 +36,23 @@ fn fail<T>(message: impl Into<String>, mark: Mark) -> Result<T> {
     Err(Error { message: message.into(), mark })
 }
 
-/// The maximum nesting of flow collections and of block indentation (`DefaultDepthCheck`).
-const MAX_DEPTH: usize = 10000;
+/// The maximum nesting of flow collections and of block indentation (`DefaultDepthCheck`): 10,000 of each, as yaml.v3.
+///
+/// The playground (crates/jactionlint-wasm) stops at 200. Many walkers recurse once per level of a document, and
+/// WebAssembly has no threads to give them a big stack as the command does (`jactionlint_core::stack`). The module
+/// traps at about 1,600 levels of mappings in a matrix: its stack in linear memory has 1 MiB, which the linker could
+/// raise, but the frames are also on the stack of the JavaScript engine (about 1 MiB in V8), where it stops between
+/// 2,000 and 3,000 levels and which neither the module nor the page can raise. A trapped module fails every later call
+/// too. 200 levels of each kind, 400 in all, fit in a quarter of the 1 MiB.
+const MAX_DEPTH: usize = if cfg!(target_family = "wasm") { 200 } else { 10000 };
+
+/// The maximum nesting of the nodes of a document once its aliases are replaced by the nodes of their anchors: as
+/// deep as the text can nest them without aliases, [`MAX_DEPTH`] levels of flow collections in as many levels of
+/// block indentation. An anchor's node can hold an alias of another anchor nested as deep, and so on, so a short
+/// document under both limits and under [`crate::MAX_ALIASED_NODES`] can describe a tree tens of thousands of levels
+/// deep, which overflows the stack of the walkers: of the playground at a few thousand levels, and of the threads of
+/// the command (`jactionlint_core::stack`, sized for the 20,000 levels of the text) at about 100,000.
+pub(crate) const MAX_ALIASED_DEPTH: usize = 2 * MAX_DEPTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TokenType {

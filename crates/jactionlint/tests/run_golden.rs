@@ -2,6 +2,8 @@
 //! real sandbox and compares what is printed with the transcripts of v2. It runs the binary, because the sandbox
 //! starts it again as its helper, and is skipped where v2 skips it.
 #![cfg(unix)]
+// `jactionlint run`, through the binary, which needs both features
+#![cfg(all(feature = "run", feature = "http"))]
 
 mod common;
 

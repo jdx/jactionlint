@@ -17,12 +17,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jactionlint_config::Config;
 use jactionlint_config::gopath;
 use jactionlint_config::goregex::GoRegexp;
 use jactionlint_core::gofmt::go_quote;
+use jactionlint_core::time::Instant;
 use jactionlint_github::{GhError, GhResult, OnlineSession};
 use jactionlint_workflow::ast::{Event, Str, WebhookEventFilter, Workflow, go_space};
 use jactionlint_workflow::git::{git_read_command, output_until};
@@ -297,7 +298,7 @@ fn read_local_branches(root: &str) -> Result<Vec<String>, String> {
     }
     let mut names = Vec::new();
     if std::fs::metadata(gopath::join(&[root, ".git"])).is_ok() {
-        let deadline = Instant::now() + GIT_READ_TIMEOUT;
+        let deadline = std::time::Instant::now() + GIT_READ_TIMEOUT;
         let out = git_output(root, &["for-each-ref", "--format=%(refname)", "refs/heads/"], deadline)
             .map_err(|e| format!("the local branches of the clone could not be listed: {e}"))?;
         for r in out.split('\n') {
@@ -313,7 +314,7 @@ fn read_local_branches(root: &str) -> Result<Vec<String>, String> {
 }
 
 /// The standard output of `git <args>` in the root, or the error of the command as Go's `exec` prints it.
-fn git_output(root: &str, args: &[&str], deadline: Instant) -> Result<String, String> {
+fn git_output(root: &str, args: &[&str], deadline: std::time::Instant) -> Result<String, String> {
     match git_read_command(root, args).and_then(|mut cmd| output_until(&mut cmd, deadline)) {
         Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
         Ok(out) => Err(match out.status.code() {
@@ -353,7 +354,7 @@ fn git_repo_branches(root: &str) -> Option<RepoBranches> {
     if std::fs::metadata(gopath::join(&[root, ".git"])).is_err() {
         return None; // not the root of a git repository (or a jj workspace that is not colocated)
     }
-    let deadline = Instant::now() + GIT_READ_TIMEOUT;
+    let deadline = std::time::Instant::now() + GIT_READ_TIMEOUT;
     let git = |args: &[&str]| git_output(root, args, deadline).ok();
 
     // A single-branch clone, a shallow clone and the checkout of a CI job do not have every branch

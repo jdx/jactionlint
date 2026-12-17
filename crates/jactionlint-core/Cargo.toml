@@ -12,3 +12,7 @@ categories = ["development-tools"]
 
 [dependencies]
 unicode-general-category.workspace = true
+
+# The clock of the browser for the playground (see src/time.rs)
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time.workspace = true

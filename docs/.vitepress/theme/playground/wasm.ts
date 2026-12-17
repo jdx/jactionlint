@@ -6,6 +6,9 @@
 // This module installs the host functions and forwards them to a swappable `hooks` object, so
 // the wasm module is instantiated once even if the component is remounted. It is shared with the
 // node tests, which load the same wasm.
+//
+// The Rust port (crates/jactionlint-wasm, docs/rust-port.md) is loaded by loadRustLinter, which gives it the same
+// window.runActionlint, so the page and the tests do not depend on which build runs.
 
 export interface LintError {
   id: string;
@@ -70,6 +73,45 @@ export function loadLinter(
     }
     // go.run() never settles because main() blocks forever; do not await it.
     go.run(result.instance).catch((e: unknown) => hooks.showError(String(e)));
+  })().catch((e) => {
+    loading = null;
+    throw e;
+  });
+  return loading;
+}
+
+/** The exports of the wasm-bindgen glue of crates/jactionlint-wasm (playground-rust/jactionlint_wasm.js). */
+export interface RustGlue {
+  default(input: { module_or_path: BufferSource | Promise<Response> }): Promise<unknown>;
+  /** The findings as a JSON array of LintError. Throws the text of an error. */
+  lint(source: string, day: string): string;
+}
+
+/**
+ * Instantiate the Rust build of the linter (once) and give it the interface of main.go: window.runActionlint lints
+ * and reports to onCheckCompleted, or to showError. Like main.go, it lints the source of the editor once it is ready.
+ * `module` is the wasm bytes or a promise of a fetch Response.
+ */
+export function loadRustLinter(
+  glue: RustGlue,
+  module: BufferSource | Promise<Response>,
+  win: Win = globalThis as Win,
+): Promise<void> {
+  if (loading) return loading;
+  loading = (async () => {
+    await glue.default({ module_or_path: module });
+    win.runActionlint = (source: string, day?: string) => {
+      let errs: LintError[];
+      try {
+        errs = JSON.parse(glue.lint(source, day ?? ""));
+      } catch (e) {
+        hooks.showError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+      hooks.onCheckCompleted(errs);
+    };
+    hooks.dismissLoading();
+    win.runActionlint(hooks.getSource(), "");
   })().catch((e) => {
     loading = null;
     throw e;

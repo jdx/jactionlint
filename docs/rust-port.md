@@ -53,7 +53,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   is expanded in a loop and has no limit, as in v2.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
-  memory.
+  memory. A document whose aliases nest its nodes more than 20,000 levels deep (400 in the playground), as anchors
+  that each hold the alias of the one before do, is a YAML syntax error too, `aliases nest the document more than
+  20000 levels deep`: the text alone nests at most that deep, and the walkers of the nodes recurse once per level,
+  so about 100,000 levels overflowed even the big stack of the command, and a few thousand trapped the playground.
+  v2 has no such limit; Go grows its stacks.
 - **Constant `format()` results.** `obfuscation` computes the result of `format()` with literal arguments up to
   64 KiB. Past that, a call which is the whole expression is reported as a constant expression, without its value,
   and a call inside an expression is not reported. v2 builds the whole result, so a format which repeats a long
@@ -616,7 +620,7 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 | net/http, golang.org/x/net | reqwest with rustls, as in mise | |
 | golang.org/x/sync | `std::thread::scope` (lint in parallel, one thread per CPU), tokio only where the online checks need it | done for the linter |
 | text/template (`--format '{{ }}'`) | tera 2, as in mise, hk, tak, fnox and pitchfork | decided, see below |
-| GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | decided, see below |
+| GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | done for the pre-releases: release-v3.yaml, see [The release of v3](#the-release-of-v3) |
 
 ## Crates
 
@@ -639,6 +643,7 @@ that name the Go files they will hold.
 | `jactionlint-fix` | the helpers of fixes (diff, YAML scalars, `srcDoc`, verify, plan and apply); the passes of `--fix` and `update` need the linter and live in `jactionlint::linter::{fix, update}` | 11 |
 | `jactionlint-github` | online checks and their clients | 12 |
 | `jactionlint-runner` | `jactionlint run` | 13 |
+| `jactionlint-wasm` | the playground in WebAssembly (`publish = false`) | 14 |
 
 Builds go through [mbx](https://github.com/jdx/mr-boxington), the `cargo` wrapper that mise.toml configures, as in
 the other Rust projects of the maintainer. Rust itself comes from rustup.
@@ -720,7 +725,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | done, see [Fixes and `update`](#fixes-and-update): the helpers in `jactionlint-fix`, the fix of every rule, `--fix`, `--diff` and `jactionlint update` in `jactionlint` |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
-| 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
+| 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | done beside v2 on `rust/s12-release`, see [The release of v3](#the-release-of-v3): the binaries, the image and the wheels of every `jactionlint-v*` pre-release (release-v3.yaml), the cask, the playground in wasm (`jactionlint-wasm`), behind a build flag; what the switch changes is in [The switch to Rust](#the-switch-to-rust) |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
 `testdata/nofix`, `testdata/online`, `testdata/format`, `testdata/actions_lock`, ...), and each step adds a harness
@@ -728,6 +733,74 @@ for its directory the same way. `testdata/ok` (files with no finding) joins the 
 ported.
 
 Once every step is done and every gaps list is empty, v3 switches the release to Rust and deletes the Go code.
+
+## The release of v3
+
+Step 14 builds what GoReleaser builds for v2, from the Rust crates, for the `jactionlint-v*` tags only. Nothing that
+v2 users get changes: the `v*` tags, "Latest", the cask on main, the PyPI project, the `X.Y.Z` and `latest` images,
+`action.yml` and the deployed playground stay those of v2 until [the switch](#the-switch-to-rust).
+
+| v2 (Go) | v3 (Rust) | Until the switch |
+| --- | --- | --- |
+| release.yaml runs GoReleaser on a `v*.*.*` tag: archives for 11 platforms, `jactionlint_VERSION_checksums.txt` | release-v3.yaml, which the `upload-assets` job of release-plz.yaml calls with the tag of `jactionlint` before it publishes the draft, as mr-boxington does. The same 11 archives, by the same names (`jactionlint_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), with the same files (README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md, `docs/*.md`, the man page) and the same checksums file. Linux is static (musl) and built by cross, as FreeBSD is; macOS and Windows build natively, Windows with the C runtime linked in (`+crt-static` in .cargo/config.toml); the macOS binaries are signed and notarized as in release.yaml | on every pre-release |
+| a packslip of the archives | the same action, with the tag and the commit, which attests the archives | on every pre-release |
+| `installedFrom` by `-ldflags -X` | `JACTIONLINT_INSTALLED_FROM` at build time (`option_env!`): "installed by downloading from release page", or "installed from PyPI" for the binary of a wheel, which the build job builds a second time | |
+| wheels by go-to-wheel, published to PyPI by the `pypi` job | `scripts/binary-to-wheel.py` puts those binaries into wheels of the same layout and platforms (macOS is tagged 10.12 and 11.0, Rust's minimums), and the `wheels` job installs one | built, an artifact of the run. The `pypi` job of release-plz.yaml never publishes a pre-release, and publishes nothing until the variable `JACTIONLINT_V3_PYPI` is `true` |
+| Dockerfile (Go), `ghcr.io/jdx/jactionlint:X.Y.Z` and `:latest` | Dockerfile.v3: the same image (alpine, shellcheck, pyflakes, user guest) with the binary built from the crates, or with `--build-arg BINARY=prebuilt` taken from the context (`linux_amd64/jactionlint`, `linux_arm64/jactionlint`), which the release does | pushed as `ghcr.io/jdx/jactionlint:3.0.0-alpha.N`, which no v2 tag can be; never `latest` |
+| the cask Casks/jactionlint.rb, which GoReleaser commits | `scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS` writes the same cask, byte for byte but its first line | an artifact of the run (`homebrew-cask`), not committed |
+| action.yml downloads `jactionlint_VERSION_OS_ARCH` from the tag `vVERSION` (scripts/download-jactionlint.bash) | the archives keep those names, so the action and the script take v3 without a change once its tags are `v3.*` | unchanged: `version` must be X.Y.Z, so the action cannot pick a pre-release |
+| the playground: playground/main.go for `GOOS=js`, with `wasm_exec.js` | `crates/jactionlint-wasm` (`publish = false`) for `wasm32-unknown-unknown`, with the glue of wasm-bindgen (`--target web`). `mise run docs:wasm-rust` writes docs/public/playground-rust, and a site built with `VITE_JACTIONLINT_PLAYGROUND=rust` loads it instead of main.wasm, through the same `window.runActionlint` (docs/.vitepress/theme/playground/wasm.ts). `mise run docs:test-rust` runs docs/tests/wasm.test.ts on it, with every permalink of docs/checks.md | the deployed site is built from Go |
+
+What the wasm build needed from the crates:
+
+- The `jactionlint` crate has two default features, `run` (`jactionlint run` and `cache`, the runner) and `http`
+  (the HTTP clients of jactionlint-github); the binary requires both. jactionlint-wasm turns them off. Without
+  `http`, `online: true` in a configuration is the error of v2's wasm build.
+- `std::time::Instant::now` panics on `wasm32-unknown-unknown`, so the linter times its stages with
+  `jactionlint_core::time::Instant`, which is web-time's there and std's everywhere else. `SystemTime::now` is not
+  called: the playground always gives the linter `now` (the day of a permalink test, or `Date.now()`).
+- The configuration of the examples, `exampleconfig.yaml` in the crate, is kept equal to
+  internal/exampleconfig by `TestRustExampleConfig`.
+
+The release builds found two bugs of `jactionlint-runner` outside x86_64: the libc crate has no
+`SYS_kexec_file_load` for musl on aarch64, and `libc::syscall` returns 32 bits on 32-bit targets.
+
+To try it without a release:
+
+- `cross build --release --locked -p jactionlint --target <target>` (cross 0.2.5, `mise x
+  github:cross-rs/cross@0.2.5 --`), with a `--target-dir` per target: the build scripts of one image do not run in
+  another;
+- `docker build -f Dockerfile.v3 .`;
+- `mise run docs:test-rust`, and `VITE_JACTIONLINT_PLAYGROUND=rust npm run docs:build` in docs/ for the site.
+
+## The switch to Rust
+
+The pull request `rust/s13-switch` makes v3 the release. For the packaging, it must:
+
+1. **Tags and versions.** In release-plz.toml, set `git_tag_name = "v{{ version }}"` and `git_release_latest =
+   true` for `jactionlint`, and release 3.0.0. In release-v3.yaml, accept `v` tags in the `source` job (it checks
+   for `jactionlint-v`), and pass `v` as the tag prefix of `homebrew-cask.bash`. Set `tag_pattern = "v*"` for the
+   `rust` package of communique.toml, or drop the package.
+2. **Retire the Go release.** Delete release.yaml, .goreleaser.yaml, release-please.yaml,
+   release-please-config.json and its manifest, and point auto-merge-release.yaml at the release-plz branch. Port
+   what release.yaml does after the release: the sponsor section of the notes (to `enhance-release` of
+   release-plz.yaml), `comment-release-fixes`, the download check (`scripts/download-jactionlint.bash VERSION`), and
+   the commit that bumps the version of the download script and the pinned examples of README.md, docs/index.md,
+   docs/ci.md and docs/online.md.
+3. **action.yml.** Its `version` default is bumped by release-please (`x-release-please-version`); the version bump
+   commit of item 2 must bump it instead. The download script needs no change.
+4. **Homebrew.** Commit the cask that the `package` job writes to Casks/jactionlint.rb on main, with
+   `RELEASE_PLZ_TOKEN` (main is protected), as GoReleaser does.
+5. **PyPI.** Add a trusted publisher on PyPI for this repository, the workflow release-plz.yaml and the environment
+   `pypi`, then set the repository variable `JACTIONLINT_V3_PYPI` to `true` (or drop that condition), and remove the
+   publisher of release.yaml.
+6. **Docker.** Rename Dockerfile.v3 (and Dockerfile.v3.dockerignore) to Dockerfile, push `latest` too, and drop the
+   `GOLANG_VER` build argument from the `docker` job of ci.yaml.
+7. **Playground.** Build the site with the Rust playground: make `docs:wasm` run scripts/build-wasm-rust.bash and
+   Playground.vue load it without the flag (or set `VITE_JACTIONLINT_PLAYGROUND=rust` in docs-build.yaml and
+   pages.yaml, with Rust, the wasm32 target and wasm-bindgen installed); the `wasm` job of ci.yaml runs
+   `docs:test-rust`. Delete playground/, scripts/build-wasm.bash, the `lint:wasm` task and the wasm build of
+   codeql.yaml.
 
 ## Generated data
 

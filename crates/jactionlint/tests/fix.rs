@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::run::TempDir;
+use common::TempDir;
 use common::{fixture_config, testdata, with_test_profile};
 use jactionlint::cli::{Command, CommandRulesHook, EXIT_OK, EXIT_PROBLEMS, EXIT_USAGE};
 use jactionlint::linter::RulesHook;
@@ -985,6 +985,8 @@ fn fix_repository_keeps_syntax_errors_of_dependabot() {
 /// deleted, the lock file still lists it, and only another workflow is given. The stale entry is reported, and
 /// `--fix` removes it from the lock file.
 #[test]
+// It runs the binary, which needs both features
+#[cfg(all(feature = "run", feature = "http"))]
 fn command_lints_the_lock_file_of_the_given_workflows() {
     let root = write_project(&[
         (".git/HEAD", "ref: refs/heads/main\n"),

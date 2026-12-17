@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
 
 use jactionlint_config::gopath;
 use jactionlint_core::Error;
+use jactionlint_core::time::Instant;
 use jactionlint_dependabot::actions_lock::ACTIONS_LOCK_PATH;
 use jactionlint_dependabot::{ActionsLock, parse_dependabot};
 use jactionlint_rules::dependabot::{DependabotRuleContext, DependabotVisitor, new_dependabot_rules};

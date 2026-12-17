@@ -100,3 +100,8 @@ publish = true
 name = "jactionlint-yaml"
 version_group = "jactionlint-internals"
 publish = true
+
+# The playground in WebAssembly is built for the docs site, never published (publish = false in its Cargo.toml)
+[[package]]
+name = "jactionlint-wasm"
+release = false
