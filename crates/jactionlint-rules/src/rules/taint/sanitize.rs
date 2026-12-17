@@ -713,8 +713,54 @@ static RE_SHELL_SYNTAX_ESCAPE: GoRe = GoRe::new(|| go_regex(r"\\[()|{}\[\]]"));
 static RE_BRACKET: GoRe = GoRe::new(|| go_regex(r"\[[^\]]*\]"));
 
 /// `validatingRegex`: the regular expression of a `[[ x =~ re ]]` test holds an anchored pattern that no newline
-/// can match, and the character set it allows is harmless for the destination.
+/// can match, and the character set it allows is harmless for the destination. The anchors bind to the alternatives
+/// at the top of the pattern, not to the whole of it, so each of them must be anchored at both ends (`^a$|^b$`, or
+/// one group `^(a|b)$`): `^a|b$` lets `a;id` through. Unlike v2, which took the first `^` and the last `$` for the
+/// anchors of the whole pattern.
 pub fn validating_regex(re: &str, dest: &str) -> bool {
+    let Some(alternatives) = top_level_alternatives(re) else { return false };
+    alternatives.iter().all(|alt| validating_alternative(alt, dest))
+}
+
+/// `topLevelAlternatives`: the pattern split at each `|` that is outside a group and a bracket expression. None when
+/// its parentheses do not match.
+fn top_level_alternatives(re: &str) -> Option<Vec<&str>> {
+    let b = re.as_bytes();
+    let (mut out, mut from, mut depth, mut i) = (Vec::new(), 0, 0usize, 0);
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'[' => {
+                i += 1;
+                if b.get(i) == Some(&b'^') {
+                    i += 1;
+                }
+                if b.get(i) == Some(&b']') {
+                    i += 1;
+                }
+                while i < b.len() && b[i] != b']' {
+                    i += 1;
+                }
+            }
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b'|' if depth == 0 => {
+                out.push(&re[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return None;
+    }
+    out.push(&re[from..]);
+    Some(out)
+}
+
+/// `validatingAlternative`: one alternative of [`validating_regex`], anchored at both ends.
+fn validating_alternative(re: &str, dest: &str) -> bool {
     if !re.starts_with('^') || !re.ends_with('$') || re.ends_with(r"\$") || re.len() < 2 {
         return false;
     }
