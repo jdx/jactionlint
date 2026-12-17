@@ -27,7 +27,7 @@ const baselineFile = resolve(docsDir, opt("--baseline", "tests/anchors-baseline.
 const { redirects } = await import(join(docsDir, ".vitepress/redirects.ts"));
 
 // ids and fragments of the theme (navigation, search, skip link), not content
-const THEME_ID = /^(?:app|VP|__|skip|check-dark-mode|check-mac-os|local-search|.*-aria-label)/;
+const THEME_ID = /^(?:app|VP|__|skip$|skip-|check-dark-mode|check-mac-os|local-search|.*-aria-label)/;
 const dec = (s) => {
   try {
     return decodeURIComponent(s);
