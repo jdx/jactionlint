@@ -234,6 +234,26 @@ fn overwritten_include_values_of_a_key() {
             "",
         ),
         (
+            "a string does not certainly match a number of the same text",
+            format!("        n: [1]\n{inc}          - n: '1'\n            v: x\n          - v: y\n"),
+            "",
+        ),
+        (
+            "a number does not certainly match a string of the same text",
+            format!("        n: ['1']\n{inc}          - n: 1\n            v: x\n          - v: y\n"),
+            "",
+        ),
+        (
+            "a quoted string matches a plain one",
+            format!("        os: [ubuntu]\n{inc}          - os: 'ubuntu'\n            v: x\n          - v: y\n"),
+            "x",
+        ),
+        (
+            "a number matches the same number",
+            format!("        n: [1]\n{inc}          - n: 1\n            v: x\n          - v: y\n"),
+            "x",
+        ),
+        (
             "an exclude can leave an entry alone",
             format!("        os: [a]\n        exclude:\n          - os: a\n{inc}          - v: x\n          - v: y\n"),
             "",

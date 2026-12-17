@@ -1029,6 +1029,15 @@ mod tests {
                 job("ubuntu-${{ matrix.version }}", kept),
                 &[r#"label "ubuntu-wrong" is unknown"#][..],
             ),
+            (
+                // '1' is a string, which may not match the number 1, so the first entry may be a job of its own
+                "kept in the job of a string that may not match a number",
+                job(
+                    "${{ matrix.runner }}",
+                    "        n: [1]\n        include:\n          - n: '1'\n            runner: wrong-label\n          - runner: ubuntu-latest\n",
+                ),
+                &[r#"label "wrong-label" is unknown"#][..],
+            ),
         ] {
             let have: Vec<String> = lint_with(&[&FACTORY], None, Some(test_day("2026-10-13")), &src)
                 .into_iter()

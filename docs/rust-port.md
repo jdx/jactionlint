@@ -154,7 +154,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
     `include` entries replace in every job it is added to: with `os: [ubuntu]` and the entries `{version: wrong}`
     and `{version: latest}`, the one job has `version: latest`, as GitHub documents, and `ubuntu-wrong` is not
     checked. v2 checks every value of `include`. Only a key which is not a row is replaced, and a matrix with an
-    `exclude` or an expression keeps every value.
+    `exclude` or an expression keeps every value. An entry is added to a combination for sure only when its row
+    values have the text and the type of the combination's: with `n: [1]`, an entry with `n: '1'` (a string) may be
+    a job of its own, so its values are checked.
   - glob reports the first NUL character of a pattern, "error while scanning glob pattern", and not the others. v2
     reports each one, with the whole pattern quoted in every message: 10,000 escaped NULs (`"\0"`, 20 KB of YAML)
     made 400 MB of messages.

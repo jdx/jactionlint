@@ -135,7 +135,9 @@ const OVERWRITE_MAX_WORK: usize = 1 << 20;
 ///
 /// Only a key which is not a row can be replaced (a row value is never changed: an entry with another value is a new
 /// job). Nothing is returned when the matrix is not fully known: an expression, an `exclude` (which can leave an entry
-/// with no combination, so a new job), a row value which is not a plain string, or more combinations than the bound.
+/// with no combination, so a new job), a row value which is not a scalar, or more combinations than the bound. An entry
+/// matches a combination certainly only when its value has the same text and the same type (`'1'` is a string, `1` a
+/// number, which GitHub may take for different values).
 pub fn overwritten_include_values(m: &Matrix, name: &str) -> HashSet<usize> {
     let mut out = HashSet::new();
     let Some(include) = &m.include else { return out };
@@ -150,7 +152,7 @@ pub fn overwritten_include_values(m: &Matrix, name: &str) -> HashSet<usize> {
         return out;
     }
     let mut keys: Vec<String> = Vec::with_capacity(rows.len());
-    let mut values: Vec<Vec<&str>> = Vec::with_capacity(rows.len());
+    let mut values: Vec<Vec<(&str, ScalarKind)>> = Vec::with_capacity(rows.len());
     let mut size = 1usize;
     for (k, r) in rows {
         if r.expression.is_some() || r.values.is_empty() {
@@ -159,7 +161,9 @@ pub fn overwritten_include_values(m: &Matrix, name: &str) -> HashSet<usize> {
         let mut vs = Vec::with_capacity(r.values.len());
         for v in &r.values {
             match v {
-                RawYamlValue::String { value, .. } if !contains_expression(value) => vs.push(value.as_str()),
+                RawYamlValue::String { value, string_tag, .. } if !contains_expression(value) => {
+                    vs.push((value.as_str(), tagged_scalar_kind(value, *string_tag)))
+                }
                 _ => return out,
             }
         }
@@ -186,11 +190,18 @@ pub fn overwritten_include_values(m: &Matrix, name: &str) -> HashSet<usize> {
         for _ in 0..size {
             let mut m = IncludeMatch::Yes;
             for &(r, v) in &constraints {
-                let row = values[r][digits[r]];
+                let (row, row_kind) = values[r][digits[r]];
                 let c = match v {
                     RawYamlValue::String { value, .. } if contains_expression(value) => IncludeMatch::May,
-                    RawYamlValue::String { value, .. } if value == row => IncludeMatch::Yes,
-                    RawYamlValue::String { value, .. } if scalars_may_be_equal(value, row) => IncludeMatch::May,
+                    RawYamlValue::String { value, string_tag, .. }
+                        if value == row && tagged_scalar_kind(value, *string_tag) == row_kind =>
+                    {
+                        IncludeMatch::Yes
+                    }
+                    // The same text with another type (`'1'` and `1`) may be another value
+                    RawYamlValue::String { value, .. } if value == row || scalars_may_be_equal(value, row) => {
+                        IncludeMatch::May
+                    }
                     _ => IncludeMatch::No, // another string, or an object or an array, which no string equals
                 };
                 if c == IncludeMatch::No {
@@ -306,6 +317,12 @@ pub fn scalars_may_be_equal(a: &str, b: &str) -> bool {
         ScalarKind::Bool => va == vb,
         ScalarKind::Null => true,
     }
+}
+
+/// The kind of a scalar of a matrix: a string when the YAML parser resolved it with the `!!str` tag (quoted, a block
+/// scalar or tagged), otherwise the kind its text has in the YAML 1.2 core schema.
+fn tagged_scalar_kind(value: &str, string_tag: bool) -> ScalarKind {
+    if string_tag { ScalarKind::String } else { yaml_core_scalar(value).0 }
 }
 
 /// `yamlCoreScalar`: the kind of the scalar and, for a number, its value. The boolean is false for a number that could
