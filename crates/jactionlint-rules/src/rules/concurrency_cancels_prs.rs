@@ -10,7 +10,7 @@ use super::triggers_util::rule_enabled;
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::PULL_REQUEST_EVENTS;
-use crate::support::refs::{CondTruth, ExprRef, Scenario, expr_refs, ref_covers};
+use crate::support::refs::{CondTruth, Scenario, expr_refs, group_value_refs, ref_covers};
 
 const ID: &str = "concurrency-cancels-prs";
 
@@ -111,6 +111,9 @@ impl RuleConcurrencyCancelsPrs {
         if refs.iter().any(|r| UNJUDGEABLE_CONTEXTS.contains(&r.chain[0].as_str())) {
             return;
         }
+        // Only a reference whose value can be in the group tells pull requests apart: `${{
+        // github.event.pull_request.number && 'pr' }}` is `pr` for every one of them.
+        let values = group_value_refs(group);
         for event in &self.pr_events {
             let mut sc = Scenario { event: event.clone(), ..Default::default() };
             if event != "pull_request_target" {
@@ -119,15 +122,15 @@ impl RuleConcurrencyCancelsPrs {
             if !sc.is_true(Some(cancel)) || no_job_runs(jobs, &sc) {
                 continue;
             }
-            if group_differs_per_pull_request(&refs, event) {
+            if group_differs_per_pull_request(&values, event) {
                 continue;
             }
             let mut hint = "";
             if event == "pull_request_target"
-                && refs.iter().any(|r| {
-                    ref_covers(&r.chain, &["github", "ref"])
-                        || ref_covers(&r.chain, &["github", "ref_name"])
-                        || ref_covers(&r.chain, &["github", "sha"])
+                && values.iter().any(|r| {
+                    ref_covers(r, &["github", "ref"])
+                        || ref_covers(r, &["github", "ref_name"])
+                        || ref_covers(r, &["github", "sha"])
                 })
             {
                 hint = ". note that github.ref is the base branch for \"pull_request_target\", so it is the same for every pull request";
@@ -151,11 +154,13 @@ fn no_job_runs(jobs: &[&Job], sc: &Scenario) -> bool {
     !jobs.is_empty() && jobs.iter().all(|j| condition_in(sc, j.if_.as_ref()) == CondTruth::False)
 }
 
-fn group_differs_per_pull_request(refs: &[ExprRef], event: &str) -> bool {
+/// `groupDiffersPerPullRequest`: a reference whose value is in the group (see [`group_value_refs`]) differs between
+/// pull requests for the event.
+fn group_differs_per_pull_request(refs: &[Vec<String>], event: &str) -> bool {
     // The reference must read the discriminator itself: `github` alone is every context and
     // `github.event.pull_request` is its number, but `github.event_name` is neither.
     let ds = per_pull_request_contexts(event);
-    refs.iter().any(|r| ds.iter().any(|d| ref_covers(&r.chain, d)))
+    refs.iter().any(|r| ds.iter().any(|d| ref_covers(r, d)))
 }
 
 impl Pass for RuleConcurrencyCancelsPrs {

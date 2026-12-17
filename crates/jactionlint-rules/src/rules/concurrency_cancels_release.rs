@@ -17,8 +17,8 @@ use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::exprs::template_exprs;
 use crate::support::posture::{action_input, flatten_steps, is_false_literal, is_true_literal, step_action};
 use crate::support::refs::{
-    CondTruth, Scenario, chain_of, condition_exprs, is_pull_request_event, job_ids_in_order, parse_template_exprs,
-    ref_covers,
+    CondTruth, Scenario, chain_of, condition_exprs, group_value_refs, is_pull_request_event, job_ids_in_order,
+    parse_template_exprs, ref_covers,
 };
 use crate::support::run_context::analyze_run;
 use crate::support::source::SourceIndex;
@@ -486,57 +486,6 @@ impl RuleConcurrencyCancelsRelease {
             return None;
         }
         Some(TextEdit { start: off, end: off + 4, new_text: "false".to_string() })
-    }
-}
-
-/// The context references whose value is in the group: those written in it, in an operand of `||` or `&&` that can be
-/// its value, or in an argument of format(), join() or toJSON(). A reference that is only compared or tested
-/// (`${{ startsWith(github.ref, 'refs/tags/') }}`, `${{ github.ref && 'publish' }}`) gives a value that many refs
-/// share, so it is not one.
-fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
-    fn collect(n: &ExprNode, out: &mut Vec<Vec<String>>) {
-        match n {
-            ExprNode::LogicalOp { kind, left, right } => match (kind, literal_truth(left)) {
-                // `a && b` is b when a is truthy, and a only when a is falsy, which is an empty value that every ref
-                // shares, so a is only a test. A falsy literal a is the value for every run.
-                (LogicalOpKind::And, Some(false)) => {}
-                (LogicalOpKind::And, _) => collect(right, out),
-                // `a || b` is a when a is truthy and b when it is not. A truthy literal a is the value for every run.
-                (LogicalOpKind::Or, Some(true)) => {}
-                (LogicalOpKind::Or, _) => {
-                    collect(left, out);
-                    collect(right, out);
-                }
-            },
-            ExprNode::FuncCall { callee, args, .. }
-                if ["format", "join", "tojson"].iter().any(|f| go_equal_fold(callee, f)) =>
-            {
-                args.iter().for_each(|a| collect(a, out));
-            }
-            _ => {
-                let (chain, _, ok) = chain_of(n);
-                if ok {
-                    out.push(chain);
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for n in &template_exprs(g).0 {
-        collect(n, &mut out);
-    }
-    out
-}
-
-/// Whether a literal is truthy, or None for a node that is not a literal.
-fn literal_truth(n: &ExprNode) -> Option<bool> {
-    match n {
-        ExprNode::Null { .. } => Some(false),
-        ExprNode::Bool { value, .. } => Some(*value),
-        ExprNode::Int { value, .. } => Some(*value != 0),
-        ExprNode::Float { value, .. } => Some(*value != 0.0 && !value.is_nan()),
-        ExprNode::String { value, .. } => Some(!value.is_empty()),
-        _ => None,
     }
 }
 

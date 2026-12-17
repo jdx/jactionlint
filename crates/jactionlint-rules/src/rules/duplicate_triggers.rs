@@ -6,7 +6,9 @@ use super::triggers_util::{filter_is_empty, rule_enabled};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::helpers::refs_read;
-use crate::support::refs::{ExprRef, Scenario, collect_expr_refs, condition_exprs, expr_refs, webhook_events};
+use crate::support::refs::{
+    ExprRef, Scenario, collect_expr_refs, condition_exprs, group_value_refs, ref_covers, webhook_events,
+};
 
 /// `RuleDuplicateTriggers`: reports workflows that run twice for a commit pushed to a branch with an open pull
 /// request: they are triggered by `push` and by `pull_request` and `push` has no branch filter.
@@ -31,9 +33,11 @@ impl RuleDuplicateTriggers {
         if let Some(c) = &n.concurrency
             && let (Some(g), Some(cancel)) = (&c.group, &c.cancel_in_progress)
         {
-            let (refs, _) = expr_refs(g);
-            if refs_read(&refs, &["github", "head_ref"])
-                && refs_read(&refs, &["github", "ref_name"])
+            // Only references whose value can be in the group count: `${{ github.head_ref && 'pr' ||
+            // github.ref_name }}` is `pr` for the pull request and the branch for the push.
+            let refs = group_value_refs(g);
+            if refs.iter().any(|r| ref_covers(r, &["github", "head_ref"]))
+                && refs.iter().any(|r| ref_covers(r, &["github", "ref_name"]))
                 && Scenario::default().is_true(Some(cancel))
             {
                 return true;
@@ -172,6 +176,9 @@ mod tests {
         assert!(found(&format!("{on}{job_if}")).is_empty());
         let group = "concurrency:\n  group: ${{ github.head_ref || github.ref_name }}\n  cancel-in-progress: true\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
         assert!(found(&format!("{on}{group}")).is_empty());
+        // head_ref is only tested: the group is `pr` for the pull request and the branch for the push
+        let tested = group.replace("github.head_ref ||", "github.head_ref && 'pr' ||");
+        assert_eq!(found(&format!("{on}{tested}")), vec![1]);
     }
 
     #[test]
