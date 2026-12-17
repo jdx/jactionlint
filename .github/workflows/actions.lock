@@ -121,6 +121,11 @@ dependencies:
         commit: 'sha1-5142e029c445c10ffc7149d172e540235a065466'
         owner_id: 60242489
         repo_id: 235022350
+    'cargo-bins/cargo-binstall@4d49f1d1ac88532b821c23d8f99c7ead3753d536':
+        ref: 'v1.29.0'
+        commit: 'sha1-4d49f1d1ac88532b821c23d8f99c7ead3753d536'
+        owner_id: 110581826
+        repo_id: 321270638
     'docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc':
         ref: 'v7.4.0'
         commit: 'sha1-c3c9e263c25d99ce0380d002d59b67737d91b0dc'
@@ -190,6 +195,15 @@ dependencies:
         commit: 'sha1-9e6a522cd311cdbedafbbb111a9aa82d2f97f90b'
         owner_id: 188756284
         repo_id: 476470908
+        uses:
+            - 'cargo-bins/cargo-binstall@4d49f1d1ac88532b821c23d8f99c7ead3753d536'
+            - 'release-plz/git-config@59144859caf016f8b817a2ac9b051578729173c4'
+            - 'taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a'
+    'release-plz/git-config@59144859caf016f8b817a2ac9b051578729173c4':
+        ref: 'v0.1.2'
+        commit: 'sha1-59144859caf016f8b817a2ac9b051578729173c4'
+        owner_id: 188756284
+        repo_id: 735058483
     'ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8':
         ref: 'v1.327.0'
         commit: 'sha1-14594264cd68ce8a2345dd349bc3d138a4ef85c8'
@@ -200,6 +214,11 @@ dependencies:
         commit: 'sha1-3268eb413133e2960fa4ae0e963ca76380c54cd9'
         owner_id: 5430905
         repo_id: 1008931044
+    'taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a':
+        ref: 'v2.90.12'
+        commit: 'sha1-43dc658ea8a4fa76c68a84c0acd17c34169b6e2a'
+        owner_id: 43724913
+        repo_id: 442947557
     'taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6':
         ref: 'v2.90.16'
         commit: 'sha1-ba5e746c23a7afe3397118297613968c6e2d46e6'
