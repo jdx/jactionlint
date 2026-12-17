@@ -854,3 +854,51 @@ fn the_failure_of_a_check_must_end_its_step() {
     assert_eq!(lint(&format!("{check} && :\n:"), ""), 1);
     assert_eq!(lint(&format!("{check} && :"), ""), 0);
 }
+
+/// The commands after the download in the same script use the artifact as a later step would, up to the first check
+/// of the script; and a step that validates may use the artifact before its first check. v2 looks at the steps after
+/// the download only, and skips a step that validates (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_use_in_the_step_of_the_download_or_of_a_check() {
+    let wr = "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n";
+    let id = "${{ github.event.workflow_run.id }}";
+    let same = |after: &str| {
+        let after = after.replace('\n', "\n          ");
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - run: |\n          gh run download {id} -n build -D payload\n          {after}\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n"
+            ),
+        )
+    };
+    assert_eq!(same("bash payload/run.sh"), ["9:9"]);
+    assert_eq!(same("cd payload\n./run.sh"), ["9:9"]);
+    assert_eq!(same("echo \"X=$(cat payload/x)\" >> \"$GITHUB_ENV\""), ["9:9"]);
+    // before the download, or after a check
+    assert_eq!(
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - run: |\n          bash payload/run.sh\n          gh run download {id} -n build -D payload\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n"
+            )
+        ),
+        [""; 0]
+    );
+    assert_eq!(same("sha256sum -c payload/sums\nbash payload/run.sh"), [""; 0]);
+    assert_eq!(same("grep -qE '^[0-9]+$' payload/id && bash payload/run.sh"), [""; 0]);
+
+    let check = |run: &str| {
+        let run = run.replace('\n', "\n          ");
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - uses: actions/download-artifact@v4\n        with:\n          name: payload\n          path: payload\n          run-id: {id}\n          github-token: ${{{{ github.token }}}}\n      - run: |\n          {run}\n"
+            ),
+        )
+        .len()
+    };
+    assert_eq!(check("bash payload/run.sh; test \"$VALUE\" -eq 123"), 1);
+    assert_eq!(check("tar -xf payload/a.tar\nsha256sum -c sums"), 1);
+    assert_eq!(check("test \"$(cat payload/id)\" -eq 123 && bash payload/run.sh"), 0);
+    assert_eq!(check("if [[ $(cat payload/id) =~ ^[0-9]+$ ]]; then bash payload/run.sh; fi"), 0);
+}

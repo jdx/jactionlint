@@ -51,6 +51,9 @@ struct ArtifactDownload {
     root: bool,
     /// The artifact comes as an archive that the download did not extract.
     raw: bool,
+    /// The offset in the run script of the step right after the command that downloads, for the commands after it in
+    /// the same script. `None` for an action.
+    end: Option<usize>,
 }
 
 impl RuleUntrustedArtifact {
@@ -122,56 +125,62 @@ impl Pass for RuleUntrustedArtifact {
             }
             // A download step that validates is a check for the steps after it, like a later step that validates
             let mut checks = if script_validates(s) { vec![i] } else { Vec::new() };
+            // the commands of the download step after the download, up to its first check
+            let mut used = dl.end.and_then(|end| {
+                let to = validation_offsets(s).into_iter().find(|&o| o >= end).unwrap_or(usize::MAX);
+                artifact_use(s, &dl, &default_wd, end..to).map(|how| (s, how))
+            });
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
+                if used.is_some() {
+                    break;
+                }
                 if dl.root && groups[j] == 0 && cleans_workspace(later) {
                     break; // the files of the artifact are gone
-                }
-                if script_validates(later) {
-                    // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
-                    // finish before the artifact is there and cannot vouch for it
-                    if groups[i] == 0 || groups[j] != groups[i] {
-                        checks.push(j);
-                    }
-                    continue;
                 }
                 // the steps from here on may rely on a check that runs before them and stops the job when it fails.
                 // The steps of a parallel group run together: a check in a group does not hold back the steps beside
                 // it, only the ones after the group. A check that runs in the background holds back only the steps
                 // after a wait for it
-                if checks.iter().any(|&c| {
+                let held = checks.iter().any(|&c| {
                     (groups[c] == 0 || groups[c] != groups[j])
                         && background_done_before(&steps, &groups, c, j)
                         && check_holds(steps[c], s, later, default_shell.as_deref())
-                }) {
-                    continue;
+                });
+                let validates = validation_offsets(later);
+                // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
+                // finish before the artifact is there and cannot vouch for it
+                if !validates.is_empty() && (groups[i] == 0 || groups[j] != groups[i]) {
+                    checks.push(j);
                 }
-                if condition_is_guard(later.if_.as_ref()) {
+                if held || condition_is_guard(later.if_.as_ref()) {
                     continue; // a step a maintainer has to allow does not use the artifact on its own
                 }
-                let Some(how) = artifact_use(later, &dl, &default_wd) else { continue };
-                let mut gate = String::new();
-                if env_job {
-                    let Some(note) = no_gate(self.gates.as_ref(), n) else {
-                        return Ok(()); // the reviewers of the environment decide
-                    };
-                    gate = format!(". {note}");
-                }
-                self.base.report_id(
-                    "untrusted-artifact",
-                    dl.pos,
-                    format!(
-                        "this step downloads an artifact of the run that triggered the workflow, which ran the code of a pull request, and the step at line {} {how} without validating its content first. the artifact is whatever the pull request wanted, and this workflow has a write token and secrets{gate}. match the content against a strict pattern (for example digits only) before you use it, and never run or extract it",
-                        later.pos.line
-                    ),
-                );
-                break;
+                // a step that validates may use the artifact before its first check
+                let to = validates.first().copied().unwrap_or(usize::MAX);
+                used = artifact_use(later, &dl, &default_wd, 0..to).map(|how| (later, how));
             }
+            let Some((at, how)) = used else { continue };
+            let mut gate = String::new();
+            if env_job {
+                let Some(note) = no_gate(self.gates.as_ref(), n) else {
+                    return Ok(()); // the reviewers of the environment decide
+                };
+                gate = format!(". {note}");
+            }
+            self.base.report_id(
+                "untrusted-artifact",
+                dl.pos,
+                format!(
+                    "this step downloads an artifact of the run that triggered the workflow, which ran the code of a pull request, and the step at line {} {how} without validating its content first. the artifact is whatever the pull request wanted, and this workflow has a write token and secrets{gate}. match the content against a strict pattern (for example digits only) before you use it, and never run or extract it",
+                    at.pos.line
+                ),
+            );
         }
         Ok(())
     }
 }
 
-use super::untrusted::code::{script_validates, validation_failure_stops};
+use super::untrusted::code::{script_validates, validation_failure_stops, validation_offsets};
 
 /// The step `check`, which validates data, protects the later step `used` from the artifact of the download step `dl`:
 /// it runs whenever `used` runs, and its failure stops the job before `used`. It runs when it has no condition, only
@@ -392,7 +401,7 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
             if u.kind != UsesKind::Action {
                 return None;
             }
-            let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), root: false, raw: false };
+            let mut dl = ArtifactDownload { pos: uses.pos, prefixes: Vec::new(), root: false, raw: false, end: None };
             match go_to_lower(&u.canonical_name()).as_str() {
                 "actions/download-artifact" => {
                     // without "run-id", the artifacts of the current run
@@ -461,7 +470,8 @@ fn download_of(s: &Step) -> Option<ArtifactDownload> {
                 if !downloads_other_run(c) {
                     continue;
                 }
-                let mut dl = ArtifactDownload { pos, prefixes: Vec::new(), root: false, raw: false };
+                let mut dl =
+                    ArtifactDownload { pos, prefixes: Vec::new(), root: false, raw: false, end: Some(c.loc.end) };
                 for w in c.flag_values(&["-D", "--dir"]) {
                     let d = normalize_dir(&w.value);
                     if !d.is_empty() {
@@ -548,7 +558,8 @@ fn downloads_other_run(c: &Command) -> bool {
 
 /// `artifactUse`: the step runs or extracts something from the artifact, or writes its content to the environment
 /// of later steps, and how.
-fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<String> {
+/// Only the commands of a run script that start in `span` (offsets in the script) count.
+fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str, span: std::ops::Range<usize>) -> Option<String> {
     let e = match &s.exec {
         Some(Exec::Action(a)) => {
             // an action below the download directory is code of the artifact
@@ -588,7 +599,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<Str
         // in the directory of the download, or anywhere in the workspace when the artifact is in its root
         let here = walk.in_dir() || (dl.root && !walk.cwd.dirs().is_empty());
         at.push((here, walk.cwd.clone()));
-        if c.name == "cd" || c.name == "pushd" {
+        if c.name == "cd" || c.name == "pushd" || !span.contains(&c.loc.offset) {
             continue;
         }
         if is_extraction(c) && (dl.raw || under(c, &walk.cwd) || here) {
@@ -605,8 +616,11 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<Str
         under(c, cwd) || (*here && reads_relative_file(c))
     };
     for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
+        if !span.contains(&w.redirect.loc.offset) {
+            continue;
+        }
         let writes = || Some(format!("writes its content to ${}", w.var));
-        for &p in &w.producers {
+        for &p in w.producers.iter().filter(|&&p| script.commands[p].loc.offset >= span.start) {
             if reads(p) || script.commands[p].words.iter().any(|word| word.subs.iter().any(|&sub| reads(sub))) {
                 return writes();
             }
@@ -614,7 +628,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<Str
         // read VAR < file; echo "VAR=$VAR" >> $GITHUB_ENV. The places of a redirect are those of its command, or of
         // the commands of its group; one attached to neither may be anywhere in the script
         for r in &script.redirects {
-            if r.op != "<" {
+            if r.op != "<" || !span.contains(&r.loc.offset) {
                 continue;
             }
             let Some(t) = &r.target else { continue };

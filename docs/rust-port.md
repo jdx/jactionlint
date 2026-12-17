@@ -191,6 +191,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   check: the text of a check in a comment (`# grep -E ...`) or in the words of `echo`, `printf`, `:` or `true`
   (`echo 'grep -E'`) is none. v2 takes any match in the text of the script, so such a step hid the use of the
   artifact after it.
+- **A use in the step of the download or of a check.** For `untrusted-artifact`, the commands after `gh run download`
+  in the same script use the artifact as a later step would (`gh run download ... -D payload; bash payload/run.sh`),
+  up to the first check of that script; and a step that validates uses the artifact in the commands before its first
+  check (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a check for the steps after it. v2 looks
+  only at the steps after the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the
