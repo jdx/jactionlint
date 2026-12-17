@@ -1163,6 +1163,13 @@ pub fn load_baseline(path: &str, required: bool, root: &str) -> Result<Option<Ba
     Ok(Some(BaselineState::new(path, root, bl, raw)))
 }
 
+/// The SHA-256 digest of the data. The cache of the online checks names its files with it.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finish()
+}
+
 /// SHA-256 (FIPS 180-4), for the fingerprints. It is small enough not to need a dependency.
 struct Sha256 {
     h: [u32; 8],

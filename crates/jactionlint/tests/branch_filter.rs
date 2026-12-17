@@ -5,12 +5,13 @@ mod common;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use jactionlint::project::Project;
 use jactionlint::{Linter, LinterOptions, Output};
 use jactionlint_config::parse_config;
+use jactionlint_github::FixtureGitHubClient;
 use jactionlint_workflow::git::is_git_redirecting_env;
 
 const ID: &str = "unmatched-branch-filter";
@@ -111,6 +112,40 @@ fn lint_branch_filter(root: &str, rel: &str, cfg: &str, workflow: &str) -> Vec<S
     lint_ids(LinterOptions::default(), root, rel, cfg, workflow, &[ID])
 }
 
+/// The tests of this binary run one at a time, each holding the guard of [`serial`] for its whole run: some set
+/// GITHUB_REPOSITORY, which names the repository of the online checks, and the environment must not change while
+/// another thread may read it (to run git, or in a library).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Sets GITHUB_REPOSITORY (`t.Setenv`). The test calling it holds the guard of [`serial`].
+fn set_repository(v: &str) {
+    assert!(SERIAL.try_lock().is_err(), "set_repository outside of a test that holds serial()");
+    // SAFETY: every test of this binary holds the guard of `serial`, so no other thread reads the environment
+    unsafe { std::env::set_var("GITHUB_REPOSITORY", v) };
+}
+
+/// `onlineFixtureClient`, as the concrete type, whose calls a test counts.
+fn fixture_client() -> Arc<FixtureGitHubClient> {
+    let b = std::fs::read(common::testdata().join("online").join("github.json")).unwrap();
+    Arc::new(FixtureGitHubClient::new(&b).unwrap())
+}
+
+/// The options of a linter with the online checks served by the client.
+fn online_options(client: &Arc<FixtureGitHubClient>) -> LinterOptions {
+    LinterOptions { online: true, github_client: Some(client.clone()), ..Default::default() }
+}
+
+/// `lintBranchFilterOnline`: `lint_branch_filter` with the online checks, which answer with
+/// testdata/online/github.json, for the repository of GITHUB_REPOSITORY.
+fn lint_branch_filter_online(repo: &str, root: &str, rel: &str, cfg: &str, workflow: &str) -> Vec<String> {
+    set_repository(repo);
+    lint_ids(online_options(&fixture_client()), root, rel, cfg, workflow, &[ID])
+}
+
 /// Each message contains the part of the expectation at its index.
 #[track_caller]
 fn check(cfg: &str, got: &[String], want: &[&str]) {
@@ -123,6 +158,7 @@ fn check(cfg: &str, got: &[String], want: &[&str]) {
 /// `TestUnmatchedBranchFilter`.
 #[test]
 fn unmatched_branch_filter() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -248,6 +284,7 @@ const ON_MASTER: &str =
 /// repository, or when the file is not a workflow of the repository.
 #[test]
 fn needs_every_branch() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -310,6 +347,7 @@ fn unused_ignores(root: &str, opts: LinterOptions) -> Vec<String> {
 /// reported as unused in a clone that cannot say which branches the repository has, such as the checkout of a CI job.
 #[test]
 fn ignore_survives_a_clone() {
+    let _serial = serial();
     if !has_git() {
         return;
     }
@@ -318,4 +356,203 @@ fn ignore_survives_a_clone() {
     let ci = branch_repo("main", &[], &[]);
     git_run(&ci, &["remote", "set-head", "origin", "-d"]);
     check("clone without origin/HEAD", &unused_ignores(&ci, LinterOptions::default()), &[]);
+    // With the online checks: GitHub answers, or it does not know the repository and the clone cannot say
+    let online = |root: &str, repo: &str| {
+        set_repository(repo);
+        unused_ignores(root, online_options(&fixture_client()))
+    };
+    check("online", &online(&ci, "example/branch-filter"), &[]);
+    check(
+        "online, GitHub does not know the repository, clone without origin/HEAD",
+        &online(&ci, "ghost-owner/deploy"),
+        &[],
+    );
+    // The list of GitHub is cut short and the lookup of the branch fails: the branch may exist
+    check("online, the branch was not looked up", &online(&full, "example/branch-filter-unknown"), &[]);
+}
+
+/// `TestUnmatchedBranchFilterOnline`: with the online checks the branches and the default branch are the ones of the
+/// repository on GitHub, with the local branches of the clone, and the rule falls back to the clone when GitHub does
+/// not know the repository.
+#[test]
+fn online() {
+    let _serial = serial();
+    if !has_git() {
+        return;
+    }
+    let wf = |on: &str| format!("{on}{JOBS}");
+
+    // A branch pushed after the last fetch
+    let root = branch_repo("main", &["develop"], &[]);
+    check(
+        "a branch pushed after the last fetch",
+        &lint_branch_filter_online(
+            "example/branch-filter",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [develop, pushed-after-fetch, gone]\n"),
+        ),
+        &[
+            r#"the entry "gone" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of example/branch-filter on GitHub and the local branches of the clone"#,
+        ],
+    );
+
+    // A checkout without refs/remotes/origin/HEAD
+    let root = branch_repo("main", &[], &["--single-branch"]);
+    git_run(&root, &["remote", "set-head", "origin", "-d"]);
+    check(
+        "a checkout without refs/remotes/origin/HEAD",
+        &lint_branch_filter_online(
+            "example/branch-filter",
+            &root,
+            WF,
+            DEFAULT,
+            &wf("on:\n  push:\n    branches: [master]\n"),
+        ),
+        &[
+            r#"the entry "master" of "branches" names no branch of the repository, whose default branch is "main", so "push" never starts the workflow for "main""#,
+        ],
+    );
+
+    // A remote-tracking branch that GitHub no longer has
+    let root = branch_repo("main", &["master"], &[]);
+    check(
+        "a remote-tracking branch that GitHub no longer has",
+        &lint_branch_filter_online(
+            "example/branch-filter",
+            &root,
+            WF,
+            DEFAULT,
+            &wf("on:\n  push:\n    branches: [master]\n"),
+        ),
+        &[r#"whose default branch is "main""#],
+    );
+
+    // A local branch that is not pushed yet
+    let root = branch_repo("main", &[], &[]);
+    git_run(&root, &["branch", "wip"]);
+    check(
+        "a local branch that is not pushed yet",
+        &lint_branch_filter_online(
+            "example/branch-filter",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [wip]\n"),
+        ),
+        &[],
+    );
+
+    // The default branch of GitHub wins over the one of the clone
+    let root = branch_repo("master", &["main"], &[]);
+    check(
+        "the default branch of GitHub wins",
+        &lint_branch_filter_online(
+            "example/branch-filter-many",
+            &root,
+            WF,
+            DEFAULT,
+            &wf("on:\n  push:\n    branches: [main]\n"),
+        ),
+        &[r#"the entry "main" of "branches" names no branch of the repository, whose default branch is "master""#],
+    );
+
+    // A cut list asks for the other names one by one
+    let root = branch_repo("master", &[], &[]);
+    check(
+        "a cut list asks for the other names one by one",
+        &lint_branch_filter_online(
+            "example/branch-filter-many",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [develop, release/v9, relase/v9]\n"),
+        ),
+        &[
+            r#"the entry "relase/v9" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of example/branch-filter-many on GitHub"#,
+        ],
+    );
+
+    // No lookup for a filter that cannot be reported
+    {
+        let root = branch_repo("main", &[], &[]);
+        set_repository("example/branch-filter");
+        let c = fixture_client();
+        let on = "on:\n  push:\n    branches: [main, master]\n  pull_request:\n    branches: ['ma*', master]\n  pull_request_target:\n    branches-ignore: [master]\n";
+        check("no lookup", &lint_ids(online_options(&c), &root, WF, DEFAULT, &wf(on), &[ID]), &[]);
+        assert_eq!(c.calls(), 0, "lookups for a filter that cannot be reported");
+        let got = lint_ids(
+            online_options(&c),
+            &root,
+            WF,
+            DEFAULT,
+            &wf("on:\n  push:\n    branches: [master, develop]\n"),
+            &[ID],
+        );
+        check("a lookup", &got, &[r#"whose default branch is "main""#]);
+        assert_ne!(c.calls(), 0, "GitHub was not asked for a filter that can be reported");
+    }
+
+    // The local branches cannot be listed
+    let root = branch_repo("main", &[], &[]);
+    git_run(&root, &["branch", "wip"]);
+    git_run(&root, &["pack-refs", "--all"]);
+    let packed = format!("{root}/.git/packed-refs");
+    let mut b = std::fs::read(&packed).unwrap();
+    b.extend_from_slice(b"this is not a valid packed-refs line\n");
+    std::fs::write(&packed, b).unwrap();
+    check(
+        "the local branches cannot be listed",
+        &lint_branch_filter_online(
+            "example/branch-filter",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [wip]\n"),
+        ),
+        &[],
+    );
+
+    // GitHub does not know the repository: the clone
+    let root = branch_repo("main", &[], &[]);
+    check(
+        "GitHub does not know the repository",
+        &lint_branch_filter_online(
+            "ghost-owner/deploy",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [master]\n"),
+        ),
+        &[r#"whose default branch is "main""#],
+    );
+    check(
+        "GitHub does not know the repository, pedantic",
+        &lint_branch_filter_online(
+            "ghost-owner/deploy",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [main, gone]\n"),
+        ),
+        &[
+            r#"the entry "gone" of "branches" names no branch of the repository, so it matches nothing. the branch may have been renamed or deleted, or the entry has a typo. the branches are the ones of the clone, which "git fetch" updates"#,
+        ],
+    );
+
+    // GitHub does not know the repository and the clone does not know every branch
+    let root = branch_repo("main", &[], &[]);
+    git_run(&root, &["remote", "set-head", "origin", "-d"]);
+    check(
+        "GitHub does not know the repository and the clone does not know every branch",
+        &lint_branch_filter_online(
+            "ghost-owner/deploy",
+            &root,
+            WF,
+            PEDANTIC,
+            &wf("on:\n  push:\n    branches: [master]\n"),
+        ),
+        &[],
+    );
 }

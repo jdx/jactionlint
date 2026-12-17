@@ -120,6 +120,13 @@ fn check(path: &Path) -> Option<String> {
         let secs = days_from_civil(d[0], d[1], d[2]) * 86400;
         opts.now = Some(UNIX_EPOCH + Duration::from_secs(secs as u64));
     }
+    if name.ends_with("_online") {
+        // The online checks with the fixtures of the GitHub API, as TestLinterLintError runs them. v2 fixes the clock
+        // of the release cooldown (`releaseNow`) at a day around the dates of testdata/online/github.json
+        opts.online = true;
+        opts.github_client = Some(common::online_fixture_client());
+        opts.now = Some(UNIX_EPOCH + Duration::from_secs(days_from_civil(2026, 10, 13) as u64 * 86400 + 12 * 3600));
+    }
     let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
     let dir = path.parent().unwrap().to_string_lossy().into_owned();
     let proj = Arc::new(Project::with_config(&dir, None));
@@ -129,6 +136,7 @@ fn check(path: &Path) -> Option<String> {
 
 #[test]
 fn golden_parity() {
+    common::set_online_repository();
     let all = fixtures();
     let mut diffs = Vec::new();
     for p in &all {

@@ -7,11 +7,13 @@
 //! runs for the default branch, and nothing turns red. The rule reports that case. With the option pedantic it
 //! reports every entry that is a plain branch name and names no branch, in `branches` and `branches-ignore`.
 //!
-//! The branches are the ones of the git clone: the local branches and the remote-tracking branches of every remote.
-//! The rule is careful about what it calls a branch that does not exist, because the clone may not know every branch
-//! (see rule_branch_filter.go): it runs only for a workflow in .github/workflows of the root of a git repository whose
-//! remote origin fetches every branch and has refs/remotes/origin/HEAD, and an entry with a wildcard, a negation or an
-//! expression is skipped.
+//! With the online checks the branches are the ones of the repository on GitHub (GITHUB_REPOSITORY, or else the remote
+//! origin), with its default branch, and the local branches of the clone, which may not be pushed yet. When GitHub
+//! cannot be asked, and without the online checks, the branches are the ones of the git clone: the local branches and
+//! the remote-tracking branches of every remote. The rule is careful about what it calls a branch that does not exist,
+//! because the clone may not know every branch (see rule_branch_filter.go): it runs only for a workflow in
+//! .github/workflows of the root of a git repository; without GitHub, the remote origin must fetch every branch and
+//! have refs/remotes/origin/HEAD; and an entry with a wildcard, a negation or an expression is skipped.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -21,11 +23,12 @@ use jactionlint_config::Config;
 use jactionlint_config::gopath;
 use jactionlint_config::goregex::GoRegexp;
 use jactionlint_core::gofmt::go_quote;
+use jactionlint_github::{GhError, GhResult, OnlineSession};
 use jactionlint_workflow::ast::{Event, Str, WebhookEventFilter, Workflow, go_space};
 use jactionlint_workflow::git::{git_read_command, output_until};
 
 use crate::pass::{Pass, VisitResult};
-use crate::rule::{ActionScope, Rule, RuleBase, RuleEnv, RuleFactory};
+use crate::rule::{ActionScope, Rule, RuleBase, RuleEnv, RuleFactory, SkipLater};
 use crate::rules::glob_pattern::validate_ref_glob;
 use crate::rules::paths_filter::{REPO_PATHS_TTL, filter_glob_regexp};
 use crate::rules::unreachable_required_check::check_workflow_rel;
@@ -36,21 +39,32 @@ const ID: &str = "unmatched-branch-filter";
 /// The time which the git commands that read the branches of a clone have together, as the context of v2.
 const GIT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What the rule reads the branches with on the first workflow that has an entry to look at (the online checks ask
+/// GitHub only then). It returns `None` when they cannot be read.
+type LoadBranches = Box<dyn FnOnce() -> Option<Arc<RepoBranches>>>;
+
 /// `RuleUnmatchedBranchFilter`.
 pub struct RuleUnmatchedBranchFilter {
     base: RuleBase,
-    branches: Arc<RepoBranches>,
+    branches: Option<Arc<RepoBranches>>,
+    /// `load`: set when the branches are read during the visit.
+    load: Option<LoadBranches>,
+    /// `skip`: marks the rule as skipped for the file when a branch cannot be looked up, so that an ignore comment for
+    /// the finding it may have is not unused. `None` when the branches are known from the start.
+    skip: Option<SkipLater>,
 }
 
 impl RuleUnmatchedBranchFilter {
     /// `NewRuleUnmatchedBranchFilter`: the rule for the branches of a repository.
-    pub fn new(branches: Arc<RepoBranches>) -> RuleUnmatchedBranchFilter {
+    pub fn new(branches: Option<Arc<RepoBranches>>) -> RuleUnmatchedBranchFilter {
         RuleUnmatchedBranchFilter {
             base: RuleBase::new(
                 ID,
                 "Checks that the plain branch names of \"branches:\" are branches of the repository",
             ),
             branches,
+            load: None,
+            skip: None,
         }
     }
 }
@@ -108,11 +122,27 @@ impl Pass for RuleUnmatchedBranchFilter {
                 }
             }
         }
-        let branches = self.branches.clone();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        if self.branches.is_none()
+            && let Some(load) = self.load.take()
+        {
+            self.branches = load();
+        }
+        let Some(branches) = self.branches.clone() else { return Ok(()) };
         for e in entries {
             let v = e.value;
-            if branches.has(&v.value) {
-                continue;
+            match branches.has(&v.value) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(err) => {
+                    // The branch may exist: nothing is reported, and the rule counts as skipped
+                    if let Some(skip) = &self.skip {
+                        skip(&format!("the branch {} was not looked up on GitHub: {err}", go_quote(&v.value)));
+                    }
+                    continue;
+                }
             }
             let def = &branches.default_branch;
             if !e.ignore
@@ -187,22 +217,114 @@ fn branch_filter_may_match(f: &WebhookEventFilter, branch: &str) -> bool {
     })
 }
 
-/// `repoBranches`: the branches that a git clone knows and the default branch of its remote origin.
-#[derive(Debug)]
+/// Tells whether the repository on GitHub has a branch (`repoBranches.lookup`).
+type LookupBranch = Box<dyn Fn(&str) -> GhResult<bool> + Send + Sync>;
+
+/// `repoBranches`: the branches of a repository and its default branch: the ones that a git clone knows and the
+/// default branch of its remote origin, or the ones of the repository on GitHub.
 pub struct RepoBranches {
     names: HashSet<String>,
     default_branch: String,
+    /// "owner/repo" when the branches are the ones of the repository on GitHub, empty when they are the ones of the
+    /// clone.
+    github: String,
+    /// When set, tells whether a branch that `names` does not hold exists: the list of GitHub was cut short.
+    lookup: Option<LookupBranch>,
 }
 
 impl RepoBranches {
-    /// `has`: whether the repository has the branch.
-    fn has(&self, name: &str) -> bool {
-        self.names.contains(name)
+    /// `has`: whether the repository has the branch. An error means that it is not known.
+    fn has(&self, name: &str) -> GhResult<bool> {
+        if self.names.contains(name) {
+            return Ok(true);
+        }
+        match &self.lookup {
+            Some(lookup) => lookup(name),
+            None => Ok(false),
+        }
     }
 
     /// `source`: where the branches come from, for the message of a finding.
     fn source(&self) -> String {
+        if !self.github.is_empty() {
+            return format!(
+                "the branches are the ones of {} on GitHub and the local branches of the clone",
+                self.github
+            );
+        }
         "the branches are the ones of the clone, which \"git fetch\" updates".to_string()
+    }
+}
+
+/// `onlineBranchFilterLimit`: how many branches are listed (one page of the API). A name that the list of a repository
+/// with more branches does not hold is looked up on its own.
+const ONLINE_BRANCH_FILTER_LIMIT: usize = 100;
+
+/// `onlineRepoBranches`: the branches of the repository on GitHub, with the local branches of the clone at the root,
+/// which may not be pushed yet. It returns an error when GitHub does not answer or the local branches cannot be
+/// listed, so that the caller falls back to the branches of the clone.
+fn online_repo_branches(sess: &Arc<OnlineSession>, slug: &str, root: &str) -> GhResult<RepoBranches> {
+    let (owner, repo) = slug.split_once('/').unwrap_or((slug, ""));
+    let r = sess.repository(owner, repo)?;
+    if r.default_branch.is_empty() {
+        return Err(GhError::msg("GitHub did not name the default branch"));
+    }
+    let l = sess.branches(owner, repo, ONLINE_BRANCH_FILTER_LIMIT)?;
+    let mut names: HashSet<String> = HashSet::from([r.default_branch.clone()]);
+    names.extend(l.branches.iter().map(|b| b.name.clone()));
+    names.extend(read_local_branches(root).map_err(GhError::msg)?);
+    let lookup = l.truncated.then(|| {
+        let (sess, owner, repo) = (sess.clone(), owner.to_string(), repo.to_string());
+        Box::new(move |name: &str| sess.branch_commit(&owner, &repo, name).map(|(_, found)| found)) as LookupBranch
+    });
+    Ok(RepoBranches { names, default_branch: r.default_branch.clone(), github: slug.to_string(), lookup })
+}
+
+/// `localBranchCache`: the local branches of each root.
+static LOCAL_BRANCH_CACHE: LazyLock<Mutex<LocalBranchCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+type LocalBranchCache = HashMap<String, (Instant, Vec<String>)>;
+
+/// `readLocalBranches`: the local branches (refs/heads) of the git repository at the root, nothing when it is not the
+/// root of one, and an error when git cannot list them. An answer is kept for `REPO_PATHS_TTL` like the one of
+/// `read_repo_branches`; a failure is not.
+fn read_local_branches(root: &str) -> Result<Vec<String>, String> {
+    let mut cache = LOCAL_BRANCH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, names)) = cache.get(root)
+        && at.elapsed() < REPO_PATHS_TTL
+    {
+        return Ok(names.clone());
+    }
+    let mut names = Vec::new();
+    if std::fs::metadata(gopath::join(&[root, ".git"])).is_ok() {
+        let deadline = Instant::now() + GIT_READ_TIMEOUT;
+        let out = git_output(root, &["for-each-ref", "--format=%(refname)", "refs/heads/"], deadline)
+            .map_err(|e| format!("the local branches of the clone could not be listed: {e}"))?;
+        for r in out.split('\n') {
+            if let Some(name) = r.trim_matches(go_space).strip_prefix("refs/heads/")
+                && !name.is_empty()
+            {
+                names.push(name.to_string());
+            }
+        }
+    }
+    cache.insert(root.to_string(), (Instant::now(), names.clone()));
+    Ok(names)
+}
+
+/// The standard output of `git <args>` in the root, or the error of the command as Go's `exec` prints it.
+fn git_output(root: &str, args: &[&str], deadline: Instant) -> Result<String, String> {
+    match git_read_command(root, args).and_then(|mut cmd| output_until(&mut cmd, deadline)) {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => Err(match out.status.code() {
+            Some(c) => format!("exit status {c}"),
+            None => "signal: killed".to_string(),
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err("exec: \"git\": executable file not found in $PATH".to_string())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err("context deadline exceeded".to_string()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -232,10 +354,7 @@ fn git_repo_branches(root: &str) -> Option<RepoBranches> {
         return None; // not the root of a git repository (or a jj workspace that is not colocated)
     }
     let deadline = Instant::now() + GIT_READ_TIMEOUT;
-    let git = |args: &[&str]| -> Option<String> {
-        let out = output_until(&mut git_read_command(root, args).ok()?, deadline).ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-    };
+    let git = |args: &[&str]| git_output(root, args, deadline).ok();
 
     // A single-branch clone, a shallow clone and the checkout of a CI job do not have every branch
     let fetch = git(&["config", "--get-all", "remote.origin.fetch"])?;
@@ -287,7 +406,7 @@ fn git_repo_branches(root: &str) -> Option<RepoBranches> {
         // even when a local branch has the old name
         return None;
     }
-    Some(RepoBranches { names, default_branch: def.to_string() })
+    Some(RepoBranches { names, default_branch: def.to_string(), github: String::new(), lookup: None })
 }
 
 /// The factory of the rule, which `rule::PORTED` lists.
@@ -322,13 +441,39 @@ fn new_rule(env: &mut RuleEnv<'_>) -> Vec<Box<dyn Rule>> {
         env.skip("the file is generated, its filters come from another file");
         return Vec::new();
     }
+    const INCOMPLETE: &str = "the clone may not know every branch of the repository: origin does not fetch every branch, or refs/remotes/origin/HEAD is not set";
+    if let Some(sess) = env.online.clone() {
+        let slug = env.repository();
+        if !slug.is_empty() {
+            // GitHub is asked only for a workflow that has an entry to look at. When it cannot answer the clone is
+            // read, and when the clone does not know every branch the rule is marked as skipped
+            let (log, skip, root) = (env.verbose_log.clone(), env.skip_later(), root.to_string());
+            let mut r = RuleUnmatchedBranchFilter::new(None);
+            r.skip = Some(skip.clone());
+            r.load = Some(Box::new(move || {
+                let err = match online_repo_branches(&sess, &slug, &root) {
+                    Ok(b) => return Some(Arc::new(b)),
+                    Err(e) => e,
+                };
+                if let Some(log) = &log {
+                    log(&format!(
+                        "Rule \"{ID}\": the branches of {slug} were not read ({err}), so the ones of the clone are used"
+                    ));
+                }
+                let b = read_repo_branches(&root);
+                if b.is_none() {
+                    skip(INCOMPLETE);
+                }
+                b
+            }));
+            return vec![Box::new(r)];
+        }
+    }
     // The branches are read here and not in the visit, so that the rule is marked as skipped when the clone does not
     // know them: an ignore comment for a finding of a full clone then is not unused in a CI checkout
     let Some(branches) = read_repo_branches(root) else {
-        env.skip(
-            "the clone may not know every branch of the repository: origin does not fetch every branch, or refs/remotes/origin/HEAD is not set",
-        );
+        env.skip(INCOMPLETE);
         return Vec::new();
     };
-    vec![Box::new(RuleUnmatchedBranchFilter::new(branches))]
+    vec![Box::new(RuleUnmatchedBranchFilter::new(Some(branches)))]
 }

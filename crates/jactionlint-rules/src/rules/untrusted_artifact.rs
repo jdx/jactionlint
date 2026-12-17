@@ -762,7 +762,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
     action_except: &[],
     new: |env| {
         let mut r = RuleUntrustedArtifact::new(env.project_root);
-        r.gates = EnvironmentGates::new(env, None);
+        r.gates = EnvironmentGates::new(env, env.rule_debug());
         vec![Box::new(r)]
     },
 };

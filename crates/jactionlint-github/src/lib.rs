@@ -2,4 +2,23 @@
 //!
 //! It has no stability promise: everything here may change in any release.
 //!
-//! This crate is a stub. It will hold the port of `github_*.go`, `registry_*.go` and `online*.go` (see docs/rust-port.md).
+//! The checks reach GitHub through the [`GitHubClient`] trait (github_client.go) and the [`OnlineSession`] of a run
+//! (github_session.go). The fixture client (github_fixture.go) serves recorded answers for tests. All HTTP is in the
+//! `http` module, behind the default feature of the same name, so that a build without it (the WebAssembly
+//! playground) has no network code.
+
+pub mod client;
+pub mod error;
+pub mod fixture;
+#[cfg(feature = "http")]
+pub mod http;
+pub mod memo;
+pub mod names;
+pub mod session;
+pub mod time;
+pub mod version;
+
+pub use client::{Capability, Ctx, GitHubClient};
+pub use error::{GhError, GhResult, Sentinel};
+pub use fixture::FixtureGitHubClient;
+pub use session::OnlineSession;

@@ -9,9 +9,10 @@
 //! v2 keeps the workflow in the rule between the callbacks; the port keeps what it reads of it (the outputs of the
 //! jobs, whether it is a composite action, the outputs of the action and the note about its callers).
 //!
-//! What waits: the fix of a template injection in a script (`attachTemplateInjectionFix`, step 11), and the outputs
-//! of the actions and reusable workflows of other repositories read from GitHub with --online
-//! (`remoteActionOutputsType`, `remoteWorkflowMetadata`, step 12). Offline they are absent, as in v2.
+//! With --online the outputs of the actions and the inputs and outputs of the reusable workflows of other
+//! repositories are read from GitHub (`remoteActionOutputsType`, `remoteWorkflowMetadata`).
+//!
+//! What waits: the fix of a template injection in a script (`attachTemplateInjectionFix`, step 11).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,11 +24,13 @@ use jactionlint_expr::{
     EventPayload, ExprError, ExprNode, ExprSemanticsChecker, ExprType, LogicalOpKind, ObjectType,
     payload_of_webhook_events, visit_expr_node,
 };
+use jactionlint_github::OnlineSession;
 use jactionlint_workflow::ast::{
     ActionFile, Bool, Concurrency, Container, Defaults, Env, Event, Exec, Float, Int, Job, Matrix, MatrixRow, Pos,
     RawYamlValue, Snapshot, Step, Str, WebhookEventFilter, Workflow, WorkflowCall, WorkflowCallEventInputType,
     WorkflowCallEventOutput, WorkflowDispatchEventInputType, go_space, is_expr_assigned,
 };
+use jactionlint_workflow::comments::CommentIndex;
 use jactionlint_workflow::uses::{UsesRef, canon_local_uses_spec};
 
 use crate::pass::{Pass, VisitResult};
@@ -37,8 +40,9 @@ use crate::rules::template_injection::{self, is_code_exec_input};
 use crate::rules::triggers_util::config_or_default;
 use crate::support::action_metadata::{ActionMetadata, LocalActionsCache};
 use crate::support::exprs::{cond_expr, placeholders};
-use crate::support::popular::resolve_popular_spec;
-use crate::support::reusable_workflow::LocalReusableWorkflowCache;
+use crate::support::online::{remote_action, remote_action_lookup, remote_workflow, remote_workflow_lookup};
+use crate::support::popular::{known_popular_action, resolve_popular_spec};
+use crate::support::reusable_workflow::{LocalReusableWorkflowCache, ReusableWorkflowMetadata};
 use crate::support::sites::expr_text_offset;
 use crate::support::source::{SourceIndex, value_position};
 
@@ -125,6 +129,10 @@ pub struct RuleExpression {
     local_actions: Arc<LocalActionsCache>,
     local_workflows: Arc<LocalReusableWorkflowCache>,
     src: Option<SourceIndex>,
+    /// `online`: reads the outputs of actions which are not in the data set; `None` when the online checks are off.
+    online: Option<Arc<OnlineSession>>,
+    /// The comments of the workflow being checked (`rule.workflow.Comments`), for the version comments of the steps.
+    comments: Option<CommentIndex>,
 }
 
 impl RuleExpression {
@@ -156,6 +164,8 @@ impl RuleExpression {
             local_actions: actions,
             local_workflows: workflows,
             src: src.map(SourceIndex::new),
+            online: None,
+            comments: None,
         }
     }
 
@@ -198,9 +208,64 @@ impl RuleExpression {
             );
         }
 
-        // TODO(step 12): remoteActionOutputsType, the outputs of a composite action read from GitHub with --online
+        if let Some(t) = self.remote_action_outputs_type(spec) {
+            return t;
+        }
 
         ObjectType::new_map(ExprType::String)
+    }
+
+    /// `remoteActionOutputsType`: the type of `steps.<id>.outputs` of an action which is not in the data set, from
+    /// its action.yml read from GitHub with --online. It is `None` when the outputs cannot be told: the checks are
+    /// off, the metadata cannot be read, or the action may set outputs which it does not declare. Only a composite
+    /// action has no other outputs than the ones it declares. A JavaScript or Docker action can set any output with
+    /// `core.setOutput` or `$GITHUB_OUTPUT`, declared or not (tj-actions/changed-files sets one per key of its
+    /// `files_yaml`, dorny/paths-filter one per filter), so nothing is known about its outputs.
+    fn remote_action_outputs_type(&self, spec: &Str) -> Option<ObjectType> {
+        let online = self.online.as_ref()?;
+        let r = UsesRef::parse(&spec.value);
+        if !remote_action_lookup(&r) {
+            return None;
+        }
+        // An action of the data set is not read from GitHub: the data set has what there is to know about it, and
+        // the action rule checks its inputs with it. The outputs of a commit are not typed from its version comment
+        // (see getActionOutputsType), but the comment still tells that the action is in the data set.
+        if resolve_popular_spec(&r, Some(spec), self.comments.as_ref(), known_popular_action).is_some() {
+            return None;
+        }
+        let meta = match remote_action(online, &r.owner, &r.repo, &r.subpath, &r.reference) {
+            Ok(Some(m)) => m,
+            res => {
+                if self.base.debug_enabled() {
+                    let err = res.err().map_or_else(|| "<nil>".to_string(), |e| e.to_string());
+                    self.base.debug(&format!("{}: no action metadata to type the outputs with: {err}", r.raw));
+                }
+                return None;
+            }
+        };
+        if meta.runs.using != "composite" {
+            return None;
+        }
+        Some(type_of_action_outputs(&meta))
+    }
+
+    /// `remoteWorkflowMetadata`: what the reusable workflow of another repository declares, read from GitHub with
+    /// --online, or `None` when the checks are off or it is not known.
+    fn remote_workflow_metadata(&self, uses: &Str) -> Option<Arc<ReusableWorkflowMetadata>> {
+        let online = self.online.as_ref()?;
+        let r = UsesRef::parse(&uses.value);
+        if !remote_workflow_lookup(&r) {
+            return None;
+        }
+        match remote_workflow(online, &r.owner, &r.repo, &r.subpath, &r.reference) {
+            Ok(m) => m,
+            Err(e) => {
+                if self.base.debug_enabled() {
+                    self.base.debug(&format!("{}: no workflow metadata to type the call with: {e}", r.raw));
+                }
+                None
+            }
+        }
     }
 
     /// `getWorkflowCallOutputsType`.
@@ -213,7 +278,10 @@ impl RuleExpression {
                 return ObjectType::new_map(ExprType::String);
             }
         };
-        // TODO(step 12): remoteWorkflowMetadata, the workflow of another repository read from GitHub with --online
+        let m = match m {
+            Some(m) => Some(m),
+            None => self.remote_workflow_metadata(uses),
+        };
         let Some(m) = m else { return ObjectType::new_map(ExprType::String) };
         ObjectType::new_strict(m.outputs.keys().map(|n| (n.clone(), ExprType::String)).collect())
     }
@@ -389,15 +457,20 @@ impl RuleExpression {
 
         self.check_uses_string(Some(uses));
 
-        let m = match self.local_workflows.find_metadata(&uses.value) {
-            Ok(m) => m,
+        let (mut m, failed) = match self.local_workflows.find_metadata(&uses.value) {
+            Ok(m) => (m, false),
             Err(e) => {
                 self.report("invalid-local-workflow", uses.pos, e);
-                None
+                (None, true)
             }
         };
-        // TODO(step 12): remoteWorkflowMetadata, with " (read from GitHub with --online)" in the message
-        let where_ = "";
+        let mut where_ = "";
+        if m.is_none() && !failed {
+            m = self.remote_workflow_metadata(uses);
+            if m.is_some() {
+                where_ = " (read from GitHub with --online)";
+            }
+        }
 
         for (n, i) in c.inputs.iter().flatten() {
             let ts = self.check_string(Some(&i.value), "jobs.<job_id>.with.<input_id>");
@@ -1147,6 +1220,7 @@ pub fn strict_event_payloads(c: Option<&jactionlint_config::Config>) -> bool {
 
 impl Pass for RuleExpression {
     fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
+        self.comments = Some(n.comments.clone());
         self.payload = payload_of_workflow(n, strict_event_payloads(self.base.config()));
         self.composite = n.is_composite();
         self.caller_warning = n.caller_warning();
@@ -1510,7 +1584,8 @@ impl Rule for RuleExpression {
 }
 
 fn new(env: &mut RuleEnv<'_>) -> Vec<Box<dyn Rule>> {
-    let r = RuleExpression::new(env.local_actions.clone(), env.local_reusable_workflows.clone(), Some(env.src));
+    let mut r = RuleExpression::new(env.local_actions.clone(), env.local_reusable_workflows.clone(), Some(env.src));
+    r.online = env.online.clone();
     vec![Box::new(r), template_injection::new_rule(env)]
 }
 

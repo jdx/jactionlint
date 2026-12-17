@@ -5,9 +5,6 @@
 //! repository is looked at (`onlineSession.EnvironmentGate`): one with no required reviewers, or one that does not
 //! exist, is only a name, and the rule reports as it does for a job without an environment. When the lookup does not
 //! work the environment is trusted.
-//!
-//! The online checks are step 12 of the port: until then [`EnvironmentGates::new`] returns `None`, which trusts every
-//! environment, as v2 does without `JACTIONLINT_ONLINE`.
 
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_workflow::ast::Job;
@@ -15,19 +12,9 @@ use jactionlint_workflow::ast::Job;
 use crate::pass::DebugLog;
 use crate::rule::RuleEnv;
 
-/// What is known about the protection of an environment (`environmentGate`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnvironmentGate {
-    /// The lookup did not work: the environment is trusted as before (`gateUnknown`).
-    Unknown,
-    /// The environment has required reviewers (`gateReviewers`).
-    Reviewers,
-    /// The environment exists and has no required reviewers (`gateNone`).
-    None,
-    /// The environment does not exist in a public repository (`gateMissing`). A job which names it creates it,
-    /// empty, when it runs.
-    Missing,
-}
+/// What is known about the protection of an environment (`environmentGate`): the answer of
+/// [`OnlineSession::environment_gate`](jactionlint_github::OnlineSession::environment_gate).
+pub use jactionlint_github::session::EnvironmentGate;
 
 /// How the gates look an environment up: the owner, the repository and the name of the environment.
 pub type EnvironmentLookup = Box<dyn Fn(&str, &str, &str) -> Result<EnvironmentGate, String> + Send + Sync>;
@@ -42,12 +29,16 @@ pub struct EnvironmentGates {
 
 impl EnvironmentGates {
     /// `newEnvironmentGates`: the gates of the file being linted, or `None` when they cannot be asked: the online
-    /// checks are off, or the repository of the file is not known. The online checks are not ported yet (step 12),
-    /// so it is always `None`.
-    pub fn new(_env: &RuleEnv<'_>, _debug: Option<DebugLog>) -> Option<EnvironmentGates> {
-        // TODO(step 12): the online session of the RuleEnv and `RuleEnv.repository` (GITHUB_REPOSITORY, or the
-        // remote "origin" of the clone)
-        None
+    /// checks are off, or the repository of the file is not known.
+    pub fn new(env: &RuleEnv<'_>, debug: Option<DebugLog>) -> Option<EnvironmentGates> {
+        let sess = env.online.clone()?;
+        let repo = env.repository();
+        if repo.is_empty() {
+            return None;
+        }
+        let lookup: EnvironmentLookup =
+            Box::new(move |owner, repo, name| sess.environment_gate(owner, repo, name).map_err(|e| e.to_string()));
+        Some(EnvironmentGates::with_lookup(&repo, lookup, debug))
     }
 
     /// Gates which ask `lookup` about the environments of the repository "owner/repo".

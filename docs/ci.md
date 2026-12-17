@@ -101,7 +101,7 @@ The online checks ask the GitHub API about the actions that a workflow uses. [On
           online: true
 ```
 
-The token is `github.token` unless you set `token`. The action passes it to jactionlint whenever `online` is not `false`, so a config file that enables the online checks needs no `online` input. The action passes the `online` input as `--online`, `--no-online` or `--online=MODE`, so use the input and not a `JACTIONLINT_ONLINE` variable that you set on the job. The input also takes the modes of `--online`, see [Turn on the online checks](./online.md#turn-on-the-online-checks), and [Cache the answers in CI](./online.md#cache-the-answers-in-ci) shows how to keep the cache between runs.
+The token is `github.token` unless you set `token`. The action passes it to jactionlint whenever `online` is not `false`, so a config file that enables the online checks needs no `online` input. The action passes the `online` input as `--online`, `--no-online` or `--online=MODE`, so use the input and not a `JACTIONLINT_ONLINE` variable that you set on the job. The input also takes the modes of `--online`, see [Turn on the online checks](./online.md#turn-on-the-online-checks), and [Cache the answers in CI](./online.md#cache-the-answers-in-ci) says why keeping the cache between runs helps little.
 
 ## mise
 

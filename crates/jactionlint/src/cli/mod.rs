@@ -21,6 +21,7 @@ use jactionlint_core::{Error, Severity};
 
 use crate::format::summary::count_noun;
 use crate::linter::hint::hints_disabled_by_env;
+use crate::linter::timeouts::TimeoutOptions;
 use crate::linter::{ColorOption, LintError, Linter, LinterOptions};
 use crate::output::Output;
 use options::{CommandFlags, FixMode, OptionalValue};
@@ -123,11 +124,10 @@ struct Run<'a> {
     migrate_config: bool,
     migrate_ignores: bool,
     export_facts: bool,
-    suggest: bool,
+    suggest: Option<TimeoutOptions>,
     fix: FixMode,
     baseline_write: &'a OptionalValue,
-    online: bool,
-    online_report: bool,
+    online_report: String,
     working_dir: String,
 }
 
@@ -145,17 +145,22 @@ impl Command<'_> {
         self.stderr.write_str(&format!("{s}\n"));
     }
 
-    /// `runLinter`.
-    fn run_linter(&mut self, opts: LinterOptions, r: Run) -> Result<Vec<Error>, LintError> {
+    /// `runLinter`, with the number of the lookups which were skipped when `--online=strict` fails the run.
+    fn run_linter(&mut self, opts: LinterOptions, r: Run) -> (Result<Vec<Error>, LintError>, usize) {
         let format = opts.format.clone();
-        let l = Linter::new(self.stdout.clone(), self.stderr.clone(), opts)?;
-        let online_report = r.online_report;
-        let res = self.run_with(&l, &format, r)?;
-        // v2 writes the report when the work is done, whatever the work was, so this is where it stops
-        if online_report {
-            return Err(not_ported("--online-report"));
+        let l = match Linter::new(self.stdout.clone(), self.stderr.clone(), opts) {
+            Ok(l) => l,
+            Err(e) => return (Err(e), 0),
+        };
+        let report = r.online_report.clone();
+        let res = self.run_with(&l, &format, r);
+        let failed = if l.online_failed() { l.online_skipped() } else { 0 };
+        if !report.is_empty()
+            && let Err(e) = l.write_online_report(&report)
+        {
+            self.eprintln(&format!("could not write --online-report: {}", e.message));
         }
-        Ok(res)
+        (res, failed)
     }
 
     fn run_with(&mut self, l: &Linter, format: &str, r: Run) -> Result<Vec<Error>, LintError> {
@@ -170,7 +175,7 @@ impl Command<'_> {
             return Ok(Vec::new());
         }
         if r.export_facts {
-            if r.suggest {
+            if r.suggest.is_some() {
                 return Err(LintError::usage(
                     "--export-facts and --suggest-timeouts print different documents, so they cannot be combined",
                 ));
@@ -189,7 +194,7 @@ impl Command<'_> {
             self.stdout.write_str(&facts.marshal());
             return Ok(Vec::new());
         }
-        if r.suggest {
+        if let Some(suggest) = r.suggest {
             if stdin_only {
                 return Err(LintError::usage(
                     "--suggest-timeouts cannot be used with stdin because the report is about the workflows of a repository",
@@ -203,10 +208,9 @@ impl Command<'_> {
             if !format.is_empty() && format != "text" && format != "json" {
                 return Err(LintError::usage("--suggest-timeouts prints the formats text and json only"));
             }
-            return Err(not_ported("--suggest-timeouts"));
-        }
-        if r.online {
-            return Err(not_ported("the online checks (--online or JACTIONLINT_ONLINE)"));
+            let rep = l.suggest_timeouts(&r.args, None, suggest)?;
+            self.stdout.write_str(&if format == "json" { rep.json() } else { rep.text() });
+            return Ok(Vec::new());
         }
 
         let mut args = r.args;
@@ -506,7 +510,6 @@ impl Command<'_> {
         opts.pyflakes_required = f.changed("pyflakes") && !opts.pyflakes.is_empty();
         opts.run_hints = !f.no_hints && !hints_disabled_by_env();
 
-        // The online options are checked like v2 does, though the online checks are not ported
         let mut online_opts = OnlineOptions {
             api_url: f.online_api_url.clone(),
             token_env: f.online_token_env.clone(),
@@ -517,6 +520,9 @@ impl Command<'_> {
         };
         if f.changed("online-cache-ttl") {
             online_opts.cache_ttl = Some(f.online_cache_ttl);
+        }
+        if f.changed("online-github-com-fallback") {
+            online_opts.github_com_fallback = Some(f.online_github_com_fallback);
         }
         if f.changed("online-max-wait") {
             online_opts.max_rate_limit_wait = Some(f.online_max_wait);
@@ -538,6 +544,7 @@ impl Command<'_> {
         }
         opts.online_off = f.no_online;
         opts.online = f.online.set;
+        opts.online_options = online_opts;
 
         if let Some(c) = f.color {
             opts.color = c;
@@ -579,20 +586,29 @@ impl Command<'_> {
             migrate_config: f.migrate_config,
             migrate_ignores: f.migrate_ignores,
             export_facts: f.export_facts,
-            suggest: f.suggest_timeouts,
+            suggest: f
+                .suggest_timeouts
+                .then_some(TimeoutOptions { runs: f.timeout_history_runs as usize, buffer: f.timeout_buffer }),
             fix,
             baseline_write: &f.baseline_write,
-            online: f.online.set || online_opts.mode != OnlineMode::Default,
-            online_report: !f.online_report.is_empty(),
+            online_report: f.online_report.clone(),
             working_dir: self.working_dir.clone(),
         };
-        match self.run_linter(opts, run) {
-            Ok(errs) => exit_status_of(&errs, f.strict_exit),
+        let (res, online_failed) = self.run_linter(opts, run);
+        let errs = match res {
+            Ok(errs) => errs,
             Err(e) => {
                 self.eprintln(&e.message);
-                if e.usage { EXIT_USAGE } else { EXIT_FAILURE }
+                return if e.usage { EXIT_USAGE } else { EXIT_FAILURE };
             }
+        };
+        if online_failed > 0 {
+            self.eprintln(&format!(
+                "online=strict: {online_failed} GitHub lookups were skipped, so the online checks are incomplete"
+            ));
+            return EXIT_FAILURE;
         }
+        exit_status_of(&errs, f.strict_exit)
     }
 }
 
@@ -652,9 +668,8 @@ mod tests {
         }
     }
 
-    /// `--online-report` does not stop what runs no rule before it is done: v2 writes the config or prints the facts
-    /// with it, and the report once the work is done, so the port stops where that would be. (A tool named on the
-    /// command line is looked up first, as in v2, so it must exist.)
+    /// `--online-report` does not change what runs no rule: v2 writes the config or prints the facts with it, and
+    /// writes the report once that work is done. (A tool named on the command line is looked up first, as in v2.)
     #[test]
     fn not_ported_options_stop_after_the_modes_before_them() {
         let d = std::env::temp_dir().join(format!("jactionlint-cli-not-ported-{}", std::process::id()));
@@ -679,18 +694,23 @@ mod tests {
         };
         let config = d.join(".github/jactionlint.yaml");
 
-        // The report is written when the work is done
-        let (code, _, err) = run_in(&["--init-config", "--online-report=report.json"]);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        // The report is written when the work is done, whatever the work was
+        let report = d.join("report.json");
+        let report_arg = format!("--online-report={}", report.display());
+        let (code, _, err) = run_in(&["--init-config", &report_arg]);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         assert!(config.exists());
-        let (code, out, err) = run_in(&["--export-facts", "--online-report=report.json"]);
-        assert_eq!(code, EXIT_FAILURE);
-        assert!(err.starts_with("--online-report is not ported"), "{err}");
+        assert!(report.exists());
+        std::fs::remove_file(&report).unwrap();
+        let (code, out, err) = run_in(&["--export-facts", &report_arg]);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         assert!(out.contains(".github/workflows/ci.yml"), "{out}");
-        // A mistake of the command line is still told first
-        let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", "--online-report=report.json"]);
+        assert!(report.exists());
+        // A mistake of the command line is still told first, and the report written after it, as in v2
+        std::fs::remove_file(&report).unwrap();
+        let (code, _, err) = run_in(&["--export-facts", "--suggest-timeouts", &report_arg]);
         assert_eq!(code, EXIT_USAGE, "{err}");
+        assert!(report.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

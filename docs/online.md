@@ -487,7 +487,7 @@ jq -e '.status == "complete"' report.json
 
 ## Cache and limits
 
-jactionlint keeps the answers of GitHub on disk, so a second run, a parallel run and a run in CI with a restored cache ask GitHub for less. This section covers where the cache is, how long an answer lives, how to cache it in CI, and the limits of rate and size.
+jactionlint keeps the answers of GitHub on disk, so a second run and a parallel run ask GitHub for less. This section covers where the cache is, how long an answer lives, why keeping it between CI runs helps little, and the limits of rate and size.
 
 ### The cache
 
@@ -496,7 +496,7 @@ jactionlint keeps the answers of GitHub on disk, so a second run, a parallel run
 - **Sharing.** Parallel processes (hk runs one jactionlint per batch of files) share the directory safely. Answers are keyed by API host and token.
 - **Time to live.** An answer is used for an hour (`--online-cache-ttl`, `cache-ttl`). After that jactionlint asks again with the ETag of the answer. When nothing changed, GitHub answers `304`, which costs no rate limit for a request with a token. `--online-cache-ttl=0` revalidates every answer.
 - **Immutable answers.** The `action.yml` of an action, or a reusable workflow, pinned to a full commit SHA never changes, so it is used from the cache whatever its age. One pinned to a tag or a branch follows the TTL.
-- **Tokens.** A public answer fetched without a token also serves a run with one. An answer fetched with a token is stored for that token, and also for every other token when the repository is known to be public, so the `GITHUB_TOKEN` of a CI job, which changes every run, does not empty a restored cache. jactionlint confirms that a repository is public with one request per repository and run. For a private or internal repository the answer serves only the token that fetched it, and an answer that says "not found" is never shared.
+- **Tokens.** An answer fetched without a token is public, so it also serves a run with one (except a "not found", since a token may see more). An answer fetched with a token serves only that token, whether the repository is public or not: jactionlint cannot tell whether a repository was public at the moment GitHub gave the answer, so it never shares one with another token or with a run without a token. The `GITHUB_TOKEN` of a CI job changes every run, so a restored cache serves such a job only what was fetched without a token. jactionlint 2 shared the answers of a token with every other token while the repository was known to be public; jactionlint 3 does not, and does not serve the copies that version 2 left in the cache.
 
 ### Use the cache offline
 
@@ -504,41 +504,7 @@ jactionlint keeps the answers of GitHub on disk, so a second run, a parallel run
 
 ### Cache the answers in CI
 
-Restore the directory before the run and save it afterwards. A cache key that GitHub has stored cannot be written again, so the key holds the run ID and `restore-keys` finds the newest earlier one. The save step runs with `!cancelled()` so that a run with findings, which fails the job, still saves what it learned. The action downloads jactionlint and hands it the job token, see [the CI page](./ci.md#the-action) for its other inputs.
-
-```yaml
-name: lint-workflows
-on:
-  pull_request:
-permissions:
-  contents: read
-concurrency:
-  group: lint-workflows-${{ github.ref }}
-  cancel-in-progress: true
-jobs:
-  jactionlint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/jactionlint
-          key: jactionlint-online-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: jactionlint-online-
-      - uses: jdx/jactionlint@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
-        with:
-          online: true
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/jactionlint
-          key: jactionlint-online-${{ github.run_id }}-${{ github.run_attempt }}
-```
-
-This workflow has no finding with the default profile, with or without `--online`.
+Keeping the cache between CI runs gives a job little. The action hands jactionlint the job's `GITHUB_TOKEN`, which is new in every run, and an answer fetched with a token serves only that token (see **Tokens** above), so the next run can use only the answers that were fetched without a token. Within one job, the cache still serves a second run of jactionlint. jactionlint 2 shared the answers of a token while the repository was known to be public, which is why its documentation suggested restoring the cache with `actions/cache`; with jactionlint 3 that step can be dropped.
 
 ### Rate limits and retries
 

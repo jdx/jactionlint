@@ -96,11 +96,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
   are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
   status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; and the online
-  checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`). `--online-report` stops the
-  command when the work is done, where v2 writes the report: `--init-config`, `--migrate-config` and
-  `--export-facts` do their work with it. Without these options the command runs what is ported. A config file which
-  turns the online checks on does not stop the command: the online rules are not run.
+  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without these
+  options the command runs what is ported. The external tools (step 9) and the online checks (step 12, see [The
+  online checks](#the-online-checks)) are ported.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
@@ -501,6 +499,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
   reports such a use as one before any checkout.
+- **A `#` in a plain value which a fix edits.** The fixes which edit a `uses:` or image value in place (the pin fixes
+  of `unpinned-uses` and `unpinned-images`, and `missing-version-comment`) read a plain value up to white space, as
+  YAML does: `uses: o/r@v1#v1` names the tag `v1#v1`. v2 stops at the first `#`, so its safe pin fix resolved `v1`
+  and wrote `o/r@<sha>#v1`, which names no commit and breaks the workflow. The `immutable-release` policy of
+  `unpinned-uses` reads the value of a finding the same way; v2 looked up the release `v1` for
+  `o/r@v1#v1` and dropped the finding when that release was immutable, though the tag `v1#v1` can still move.
+- **A quote written twice in a single-quoted `uses:` value.** The `immutable-release` policy of `unpinned-uses`
+  reads `uses: 'o/r@v1.2.3''x'` as YAML does, the tag `v1.2.3'x`. v2 stopped at the first quote, looked up the
+  release `v1.2.3` and dropped the finding when that release was immutable, though the tag `v1.2.3'x` can still move.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
@@ -666,9 +673,9 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
-| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11, the drift of the lock file (`actions-lock-drift`) for step 12 |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
-| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
+| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
@@ -876,14 +883,14 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 
 | Family | Branch | Rule files | Support the family owns | Waits for a later step |
 | --- | --- | --- | --- | --- |
-| expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `jactionlint_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12; offline they are absent, as in v2 without `JACTIONLINT_ONLINE`); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
-| actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12) |
+| expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `jactionlint_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12, done); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
+| actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12, done) |
 | scripts (6,738) | `rust/s06-rules-scripts` | `rule_pipeline_without_pipefail`(`_status`), `rule_shell_syntax`, `rule_shell_name`, `rule_multiline_plain_run`, `rule_macos_gnu_flags`, `rule_environment_file_redirect`, `rule_deprecated_commands`, `rule_insecure_commands`, `rule_run_policy`, `rule_gh_without_token`, `rule_insecure_url_scheme`, `rule_insecure_ssh_keyscan`, `rule_unverified_download`, `rule_download_util`, `rule_unlocked_install`(`_cooldown`, `_scripts`), `rule_unpinned_tools`, `rule_adhoc_packages` | `macos_script_aware.go`, `repo_files.go` | done (see below); the fixes of pipeline-without-pipefail, multiline-plain-run, environment-file-redirect, insecure-commands and unlocked-install (11) |
 | taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go`, `command_injection_javascript.go` | nothing |
-| untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). Waits: the lookup of the environment gates (12: offline there are none, so an environment is a gate, as in v2 without `JACTIONLINT_ONLINE`; the fixtures `err/environment_gate_*_online` stay gaps until then); `LocalActionsCache.siblings` (below) |
+| untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). The lookup of the environment gates is done (12: `EnvironmentGates::new` asks the online session about the repository of `RuleEnv::repository`). Waits: `LocalActionsCache.siblings` (below) |
 | triggers (5,363) | `rust/s06-rules-triggers` | `rule_concurrency_cancels_prs`, `rule_concurrency_cancels_release`, `rule_concurrency_deadlock`, `rule_concurrency_limits`, `rule_release_commands`, `rule_gate_job_skipped_on_failure`, `rule_unused_job_output`, `rule_unused_needs`, `rule_unused_workflow_input`, `rule_unused_workflow_secret`, `rule_duplicate_triggers`, `rule_event_name_never_received`, `rule_cache_poisoning`(`_credentials`), `rule_checkout_static_credentials`, `rule_github_app`, `rule_bot_conditions`, `rule_unsound_contains`, `rule_unsound_prefix_match` | the scenarios of `cache_gate.go` (the evaluator is `support::gate`); the `calleeGroups` of `Workflow` (a TODO in `ast.rs`) | the fix of concurrency-limits (`srcDoc`, 11) |
 | workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_branch_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | **done**, see [The workflow family](#the-workflow-family). `glob.go` (`rules::glob_pattern`), `required_checks.go` (`rules::required_checks`); `checkSourceRules` and `finishRequiredChecksRun` of the linter | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
-| permissions (3,028) | `rust/s06-rules-permissions` | `rule_permissions`, `rule_require_permissions`, `rule_insufficient_permissions`, `rule_excessive_permissions`, `rule_undocumented_permissions`, `rule_workflow_call`, `rule_secrets_inherit`, `rule_secrets_outside_env`, `rule_workflow_secret_scope`, `rule_overprovisioned_secrets` | `action_permissions.go`; `reusable_workflow.go` (below) | the fix of require-permissions and `fix_permissions_table.go` (11); the remote workflows of `rule_workflow_call` (12) |
+| permissions (3,028) | `rust/s06-rules-permissions` | `rule_permissions`, `rule_require_permissions`, `rule_insufficient_permissions`, `rule_excessive_permissions`, `rule_undocumented_permissions`, `rule_workflow_call`, `rule_secrets_inherit`, `rule_secrets_outside_env`, `rule_workflow_secret_scope`, `rule_overprovisioned_secrets` | `action_permissions.go`; `reusable_workflow.go` (below) | the fix of require-permissions and `fix_permissions_table.go` (11); the remote workflows of `rule_workflow_call` (12, done) |
 
 The rules which report nothing without machinery of a later step are ported with it:
 
@@ -892,7 +899,7 @@ The rules which report nothing without machinery of a later step are ported with
   `shell-syntax` is silent when shellcheck runs, as in v2.
 - step 10 (done): `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
   update, registry credentials).
-- step 12, online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
+- step 12 (done, see [The online checks](#the-online-checks)), online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
   `rule_ref_confusion`, `rule_repojacking`, `rule_stale_action_refs`, `rule_unpinnable_action`,
   `rule_action_release_cooldown`, `rule_ref_version_mismatch`, and the helpers of `rule_online.go` (its
   `commentVersion` is in `support::popular`).
@@ -910,12 +917,14 @@ action), and the golden harness makes only the path of a finding portable, not t
 - step 10 (done): `lockPins` of the rule action (`RuleEnv.actions_lock`, the Actions lock file): a `uses:` which the
   lock file pins is not reported as unpinned.
 - step 11: the fixes of artipacked and fail-fast-action-inputs; JSON and SARIF lack their `fix`.
-- step 11 and 12: the fix of missing-version-comment (offline it has v2's `no_fix`), and the `no_fix`
-  ("online-required", ...) which v2's linter gives every `unpinned-uses` and `unpinned-images` finding offline
-  (`attachPinFixes`, `attachImageFixes`), missing from JSON, SARIF and `--show-fix-status`.
-- step 12: `checkRemoteAction` (the inputs of an action read from GitHub with --online). The fixtures
-  `err/immutable_release_online` and `err/remote_action_inputs_online` are in the gaps list until then: v2 runs
-  them with the online checks.
+- step 12 (done): the fix of missing-version-comment with the online checks (`fixFor`), and the fixes and `no_fix`
+  of `unpinned-uses` and `unpinned-images` which the linter attaches (`attachPinFixes` in `linter::pin`,
+  `attachImageFixes` in `linter::image_pin`, after the ignores in `finish_check`), with their lookups, warnings and
+  debug lines; offline they carry v2's "online-required" reasons. The scanning of the value and the reasons are
+  `support::scan` and `support::pin_fix`, which the update command will use too. `lockListsWorkflow` (a workflow
+  which the Actions lock file lists gets no pin fix) reads the lock file of step 10.
+- step 12 (done): `checkRemoteAction` (the inputs of an action read from GitHub with --online), and
+  `acceptImmutableReleases` of the linter (`linter::immutable`).
 - the permissions family: `unpinned-uses` of the `uses:` of a job, which workflow-call reports (ported since).
 
 On purpose: typosquat-uses picks the popular action a typo is one edit from in a Go map, so v2 names either of two
@@ -944,8 +953,7 @@ workflow_call_not_found) as ported when one of the kinds is. What waits:
 - step 11: the fix of missing-permissions with its `no_fix` reasons, `jobCommandNeeds` of
   rule_insufficient_permissions.go (which only that fix reads) and `fix_permissions_table.go`; the `no_fix` of the
   `unpinned-uses` findings of calls. JSON, SARIF and `--show-fix-status` lack them.
-- step 12: `checkWorkflowCallUsesRemote` (a workflow of another repository read from GitHub with --online). The
-  fixture `err/remote_reusable_workflow_online` is in the gaps list until then.
+- step 12 (done): `checkWorkflowCallUsesRemote` (a workflow of another repository read from GitHub with --online).
 - the expression family: v2's expression rule runs first and reports `invalid-local-workflow` for the same call,
   and the linter keeps the first of the two, so v2's finding has the kind `expression` where the port's has
   `workflow-call` (only JSON and SARIF show the kind).
@@ -1083,14 +1091,22 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   compares a regular expression without a kind when it matches a finding of a ported rule; `invalid-local-workflow`, which expression and workflow-call both report, is compared since the permissions family
   ported workflow-call. The format goldens print from the port's own linting but the SARIF template, whose rules are the kinds of
   every rule of v2. What waits: the fixes of template-injection, of the `${ x }` and `{{ x }}` delimiters (step 11); the outputs and inputs of
-  remote actions and workflows and the environment gates of agentic-actions, read with --online (step 12: the
-  fixtures `err/remote_reusable_workflow_online` and `err/environment_gate_agentic_online` are gaps until then). v2
+  remote actions and workflows and the environment gates of agentic-actions, read with --online, are done (step 12). v2
   walks the children of a `*` of the untrusted inputs in the random order of a map; the port walks them sorted.
   Compared with v2 on the 1,503 workflows of testdata/realworld with `--select` of the ported IDs: identical in the
   default (18,563 findings) and the pedantic profile (20,570), and, stacked on all the other families (143 IDs), in the
   default (39,663) and the pedantic profile (45,433). The whole runs: 838 of 896 identical, 870 without
   `unpinned-uses`; the others are the fixes and `no_fix` above, the `unpinned-uses` of reusable workflow calls, and
   the known differences of the harness, the templates and the rules which are not ported.
+
+**The online parts of the families** (step 12) are ported on the session of `jactionlint-github`: the environment
+gates of untrusted-checkout, untrusted-artifact and agentic-actions (`support::environment_gate`), the inputs of
+remote actions (action), their outputs and the inputs and outputs of remote reusable workflows (expression), the
+calls of remote reusable workflows (workflow-call), and the tags of immutable releases (`linter::immutable`). The
+factories get the debug log of the linter in `RuleEnv::debug` (`RuleEnv::rule_debug`), for what logs before the rule
+has its own. Their Go tests are in `crates/jactionlint/tests/online_families.rs`, with a fake `GitHubClient` in place
+of v2's fake HTTP server; what only the HTTP client does (a 403 asked again without the token, the cache of the answers
+across runs) is left to the tests of the client.
 
 **For a family:**
 
@@ -1125,18 +1141,92 @@ family differs from v2 (the gaps lists stayed empty). The modules are named afte
 - unmatched-branch-filter (`rules::branch_filter`, rule_branch_filter.go) came to main after the family was ported. It
   reads the branches of the clone with git, bounded by 30 seconds as in v2, and keeps them for a run as
   unmatched-paths-filter keeps the files. Its Go tests, which lint in real clones of new repositories, are in
-  `crates/jactionlint/tests/branch_filter.rs`. Its online part waits for step 12.
+  `crates/jactionlint/tests/branch_filter.rs`. Its online part is done (step 12).
 
 What waits: the fixes of anonymous-definition (they need `RenderYAMLValue`) and timeout-check (11); mutable-runner-label
 and invisible-characters have theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
 ported, and reports nothing for them, as v2 without the cache. Of these rules only unmatched-branch-filter has an
-online check (12).
+online check (12, done).
 
 Compared with v2 as below on 896 runs, 800 are identical. 86 differ only by the fix of anonymous-definition (json,
 sarif, jsonl, `--show-fix-status`); 2 by the harness (`-v` prints the files in the order they finish, and a
 `--baseline-write` that reused the file the Go run wrote); the other 8 are the ones of step 7 (runs without
 `--select`, templates, two unreadable files). unreachable-required-check, which no golden file covers, printed the
 same findings as v2 in 7,140 runs on repositories made from the workflows and configurations of its Go tests.
+
+## The online checks
+
+Step 12 (`rust/s10-online`) ported the online checks:
+
+- **`jactionlint-github`** has every GitHub call of the port:
+  - `client.rs`: Go's `GitHubClient` and its optional interfaces, as one trait. Its optional methods default to v2's
+    sentinel errors, and `supports(Capability)` replaces the type assertions.
+  - `error.rs`: `GhError`, the text of a Go error with the causes along its `%w` chain, for `errors.Is` and `As`.
+  - `session.rs`: the `onlineSession` of v2, with its memo, failure accounting, blocking, allow and deny lists,
+    and the coverage. `OnlineSession::ext::<T>()` keeps the caches of callers, such as the remote metadata and pins.
+  - `fixture.rs`: the fixture client.
+  - `version.rs`: github_version.go.
+  - `names.rs`: github_names.go.
+  - `http/`: the HTTP clients of GitHub and the registries (behind the default feature `http`, the only user of
+    reqwest). The rules crate depends on `jactionlint-github` without it, so the playground can build without HTTP.
+- **The rules:** the nine online rules, `support::online` (`RemoteAction` and `RemoteWorkflow`),
+  `support::online_uses` (rule_online.go), `support::online_pins`, `support::pin_version` and the online parts of the
+  families (above).
+- **unmatched-branch-filter** asks the session for the default branch and the branches of the repository of
+  `RuleEnv::repository` once it meets an entry it may report, and falls back to the clone when GitHub cannot answer.
+  `RuleEnv::skip_later` is v2's `skipLater`: the rule marks itself skipped during the visit when neither can say which
+  branches exist, so that an ignore comment for it is not unused. The linter adds those rules to the skipped ones
+  after the visit, and gives the rules the verbose log as a value (`RuleEnv::verbose_log`) for the lines of
+  `skip_later`. Its Go tests are in `tests/branch_filter.rs`.
+- **The linter:** `linter::online` (the settings, the session, the coverage and `--online-report`),
+  `linter::immutable`, `linter::pin` and `linter::image_pin`, and `linter::timeouts` (`--suggest-timeouts`, with a
+  port of Go's text/tabwriter for its text).
+- **Tests:** the `_online` goldens run with the fixture client of `testdata/online/github.json`, the clock of v2's
+  `releaseNow` and `GITHUB_REPOSITORY=example/environments`, as TestLinterLintError. The Go tests are in
+  `tests/online.rs`, `tests/online_families.rs`, `tests/online_pin.rs` and `tests/suggest_timeouts.rs`, and next to
+  the HTTP client (fake servers on 127.0.0.1). No test reaches the network.
+
+On purpose:
+
+- The disk cache keeps v2's format and keys, so a cache written by v2 serves `--online=cache` in v3.
+- An answer fetched with a token serves only that token. v2 copies it for every other token and for runs without a
+  token while the repository is known to be public, which needs a check of the repository after each answer and
+  cannot tell whether the repository was public when GitHub gave the answer. v3 makes no such copy, and does not serve
+  the copies of v2 (the entries with `shared`, and v2's `|shared` slot). An answer fetched without a token still
+  serves a token, as in v2.
+- The messages of a failed connection are reqwest's, not Go's.
+- `Ctx` is a cancel flag with no deadline.
+- The command does not catch Ctrl-C: v2 cancels the lookups so as not to stop in the middle of a cache write, and
+  the port has no signal handling without a new crate.
+- `RecordingGitHubClient` (which writes fixtures from real answers) is not ported.
+- v2 runs some lookups in parallel, so when several "was not found" warnings are due it prints the first that
+  finishes. The port prints the one that v2 prints most of the time.
+
+**For step 11** (`--fix`, `--diff` and `update`):
+
+- The pin fixes are already attached to the findings: `linter::pin::pin_fix`, `linter::image_pin::image_fix` and the
+  fix of missing-version-comment.
+- `support::scan::{scan_uses_value, scan_value, line_starts}` and `support::pin_fix::no_fix_of` are what the update
+  command needs too.
+- The lookups are on the session: `tag_commit`, `branch_commit`, `tags` (a `TagIndex` by name and by SHA),
+  `image_digest` and `parse_registry_image`.
+- The pick of a version comment is `support::pin_version::{pick_version_tag, specific_version_tag}`.
+
+**What waits:**
+
+- The fixes of the other rules: step 11.
+
+On the 16 `testdata/err/*_online.yaml`, both binaries were run against a fake GitHub REST API built from
+`testdata/online/github.json`, in 6 modes (plain, json, sarif, `--online=strict`, `--online-report` and `-v`), with
+their configs, and with `--suggest-timeouts`. With the `fix` fields of step 11 and the notes of step 9 set aside,
+96 of the 108 runs print the same bytes. The remaining runs differ only in:
+
+- the order of v2's racy warnings;
+- reqwest's text for a refused proxy;
+- one cache answer that v2 counts as network or cache, depending on timing.
+
+A live run with `--online`, read-only, on five projects of testdata/projects gave the same findings, the same pin
+fixes, the same stderr apart from step 9's notes, and the same `--online-report`.
 
 ## How to port a rule
 
@@ -1211,8 +1301,12 @@ What waits:
   workflow). The findings have no `fix`, and a reason for having none only where it comes from the options of the
   rule (cooldown's `option-required` and `option-invalid`) or the shape of the file (missing-actions-update's
   `unsupported-shape`); `TODO(step 11)` marks the rest.
-- step 12: `actions-lock-drift` and the checks of `checkOnline` (the refs and commits of the lock file read from
-  GitHub, the `sha256` commits), and testdata/actions_lock/check_online.
+- step 12 (done): `actions-lock-drift`, `checkOnline` in `rules::actions_lock` on the online session (the identity
+  of the repository, a moved version tag and an impostor commit; a `sha256` commit is checked for the identity
+  only, as v2's client looks commits up by SHA-1), with testdata/actions_lock/check_online, and `lockListsWorkflow`
+  of the pin fixes. Compared with v2 against the fake GitHub API on check_online (with its config and with the
+  defaults) and on generated lock files with drifted, replaced, renamed, `sha256` and other-host entries and a listed
+  workflow without a pin fix, in 7 modes: 35 of 35 runs identical.
 
 Compared with v2 by a script like the one below on 1,862 runs of generated repositories (every `dependabot_*`
 fixture of testdata as `.github/dependabot.yml`, 16 generated configurations with every key, wrong types and values,

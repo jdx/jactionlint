@@ -90,7 +90,15 @@ fn a_long_chain_of_local_actions_does_not_overflow_the_stack() {
         std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn_scoped(s, || {
-                check_lock_file(".github/workflows/actions.lock", lock.as_bytes(), Some(&root), Some(&graph), None)
+                check_lock_file(
+                    ".github/workflows/actions.lock",
+                    lock.as_bytes(),
+                    Some(&root),
+                    Some(&graph),
+                    None,
+                    &|| Ok(None),
+                )
+                .expect("the lock file is checked")
             })
             .unwrap()
             .join()

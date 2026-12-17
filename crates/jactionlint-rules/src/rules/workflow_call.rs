@@ -1,13 +1,12 @@
 //! The port of rule_workflow_call.go: the calls of reusable workflows at `jobs.<job_id>.uses`. The inputs, secrets and
 //! permissions of a call of a local workflow are checked against the workflow, a call of a workflow of another
-//! repository against the pinning policy of unpinned-uses.
-//!
-//! The check of a workflow of another repository read from GitHub (`--online`) waits for the online checks (step 12).
+//! repository against the pinning policy of unpinned-uses and, with --online, against the workflow read from GitHub.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use jactionlint_core::gofmt::{go_quote, sorted_quotes};
+use jactionlint_github::OnlineSession;
 use jactionlint_workflow::ast::{Job, Permissions, Pos, Workflow, WorkflowCall};
 use jactionlint_workflow::uses::{UsesRef, canon_local_uses_spec, self_repository_problem};
 
@@ -17,6 +16,7 @@ use crate::rules::permissions::{
     ALL_PERMISSION_SCOPES, LEVEL_NONE, LEVEL_READ, LEVEL_WRITE, clamp_level_for_scope, effective_level,
     permission_level, permission_level_name, scope_levels, silent_default_level,
 };
+use crate::support::online::{remote_workflow, remote_workflow_lookup};
 use crate::support::reusable_workflow::{
     LocalReusableWorkflowCache, ReusableWorkflowMetadata, ReusableWorkflowPermissions, convert_ast_permissions,
 };
@@ -29,6 +29,8 @@ pub struct RuleWorkflowCall {
     workflow_path: String,
     cache: Arc<LocalReusableWorkflowCache>,
     wf_permissions: Option<Permissions>,
+    /// `online`: reads the workflows of other repositories; `None` when the online checks are off.
+    online: Option<Arc<OnlineSession>>,
 }
 
 impl RuleWorkflowCall {
@@ -44,7 +46,39 @@ impl RuleWorkflowCall {
             workflow_path: workflow_path.to_string(),
             cache,
             wf_permissions: None,
+            online: None,
         }
+    }
+
+    /// `checkWorkflowCallUsesRemote`: checks a call of a reusable workflow of another repository against the workflow
+    /// file at the pinned ref, read from GitHub with --online. When the file cannot be read nothing is reported.
+    fn check_workflow_call_uses_remote(
+        &mut self,
+        call: &WorkflowCall,
+        u: &jactionlint_workflow::ast::Str,
+        r: &UsesRef,
+    ) {
+        let Some(online) = self.online.clone() else { return };
+        if !remote_workflow_lookup(r) {
+            return;
+        }
+        let m = match remote_workflow(&online, &r.owner, &r.repo, &r.subpath, &r.reference) {
+            Ok(Some(m)) => m,
+            res => {
+                if self.base.debug_enabled() {
+                    let err = res.err().map_or_else(|| "<nil>".to_string(), |e| e.to_string());
+                    self.base.debug(&format!("{}: no workflow metadata to check the call against: {err}", r.raw));
+                }
+                return;
+            }
+        };
+        self.check_workflow_call_inputs_and_secrets(
+            call,
+            u,
+            &m,
+            &format!("{} reusable workflow (read from GitHub with --online)", go_quote(&r.raw)),
+        );
+        self.base.debug(&format!("Validated reusable workflow {} read from GitHub", go_quote(&r.raw)));
     }
 
     fn check_workflow_call_uses_local(&mut self, job: &Job, call: &WorkflowCall, u: &jactionlint_workflow::ast::Str) {
@@ -278,7 +312,7 @@ impl Pass for RuleWorkflowCall {
             if let Some(msg) = unpinned_uses_message(self.base.config(), &r, true) {
                 self.base.report_id("unpinned-uses", u.pos, msg);
             }
-            // checkWorkflowCallUsesRemote reads the workflow from GitHub with --online (step 12)
+            self.check_workflow_call_uses_remote(call, u, &r);
             return Ok(());
         }
 
@@ -321,7 +355,11 @@ pub static FACTORY: RuleFactory = RuleFactory {
     ],
     action: ActionScope::NotApplicable,
     action_except: &[],
-    new: |env| vec![Box::new(RuleWorkflowCall::new(env.path, env.local_reusable_workflows.clone()))],
+    new: |env| {
+        let mut r = RuleWorkflowCall::new(env.path, env.local_reusable_workflows.clone());
+        r.online = env.online.clone();
+        vec![Box::new(r)]
+    },
 };
 
 #[cfg(test)]

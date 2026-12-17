@@ -7,7 +7,7 @@
 //! [`jactionlint_config::registry`]; a factory lists the IDs it reports in [`RuleFactory::ids`].
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use jactionlint_config::Config;
@@ -190,6 +190,12 @@ pub struct RuleEnv<'a> {
     pub err: Option<String>,
     /// The verbose log of the linter, if it is on.
     pub log: Option<&'a dyn Fn(&str)>,
+    /// The verbose log as a value which a rule can keep, for what it logs during the visit ([`RuleEnv::skip_later`]).
+    /// The linter sets it with `log`.
+    pub verbose_log: Option<DebugLog>,
+    /// The rules which learned during the visit that they could not check the file ([`RuleEnv::skip_later`]). The
+    /// linter adds them to `skipped` after the visit.
+    pub late_skipped: Arc<Mutex<BTreeSet<String>>>,
     /// `localActions`: the metadata of the local actions of the repository, shared by the files of a run. A file
     /// outside of a repository has a null cache, which finds nothing.
     pub local_actions: Arc<LocalActionsCache>,
@@ -208,6 +214,12 @@ pub struct RuleEnv<'a> {
     pub actions_lock: Option<Arc<jactionlint_dependabot::ActionsLock>>,
     /// The workflows which run the action, for the Actions lock file, when the file is an action (`lockWorkflows`).
     pub lock_workflows: Vec<String>,
+    /// `online`: the session of the online checks, `None` unless they are on for the file.
+    pub online: Option<Arc<jactionlint_github::OnlineSession>>,
+    /// The debug log of the linter (`--debug`), which the rules get with `enable_debug` after they are created. A
+    /// factory gives it to what the rule creates and logs through ([`RuleEnv::rule_debug`]), as v2 hands over the
+    /// method value `r.Debug`.
+    pub debug: Option<DebugLog>,
     /// The factory being run.
     name: &'static str,
 }
@@ -227,6 +239,8 @@ impl<'a> RuleEnv<'a> {
             observers: Vec::new(),
             err: None,
             log: None,
+            verbose_log: None,
+            late_skipped: Arc::default(),
             local_actions: Arc::new(LocalActionsCache::null(None)),
             check_workflows: None,
             check_rel: String::new(),
@@ -234,8 +248,25 @@ impl<'a> RuleEnv<'a> {
             external: Default::default(),
             actions_lock: None,
             lock_workflows: Vec::new(),
+            online: None,
+            debug: None,
             name: "",
         }
+    }
+
+    /// `r.Debug` of the rule being created, for what its factory creates: the lines are prefixed with the name of
+    /// the rule, as [`RuleBase::debug`] does. `None` without `--debug`.
+    pub fn rule_debug(&self) -> Option<DebugLog> {
+        let d = self.debug.clone()?;
+        let name = self.name;
+        Some(Arc::new(move |msg: &str| d(&format!("[{name}] {msg}\n"))))
+    }
+
+    /// `repository`: "owner/repo" of the repository of the file being linted: GITHUB_REPOSITORY, which GitHub
+    /// Actions sets for every job, or else the url of the remote "origin" of the clone. It is empty when neither
+    /// names a repository.
+    pub fn repository(&self) -> String {
+        crate::support::github::repository_of(self.project_root)
     }
 
     /// `Now`: the current time, which a rule that depends on a date reads.
@@ -252,11 +283,27 @@ impl<'a> RuleEnv<'a> {
         }
     }
 
+    /// `skipLater`: a function which marks the rule of the factory being run as skipped, like [`RuleEnv::skip`], for a
+    /// rule that learns only during the visit that it cannot check the file. The linter reads the skipped rules after
+    /// the visit.
+    pub fn skip_later(&self) -> SkipLater {
+        let (skipped, name, log) = (self.late_skipped.clone(), self.name, self.verbose_log.clone());
+        Arc::new(move |reason: &str| {
+            skipped.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string());
+            if let Some(log) = &log {
+                log(&format!("Rule \"{name}\" was disabled: {reason}"));
+            }
+        })
+    }
+
     /// `observe`: a pass which visits the syntax tree along with the rules without being one of them.
     pub fn observe(&mut self, p: Box<dyn Pass>) {
         self.observers.push(p);
     }
 }
+
+/// The function of [`RuleEnv::skip_later`], which a rule keeps and calls with the reason.
+pub type SkipLater = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The constructor of one rule implementation (`ruleFactory` with its entry of `actionRuleScope`).
 pub struct RuleFactory {
@@ -304,9 +351,11 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::action::FACTORY,
     &crate::rules::action_input_dependencies::FACTORY,
     &crate::rules::actions_lock::FACTORY,
+    &crate::rules::action_release_cooldown::FACTORY,
     &crate::rules::adhoc_packages::FACTORY,
     &crate::rules::agentic_actions::FACTORY,
     &crate::rules::anonymous_definition::FACTORY,
+    &crate::rules::archived_uses::FACTORY,
     &crate::rules::argument_injection::FACTORY,
     &crate::rules::artipacked::FACTORY,
     &crate::rules::bot_conditions::FACTORY,
@@ -343,11 +392,13 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::glob::FACTORY,
     &crate::rules::id::FACTORY,
     &crate::rules::if_cond::FACTORY,
+    &crate::rules::impostor_commit::FACTORY,
     &crate::rules::insecure_commands::FACTORY,
     &crate::rules::insecure_ssh_keyscan::FACTORY,
     &crate::rules::insecure_url_scheme::FACTORY,
     &crate::rules::insufficient_permissions::FACTORY,
     &crate::rules::job_needs::FACTORY,
+    &crate::rules::known_vulnerable_actions::FACTORY,
     &crate::rules::local_action_checkout::FACTORY,
     &crate::rules::macos_gnu_flags::FACTORY,
     &crate::rules::matrix::FACTORY,
@@ -363,6 +414,9 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::permissions::FACTORY,
     &crate::rules::pipeline_without_pipefail::FACTORY,
     &crate::rules::pyflakes::FACTORY,
+    &crate::rules::ref_confusion::FACTORY,
+    &crate::rules::ref_version_mismatch::FACTORY,
+    &crate::rules::repojacking::FACTORY,
     &crate::rules::require_permissions::FACTORY,
     &crate::rules::required_actions::FACTORY,
     &crate::rules::run_policy::FACTORY,
@@ -374,12 +428,14 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::shell_name::FACTORY,
     &crate::rules::shell_syntax::FACTORY,
     &crate::rules::shellcheck::FACTORY,
+    &crate::rules::stale_action_refs::FACTORY,
     &crate::rules::superfluous_actions::FACTORY,
     &crate::rules::timeout_check::FACTORY,
     &crate::rules::typosquat_uses::FACTORY,
     &crate::rules::ubuntu_slim_limits::FACTORY,
     &crate::rules::undocumented_permissions::FACTORY,
     &crate::rules::unlocked_install::FACTORY,
+    &crate::rules::unpinnable_action::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unpinned_tools::FACTORY,
     &crate::rules::unreachable_required_check::FACTORY,
@@ -503,5 +559,19 @@ mod tests {
         for id in SYNTAX_CHECK_IDS {
             assert!(lookup_rule(id).is_some(), "{id:?}");
         }
+    }
+
+    #[test]
+    fn skip_later_marks_the_rule_and_logs_the_reason() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let mut env = RuleEnv::new("ci.yaml", b"", "");
+        let l = lines.clone();
+        env.verbose_log = Some(Arc::new(move |s: &str| l.lock().unwrap().push(s.to_string())));
+        env.name = "some-rule";
+        let skip = env.skip_later();
+        assert!(env.late_skipped.lock().unwrap().is_empty(), "the rule is not skipped before the call");
+        skip("a reason");
+        assert_eq!(*env.late_skipped.lock().unwrap(), BTreeSet::from(["some-rule".to_string()]));
+        assert_eq!(*lines.lock().unwrap(), ["Rule \"some-rule\" was disabled: a reason"]);
     }
 }
