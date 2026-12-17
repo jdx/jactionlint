@@ -195,6 +195,41 @@ fn scheduled_advice_skips_job_groups_in_any_case() {
     assert!(msg.contains("such as \"${{ github.workflow }}-workflow-workflow\""), "{msg}");
 }
 
+/// `${{ github.workflow }}` is the name of the workflow, so the advice does not name it when a job group is that name
+/// as a literal in any case. Without a job group of that name the advice is the usual one.
+#[test]
+fn scheduled_advice_skips_job_groups_of_the_workflow_name() {
+    let tail = "    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    for (what, head, want) in [
+        (
+            "literal name",
+            "name: Deploy\non: workflow_dispatch\njobs:\n  a:\n    concurrency: deploy\n",
+            "${{ github.workflow }}-workflow",
+        ),
+        (
+            "literal with the expression",
+            "name: Deploy\non: workflow_dispatch\njobs:\n  a:\n    concurrency: DEPLOY-workflow\n",
+            "${{ github.workflow }}",
+        ),
+        (
+            "expression and literal",
+            "name: Deploy\non: workflow_dispatch\njobs:\n  a:\n    concurrency: deploy\n  c:\n    concurrency: ${{ github.workflow }}-workflow\n",
+            "${{ github.workflow }}-workflow-workflow",
+        ),
+        (
+            "another name",
+            "name: Deploy\non: workflow_dispatch\njobs:\n  a:\n    concurrency: deploy-prod\n",
+            "${{ github.workflow }}",
+        ),
+        ("no name", "on: workflow_dispatch\njobs:\n  a:\n    concurrency: deploy\n", "${{ github.workflow }}"),
+    ] {
+        let src = format!("{head}{tail}");
+        let errs = lint(&[&FACTORY], Some(config("profile: pedantic\n")), &src);
+        let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
+        assert!(msg.contains(&format!("such as \"{want}\"")), "{what}: {msg}");
+    }
+}
+
 /// A job group that is the suggested one written with other spacing is the same group: the expressions are compared
 /// by their syntax trees.
 #[test]

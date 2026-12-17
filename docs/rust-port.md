@@ -287,7 +287,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `-workflow` at its end; v2 suggested it even when a job already used it. The expressions in the groups are
   compared by their syntax trees, so a job group written with other spacing
   (`${{github.event.pull_request.number||github.ref}}`) or with an index for a property (`${{ github['workflow'] }}`)
-  is skipped too; v2 only evened out the spaces next to `${{` and `}}`.
+  is skipped too; v2 only evened out the spaces next to `${{` and `}}`. `${{ github.workflow }}` is compared as the
+  `name:` of the workflow when it has one, so in a workflow named `Deploy` a job with the literal group `deploy` gets
+  `${{ github.workflow }}-workflow`; v2 suggested `${{ github.workflow }}`, the group of that job.
 - **`concurrency-limits` knows the branch of a push.** It decides whether a workflow releases something in the
   scenarios of `concurrency-cancels-release`, which know the ref of each branch of the `branches:` filter of a push.
   A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==

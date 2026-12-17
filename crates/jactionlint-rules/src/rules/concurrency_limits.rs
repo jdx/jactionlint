@@ -51,27 +51,37 @@ fn fields_joined(s: &str) -> String {
 /// of its jobs are one namespace and at most one run holds a group, so a job in the group of its own workflow run
 /// waits for the run that contains it (GitHub cancels it as a deadlock). GitHub compares the names of groups ignoring
 /// case, and the groups are compared in the form of [`group_key`], so that the spacing of an expression does not
-/// matter.
+/// matter. `${{ github.workflow }}` is the `name:` of the workflow when it has one, so that a job group which names
+/// the workflow as a literal (`deploy` in a workflow named `Deploy`) is the same group.
 fn unused_group(w: &Workflow, mut group: String) -> String {
+    let name = workflow_name(w);
     let used: Vec<String> = w
         .jobs
         .iter()
         .flat_map(|m| m.values())
         .filter_map(|j| j.concurrency.as_ref()?.group.as_ref())
-        .map(|g| group_key(&g.value))
+        .map(|g| group_key(&g.value, name))
         .collect();
-    while used.contains(&group_key(&group)) {
+    while used.contains(&group_key(&group, name)) {
         group += "-workflow";
     }
     group
 }
 
+/// What `${{ github.workflow }}` is in a run of the workflow, when it is known: its `name:`. Without a name it is the
+/// path of the file in the repository, which a job group hardly names as a literal and which the path that the
+/// linter was given need not be, so it is left an expression then.
+fn workflow_name(w: &Workflow) -> Option<&str> {
+    w.name.as_ref().map(|n| n.value.as_str()).filter(|n| !n.trim_matches(go_space).is_empty() && !n.contains("${{"))
+}
+
 /// The form in which [`unused_group`] compares groups: the text in lower case with its runs of white space made one
 /// space, and each `${{ }}` written again from its syntax tree by [`canonical_expr`], so that
-/// `${{github.ref||github.sha}}` and `${{ github.ref || github.sha }}` are one group. Two groups that may differ when
-/// the workflow runs can have one key; that only adds "-workflow" to the suggestion. A group with an expression that
-/// does not parse is compared by its text.
-fn group_key(value: &str) -> String {
+/// `${{github.ref||github.sha}}` and `${{ github.ref || github.sha }}` are one group. `${{ github.workflow }}` is
+/// `workflow`, the name of the workflow, when it is known. Two groups that may differ when the workflow runs can have
+/// one key; that only adds "-workflow" to the suggestion. A group with an expression that does not parse is compared
+/// by its text.
+fn group_key(value: &str, workflow: Option<&str>) -> String {
     let s = Str { value: value.to_string(), ..Default::default() };
     let ph = placeholders(&s);
     if ph.failed {
@@ -81,9 +91,16 @@ fn group_key(value: &str) -> String {
     let mut last = 0;
     for p in &ph.list {
         key += &value[last..p.after - 3];
-        key += "${{ ";
-        canonical_expr(&p.node, &mut key);
-        key += " }}";
+        let mut expr = String::new();
+        canonical_expr(&p.node, &mut expr);
+        match workflow {
+            Some(name) if expr == "github.workflow" => key += name,
+            _ => {
+                key += "${{ ";
+                key += &expr;
+                key += " }}";
+            }
+        }
         last = p.after + p.n;
     }
     key += &value[last..];
