@@ -22,8 +22,8 @@ use regex::Regex;
 use super::sources::sources_mutable;
 use super::{Checker, UntrustedCheckout};
 use crate::rules::untrusted::conditions::{
-    GUARD_CONTEXTS, condition_is_guard, events_after_condition, is_permission_gate, needed_job,
-    runs_after_skipped_needs,
+    GUARD_CONTEXTS, background_done_before, condition_is_guard, events_after_condition, flatten_steps_group,
+    is_permission_gate, needed_job, runs_after_skipped_needs,
 };
 use crate::support::posture::{action_input, flatten_steps, step_action};
 use crate::support::refs::{ExprRef, RefParent, collect_expr_refs, condition_exprs, ref_covers, webhook_events};
@@ -276,8 +276,10 @@ impl Checker<'_> {
         if j.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
             return g; // a failed permission check does not stop the jobs that need this one
         }
-        for s in flatten_steps(j.steps.as_deref().unwrap_or_default()) {
-            if is_permission_gate(s) {
+        // a check that runs in the background may still run when the job ends, unless a wait step waits for it
+        let (steps, groups) = flatten_steps_group(j.steps.as_deref().unwrap_or_default());
+        for (i, s) in steps.iter().copied().enumerate() {
+            if is_permission_gate(s) && background_done_before(&steps, &groups, i, steps.len()) {
                 g = g.merge(&permission_gate(comment_only));
             }
         }

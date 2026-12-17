@@ -11,7 +11,7 @@ use super::untrusted::code::{
     DirWalk, ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
     step_workdir, under_dir, word_is_under_from,
 };
-use super::untrusted::conditions::{condition_is_guard, flatten_steps_group, go_space};
+use super::untrusted::conditions::{background_done_before, condition_is_guard, flatten_steps_group, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
 use super::untrusted::{rule_enabled, upstream_workflows_trusted};
 use crate::pass::{Pass, VisitResult};
@@ -121,9 +121,13 @@ impl Pass for RuleUntrustedArtifact {
                 }
                 // the steps from here on may rely on a check that runs before them and stops the job when it fails.
                 // The steps of a parallel group run together: a check in a group does not hold back the steps beside
-                // it, only the ones after the group
-                if checks.iter().any(|&c| (groups[c] == 0 || groups[c] != groups[j]) && check_holds(steps[c], s, later))
-                {
+                // it, only the ones after the group. A check that runs in the background holds back only the steps
+                // after a wait for it
+                if checks.iter().any(|&c| {
+                    (groups[c] == 0 || groups[c] != groups[j])
+                        && background_done_before(&steps, &groups, c, j)
+                        && check_holds(steps[c], s, later)
+                }) {
                     continue;
                 }
                 if condition_is_guard(later.if_.as_ref()) {
@@ -159,8 +163,9 @@ use super::untrusted::code::{script_validates, validation_failure_stops};
 /// the implicit one (`success()`, `always()`, `!cancelled()`), or the condition of the download or of `used` when that
 /// condition is sure to have the same value at both steps (see [`same_condition`]); it stops the job when it fails
 /// unless `continue-on-error` is set or its script swallows the failure of its checks (see
-/// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). v2 takes any
-/// step that validates for a check.
+/// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). The caller also
+/// requires that a check that runs in the background is waited for before `used` (see [`background_done_before`]).
+/// v2 takes any step that validates for a check.
 fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
     if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
         return false;

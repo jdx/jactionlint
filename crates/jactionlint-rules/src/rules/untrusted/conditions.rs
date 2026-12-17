@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use jactionlint_core::gofmt::{go_equal_fold, go_to_lower};
 use jactionlint_expr::{CompareOpKind, ExprNode, LogicalOpKind, visit_expr_node};
-use jactionlint_workflow::ast::{Exec, Job, Step, Str, Workflow};
+use jactionlint_workflow::ast::{Exec, ExecCancel, ExecWait, Job, Step, Str, Workflow};
 use jactionlint_workflow::uses::UsesKind;
 use regex::Regex;
 
@@ -246,20 +246,93 @@ pub fn flatten_steps_group(steps: &[Step]) -> (Vec<&Step>, Vec<usize>) {
     (out, groups)
 }
 
+/// The step may run in the background: `background: true`, or an expression that may be true. The job goes on with
+/// the next step at once, so the step holds nothing back until a `wait` or `wait-all` step waits for it (see
+/// [`background_done_before`]).
+pub fn runs_in_background(s: &Step) -> bool {
+    s.background.as_ref().is_some_and(|b| b.expression.is_some() || b.value)
+}
+
+/// The ID of a background step as `wait` and `cancel` name it, in lower case (step IDs do not depend on case).
+/// `None` when it has no ID or one with an expression: only `wait-all` is then sure to wait for it.
+fn background_id(s: &Step) -> Option<String> {
+    s.id.as_ref().filter(|id| !id.contains_expression() && !id.value.is_empty()).map(|id| go_to_lower(&id.value))
+}
+
+/// The wait step waits for the background step with the ID: `wait-all`, or `wait` naming the ID. A name with an
+/// expression is not known to be it.
+fn wait_covers(w: &ExecWait, id: Option<&str>) -> bool {
+    w.all
+        || id
+            .is_some_and(|id| w.names.iter().flatten().any(|n| !n.contains_expression() && go_to_lower(&n.value) == id))
+}
+
+/// The cancel step may stop the background step with the ID: it names it, or its name has an expression.
+fn cancel_may_stop(c: &ExecCancel, id: Option<&str>) -> bool {
+    c.name.as_ref().is_some_and(|n| n.contains_expression() || id.is_some_and(|id| go_to_lower(&n.value) == id))
+}
+
+/// The step `steps[c]` has finished, and its result counts for the job, before the step `steps[j]` starts. A step that
+/// does not run in the background (see [`runs_in_background`]) finishes before the next one starts. A background step
+/// does so only when a `wait` or `wait-all` step between the two waits for it, and no `cancel` step before that wait
+/// may stop it: the job then records its result, and a failure stops the steps that have the implicit `success()`
+/// (`wait` in internal/runner/bg.go). The steps of a parallel group are left to the group: the group ends when all of
+/// them are done, so this is true for them, and the callers judge the steps beside them.
+pub fn background_done_before(steps: &[&Step], groups: &[usize], c: usize, j: usize) -> bool {
+    if groups[c] != 0 || !runs_in_background(steps[c]) {
+        return true;
+    }
+    let id = background_id(steps[c]);
+    for (k, s) in steps.iter().enumerate().take(j).skip(c + 1) {
+        match &s.exec {
+            Some(Exec::Wait(w)) if groups[k] == 0 && wait_covers(w, id.as_deref()) => return true,
+            Some(Exec::Cancel(x)) if cancel_may_stop(x, id.as_deref()) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// `permissionGateState`: which steps a permission check holds back. The steps of a parallel group run together: a
-/// check in a group does not hold back its siblings, only what comes after the group.
-#[derive(Debug, Clone, Copy, Default)]
+/// check in a group does not hold back its siblings, only what comes after the group. A check that runs in the
+/// background holds back only the steps after a `wait` that waits for it (see [`background_done_before`]): call
+/// [`PermissionGateState::pass`] with every step in order.
+#[derive(Debug, Clone, Default)]
 pub struct PermissionGateState {
     pub set: bool,
     group: usize,
+    /// The IDs of the checks that run in the background and that no `wait` has waited for yet (see
+    /// [`background_id`]).
+    waiting: Vec<Option<String>>,
 }
 
 impl PermissionGateState {
-    /// `see`: records a permission check in the group.
-    pub fn see(&mut self, group: usize) {
+    /// `see`: records the permission check `s`, a step of the group.
+    pub fn see(&mut self, s: &Step, group: usize) {
+        if group == 0 && runs_in_background(s) {
+            self.waiting.push(background_id(s));
+            return;
+        }
         if group == 0 || !self.set {
             self.set = true;
             self.group = group;
+        }
+    }
+
+    /// The job reaches the step `s`: a `wait` or `wait-all` makes the background checks it waits for hold, and a
+    /// `cancel` that may stop one makes it hold nothing.
+    pub fn pass(&mut self, s: &Step, group: usize) {
+        match &s.exec {
+            Some(Exec::Wait(w)) if group == 0 => {
+                let before = self.waiting.len();
+                self.waiting.retain(|id| !wait_covers(w, id.as_deref()));
+                if self.waiting.len() != before {
+                    self.set = true;
+                    self.group = 0;
+                }
+            }
+            Some(Exec::Cancel(c)) => self.waiting.retain(|id| !cancel_may_stop(c, id.as_deref())),
+            _ => {}
         }
     }
 

@@ -26,8 +26,8 @@ use super::guard::{checkout_input_forks_pr, uncovered_untrusted};
 use super::toctou::{GateInfo, classify_condition, permission_gate, reruns_on_push};
 use super::{Checker, Preds, UntrustedCheckout};
 use crate::rules::untrusted::conditions::{
-    PermissionGateState, condition_is_guard, events_after_condition, flatten_steps_group, is_permission_gate,
-    needed_events, step_runs_after_failure,
+    PermissionGateState, background_done_before, condition_is_guard, events_after_condition, flatten_steps_group,
+    is_permission_gate, needed_events, step_runs_after_failure,
 };
 use crate::rules::untrusted::privileged_events;
 use crate::rules::untrusted::siblings::parse_workflow_file;
@@ -361,6 +361,8 @@ impl Checker<'_> {
         let mut stale = GateInfo::default();
         let (steps, groups) = flatten_steps_group(job.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().enumerate() {
+            gate.pass(s, groups[i]);
+            stale_gate.pass(s, groups[i]);
             if std::ptr::eq(*s, step) {
                 g = g.merge(&classify_condition(s.if_.as_ref(), comment_only));
                 // a step that runs after a failure still runs when the permission check failed, and a step beside the
@@ -378,9 +380,9 @@ impl Checker<'_> {
             if is_permission_gate(s) {
                 let pg = permission_gate(comment_only);
                 if pg.safe {
-                    gate.see(groups[i]);
+                    gate.see(s, groups[i]);
                 } else {
-                    stale_gate.see(groups[i]);
+                    stale_gate.see(s, groups[i]);
                     stale = stale.merge(&pg);
                 }
             }
@@ -452,21 +454,27 @@ impl Checker<'_> {
             let (steps, step_groups) = flatten_steps_group(j.steps.as_deref().unwrap_or_default());
             for (i, cs) in steps.iter().enumerate() {
                 let g = step_groups[i];
+                gate.pass(cs, g);
+                stale_gate.pass(cs, g);
                 if is_permission_gate(cs) {
                     // the action fails here for a user who may not write, and so does the step that calls it unless it
                     // continues on error: what the action checked out before or beside the check is then run by the
-                    // steps of the caller that run after a failure only
+                    // steps of the caller that run after a failure only. A check that runs in the background fails the
+                    // action only when a wait step of the action waits for it
                     let pg = permission_gate(comment_only);
+                    let fails = background_done_before(&steps, &step_groups, i, steps.len());
                     if pg.safe {
-                        gate.see(g);
-                        for c in &mut ret {
-                            c.after_failure = !continues;
+                        gate.see(cs, g);
+                        if fails {
+                            for c in &mut ret {
+                                c.after_failure = !continues;
+                            }
                         }
                     } else {
                         // the check holds at one moment: what was checked out before it is behind it too
-                        stale_gate.see(g);
+                        stale_gate.see(cs, g);
                         stale = stale.merge(&pg);
-                        if !continues {
+                        if !continues && fails {
                             for c in &mut ret {
                                 c.gates = std::mem::take(&mut c.gates).merge(&pg);
                             }

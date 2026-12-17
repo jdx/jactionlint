@@ -507,8 +507,9 @@ impl<'a> Checker<'a> {
         let job_merged = condition_requires_merged(n.if_.as_ref());
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().copied().enumerate() {
+            gate.pass(s, groups[i]);
             if is_permission_gate(s) {
-                gate.see(groups[i]); // the steps of a parallel group beside the check are not behind it
+                gate.see(s, groups[i]); // the steps of a parallel group beside the check are not behind it
                 continue;
             }
             let step_events = events_after_condition(&job_events, s.if_.as_ref());
@@ -787,8 +788,9 @@ impl<'a> Checker<'a> {
         let mut gate = PermissionGateState::default();
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().copied().enumerate() {
+            gate.pass(s, groups[i]);
             if is_permission_gate(s) {
-                gate.see(groups[i]);
+                gate.see(s, groups[i]);
                 continue;
             }
             let Some(opt) = checkout_opt_out_input(s) else { continue };

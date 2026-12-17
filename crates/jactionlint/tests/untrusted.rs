@@ -503,3 +503,93 @@ fn a_failed_check_in_an_action_does_not_stop_a_caller_that_continues_on_error() 
     let found = lint("issue_comment", &before, pr, "        continue-on-error: true\n");
     assert!(found.len() == 1 && !found[0].contains(behind), "{found:#?}");
 }
+
+/// A check of an artifact with `background: true` runs while the job goes on with the next steps, so it holds back
+/// only the steps after a `wait-all`, or a `wait` that names it, that comes after it; a `cancel` before that wait may
+/// stop it. v2 takes any step that validates for a check (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_check_of_an_artifact_in_the_background_must_be_waited_for() {
+    let lint = |steps: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: pr\n          path: pr\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n{steps}"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_009, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    let check = "      - id: sum\n        run: sha256sum -c pr/checksums\n        background: true\n";
+    let other = "      - id: other\n        run: sleep 1\n        background: true\n";
+    let use_ = "      - run: bash pr/run.sh\n";
+    // not waited for: the use may run before the check fails, or before it ends
+    assert_eq!(lint(&format!("{check}{use_}")), ["9"]);
+    assert_eq!(lint(&format!("{}{use_}", check.replace("true", "${{ inputs.bg }}"))), ["9"]);
+    // waited for before the use
+    assert_eq!(lint(&format!("{check}      - wait-all:\n{use_}")), [""; 0]);
+    assert_eq!(lint(&format!("{check}      - wait-all: true\n{use_}")), [""; 0]);
+    assert_eq!(lint(&format!("{check}      - wait: sum\n{use_}")), [""; 0]);
+    assert_eq!(lint(&format!("{check}{other}      - wait: [other, SUM]\n{use_}")), [""; 0]);
+    // a wait for another step, a wait after the use, or a wait before the check does not wait for it
+    assert_eq!(lint(&format!("{other}{check}      - wait: other\n{use_}")), ["9"]);
+    assert_eq!(lint(&format!("{check}{use_}      - wait: sum\n")), ["9"]);
+    assert_eq!(lint(&format!("{other}      - wait-all:\n{check}{use_}")), ["9"]);
+    // a check without an ID is waited for by wait-all only
+    let no_id = check.replace("      - id: sum\n        run:", "      - run:");
+    assert_eq!(lint(&format!("{no_id}      - wait-all:\n{use_}")), [""; 0]);
+    assert_eq!(lint(&format!("{other}{no_id}      - wait: other\n{use_}")), ["9"]);
+    // a cancel before the wait may stop the check before it fails
+    assert_eq!(lint(&format!("{check}      - cancel: sum\n      - wait-all:\n{use_}")), ["9"]);
+    // a check that does not run in the background
+    assert_eq!(lint(&format!("{}{use_}", check.replace("true", "false"))), [""; 0]);
+}
+
+/// A permission check with `background: true` holds back only the steps after a wait for it, in the job, in a job that
+/// the job of the checkout needs, and in a local action that the job calls. v2 does not look at `background:` (see
+/// "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_permission_check_in_the_background_must_be_waited_for() {
+    let gate = "      - id: perm\n        uses: sushichop/action-repository-permission@v3\n        background: true\n        with:\n          required-permission: write\n";
+    let checkout = "      - uses: actions/checkout@v1\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: make\n";
+    let lint = |src: String, others: Value| -> usize {
+        let case = serde_json::json!({"config": "rules:\n  untrusted-checkout: error\n", "others": others, "path": ".github/workflows/main.yml", "src": src});
+        run(10_010, &case).into_iter().filter(|f| f.contains("[untrusted-checkout]")).count()
+    };
+    let job = |steps: &str| {
+        lint(
+            format!("on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"),
+            serde_json::json!({}),
+        )
+    };
+    assert_eq!(job(&format!("{}{checkout}", gate.replace("        background: true\n", ""))), 0);
+    assert_eq!(job(&format!("{gate}{checkout}")), 1);
+    assert_eq!(job(&format!("{gate}      - wait-all:\n{checkout}")), 0);
+    assert_eq!(job(&format!("{gate}      - wait: perm\n{checkout}")), 0);
+    assert_eq!(job(&format!("{gate}      - cancel: perm\n      - wait-all:\n{checkout}")), 1);
+
+    // the check in a job that the job of the checkout needs
+    let needed = |after: &str| {
+        lint(
+            format!(
+                "on: pull_request_target\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n{gate}{after}      - run: echo ok\n  j:\n    needs: gate\n    runs-on: ubuntu-latest\n    steps:\n{checkout}"
+            ),
+            serde_json::json!({}),
+        )
+    };
+    assert_eq!(needed(""), 1);
+    assert_eq!(needed("      - wait-all:\n"), 0);
+
+    // the check in a local action that checks out the code the caller runs
+    let action = |after: &str| {
+        let steps = format!(
+            "    - uses: actions/checkout@v1\n      with:\n        ref: ${{{{ github.event.pull_request.head.sha }}}}\n    - id: perm\n      uses: sushichop/action-repository-permission@v3\n      background: true\n      with:\n        required-permission: write\n{after}"
+        );
+        lint(
+            "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/checkout-pr\n      - run: make\n".to_string(),
+            serde_json::json!({".github/actions/checkout-pr/action.yml": format!("name: x\ndescription: d\nruns:\n  using: composite\n  steps:\n{steps}")}),
+        )
+    };
+    assert_eq!(action(""), 1);
+    assert_eq!(action("    - wait-all:\n"), 0);
+}

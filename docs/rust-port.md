@@ -193,6 +193,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   action has `continue-on-error` that is true, or an expression that may be, the later steps of the caller run
   whoever started the job, and the checkout is reported as one that no check holds back. v2 does not look at the
   calling step, so `continue-on-error: true` on it hid the checkout of the action.
+- **A check in the background must be waited for.** For `untrusted-artifact` and `untrusted-checkout`, a check with
+  `background: true` (or a `background:` expression) runs while the job goes on with the next steps, so it holds
+  back only the steps after a `wait-all`, or a `wait` that names its ID, that comes after it, and not when a `cancel`
+  that may stop it comes before that wait. This holds for a check of an artifact, a permission check in the job, one
+  in a job that the job needs (where a check that is never waited for may still run when that job ends), and one in a
+  local composite action (which fails the step that calls it only when the action waits for it). v2 does not look at
+  `background:`, so a background check hid the use of the artifact or the checkout after it.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
