@@ -160,3 +160,31 @@ fn read_from_the_disk() {
     assert!(ActionsLock::read(&ps).is_none(), "a directory");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A dependency can hold a deeply nested value in a field the format does not know, which the YAML reader accepts up
+/// to 10,000 levels. The comparable form of the entry is made with a work list, so reading the file does not overflow
+/// the stack of a worker thread (2 MiB, the default of a spawned thread; a recursive walk overflowed it in a debug
+/// build).
+#[test]
+fn a_deep_value_of_a_dependency_does_not_overflow_the_stack() {
+    const DEPTH: usize = 9_000;
+    let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    // two spellings of one key: the same value is one entry, a value one level less deep rejects the file
+    for (other, want) in [(DEPTH, (0, 1, false)), (DEPTH - 1, (1, 1, true))] {
+        let src = format!(
+            "version: 'v0.0.3'\ndependencies:\n    'a/b@v1':\n        ref: 'v1'\n        x: {}\n    'A/B@v1':\n        ref: 'v1'\n        x: {}\n",
+            nest(DEPTH),
+            nest(other)
+        );
+        let got = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let l = ActionsLock::parse_content("actions.lock", src.as_bytes());
+                (l.problems.len(), l.dependencies.len(), l.is_fatal())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(got, want, "{other}");
+    }
+}

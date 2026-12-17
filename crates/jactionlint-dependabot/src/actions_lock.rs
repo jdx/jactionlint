@@ -195,18 +195,25 @@ fn positive_int(n: &Node) -> (i64, bool) {
 }
 
 /// The comparable form of a YAML node for `sameYAML`: its kind, tag and value and those of its children. The quoting
-/// of a scalar is not part of it.
+/// of a scalar is not part of it. The value is walked with a work list: a field the format does not know can nest
+/// thousands of levels deep, which a recursive walk would follow down the stack of a worker thread.
 fn same_yaml(n: &Node) -> String {
-    fn walk(n: &Node, out: &mut String) {
-        out.push_str(&format!("{}:{}:{}:{}:{}[", n.kind.name(), n.tag.len(), n.tag, n.value.len(), n.value));
-        out.push_str(&n.content.len().to_string());
-        for c in &n.content {
-            walk(c, out);
-        }
-        out.push(']');
+    enum Work<'a> {
+        Open(&'a Node),
+        Close,
     }
     let mut s = String::new();
-    walk(n, &mut s);
+    let mut work = vec![Work::Open(n)];
+    while let Some(w) = work.pop() {
+        let Work::Open(n) = w else {
+            s.push(']');
+            continue;
+        };
+        s.push_str(&format!("{}:{}:{}:{}:{}[", n.kind.name(), n.tag.len(), n.tag, n.value.len(), n.value));
+        s.push_str(&n.content.len().to_string());
+        work.push(Work::Close);
+        work.extend(n.content.iter().rev().map(|c| Work::Open(c)));
+    }
     s
 }
 
