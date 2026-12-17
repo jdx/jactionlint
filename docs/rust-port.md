@@ -172,8 +172,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **An action that runs the directory of a checkout.** For `untrusted-checkout`, an action that runs what is in the
   workspace (a build, a linter, an installer) runs the code of a checkout in a subdirectory when the input that says
   where it works names that directory: `context` or `file` of docker/build-push-action (`context: ./pr`),
-  `working-directory`, `workdir`, `path`, `package-dir` or `build-root-directory` of the others that have one. v2
-  counts such an action only after a checkout at the root of the workspace, so it missed `context: ./pr`.
+  `working-directory`, `workdir`, `path`, `package-dir` or `build-root-directory` of the others that have one. A
+  `file` of docker/build-push-action below `${{ github.workspace }}` runs a Dockerfile of the workspace with the
+  default git context too, as buildx reads a Dockerfile given by an absolute path from the runner. v2 counts such an
+  action only after a checkout at the root of the workspace, and docker/build-push-action only with a `context`, so it
+  missed `context: ./pr` and `file: ${{ github.workspace }}/pr/Dockerfile`.
 - **A guard on the event of the triggering run reads the whole condition.** For `untrusted-checkout` and
   `untrusted-artifact`, a condition that reads `github.event.workflow_run.event` is a guard when the whole condition
   keeps out the events of pull requests: `!(event == 'push')` and `event == 'push' || other` let them through, `event

@@ -157,8 +157,14 @@ static WORKSPACE_ACTIONS: LazyLock<HashMap<String, WorkspaceAction>> = LazyLock:
             .is_some_and(|v| matches!(go_to_lower(v.trim_matches(go_space)).as_str(), "npm" | "yarn" | "pnpm"))
     });
     gated(&mut m, "docker/build-push-action", |e| {
-        // the default context is the git context of the repository, not the workspace: only a path runs its Dockerfile
+        // the default context is the git context of the repository, not the workspace: a path runs its Dockerfile. With
+        // a remote context, buildx reads a Dockerfile given by an absolute path from the runner (LoadInputs of
+        // build/opt.go), so `file: ${{ github.workspace }}/pr/Dockerfile` runs one of the workspace too
         action_input(e, "context").is_some_and(context_is_workspace)
+            || action_input(e, "file").is_some_and(|v| {
+                let v = v.trim_matches(go_space);
+                RE_WORKSPACE_PREFIX.find(v).is_some_and(|m| !v[m.end()..].contains("${{"))
+            })
     });
     gated(&mut m, "goreleaser/goreleaser-action", |e| {
         // goreleaser release and build run the hooks of .goreleaser.yaml; check and --version do not

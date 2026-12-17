@@ -724,6 +724,10 @@ fn a_workspace_action_on_the_directory_of_a_checkout() {
     assert_eq!(lint("          context: pr/app\n"), 1);
     assert_eq!(lint("          context: ${{ github.workspace }}/pr\n"), 1);
     assert_eq!(lint("          context: .\n          file: pr/Dockerfile\n"), 1);
+    // the Dockerfile of the workspace by an absolute path, with the default git context
+    assert_eq!(lint("          file: ${{ github.workspace }}/pr/Dockerfile\n"), 1);
+    assert_eq!(lint("          file: ${{ github.workspace }}/base/Dockerfile\n"), 0);
+    assert_eq!(lint("          file: pr/Dockerfile\n"), 0); // in the git context
     // another directory, the root, or the remote context
     assert_eq!(lint("          context: ./base\n"), 0);
     assert_eq!(lint("          context: .\n"), 0);
