@@ -184,3 +184,51 @@ fn rule_options_as_deep_as_the_reader_accepts_are_reported() {
     assert!(stderr.contains("could not parse config file"), "{stderr}");
     assert!(!stderr.contains("exceeded max depth"), "{stderr}");
 }
+
+/// A workflow with a step that checks out the repository, which the rule artipacked reports and fixes, and an
+/// unrelated key nested as deep as the reader accepts: 10,000 levels of block indentation, then 10,000 of flow
+/// sequences. To find the steps it fixes, the rule indexes every mapping of the document, also in ordinary linting.
+fn checkout_workflow() -> String {
+    let deep = format!("{}{}x{}", "- ".repeat(9_999), "[".repeat(10_000), "]".repeat(10_000));
+    let steps = "    steps:\n      - uses: actions/checkout@v4\n      - run: echo hi\n";
+    format!("on: push\npermissions: {{}}\njobs:\n  test:\n    runs-on: ubuntu-latest\n{steps}x-deep:\n  {deep}\n")
+}
+
+const ARTIPACKED: &str = "actions/checkout leaves the GITHUB_TOKEN in the git config of the workspace";
+
+#[test]
+fn a_checkout_next_to_a_deep_key_is_reported() {
+    let r = Repo::new("artipacked");
+    r.write(".github/workflows/one.yaml", &checkout_workflow());
+    let out = assert_status(&r.run(&["--oneline", ".github/workflows/one.yaml"], None), 1);
+    assert!(out.contains(&format!("one.yaml:7:15: {ARTIPACKED}")), "{out}");
+    assert!(out.contains("one.yaml:9:1: unexpected key \"x-deep\" for \"workflow\" section"), "{out}");
+    // Several files, by the workers
+    r.write(".github/workflows/two.yaml", &checkout_workflow());
+    let out = assert_status(&r.run(&["--oneline"], None), 1);
+    for f in ["one", "two"] {
+        assert!(out.contains(&format!("{f}.yaml:7:15: {ARTIPACKED}")), "{out}");
+    }
+    assert!(!out.contains("could not parse"), "{out}");
+}
+
+#[test]
+fn a_checkout_next_to_a_deep_key_is_fixed() {
+    let r = Repo::new("artipacked-fix");
+    let src = checkout_workflow();
+    for f in ["one", "two"] {
+        r.write(&format!(".github/workflows/{f}.yaml"), &src);
+    }
+    // One file, then the rest
+    for args in [&["--fix", ".github/workflows/one.yaml"][..], &["--fix"][..]] {
+        let out = assert_status(&r.run(&[&["--oneline"], args].concat(), None), 1);
+        assert!(!out.contains(ARTIPACKED) && !out.contains("could not parse"), "{out}");
+    }
+    let fixed = src.replace(
+        "      - uses: actions/checkout@v4\n",
+        "      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n",
+    );
+    for f in ["one", "two"] {
+        assert_eq!(std::fs::read_to_string(r.0.join(format!(".github/workflows/{f}.yaml"))).unwrap(), fixed, "{f}");
+    }
+}
