@@ -6,3 +6,5 @@
 /scripts/generate-jactionlint-matcher/test/** -text
 /internal/runscript/testdata/** -text
 /schema/*.json -text
+# The Rust crates' test data is compared byte for byte, and some scripts in it end lines with \r on purpose.
+/crates/*/tests/data/** -text
