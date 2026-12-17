@@ -103,6 +103,21 @@ impl Node {
     }
 }
 
+/// Drops the descendants with a work list: the drop that the compiler writes for a node calls itself once per level,
+/// and a document nested 10,000 levels deep, which the YAML reader accepts, overflowed the stack of a worker thread
+/// (2 MiB) in a debug build on Windows. A child that is also held elsewhere (an alias, a node kept by a caller) is
+/// only released here; its own drop runs when its last holder lets go, and works the same way.
+impl Drop for Node {
+    fn drop(&mut self) {
+        let mut work = std::mem::take(&mut self.content);
+        while let Some(child) = work.pop() {
+            if let Ok(mut node) = Rc::try_unwrap(child) {
+                work.append(&mut node.content);
+            }
+        }
+    }
+}
+
 /// An anchor defined in the document.
 #[derive(Debug, Clone)]
 pub struct Anchor {
@@ -1305,6 +1320,46 @@ fn parse_time(b: &[u8], sep: Option<u8>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A document nested deeper than the YAML reader allows (10,000 levels) is dropped on a small stack, also when a
+    /// deep part of it is held elsewhere: that part outlives the document whole, and is dropped the same way.
+    #[test]
+    fn a_deep_document_is_dropped_without_recursion() {
+        const DEPTH: usize = 10_000;
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                let nest = |inner: NodeRef, levels: usize| {
+                    let mut n = inner;
+                    for _ in 0..levels {
+                        let mut seq = Node::new(Kind::Sequence, 1, 1);
+                        seq.content.push(n);
+                        n = Rc::new(seq);
+                    }
+                    n
+                };
+                let leaf = Rc::new(Node::new(Kind::Scalar, 1, 1));
+                let kept = nest(leaf.clone(), DEPTH / 2);
+                let mut doc = Node::new(Kind::Document, 1, 1);
+                doc.content.push(nest(kept.clone(), DEPTH / 2));
+                let doc = Document { root: Rc::new(doc), anchors: Vec::new(), recursive_aliases: Vec::new() };
+                drop(doc);
+                // The part held elsewhere is whole: every level is still there, down to the leaf
+                let mut n = kept.clone();
+                for _ in 0..DEPTH / 2 {
+                    let next = n.content[0].clone();
+                    n = next;
+                }
+                assert!(Rc::ptr_eq(&n, &leaf));
+                drop(n);
+                assert_eq!(Rc::strong_count(&kept), 1);
+                drop(kept);
+                assert_eq!(Rc::strong_count(&leaf), 1, "the nodes of the kept part were not all released");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn resolves_tags_like_yaml_v4() {
