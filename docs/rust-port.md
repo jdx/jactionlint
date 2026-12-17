@@ -227,17 +227,18 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not), and
   not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every state
   that the `set` commands before the check may leave (up to `--` or their first operand: `set -- -e` sets the positional
-  parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then set +e; fi`) or in a function counts; one that
-  nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... && echo ok`, not `grep ... &&
-  :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then ...; fi`)
-  only when the commands that run after one of its outcomes leave with a failure (`|| exit 1`, `if ! ...; then exit 1;
-  fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which outcome of a pattern is the bad
-  data), not because an `exit 1` is elsewhere in the script; an `exit` without a status leaves with the status of the
-  command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit` does not. A check in a function runs at
-  each call of the function after its declaration, and the call ends as the body does (`check || exit 1`, a `return 1`
-  in the body is the status of the call); a check in a function that is not called is none. A check, or the call of its
-  function, in a part of the script that may not run (a branch of an `if` or a `case`, the right of `&&` or `||`, the
-  body of a loop) stops the step only when the step also fails when that part does not run (`if [ -f sums ]; then
+  parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then set +e; fi`) or in a function counts, and so
+  does one that the function of the check runs at its call before the check (`audit() { set +e; sha256sum -c pr/sums; :;
+  }`); one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... && echo ok`, not
+  `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then
+  ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`|| exit 1`, `if ! ...; then
+  exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which outcome of a pattern is the
+  bad data), not because an `exit 1` is elsewhere in the script; an `exit` without a status leaves with the status of
+  the command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit` does not. A check in a function runs
+  at each call of the function after its declaration, and the call ends as the body does (`check || exit 1`, a `return
+  1` in the body is the status of the call); a check in a function that is not called is none. A check, or the call of
+  its function, in a part of the script that may not run (a branch of an `if` or a `case`, the right of `&&` or `||`,
+  the body of a loop) stops the step only when the step also fails when that part does not run (`if [ -f sums ]; then
   sha256sum -c sums; else exit 1; fi`, or `cd pr && sha256sum -c sums` at the end of the script, not `if false; then
   check; fi`). A download step that validates (`gh run download ...` and a check after it in the same script) is such a
   check for the steps after it; a check before the download looked at what was there before, and is none. v2 takes any

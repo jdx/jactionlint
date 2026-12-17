@@ -1030,6 +1030,13 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check(&format!("{body}\ncheck\ncheck")), 0);
     assert_eq!(check(&format!("{body}\ncheck || true\ncheck")), 1);
     assert_eq!(check(&format!("{body}\ncheck\ncheck || true")), 1);
+    // the options at a check in a function are those of the call, changed by what the function runs before the check
+    let run = "set -e\naudit\nbash payload/run.sh";
+    assert_eq!(check(&format!("audit() {{ sha256sum -c payload/sums; :; }}\n{run}")), 0);
+    assert_eq!(check(&format!("audit() {{ set +e; sha256sum -c payload/sums; :; }}\n{run}")), 1);
+    assert_eq!(check(&format!("audit() {{ [ -f x ] && set +e; sha256sum -c payload/sums; :; }}\n{run}")), 1);
+    assert_eq!(check(&format!("audit() {{ sha256sum -c payload/sums; set +e; }}\n{run}")), 0);
+    assert_eq!(check("set +e\naudit() { set -e; sha256sum -c payload/sums; }\naudit\nbash payload/run.sh"), 0);
     // a check in a part of the script that may not run holds back only what does not run either without it
     let sums = "sha256sum -c payload/sums";
     assert_eq!(check(&format!("if [ -f payload/sums ]; then {sums}; fi\nbash payload/run.sh")), 1);

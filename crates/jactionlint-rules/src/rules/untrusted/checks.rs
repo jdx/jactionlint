@@ -320,6 +320,13 @@ fn fate(file: &File, start: usize, run: &Run, opts0: Opts) -> Fate {
     let (top, _) = run.chain[run.chain.len() - 1];
     let mut states = vec![opts0];
     opts_before(&file.stmts, top, &mut states, false);
+    // a function runs with the options of its call, and the `set` commands of its body before the place in it
+    // change them
+    for &(off, _) in run.chain[..run.chain.len() - 1].iter().rev() {
+        if let Some(f) = func_at(file, off) {
+            opts_in(&f.body, off, &mut states, false);
+        }
+    }
     let mut stops = true;
     let mut skipped = Vec::new();
     let mut absent = Vec::new();
