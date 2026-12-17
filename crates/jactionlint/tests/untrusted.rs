@@ -902,6 +902,19 @@ fn the_failure_of_a_check_must_end_its_step() {
     assert_eq!(lint(&format!("{check} || exit 1\nexit 0"), ""), 0);
     assert_eq!(lint(&format!("{check} && :\n:"), ""), 1);
     assert_eq!(lint(&format!("{check} && :"), ""), 0);
+    // a check in a function runs where the function is called, and not at all when it is not
+    let func = format!("check() {{ {check}; }}");
+    assert_eq!(lint(&format!("{func}\necho done"), ""), 1);
+    assert_eq!(lint(&format!("{func}\ncheck\necho done"), ""), 0);
+    assert_eq!(lint(&format!("{func}\ncheck || true\necho done"), ""), 1);
+    assert_eq!(lint(&format!("{func}\ncheck || exit 1\necho done"), "        shell: bash {0}\n"), 0);
+    assert_eq!(lint(&format!("{func}\nif ! check; then exit 1; fi\necho done"), "        shell: bash {0}\n"), 0);
+    assert_eq!(lint(&format!("{func}\nset +e\ncheck\necho done"), ""), 1);
+    assert_eq!(lint(&format!("check() {{ {check} || return 1; echo ok; }}\ncheck; echo done"), ""), 0);
+    assert_eq!(lint(&format!("check() {{ {check} || return 1; }}\ncheck || true"), ""), 1);
+    assert_eq!(lint(&format!("check() {{ {check} || exit 1; }}\ncheck || true"), ""), 0);
+    assert_eq!(lint(&format!("{func}\nrun() {{ check; }}\nrun\necho done"), ""), 0);
+    assert_eq!(lint(&format!("{func}\nrun() {{ check; }}\necho done"), ""), 1);
 }
 
 /// The commands after the download in the same script use the artifact as a later step would, up to the first check

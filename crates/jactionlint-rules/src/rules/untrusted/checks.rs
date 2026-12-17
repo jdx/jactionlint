@@ -11,7 +11,7 @@
 
 use jactionlint_shell::runscript::{Script, supports_shell};
 use jactionlint_shell::syntax::{
-    BinCmdOperator, CallExpr, CmdSubst, Command as Cmd, File, IfClause, Node, Stmt, Word, parse, walk,
+    BinCmdOperator, CallExpr, CmdSubst, Command as Cmd, File, FuncDecl, IfClause, Node, Stmt, Word, parse, walk,
 };
 use jactionlint_workflow::ast::{Exec, Step};
 
@@ -72,40 +72,64 @@ impl Checks {
         let fates = starts
             .into_iter()
             .map(|start| {
+                // a check in a function runs where the function is called, and not at all when it is not
+                let Some(chain) = call_chain(&file, start) else {
+                    return Fate {
+                        start,
+                        stops: false,
+                        skipped: vec![[Vec::new(), Vec::new()]],
+                        sentence_end: start,
+                        concurrent: Vec::new(),
+                    };
+                };
+                let (top, _) = chain[chain.len() - 1];
                 let mut states = vec![opts0];
-                opts_before(&file.stmts, start, &mut states, false);
+                opts_before(&file.stmts, top, &mut states, false);
                 let mut stops = true;
                 let mut skipped = Vec::new();
-                let mut sentence_end = start;
+                let mut sentence_end = top;
                 let mut concurrent = Vec::new();
                 for &(errexit, pipefail) in &states {
                     let mut any_stop = false;
                     let outcomes = [true, false].map(|fail| {
-                        let mut sim = Sim {
-                            off: start,
-                            fail,
-                            errexit,
-                            pipefail,
-                            skipped: Vec::new(),
-                            sentence_end: start,
-                            concurrent: Vec::new(),
-                        };
-                        let stop = match sim.list(&file.stmts, false, true) {
-                            Some(Up::Exit { fail, at }) => {
-                                sim.skipped.push((at, usize::MAX));
-                                fail
+                        // the check, then each call of the function it is in, which ends as its body does
+                        let mut body = None;
+                        for &(off, func) in &chain {
+                            let mut sim = Sim {
+                                off,
+                                fail,
+                                errexit,
+                                pipefail,
+                                skipped: Vec::new(),
+                                sentence_end: off,
+                                concurrent: Vec::new(),
+                                func,
+                                leaf: body.take(),
+                                body: None,
+                            };
+                            let r = sim.list(&file.stmts, false, true);
+                            if func.is_some() {
+                                body = sim.body.take();
+                                continue;
                             }
-                            Some(Up::Status(f)) => f,
-                            None => {
-                                // not found in the tree: as the text says
-                                sim.skipped.push((start, usize::MAX));
-                                true
-                            }
-                        };
-                        any_stop |= stop;
-                        sentence_end = sim.sentence_end;
-                        concurrent = std::mem::take(&mut sim.concurrent);
-                        sim.skipped
+                            let stop = match r {
+                                Some(Up::Exit { fail, at, .. }) => {
+                                    sim.skipped.push((at, usize::MAX));
+                                    fail
+                                }
+                                Some(Up::Status(f)) => f,
+                                None => {
+                                    // not found in the tree: as the text says
+                                    sim.skipped.push((start, usize::MAX));
+                                    true
+                                }
+                            };
+                            any_stop |= stop;
+                            sentence_end = sim.sentence_end;
+                            concurrent = std::mem::take(&mut sim.concurrent);
+                            return sim.skipped;
+                        }
+                        Vec::new()
                     });
                     stops &= any_stop;
                     skipped.push(outcomes);
@@ -173,6 +197,59 @@ fn list_has(stmts: &[Stmt], off: usize) -> bool {
 /// The name of a simple command as written, "" when it is not a literal.
 fn call_name(c: &CallExpr) -> String {
     c.args.first().map(Word::lit).unwrap_or_default()
+}
+
+/// The check at the offset, then, when it is in the body of a function, the first call of that function after its
+/// declaration, and so on while the call is in a function, up to a call in the script itself; each with the offset of
+/// the innermost function whose body holds it. `None` when a function on the way is not called.
+fn call_chain(file: &File, start: usize) -> Option<Vec<(usize, Option<usize>)>> {
+    let mut chain = Vec::new();
+    let mut off = start;
+    for _ in 0..8 {
+        let Some(f) = func_at(file, off) else {
+            chain.push((off, None));
+            return Some(chain);
+        };
+        chain.push((off, Some(f.pos().offset())));
+        off = first_call(file, f)?;
+    }
+    None
+}
+
+/// The innermost function whose body holds the offset.
+fn func_at(file: &File, off: usize) -> Option<&FuncDecl> {
+    let mut found = None;
+    walk(Node::File(file), &mut |n| {
+        let Some(n) = n else { return false };
+        if !has(n.pos().offset(), n.end().offset(), off) {
+            return false;
+        }
+        if let Node::FuncDecl(f) = n
+            && stmt_has(&f.body, off)
+        {
+            found = Some(f);
+        }
+        true
+    });
+    found
+}
+
+/// The offset of the first simple command after the declaration of the function that is named like it.
+fn first_call(file: &File, f: &FuncDecl) -> Option<usize> {
+    let name = &f.name.as_ref()?.value;
+    let after = f.end().offset();
+    let mut first: Option<usize> = None;
+    walk(Node::File(file), &mut |n| {
+        let Some(n) = n else { return false };
+        if let Node::CallExpr(c) = n {
+            let off = c.pos().offset();
+            if off >= after && call_name(c) == *name && first.is_none_or(|o| off < o) {
+                first = Some(off);
+            }
+        }
+        true
+    });
+    first
 }
 
 /// The options at the offset: the `set` commands of the statements before it apply to every state, or add a state
@@ -313,11 +390,16 @@ fn apply_sets(st: &Stmt, states: &mut Vec<Opts>, cond: bool) {
 /// How a construct ends after the outcome of the check.
 #[derive(Clone, Copy)]
 enum Up {
-    /// The shell leaves at the offset, with a failure or not (a subshell only leaves itself).
-    Exit { fail: bool, at: usize },
+    /// The shell leaves at the offset, with a failure or not (a subshell only leaves itself); or, with `ret`, the
+    /// function it is in returns.
+    Exit { fail: bool, at: usize, ret: bool },
     /// The construct ends with a failure (true) or not, and the shell goes on.
     Status(bool),
 }
+
+/// How the body of a function ends after the outcome of the check, and the ranges it skips: when its call is not
+/// tested (`set -e` applies), and when it is.
+type Body = [(Up, Vec<(usize, usize)>); 2];
 
 /// The walk of one outcome of the check at `off` under one state of the options.
 struct Sim {
@@ -330,12 +412,31 @@ struct Sim {
     sentence_end: usize,
     /// See [`Fate::concurrent`].
     concurrent: Vec<(usize, usize)>,
+    /// The offset of the innermost function whose body holds `off`: the walk records how its body ends in `body`.
+    func: Option<usize>,
+    /// How the body of the function called at `off` ends, when not tested (`set -e` applies) and when tested, and
+    /// what it skips; `None` when `off` is the check.
+    leaf: Option<Body>,
+    /// See `func`.
+    body: Option<Body>,
 }
 
 impl Sim {
     /// A command that ends with the status: `set -e` leaves when it fails where the shell does not ignore it (`sup`).
     fn fresh(&self, fail: bool, sup: bool, at: usize) -> Up {
-        if fail && self.errexit && !sup { Up::Exit { fail: true, at } } else { Up::Status(fail) }
+        if fail && self.errexit && !sup { Up::Exit { fail: true, at, ret: false } } else { Up::Status(fail) }
+    }
+
+    /// The command at `off`: the check, or the call of the function that holds it, which ends as its body does.
+    fn leaf(&mut self, sup: bool, at: usize) -> Up {
+        let Some(leaf) = &self.leaf else { return self.fresh(self.fail, sup, at) };
+        let (r, skipped) = &leaf[usize::from(sup || !self.errexit)];
+        let r = *r;
+        self.skipped.extend(skipped.iter().copied());
+        match r {
+            Up::Exit { fail, .. } => Up::Exit { fail, at, ret: false },
+            Up::Status(f) => self.fresh(f, sup, at),
+        }
     }
 
     fn skip(&mut self, stmts: &[Stmt]) {
@@ -362,7 +463,7 @@ impl Sim {
         let sup = sup || st.negated;
         let r = match &st.cmd {
             Some(c) => self.cmd(c, sup)?,
-            None => self.fresh(self.fail, sup, st.pos().offset()),
+            None => self.leaf(sup, st.pos().offset()),
         };
         if st.background || st.coprocess {
             // a job of its own
@@ -384,7 +485,7 @@ impl Sim {
             Cmd::Subshell(b) => {
                 let end = b.end().offset();
                 Some(match self.list(&b.stmts, sup, true)? {
-                    Up::Exit { fail, at } => {
+                    Up::Exit { fail, at, .. } => {
                         self.skipped.push((at, end));
                         self.fresh(fail, sup, end)
                     }
@@ -416,7 +517,7 @@ impl Sim {
                         self.concurrent.push((b.y.pos().offset(), b.y.end().offset()));
                     }
                     let f = match self.stmt(st, sup)? {
-                        Up::Exit { fail, at } => {
+                        Up::Exit { fail, at, .. } => {
                             self.skipped.push((at, st.end().offset()));
                             fail
                         }
@@ -455,14 +556,31 @@ impl Sim {
                 }
                 Some(self.fresh(self.fail, sup, pos))
             }
-            Cmd::FuncDecl(f) => Some(match self.stmt(&f.body, sup)? {
-                // the status of the call, which is not known to be tested
-                Up::Status(fl) => self.fresh(fl, false, f.end().offset()),
-                e => e,
-            }),
+            Cmd::FuncDecl(f) => {
+                // the declaration runs nothing; the walk of the calls takes how the body ends (see `call_chain`)
+                if self.func == Some(pos) {
+                    let end = f.body.end().offset();
+                    let body = [false, true].map(|sup| {
+                        let outer = std::mem::take(&mut self.skipped);
+                        let r = match self.stmt(&f.body, sup) {
+                            Some(Up::Exit { fail, at, ret }) => {
+                                self.skipped.push((at, end));
+                                if ret { Up::Status(fail) } else { Up::Exit { fail, at, ret } }
+                            }
+                            Some(r) => r,
+                            None => Up::Status(self.fail),
+                        };
+                        (r, std::mem::replace(&mut self.skipped, outer))
+                    });
+                    self.body = Some(body);
+                } else {
+                    self.stmt(&f.body, sup)?;
+                }
+                Some(Up::Status(false))
+            }
             Cmd::TimeClause(t) => match &t.stmt {
                 Some(s) if stmt_has(s, self.off) => self.stmt(s, sup),
-                _ => Some(self.fresh(self.fail, sup, pos)),
+                _ => Some(self.leaf(sup, pos)),
             },
             Cmd::CoprocClause(_) => Some(Up::Status(false)),
             Cmd::CallExpr(ce) => {
@@ -474,16 +592,16 @@ impl Sim {
                     // an assignment without a command has the status of its substitution; a command its own
                     return Some(if ce.args.is_empty() { self.fresh(f, sup, pos) } else { Up::Status(false) });
                 }
-                Some(self.fresh(self.fail, sup, pos))
+                Some(self.leaf(sup, pos))
             }
             Cmd::DeclClause(d) => {
                 if let Some((stmts, end)) = subst_at(Node::DeclClause(d), self.off) {
                     self.subst(stmts, end);
                     return Some(Up::Status(false)); // `local x=$(...)` has the status of `local`
                 }
-                Some(self.fresh(self.fail, sup, pos))
+                Some(self.leaf(sup, pos))
             }
-            _ => Some(self.fresh(self.fail, sup, pos)),
+            _ => Some(self.leaf(sup, pos)),
         }
     }
 
@@ -495,7 +613,7 @@ impl Sim {
         let r = self.list(stmts, false, false);
         self.errexit = errexit;
         match r {
-            Some(Up::Exit { fail, at }) => {
+            Some(Up::Exit { fail, at, .. }) => {
                 self.skipped.push((at, end));
                 fail
             }
@@ -534,9 +652,11 @@ impl Sim {
         let sup2 = sup || st.negated;
         let r = match &st.cmd {
             Some(Cmd::CallExpr(c)) => match call_name(c).as_str() {
-                "exit" | "return" => {
-                    Up::Exit { fail: c.args.get(1).is_none_or(|w| w.lit() != "0"), at: c.pos().offset() }
-                }
+                n @ ("exit" | "return") => Up::Exit {
+                    fail: c.args.get(1).is_none_or(|w| w.lit() != "0"),
+                    at: c.pos().offset(),
+                    ret: n == "return",
+                },
                 "false" => self.fresh(true, sup2, c.pos().offset()),
                 _ => Up::Status(false),
             },
