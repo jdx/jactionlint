@@ -854,6 +854,56 @@ fn github_env_sanitized_values() {
 }
 
 /// `TestGitHubEnvMintedToken`.
+/// A sed script takes the newlines out of a value only when it sees all of them (`-z`, or `:a;N;$!ba` first) and
+/// replaces every one: `s/\n/ /` without `g` leaves the later ones, `N;s/\n/ /` joins only pairs of lines, and a
+/// later command may write one back.
+#[test]
+fn github_env_sed_joins_lines() {
+    const HEAD: &str = "on: pull_request_target\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          TITLE: ${{ github.event.pull_request.title }}\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("-z and every newline", "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/ /g')\" >> \"$GITHUB_ENV\"", 0),
+        ("-z and the first newline", "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/ /')\" >> \"$GITHUB_ENV\"", 1),
+        (
+            "-z and the second newline on",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/ /2g')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        (
+            "-z and a later newline",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\n/ /g;s/x/\\n/g')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        (
+            "-z and a newline after a return",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/\\r\\n//g')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        ("-z and spaces", "echo \"J=$(printf %s \"$TITLE\" | sed -z 's/[[:space:]]\\+/ /g')\" >> \"$GITHUB_ENV\"", 0),
+        ("pairs of lines", "echo \"J=$(printf %s \"$TITLE\" | sed 'N;s/\\n/ /')\" >> \"$GITHUB_ENV\"", 1),
+        (
+            "all lines and the first newline",
+            "echo \"J=$(printf %s \"$TITLE\" | sed ':a;N;$!ba;s/\\n/ /')\" >> \"$GITHUB_ENV\"",
+            1,
+        ),
+        (
+            "all lines in -e parts",
+            "echo \"J=$(printf %s \"$TITLE\" | sed -e :a -e N -e '$!ba' -e 's/\\n/ /g')\" >> \"$GITHUB_ENV\"",
+            0,
+        ),
+        ("each line on its own", "echo \"J=$(printf %s \"$TITLE\" | sed 's/\\n/ /g')\" >> \"$GITHUB_ENV\"", 1),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let body: String = script.split('\n').map(|l| format!("          {l}\n")).collect();
+        let src = format!("{HEAD}{body}");
+        let got = count_github_env(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 #[test]
 fn github_env_minted_token() {
     let src = "on:\n  workflow_run:\n    workflows: [CI]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n      - run: echo \"GH_TOKEN=${{ steps.app.outputs.token }}\" >> \"$GITHUB_ENV\"\n      - id: other\n        run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo \"X=${{ steps.other.outputs.x }}\" >> \"$GITHUB_ENV\"\n";

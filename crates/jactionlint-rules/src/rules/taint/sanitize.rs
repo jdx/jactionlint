@@ -197,21 +197,68 @@ fn first_line_only(c: &Command) -> bool {
     c.has_flag(&["-n"]) && c.positional.first().is_some_and(|p| p.value == "1")
 }
 
-static RE_SED_NEWLINE: GoRe = GoRe::new(|| go_regex(r"s/(\\n|\\r\\n|\\s|\[\[:space:\]\])/"));
-
 /// `sedSanitizes`: judges the script of sed, all its `-e` parts in order. sed works on one line at a time, so a
 /// whitelist replaces every character of a line but never its newline (unless -z puts the whole input in one line):
 /// a set that holds `=` still lets a value carry a second line `NAME=value`, and for a shell, where a newline ends a
 /// command, no set is enough (`ok` and `id` on two lines run `id`). See [`sed_whitelists`] for the whole script that
 /// cuts a value down to a set. Unlike v2, which trusted a whitelist of lines for a shell.
+///
+/// A script that takes the newlines out must see them first: with -z, or after `:a;N;$!ba`, which appends every
+/// line to the first. See [`sed_joins_lines`] for the rest of the script.
 fn sed_sanitizes(scripts: &[String], nul_separated: bool, dest: &str) -> SanitizeKind {
-    if (nul_separated || dest != DEST_SHELL) && sed_whitelists(&scripts.join("\n"), nul_separated, dest) {
+    let script = scripts.join("\n");
+    if (nul_separated || dest != DEST_SHELL) && sed_whitelists(&script, nul_separated, dest) {
         return SanitizeKind::Charset;
     }
-    if scripts.iter().any(|s| RE_SED_NEWLINE.is_match(s) && (nul_separated || s.contains('N'))) {
+    let whole = sed_slurped(&script).or(nul_separated.then_some(script.as_str()));
+    if whole.is_some_and(sed_joins_lines) {
         return SanitizeKind::Newline;
     }
     SanitizeKind::None
+}
+
+static RE_SED_SLURP: GoRe =
+    GoRe::new(|| go_regex(r"^\s*:([A-Za-z0-9_]+)\s*[;\n]\s*N\s*[;\n]\s*\$\s*!\s*b\s*([A-Za-z0-9_]+)\s*(?:[;\n]|$)"));
+
+/// `sedSlurped`: the rest of a script that starts with `:a;N;$!ba`, the loop that appends every line of the input
+/// to the pattern space before the rest runs once on all of it. On one line, N prints it and quits: it has no newline.
+fn sed_slurped(script: &str) -> Option<&str> {
+    let m = RE_SED_SLURP.captures(script)?;
+    let end = m.get(0)?.end();
+    (m[1] == m[2]).then(|| &script[end..])
+}
+
+/// `sedJoinsLines`: the script, run on the whole input at once, replaces every newline of it, and nothing after that
+/// writes one: `s/\n/ /g`. A substitution without `g`, or one with a number, leaves the later newlines, and
+/// `s/\r\n//g` leaves a newline without a return before it. Unlike v2, which trusted any script with such a
+/// substitution in it (`sed -z 's/\n/ /'`).
+fn sed_joins_lines(script: &str) -> bool {
+    sed_cuts(script, &newline_substitution, &|t| !writes_newline(t))
+}
+
+/// `newlineSubstitution`: `s/\n/REPL/g`, or `\s` or `[[:space:]]` in place of `\n`, with `*` or `\+` after it.
+fn newline_substitution(pattern: &str, repl: &str, flags: &str) -> bool {
+    let atom = pattern.strip_suffix(r"\+").or_else(|| pattern.strip_suffix('*')).unwrap_or(pattern);
+    matches!(atom, r"\n" | r"\s" | "[[:space:]]")
+        && !writes_newline(repl)
+        && flags.contains('g')
+        && flags.chars().all(|f| matches!(f, 'g' | 'I' | 'i' | 'p' | 'm' | 'M'))
+}
+
+/// `writesNewline`: a replacement of `s` or the second set of `y` writes a newline or a return: as itself, or as
+/// `\n`, `\r`, or one by number (`\o12`, `\d10`, `\x0a`, `\cJ`).
+fn writes_newline(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\n' | b'\r' => return true,
+            b'\\' if matches!(b.get(i + 1), Some(b'n' | b'r' | b'o' | b'd' | b'x' | b'c' | b'\n')) => return true,
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 /// `sedScripts`: the parts of the script of sed in the order sed runs them: the values of `-e` and `--expression`,
@@ -306,16 +353,25 @@ fn sed_scripts(c: &Command) -> Option<Vec<String>> {
 }
 
 /// `sedWhitelists`: the script of sed cuts every line down to a harmless set, and nothing after that brings back a
-/// character outside it. The script must hold a substitution `s/[^SET]/REPL/g` that applies to every line (no
-/// address, not in a block); before it only commands that change the line without printing it (`s` without the `p`,
-/// `w` or `e` flag, `y`, `d`, blocks), after it only `d`, `p`, `q` and substitutions or `y` whose replacement is
-/// itself in the set. Anything else, such as `n` or `N` (which read a line that was not cut down), the hold space,
-/// branches or `a`, makes the script unsafe. The replacement is held to the same set as the kept characters:
-/// `s/[^a-z]/;/g` keeps every `;` of the value, and `s/[^a-z]/./g` writes dots to a path. Unlike v2, which trusted a
-/// script when any part of it was a whitelist (`s/[^a-z]/-/g;s/x/;/g` turns `truexid` into `true;id`).
+/// character outside it (see [`sed_cuts`]): the cut is a substitution `s/[^SET]/REPL/g`, and later replacements are
+/// held to the set. The replacement is held to the same set as the kept characters: `s/[^a-z]/;/g` keeps every `;`
+/// of the value, and `s/[^a-z]/./g` writes dots to a path. Unlike v2, which trusted a script when any part of it was
+/// a whitelist (`s/[^a-z]/-/g;s/x/;/g` turns `truexid` into `true;id`).
 fn sed_whitelists(script: &str, nul_separated: bool, dest: &str) -> bool {
     let for_path = strict_dest(dest);
     let safe_text = |t: &str| charset_safe(t, for_path) && (nul_separated || !t.contains('='));
+    let cuts = |pattern: &str, repl: &str, flags: &str| {
+        whitelist_substitution(pattern, repl, flags, nul_separated, for_path) && safe_text(repl)
+    };
+    sed_cuts(script, &cuts, &safe_text)
+}
+
+/// `sedCuts`: the script of sed holds a substitution for which `cuts(pattern, replacement, flags)` holds, that
+/// applies to every line (no address, not in a block), and nothing after it undoes what it did. Before it only
+/// commands that change the line without printing it (`s` without the `p`, `w` or `e` flag, `y`, `d`, blocks), after
+/// it only `d`, `p`, `q` and substitutions or `y` whose replacement `keeps` accepts. Anything else, such as `n` or
+/// `N` (which read a line that was not cut down), the hold space, branches or `a`, makes the script unsafe.
+fn sed_cuts(script: &str, cuts: &dyn Fn(&str, &str, &str) -> bool, keeps: &dyn Fn(&str) -> bool) -> bool {
     let b = script.as_bytes();
     let mut i = 0;
     let mut depth = 0usize;
@@ -371,17 +427,12 @@ fn sed_whitelists(script: &str, nul_separated: bool, dest: &str) -> bool {
                 }
                 let flags = &script[flags_from..i];
                 if cmd == b'y' {
-                    if !flags.is_empty() || cut && !safe_text(repl) {
+                    if !flags.is_empty() || cut && !keeps(repl) {
                         return false;
                     }
-                } else if !cut
-                    && !addressed
-                    && depth == 0
-                    && whitelist_substitution(pattern, repl, flags, nul_separated, for_path)
-                    && safe_text(repl)
-                {
+                } else if !cut && !addressed && depth == 0 && cuts(pattern, repl, flags) {
                     cut = true;
-                } else if flags.contains(['w', 'W', 'e']) || !cut && flags.contains('p') || cut && !safe_text(repl) {
+                } else if flags.contains(['w', 'W', 'e']) || !cut && flags.contains('p') || cut && !keeps(repl) {
                     return false;
                 }
                 if !flags.chars().all(|f| "gIipmM0123456789".contains(f)) {
