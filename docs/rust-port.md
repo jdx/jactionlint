@@ -208,7 +208,7 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   the same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
   that is not tested under `set -e` (which GitHub's `bash` and `sh` set, and a shell of the step's own like `bash {0}`
   or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
-  `pipefail`; one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
+  `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not); one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
   echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
   grep -qE ... ; then ...; fi`) only when the handler leaves with a failure (`|| exit 1`, `if ! ...; then exit 1;
   fi`), not because an `exit 1` is elsewhere in the script. A download step that validates (`gh run download

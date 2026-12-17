@@ -1261,9 +1261,10 @@ fn in_comment(src: &str, off: usize) -> bool {
     false
 }
 
-/// Whether `set -e` (errexit) and `set -o pipefail` are on in the shell of a step: GitHub runs `bash` (and a run step
-/// without `shell:`) as `bash --noprofile --norc -eo pipefail {0}` and `sh` as `sh -e {0}`; a shell of the step's
-/// own (`bash {0}`, `bash -l {0}`) has only the options it names.
+/// Whether `set -e` (errexit) and `set -o pipefail` are on in the shell of a step: GitHub runs `bash` as `bash
+/// --noprofile --norc -eo pipefail {0}`, `sh` as `sh -e {0}`, and a run step without `shell:` with the arguments of
+/// `sh`, `-e {0}`, given to bash when it is there (ScriptHandler.cs of actions/runner), so without pipefail; a shell
+/// of the step's own (`bash {0}`, `bash -l {0}`) has only the options it names.
 fn shell_options(shell: &str) -> (bool, bool) {
     let shell = shell.trim_matches(super::conditions::go_space);
     let mut words = shell.split_whitespace();
@@ -1272,8 +1273,8 @@ fn shell_options(shell: &str) -> (bool, bool) {
     let name = name.strip_suffix(".exe").unwrap_or(name);
     if !shell.contains("{0}") {
         return match name {
-            "" | "bash" => (true, true),
-            _ => (true, false), // sh
+            "bash" => (true, true),
+            _ => (true, false), // sh, and no shell
         };
     }
     let (mut errexit, mut pipefail) = (false, false);
@@ -1693,7 +1694,9 @@ mod tests {
         assert!(stops("sh", &format!("{check}; echo done")));
         // a stage of a pipeline before the last loses its status without pipefail
         assert!(!stops("sh", &format!("{check} | tee log\necho done")));
-        assert!(stops("", &format!("{check} | tee log\necho done")));
+        assert!(stops("bash", &format!("{check} | tee log\necho done")));
+        // without shell:, GitHub runs bash -e {0}, without pipefail
+        assert!(!stops("", &format!("{check} | tee log\necho done")));
         // the shell of defaults.run
         let s = run_step("", &format!("{check}; echo done"));
         assert!(!validation_failure_stops(&s, Some("bash {0}")));
