@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Pin the workflow schemas of actions/runner that TestSchemaConformance compares the parser with.
+# Pin the workflow schemas of actions/runner that crates/arbitre/tests/schema_conformance.rs compares the parser with.
 #
 #   scripts/update-schema-pin.bash            # pin the head of the default branch of actions/runner
 #   scripts/update-schema-pin.bash <commit>   # pin a commit
 #
 # It downloads src/Sdk/WorkflowParser/workflow-v1.0.json and src/Runner.Worker/action_yaml.json at the commit into
 # testdata/schema/runner/ and writes the commit to testdata/schema/runner/COMMIT. The test then tells what changed
-# in the schemas and which tables of jactionlint have to follow (or which entry of the allow list to add).
+# in the schemas and which tables of arbitre have to follow (or which entry of the allow list to add).
 # It needs the `gh` command, which is authenticated in a GitHub Actions workflow with GH_TOKEN.
 set -euo pipefail
 

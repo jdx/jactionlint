@@ -1,17 +1,17 @@
 import { defineConfig } from "vitepress";
-import { diffLines, jactionlintOutput, jactionlintRun } from "./highlight.ts";
+import { diffLines, arbitreOutput, arbitreRun } from "./highlight.ts";
 import { generateLlms } from "./llms.ts";
 import { generateOgImage } from "./og/og.ts";
 import { redirects } from "./redirects.ts";
 import { sidebar } from "./sidebar.ts";
 
-const siteUrl = "https://jactionlint.jdx.dev";
+const siteUrl = "https://arbitre.jdx.dev";
 const siteDescription =
-  "jactionlint is a linter and a local runner for GitHub Actions workflows: it type-checks expressions, validates action inputs, runs shellcheck, finds security holes, fixes what it can and runs the jobs on your machine in a sandbox.";
-const socialTitle = "jactionlint — lint, fix and run GitHub Actions workflows";
+  "arbitre is a linter and a local runner for GitHub Actions workflows: it type-checks expressions, validates action inputs, runs shellcheck, finds security holes, fixes what it can and runs the jobs on your machine in a sandbox.";
+const socialTitle = "arbitre — lint, fix and run GitHub Actions workflows";
 
 export default defineConfig({
-  title: "jactionlint",
+  title: "arbitre",
   description: siteDescription,
   cleanUrls: true,
   lastUpdated: true,
@@ -20,7 +20,7 @@ export default defineConfig({
   srcExclude: ["README.md", "rust-port.md"],
 
   markdown: {
-    languages: [jactionlintOutput, jactionlintRun],
+    languages: [arbitreOutput, arbitreRun],
     codeTransformers: [diffLines],
     config(md) {
       // The docs talk about GitHub's ${{ }} expression syntax in plain text.
@@ -104,7 +104,7 @@ export default defineConfig({
     ["meta", { property: "og:title", content: socialTitle }],
     ["meta", { property: "og:description", content: siteDescription }],
     ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:site_name", content: "jactionlint" }],
+    ["meta", { property: "og:site_name", content: "arbitre" }],
     ["meta", { property: "og:locale", content: "en_US" }],
     ["meta", { property: "og:image", content: `${siteUrl}/og.png` }],
     ["meta", { property: "og:image:width", content: "1200" }],
@@ -143,7 +143,7 @@ export default defineConfig({
           name: title,
           description,
           url,
-          isPartOf: { "@type": "WebSite", name: "jactionlint", url: siteUrl },
+          isPartOf: { "@type": "WebSite", name: "arbitre", url: siteUrl },
         }),
       ],
     ];
@@ -166,11 +166,11 @@ export default defineConfig({
     sidebar,
 
     socialLinks: [
-      { icon: "github", link: "https://github.com/jdx/jactionlint" },
+      { icon: "github", link: "https://github.com/jdx/arbitre" },
     ],
 
     editLink: {
-      pattern: "https://github.com/jdx/jactionlint/edit/main/docs/:path",
+      pattern: "https://github.com/jdx/arbitre/edit/main/docs/:path",
       text: "Edit this page on GitHub",
     },
 

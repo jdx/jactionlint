@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The landing page (docs/index.md). It presents the four things jactionlint does, in the order of the strip under
+// The landing page (docs/index.md). It presents the four things arbitre does, in the order of the strip under
 // the hero: check, fix, run and update. The code blocks stay in index.md, where a test or the release workflow keeps
 // most of them up to date, and fill the slots of this component: the demo workflow, its output and its fixes, the
 // transcript of a local run, the diff of an update, and the CI workflow. home.data.ts reads the findings of the demo
@@ -7,7 +7,7 @@
 import { computed, onUnmounted, ref } from "vue";
 import { data as home, type RuleGroup } from "../home.data";
 
-const installCommand = "mise use -g jactionlint";
+const installCommand = "mise use -g arbitre";
 const copied = ref<"" | "hero" | "cta">("");
 const copyFailed = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -123,7 +123,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <p class="jh-eyebrow"><span class="jh-eyebrow-dot" aria-hidden="true"></span>Linter and local runner for GitHub Actions</p>
         <h1 id="jh-title">Lint, fix and run your workflows <span class="jh-gradient">before you push</span></h1>
         <p class="jh-lede">
-          jactionlint finds the bugs and the security holes in your GitHub Actions workflows and fixes what it can.
+          arbitre finds the bugs and the security holes in your GitHub Actions workflows and fixes what it can.
           Then it runs the jobs on your machine, actions included, with every step in a sandbox.
         </p>
         <div class="jh-actions">
@@ -133,14 +133,14 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <div id="install" class="jh-install">
           <span class="jh-prompt" aria-hidden="true">$</span>
           <code>{{ installCommand }}</code>
-          <button type="button" aria-label="Copy the command that installs jactionlint with mise" @click="copyInstall('hero')">
+          <button type="button" aria-label="Copy the command that installs arbitre with mise" @click="copyInstall('hero')">
             {{ copyLabel("hero") }}
           </button>
         </div>
         <p class="jh-install-note" role="status">
           <template v-if="copied === 'hero'">{{ copyNote }}</template>
           <template v-else>
-            Install with mise, or with Homebrew, PyPI, Docker or Go.
+            Install with mise, or with Homebrew, PyPI, Docker or Cargo.
             <a href="/install#choose-a-method">All methods →</a>
           </template>
         </p>
@@ -150,7 +150,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <div class="jh-window-bar">
           <span class="jh-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="jh-window-title">test.yaml</span>
-          <div class="jh-tabs" role="tablist" aria-label="What jactionlint reports for test.yaml" @keydown="onTabKey">
+          <div class="jh-tabs" role="tablist" aria-label="What arbitre reports for test.yaml" @keydown="onTabKey">
             <button
               id="jh-tab-problems"
               type="button"
@@ -209,7 +209,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
                 </div>
               </div>
             </div>
-            <ol id="jactionlint-reports-7-errors" class="jh-findings" :style="{ '--jh-rule-width': ruleWidth }">
+            <ol id="arbitre-reports-7-errors" class="jh-findings" :style="{ '--jh-rule-width': ruleWidth }">
               <li
                 v-for="(f, i) in home.findings"
                 :key="i"
@@ -234,7 +234,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
             class="jh-terminal"
             :hidden="tab !== 'terminal'"
           >
-            <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint test.yaml</p>
+            <p class="jh-term-command"><span aria-hidden="true">$ </span>arbitre test.yaml</p>
             <slot name="output" />
           </div>
         </div>
@@ -247,33 +247,33 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       </div>
     </section>
 
-    <nav class="jh-verbs" aria-label="What jactionlint does">
+    <nav class="jh-verbs" aria-label="What arbitre does">
       <ol>
         <li>
           <a href="#check">
             <span class="jh-verb-name">Check</span>
-            <code class="jh-verb-command">jactionlint</code>
+            <code class="jh-verb-command">arbitre</code>
             <span class="jh-verb-text">{{ home.rules.total }} rules find bugs, security holes and policy gaps.</span>
           </a>
         </li>
         <li>
           <a href="#fix">
             <span class="jh-verb-name">Fix</span>
-            <code class="jh-verb-command">jactionlint --fix</code>
+            <code class="jh-verb-command">arbitre --fix</code>
             <span class="jh-verb-text">{{ home.rules.fixable }} of the rules repair what they find.</span>
           </a>
         </li>
         <li>
           <a href="#run">
             <span class="jh-verb-name">Run</span>
-            <code class="jh-verb-command">jactionlint run</code>
+            <code class="jh-verb-command">arbitre run</code>
             <span class="jh-verb-text">Jobs and their actions run on your machine, in a sandbox.</span>
           </a>
         </li>
         <li>
           <a href="#update">
             <span class="jh-verb-name">Update</span>
-            <code class="jh-verb-command">jactionlint update</code>
+            <code class="jh-verb-command">arbitre update</code>
             <span class="jh-verb-text">Actions move to the latest release that your policy allows.</span>
           </a>
         </li>
@@ -281,12 +281,12 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
     </nav>
 
     <section id="check" class="jh-section" aria-labelledby="jh-checks-title">
-      <p class="jh-kicker jh-kicker-command">jactionlint</p>
+      <p class="jh-kicker jh-kicker-command">arbitre</p>
       <h2 id="jh-checks-title">Bugs, security holes and policy gaps in one pass</h2>
       <p class="jh-section-lede">
-        jactionlint started as a fork of actionlint and covers its checks, and its
+        arbitre started as a fork of actionlint and covers its checks, and its
         <a href="/zizmor-parity">{{ home.rules.security }} security rules</a> follow the audits of zizmor. Every finding
-        names its rule, and <code>jactionlint --explain &lt;rule&gt;</code> tells you why it matters and how to fix it.
+        names its rule, and <code>arbitre --explain &lt;rule&gt;</code> tells you why it matters and how to fix it.
         The checks use <a href="/online">no network</a> unless you pass <code>--online</code>.
       </p>
       <div class="jh-cards jh-cards-3">
@@ -335,10 +335,10 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
 
     <section id="fix" class="jh-section jh-split" aria-labelledby="jh-fix-title">
       <div class="jh-split-copy">
-        <p class="jh-kicker jh-kicker-command">jactionlint --fix</p>
+        <p class="jh-kicker jh-kicker-command">arbitre --fix</p>
         <h2 id="jh-fix-title">Fixes, not just findings</h2>
         <p class="jh-section-lede">
-          <code>jactionlint --fix</code> repairs the findings that have a mechanical fix, and <code>--diff</code> shows
+          <code>arbitre --fix</code> repairs the findings that have a mechanical fix, and <code>--diff</code> shows
           the change without writing it. On <code>test.yaml</code> above, it passes the untrusted message through an environment
           variable, gives the token read-only permissions and stops <code>actions/checkout</code> from keeping the
           token.
@@ -356,7 +356,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
           <span class="jh-window-title">Terminal</span>
         </div>
         <div class="jh-code jh-diff">
-          <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint --diff test.yaml</p>
+          <p class="jh-term-command"><span aria-hidden="true">$ </span>arbitre --diff test.yaml</p>
           <slot name="diff" />
         </div>
       </div>
@@ -365,10 +365,10 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
     <section id="run" class="jh-runner" aria-labelledby="jh-run-title">
       <div class="jh-runner-inner jh-split">
         <div class="jh-split-copy">
-          <p class="jh-kicker jh-kicker-command">jactionlint run</p>
+          <p class="jh-kicker jh-kicker-command">arbitre run</p>
           <h2 id="jh-run-title">Run the workflow on your machine</h2>
           <p class="jh-section-lede">
-            <code>jactionlint run ci</code> runs the jobs of a workflow here: the scripts, the matrix, the
+            <code>arbitre run ci</code> runs the jobs of a workflow here: the scripts, the matrix, the
             <code>needs:</code> wiring and the actions that the steps use. You debug a workflow without a push and
             without a wait for a runner.
           </p>
@@ -414,7 +414,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
             <span class="jh-window-title">Terminal</span>
           </div>
           <div class="jh-code jh-transcript">
-            <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint run ci</p>
+            <p class="jh-term-command"><span aria-hidden="true">$ </span>arbitre run ci</p>
             <slot name="run" />
           </div>
           <p class="jh-window-note">
@@ -427,10 +427,10 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
 
     <section id="update" class="jh-section jh-split jh-split-flip" aria-labelledby="jh-update-title">
       <div class="jh-split-copy">
-        <p class="jh-kicker jh-kicker-command">jactionlint update</p>
+        <p class="jh-kicker jh-kicker-command">arbitre update</p>
         <h2 id="jh-update-title">Update actions on your terms</h2>
         <p class="jh-section-lede">
-          <code>jactionlint update</code> finds the latest release of each action and reusable workflow that your
+          <code>arbitre update</code> finds the latest release of each action and reusable workflow that your
           policy allows. It lists the updates, <code>--diff</code> previews them and <code>--apply</code> writes them.
         </p>
         <ul class="jh-points">
@@ -447,7 +447,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
           <span class="jh-window-title">Terminal</span>
         </div>
         <div class="jh-code jh-diff">
-          <p class="jh-term-command"><span aria-hidden="true">$ </span>jactionlint update --diff .github/workflows/ci.yml</p>
+          <p class="jh-term-command"><span aria-hidden="true">$ </span>arbitre update --diff .github/workflows/ci.yml</p>
           <slot name="update" />
         </div>
       </div>
@@ -462,20 +462,20 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       </p>
       <ol class="jh-steps">
         <li>
-          <code class="jh-step-command">jactionlint --profile correctness</code>
+          <code class="jh-step-command">arbitre --profile correctness</code>
           <h3>Fix the bugs first</h3>
           <p>
-            The <code>correctness</code> profile has the checks of actionlint and the bug detectors of jactionlint.
+            The <code>correctness</code> profile has the checks of actionlint and the bug detectors of arbitre.
             Its findings are mistakes, not debt.
           </p>
         </li>
         <li>
-          <code class="jh-step-command">jactionlint --baseline-write</code>
+          <code class="jh-step-command">arbitre --baseline-write</code>
           <h3>Record the rest</h3>
           <p>The default profile adds the security and policy rules. Write the findings that are left to a baseline.</p>
         </li>
         <li>
-          <code class="jh-step-command">jactionlint --baseline</code>
+          <code class="jh-step-command">arbitre --baseline</code>
           <h3>Fail only on new findings</h3>
           <p>Pay the baseline down at your own pace. An ignore comment silences a finding that you accept for good.</p>
         </li>
@@ -491,14 +491,14 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
       <p class="jh-kicker">Integrations</p>
       <h2 id="jh-ci-title">In CI, in Git hooks and in your browser</h2>
       <p class="jh-section-lede">
-        The jactionlint action checks every push and pull request. Add this workflow to a repository, and pin the action
+        The arbitre action checks every push and pull request. Add this workflow to a repository, and pin the action
         to the commit of a release the way the default profile asks of every action.
       </p>
       <div class="jh-ci">
         <div class="jh-window jh-code-window">
           <div class="jh-window-bar">
             <span class="jh-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span class="jh-window-title">.github/workflows/jactionlint.yaml</span>
+            <span class="jh-window-title">.github/workflows/arbitre.yaml</span>
           </div>
           <div class="jh-code">
             <slot name="ci" />
@@ -508,7 +508,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <ul class="jh-integrations">
           <li>
             <a href="/ci#the-action">
-              <strong>The jactionlint action</strong>
+              <strong>The arbitre action</strong>
               <span>Annotates pull requests with the findings, or uploads them to code scanning.</span>
             </a>
           </li>
@@ -527,7 +527,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
           <li>
             <a href="/playground">
               <strong>Playground</strong>
-              <span>The real jactionlint, compiled to WebAssembly, runs in your browser.</span>
+              <span>The real arbitre, compiled to WebAssembly, runs in your browser.</span>
             </a>
           </li>
         </ul>
@@ -541,7 +541,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
         <article class="jh-card">
           <h3>From actionlint</h3>
           <p>
-            jactionlint is a fork of <a href="https://github.com/rhysd/actionlint">rhysd/actionlint</a> and reads its
+            arbitre is a fork of <a href="https://github.com/rhysd/actionlint">rhysd/actionlint</a> and reads its
             config file. <code>--profile correctness</code> keeps the checks that you have, and the default profile
             adds the security and policy rules when you are ready for them.
           </p>
@@ -554,7 +554,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
             ID in every case but two. <code># zizmor: ignore[...]</code> comments keep working, and
             <code>--migrate-ignores</code> rewrites them.
           </p>
-          <a class="jh-card-link" href="/zizmor-parity">jactionlint and zizmor →</a>
+          <a class="jh-card-link" href="/zizmor-parity">arbitre and zizmor →</a>
         </article>
       </div>
     </section>
@@ -562,27 +562,27 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
     <section class="jh-cta" aria-labelledby="jh-cta-title">
       <h2 id="jh-cta-title">Try it on your repository</h2>
       <p>
-        One command installs it. With no configuration, <code>jactionlint</code> checks the repository and
-        <code>jactionlint run --list</code> shows what its workflows would run.
+        One command installs it. With no configuration, <code>arbitre</code> checks the repository and
+        <code>arbitre run --list</code> shows what its workflows would run.
       </p>
       <div class="jh-install">
         <span class="jh-prompt" aria-hidden="true">$</span>
         <code>{{ installCommand }}</code>
-        <button type="button" aria-label="Copy the command that installs jactionlint with mise" @click="copyInstall('cta')">
+        <button type="button" aria-label="Copy the command that installs arbitre with mise" @click="copyInstall('cta')">
           {{ copyLabel("cta") }}
         </button>
       </div>
       <p class="jh-install-note" role="status">
         <template v-if="copied === 'cta'">{{ copyNote }}</template>
         <template v-else>
-          Install with mise, or with Homebrew, PyPI, Docker or Go.
+          Install with mise, or with Homebrew, PyPI, Docker or Cargo.
           <a href="/install#choose-a-method">All methods →</a>
         </template>
       </p>
       <div class="jh-actions">
         <a class="jh-button jh-button-brand" href="/install">Get started <span aria-hidden="true">→</span></a>
         <a class="jh-button" href="/usage">Read the guide</a>
-        <a class="jh-button" href="https://github.com/jdx/jactionlint">GitHub</a>
+        <a class="jh-button" href="https://github.com/jdx/arbitre">GitHub</a>
       </div>
     </section>
   </div>
@@ -1249,7 +1249,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   background: var(--jh-group);
 }
 
-/* The four things jactionlint does, each a link to its section */
+/* The four things arbitre does, each a link to its section */
 
 .jh-verbs {
   max-width: var(--jh-max);
@@ -1736,7 +1736,7 @@ const exampleRules: Record<"correctness" | "security" | "policy", string[]> = {
   font-weight: 600;
 }
 
-/* Integrations: the CI workflow and the other ways to run jactionlint */
+/* Integrations: the CI workflow and the other ways to run arbitre */
 
 .jh-ci {
   display: grid;

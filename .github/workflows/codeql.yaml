@@ -17,8 +17,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  analyze-go:
-    name: Analyze Go
+  # The crates, without a build: CodeQL reads Rust from the source (build-mode none)
+  analyze-rust:
+    name: Analyze Rust
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -28,22 +29,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: '1.27'
-          check-latest: true
       - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
         with:
           config-file: ./.github/codeql/codeql-config.yaml
-          languages: go
-      - name: Build Go sources
-        run: |
-          set -x
-          go build -v ./cmd/jactionlint
-          GOOS=js GOARCH=wasm go build -v -o ./docs/public/playground/main.wasm ./playground
+          languages: rust
+          build-mode: none
       - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
         with:
-          category: "/language:go"
+          category: "/language:rust"
   analyze-ts:
     name: Analyze TypeScript
     runs-on: ubuntu-latest

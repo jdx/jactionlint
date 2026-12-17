@@ -6,7 +6,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: echo a
-      # jactionlint ignore=template-injection
+      # arbitre ignore=template-injection
       - run: echo ${{ github.event.issue.title }}
       - run: echo b
       - run: echo c

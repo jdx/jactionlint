@@ -1,6 +1,8 @@
 #!/bin/bash
-# Build the jactionlint WebAssembly module and the Go runtime shim used by the docs site playground.
-# Outputs: docs/public/playground/{main.wasm,wasm_exec.js} (gitignored build outputs).
+# Builds the playground of the docs site: the linter (crates/arbitre-wasm) for wasm32-unknown-unknown, and its
+# wasm-bindgen glue, which the page (docs/.vitepress/theme/playground) and the tests of docs/tests load.
+# Outputs: docs/public/playground/{arbitre_wasm.js,arbitre_wasm_bg.wasm} (gitignored build outputs).
+# Needs the wasm-bindgen command of the version that Cargo.lock has (`mise run docs:wasm` installs it).
 
 set -e -o pipefail
 
@@ -10,20 +12,25 @@ if [ ! -d .git ] && [ ! -f .git ]; then
 fi
 
 out=./docs/public/playground
-mkdir -p "$out"
+target=wasm32-unknown-unknown
 
-echo "Building ${out}/main.wasm"
-GOOS=js GOARCH=wasm go build -o "${out}/main.wasm" ./playground
-
-goroot="$(go env GOROOT)"
-wasm_exec="${goroot}/lib/wasm/wasm_exec.js"
-if [ ! -f "${wasm_exec}" ]; then
-    wasm_exec="${goroot}/misc/wasm/wasm_exec.js" # Go 1.23 or earlier
+if command -v rustup >/dev/null; then
+    rustup target add "$target"
 fi
-if [ ! -f "${wasm_exec}" ]; then
-    echo "wasm_exec.js was not found in ${goroot}" 1>&2
+
+echo "Building crates/arbitre-wasm for ${target}"
+cargo build --release --locked --package arbitre-wasm --target "$target"
+
+# wasm-bindgen refuses a module made by another version of the wasm-bindgen crate, so say which one is needed
+want="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
+have="$(wasm-bindgen --version | awk '{print $2}')"
+if [ "$want" != "$have" ]; then
+    echo "wasm-bindgen ${have} is installed, and Cargo.lock has the crate ${want}: they must be the same" 1>&2
     exit 1
 fi
-echo "Copying ${wasm_exec} to ${out}/wasm_exec.js"
-# -f: the copy from a downloaded toolchain is read-only, so a second run could not overwrite it
-cp -f "${wasm_exec}" "${out}/wasm_exec.js"
+
+wasm="${CARGO_TARGET_DIR:-./target}/${target}/release/arbitre_wasm.wasm"
+echo "Writing ${out} from ${wasm}"
+rm -rf "$out"
+wasm-bindgen --target web --no-typescript --out-dir "$out" "$wasm"
+ls -l "$out"

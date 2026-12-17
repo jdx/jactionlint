@@ -16,12 +16,12 @@ export default {
     if (shouldUpdate) {
       try {
         const headers: Record<string, string> = {
-          "User-Agent": "jactionlint-docs",
+          "User-Agent": "arbitre-docs",
           Accept: "application/vnd.github+json",
         };
         if (token) headers.Authorization = `Bearer ${token}`;
 
-        const response = await fetch("https://api.github.com/repos/jdx/jactionlint", {
+        const response = await fetch("https://api.github.com/repos/jdx/arbitre", {
           headers,
           signal: AbortSignal.timeout(10000),
         });

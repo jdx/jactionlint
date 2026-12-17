@@ -10,7 +10,7 @@ beforeAll(async () => {
   lint = await loadRealLinter();
 });
 
-describe("main.wasm", () => {
+describe("the playground wasm", () => {
   it("reports a missing runs-on", () => {
     const errs = lint("\non: push\n\njobs:\n  test:\n    steps:\n      - run: echo 'hi'");
     expect(errs).toEqual([
@@ -35,7 +35,7 @@ describe("main.wasm", () => {
 // (positions differ: the permalink source has the `# ERROR:` comment lines of the example removed).
 describe("permalinks in docs/checks.md", () => {
   const md = readFileSync(checksMd, "utf8");
-  const re = /```\n((?:(?!```)[\s\S])*?)```\n\n\[Playground\]\(https:\/\/jactionlint\.jdx\.dev\/#([A-Za-z0-9+/=]+)\)/g;
+  const re = /```\n((?:(?!```)[\s\S])*?)```\n\n\[Playground\]\(https:\/\/arbitre\.jdx\.dev\/#([A-Za-z0-9+/=]+)\)/g;
   const links: { output: string; hash: string }[] = [];
   for (const m of md.matchAll(re)) links.push({ output: m[1], hash: m[2] });
 
@@ -43,7 +43,7 @@ describe("permalinks in docs/checks.md", () => {
     // The count is derived from the document, so adding a section does not need an edit here. A link which
     // the pattern above does not match (a missing blank line, a changed URL) would be skipped silently
     // otherwise.
-    const all = (md.match(/\[Playground\]\(https:\/\/jactionlint\.jdx\.dev\/#/g) ?? []).length;
+    const all = (md.match(/\[Playground\]\(https:\/\/arbitre\.jdx\.dev\/#/g) ?? []).length;
     expect(links.length, `${all} playground links in docs/checks.md but only ${links.length} follow an Output block`).toBe(all);
     expect(links.length).toBeGreaterThanOrEqual(45);
   });

@@ -1,7 +1,7 @@
 <a id="fix-errors-automatically"></a>
 # Fix findings automatically
 
-`jactionlint --fix` rewrites the files that it checks to repair the findings that have a mechanical fix, and `--diff` shows the changes first. This page covers previewing, applying and limiting fixes, safe and unsafe fixes, the fixes that need the online checks, the reason a finding is not fixed and how to print it, and what a fix run guarantees.
+`arbitre --fix` rewrites the files that it checks to repair the findings that have a mechanical fix, and `--diff` shows the changes first. This page covers previewing, applying and limiting fixes, safe and unsafe fixes, the fixes that need the online checks, the reason a finding is not fixed and how to print it, and what a fix run guarantees.
 
 ## Preview and apply fixes
 
@@ -22,7 +22,7 @@ jobs:
 1. **Preview the fixes.** `--diff` computes the fixes of `--fix` and writes nothing.
 
    ```sh
-   jactionlint --diff
+   arbitre --diff
    ```
 
    ```
@@ -64,7 +64,7 @@ jobs:
 2. **Apply the fixes.** `--fix` rewrites the files and reports what remains.
 
    ```sh
-   jactionlint --fix
+   arbitre --fix
    ```
 
    ```
@@ -79,7 +79,7 @@ jobs:
      template-injection: 1
    ```
 
-One finding remains, because its fix needs a setting that jactionlint does not choose: see [choose which fixes to apply](#choose-which-fixes-to-apply). A second `jactionlint --fix` changes nothing. The line numbers of the remaining findings refer to the file after the fixes, also in the preview: `build:` is at line 5 of the original file and at line 12 in the output.
+One finding remains, because its fix needs a setting that arbitre does not choose: see [choose which fixes to apply](#choose-which-fixes-to-apply). A second `arbitre --fix` changes nothing. The line numbers of the remaining findings refer to the file after the fixes, also in the preview: `build:` is at line 5 of the original file and at line 12 in the output.
 
 `--diff` and `--fix` split their output between the streams, and print the remaining findings in the format that `--format` selects. The `--diff` block above shows both streams in the order that a terminal prints them.
 
@@ -91,12 +91,12 @@ One finding remains, because its fix needs a setting that jactionlint does not c
 
 `--strict-exit` counts the remaining findings of level `warn` and `info` too. A fix run also exits with status 3 when a fix is refused or does not converge, or when a file cannot be written (see [what fixing guarantees](#what-fixing-guarantees)), and with status 2 for a usage error such as `--fix-rules` without `--fix` or `--diff`. [The exit status table](./cli.md#exit-status) lists every cause.
 
-- **Which files.** Without arguments, jactionlint fixes the files that a plain run checks (see [what a run checks](./usage.md#what-a-run-checks)). With paths, as in `jactionlint --fix .github/workflows/ci.yaml`, it fixes only those files. It cannot fix stdin: `jactionlint --fix -` and `jactionlint --diff -` exit with status 2, because the fixed text would not be saved.
+- **Which files.** Without arguments, arbitre fixes the files that a plain run checks (see [what a run checks](./usage.md#what-a-run-checks)). With paths, as in `arbitre --fix .github/workflows/ci.yaml`, it fixes only those files. It cannot fix stdin: `arbitre --fix -` and `arbitre --diff -` exit with status 2, because the fixed text would not be saved.
 - **Which findings.** A finding that an [ignore](./ignore.md#ignore-some-errors) hides is not fixed. A finding that [the baseline](./baseline.md#baseline) hides is fixed, which pays the baseline down.
 - **Apply a diff later.** The diff names the files relative to the directory where you ran the command. In that directory, `git apply` (or `patch -p1`) makes the changes:
 
   ```sh
-  jactionlint --diff > fixes.patch
+  arbitre --diff > fixes.patch
   git apply fixes.patch
   ```
 
@@ -124,13 +124,13 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          curl -fsSL https://api.github.com/repos/jdx/jactionlint/releases/latest | jq -r .tag_name
+          curl -fsSL https://api.github.com/repos/jdx/arbitre/releases/latest | jq -r .tag_name
 ```
 
-`jactionlint --diff` prints no diff for this file: both findings stay in the output. Preview the unsafe fixes, read the diff, and apply them with `jactionlint --fix=unsafe`:
+`arbitre --diff` prints no diff for this file: both findings stay in the output. Preview the unsafe fixes, read the diff, and apply them with `arbitre --fix=unsafe`:
 
 ```sh
-jactionlint --diff --fix=unsafe
+arbitre --diff --fix=unsafe
 ```
 
 ```
@@ -150,7 +150,7 @@ jactionlint --diff --fix=unsafe
            persist-credentials: false
        - run: |
 +          set -o pipefail
-           curl -fsSL https://api.github.com/repos/jdx/jactionlint/releases/latest | jq -r .tag_name
+           curl -fsSL https://api.github.com/repos/jdx/arbitre/releases/latest | jq -r .tag_name
 Would fix 2 problem(s) in 1 file(s)
   concurrency-cancels-release: 1
   pipeline-without-pipefail: 1
@@ -165,7 +165,7 @@ Whether a fix is safe depends on the rule and on the shape of the workflow. The 
 To list the unsafe fixes of a repository, read the `unsafe` field of the `fix` object in the JSON output:
 
 ```sh
-jactionlint --format json | jq -r '.[] | select(.fix.unsafe) | "\(.filepath):\(.line) \(.id)"'
+arbitre --format json | jq -r '.[] | select(.fix.unsafe) | "\(.filepath):\(.line) \(.id)"'
 ```
 
 ```
@@ -173,7 +173,7 @@ jactionlint --format json | jq -r '.[] | select(.fix.unsafe) | "\(.filepath):\(.
 .github/workflows/release.yaml:18 pipeline-without-pipefail
 ```
 
-The section of each rule on [the checks page](./checks.md) says when its fix applies and why an unsafe fix is unsafe, and `jactionlint --explain RULE` prints that section.
+The section of each rule on [the checks page](./checks.md) says when its fix applies and why an unsafe fix is unsafe, and `arbitre --explain RULE` prints that section.
 
 ## Choose which fixes to apply
 
@@ -182,12 +182,12 @@ Limit a fix run to some rules, and set the options that some fixes need.
 `--fix-rules` takes a comma separated list of rule IDs and applies only the fixes of those rules, with `--fix` or `--diff`. The other findings are still reported.
 
 ```sh
-jactionlint --fix --fix-rules missing-timeout,artipacked
+arbitre --fix --fix-rules missing-timeout,artipacked
 ```
 
 The `fix.rules` key of [the config file](./config.md#baseline-and-fixes) sets the same list for every run, and `--fix-rules` overrides it. A rule ID that does not exist exits with status 2 and suggests the closest ID.
 
-Some rules have a fix that writes a value which jactionlint does not choose, so they have no fix until you set the option:
+Some rules have a fix that writes a value which arbitre does not choose, so they have no fix until you set the option:
 
 | Rule | Option | The fix writes |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ Some rules have a fix that writes a value which jactionlint does not choose, so 
 | `mutable-runner-label` | `pin` | The label that `pin` maps the moving label to, for example `ubuntu-24.04` for `ubuntu-latest`. Without an entry for the label, the finding has the reason `option-required`, which names `mutable-runner-label.pin`. |
 
 ```yaml
-# .github/jactionlint.yaml
+# .github/arbitre.yaml
 rules:
   missing-timeout:
     default-minutes: 15
@@ -204,10 +204,10 @@ rules:
     default-days: 7
 ```
 
-Continue the first example. After you set `default-minutes`, run `jactionlint --fix` again. It fixes the last finding and exits with status 0, and a plain `jactionlint` run then reports nothing:
+Continue the first example. After you set `default-minutes`, run `arbitre --fix` again. It fixes the last finding and exits with status 0, and a plain `arbitre` run then reports nothing:
 
 ```sh
-jactionlint --fix
+arbitre --fix
 ```
 
 ```
@@ -231,21 +231,21 @@ Some fixes need a lookup, so they work only with `--online`. Without it, the fin
 Look a rule up instead of reading a list: the rules page and the command line say whether a rule has a fix.
 
 - The `Fixable` column of the table on [the rules page](./rules.md) says whether a rule has a fix.
-- `jactionlint --explain RULE` prints a `Fix:` line, and a `Fix needs:` line for a rule whose fix needs an option or `--online`:
+- `arbitre --explain RULE` prints a `Fix:` line, and a `Fix needs:` line for a rule whose fix needs an option or `--online`:
 
   ```sh
-  jactionlint --explain missing-timeout | grep '^Fix'
+  arbitre --explain missing-timeout | grep '^Fix'
   ```
 
   ```
   Fix:            yes. --fix applies the safe fixes; a fix which may change the behavior of the workflow needs --fix=unsafe
-  Fix needs:      the option default-minutes (jactionlint does not choose a timeout). Without it a finding says why it has no fix (no_fix of json, noFixCode of sarif, --show-fix-status)
+  Fix needs:      the option default-minutes (arbitre does not choose a timeout). Without it a finding says why it has no fix (no_fix of json, noFixCode of sarif, --show-fix-status)
   ```
 
-- `jactionlint --list-rules --format json` has a `fixable` field for each rule. The text form of `--list-rules` has no such column.
+- `arbitre --list-rules --format json` has a `fixable` field for each rule. The text form of `--list-rules` has no such column.
 
   ```sh
-  jactionlint --list-rules --format json | jq -r '.[] | select(.fixable) | .id'
+  arbitre --list-rules --format json | jq -r '.[] | select(.fixable) | .id'
   ```
 
 A rule is fixable when it can fix some of its findings. Whether one finding has a fix depends on its shape, on the options of the rule and on `--online`. Setting an option does not make every finding of the rule fixable: the reason of a finding says what its own fix needs.
@@ -267,7 +267,7 @@ A finding of a rule that can fix some of its findings is in one of four states, 
 The text format is one line per finding that other tools parse, so it shows no status by default. `--show-fix-status` adds a line under each finding of the `text` format: the fix, or the reason there is none. These findings are those of the workflow file of [the first example](#preview-and-apply-fixes) before `--fix` changed it, with two rules selected:
 
 ```sh
-jactionlint --show-fix-status --select artipacked,missing-timeout
+arbitre --show-fix-status --select artipacked,missing-timeout
 ```
 
 ```
@@ -275,7 +275,7 @@ jactionlint --show-fix-status --select artipacked,missing-timeout
   |
 5 |   build:
   |   ^~~~~~
-  = no fix (option-required): set the missing-timeout option default-minutes to enable the fix, jactionlint does not choose a timeout
+  = no fix (option-required): set the missing-timeout option default-minutes to enable the fix, arbitre does not choose a timeout
 .github/workflows/ci.yaml:8:15: actions/checkout leaves the GITHUB_TOKEN in the git config of the workspace, where a later step such as an artifact upload can publish it. set "persist-credentials: false" under "with:" unless a later step needs to push [artipacked]
   |
 8 |       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -290,45 +290,45 @@ jactionlint --show-fix-status --select artipacked,missing-timeout
 A finding of a fixable rule that has no fix usually says why in its `no_fix` object, which the JSON, JSON Lines and SARIF formats carry:
 
 ```sh
-jactionlint --format json | jq -r '.[] | select(.no_fix) | "\(.id) \(.no_fix.code): \(.no_fix.reason)"'
+arbitre --format json | jq -r '.[] | select(.no_fix) | "\(.id) \(.no_fix.code): \(.no_fix.reason)"'
 ```
 
 ```
-missing-timeout option-required: set the missing-timeout option default-minutes to enable the fix, jactionlint does not choose a timeout
+missing-timeout option-required: set the missing-timeout option default-minutes to enable the fix, arbitre does not choose a timeout
 ```
 
 In SARIF, the result has the properties `noFixCode` and `noFixReason`. A finding with neither `fix` nor `no_fix` is advice only: its rule has no fix, or it never fixes this kind of finding (`concurrency-limits` fixes only a workflow that pull requests alone start).
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `option-required` | The fix needs a value that jactionlint does not choose. `no_fix.option` names it as `rule.option`. | Set the option in the config file (see [choose which fixes to apply](#choose-which-fixes-to-apply)). |
+| `option-required` | The fix needs a value that arbitre does not choose. `no_fix.option` names it as `rule.option`. | Set the option in the config file (see [choose which fixes to apply](#choose-which-fixes-to-apply)). |
 | `option-invalid` | The option has a value that the fix cannot use, such as `default-minutes: 0`. | Correct the value: the reason gives the limit. |
 | `online-required` | The fix needs GitHub to resolve a tag or an image. | Add `--online` (see [fixes that need the online checks](#fixes-that-need-the-online-checks)). |
 | `lookup-failed` | The online checks are on but the lookup failed, for example for a repository that does not exist or because of a rate limit. | Fix the cause that the reason names, such as the name or a token, and run again. |
 | `unsupported-shape` | The YAML is written in a shape that the fix does not edit exactly, such as a job in flow style (`build: {runs-on: ubuntu-24.04, steps: [...]}`), a job with a YAML anchor, a scalar written with an escape, a script that is not a literal block or a file with a bare carriage return. | Make the change by hand: the reason says what to add. |
 | `needs-judgment` | The right change depends on a decision, or an automatic change would not be safe, such as an unquoted argument that holds an expression. | Edit the workflow by hand: the reason says how. |
 
-SARIF adds codes of its own, because its log carries the safe fixes alone. A finding with an unsafe fix has `unsafe-edit`: apply it with `--fix=unsafe`. `edit-conflict` means that the fix overlaps the fix of another finding in the same log: apply that one and run jactionlint again. `invalid-edit` means that a fix attached by a custom rule does not fit the source.
+SARIF adds codes of its own, because its log carries the safe fixes alone. A finding with an unsafe fix has `unsafe-edit`: apply it with `--fix=unsafe`. `edit-conflict` means that the fix overlaps the fix of another finding in the same log: apply that one and run arbitre again. `invalid-edit` means that a fix attached by a custom rule does not fit the source.
 
 ## Fix in a container, in CI or in a hook
 
 A fix run writes next to each file that it changes, so it needs a user that can write there.
 
 - **Docker.** The Docker image runs as the user `guest`, which cannot write to the files of a mounted repository that you own. Run the container as your user: [Run the image](./ci.md#run-the-image) shows the command, and you add `--fix` to the arguments.
-- **Review in CI.** `jactionlint --diff` prints the patch that a developer can apply, and exits with status 1 when fixes are available or a finding of level `error` remains.
-- **Editors and hooks.** `--format sarif` carries the safe fixes for the tools that apply them. [hk](./hooks.md#hk) runs `jactionlint --fix` for a finding that has no fix in the log, and [pre-commit](./hooks.md#pre-commit) passes `--fix` as an argument of the hook.
+- **Review in CI.** `arbitre --diff` prints the patch that a developer can apply, and exits with status 1 when fixes are available or a finding of level `error` remains.
+- **Editors and hooks.** `--format sarif` carries the safe fixes for the tools that apply them. [hk](./hooks.md#hk) runs `arbitre --fix` for a finding that has no fix in the log, and [pre-commit](./hooks.md#pre-commit) passes `--fix` as an argument of the hook.
 
 <a id="how-fixing-converges-and-what-it-checks"></a>
 ## What fixing guarantees
 
-A fix run changes a file only in ways that it has checked, and it leaves the file alone when it cannot. [CONTRIBUTING.md](https://github.com/jdx/jactionlint/blob/main/CONTRIBUTING.md#rules-with-a-fix) describes the order of the fixes and the check for contributors.
+A fix run changes a file only in ways that it has checked, and it leaves the file alone when it cannot. [CONTRIBUTING.md](https://github.com/jdx/arbitre/blob/main/CONTRIBUTING.md#rules-with-a-fix) describes the order of the fixes and the check for contributors.
 
 - **It converges.** Each pass lints the text, applies the fixes that do not overlap and lints the result again, until no fix is left, so a second run changes nothing. A safe fix goes before an unsafe one, and the rules go in a fixed order, so the result does not depend on the order of the findings.
-- **It refuses a fix that breaks the file.** The result of a pass must be valid YAML that differs from the text before it only where the edits are. jactionlint then tries the fixes one by one, refuses the one that breaks the file and applies the others. A refused fix prints `error: <file>: <reason> (rules: <ids>)` on stderr, the rule is not fixed again in that file during the run, and the run exits with status 3.
+- **It refuses a fix that breaks the file.** The result of a pass must be valid YAML that differs from the text before it only where the edits are. arbitre then tries the fixes one by one, refuses the one that breaks the file and applies the others. A refused fix prints `error: <file>: <reason> (rules: <ids>)` on stderr, the rule is not fixed again in that file during the run, and the run exits with status 3.
 - **It cannot prove an edit right.** The check guards against bugs in a fix, not against a wrong value in the right place, so read the diff of an unsafe fix.
 - **It does not loop.** After 10 passes with fixes still left, none of the fixes is written to the file, and the run exits with status 3 and names the rules. When the text of a pass comes back, because two rules undo each other, the file keeps the passes before the cycle, and the run also exits with status 3.
 - **It escapes text for its place.** A fix that inserts text into a scalar escapes it for how the scalar is written, and an environment variable value that is not a plain safe string is quoted. A fix that cannot represent its text in the place offers no fix.
-- **It writes once and atomically.** Fixing happens in memory. jactionlint writes a temporary file in the directory of the file and renames it over the file, so the file holds the old or the new text and never half of it. The directory must be writable: otherwise the run exits with status 3 with `could not write "<file>": no temporary file can be made in its directory, so the file was left as it was`.
+- **It writes once and atomically.** Fixing happens in memory. arbitre writes a temporary file in the directory of the file and renames it over the file, so the file holds the old or the new text and never half of it. The directory must be writable: otherwise the run exits with status 3 with `could not write "<file>": no temporary file can be made in its directory, so the file was left as it was`.
 - **It keeps the file's properties.** The permission bits, the line breaks (CRLF stays CRLF) and a symbolic link (the link stays a link, and the target is rewritten) are kept. A file that changed on disk while it was being fixed is not overwritten: the run exits with status 3 with `the file changed while it was being fixed`.
 
 ## Next steps
@@ -337,4 +337,4 @@ A fix run changes a file only in ways that it has checked, and it leaves the fil
 - [Online checks](./online.md#online-checks): the flags and the lookups behind the online fixes.
 - [The config file](./config.md#rules): the options that fixes need and `fix.rules`.
 - [Rules](./rules.md): the level, the profile and whether a fix exists for each rule.
-- [Run jactionlint as a hook](./hooks.md#hk): fix files before a commit.
+- [Run arbitre as a hook](./hooks.md#hk): fix files before a commit.

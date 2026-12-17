@@ -1,0 +1,30 @@
+[package]
+name = "arbitre-rules"
+version = "0.0.1"
+description = "Internal crate of arbitre: the rules. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+indexmap.workspace = true
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+arbitre-data.workspace = true
+arbitre-dependabot.workspace = true
+arbitre-expr.workspace = true
+arbitre-fix.workspace = true
+arbitre-github.workspace = true
+arbitre-shell.workspace = true
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

@@ -1,11 +1,30 @@
-// Old "page#id" locations that moved when the usage and zizmor pages were split into several pages.
+// Old "page#id" locations that moved when the usage and zizmor pages were split into several pages, or whose id
+// changed when jactionlint was renamed to arbitre.
 //
 // Anchors cannot be redirected on the server (the fragment is never sent), so the site redirects in the
 // browser: config.mts injects this map into a head script for the first load, and theme/index.ts applies it
 // to navigation inside the site. Released binaries and external sites link to these locations, so an entry is
-// never removed. A key must be a "/page#id" that existed before the split; a value is the "/page#id" (or
+// never removed. A key must be a "/page#id" that existed before the split or the rename; a value is the "/page#id" (or
 // "/page") where the section lives now. scripts/verify-docs.mjs checks that every target exists.
 export const redirects: Record<string, string> = {
+  "/#jactionlint-reports-7-errors": "/#arbitre-reports-7-errors",
+  "/actionlint#constructs-that-only-jactionlint-accepts": "/actionlint#constructs-that-only-arbitre-accepts",
+  "/actionlint#findings-that-only-jactionlint-reports": "/actionlint#findings-that-only-arbitre-reports",
+  "/actionlint#where-jactionlint-differs": "/actionlint#where-arbitre-differs",
+  "/checks#all-checks-done-by-jactionlint": "/checks#all-checks-done-by-arbitre",
+  "/ci#run-jactionlint-in-ci": "/ci#run-arbitre-in-ci",
+  "/cli#files-jactionlint-reads-and-writes": "/cli#files-arbitre-reads-and-writes",
+  "/cli#variables-that-jactionlint-reads": "/cli#variables-that-arbitre-reads",
+  "/cli-reference#jactionlint-cache": "/cli-reference#arbitre-cache",
+  "/cli-reference#jactionlint-cache-ls": "/cli-reference#arbitre-cache-ls",
+  "/cli-reference#jactionlint-cache-path": "/cli-reference#arbitre-cache-path",
+  "/cli-reference#jactionlint-cache-prune": "/cli-reference#arbitre-cache-prune",
+  "/cli-reference#jactionlint-cache-rm": "/cli-reference#arbitre-cache-rm",
+  "/cli-reference#jactionlint-run": "/cli-reference#arbitre-run",
+  "/cli-reference#jactionlint-update": "/cli-reference#arbitre-update",
+  "/config#where-jactionlint-reads-the-config-file": "/config#where-arbitre-reads-the-config-file",
+  "/hooks#what-hk-gets-from-jactionlint": "/hooks#what-hk-gets-from-arbitre",
+  "/reference#jactionlint": "/reference#arbitre",
   "/usage#action": "/ci#action",
   "/usage#adopt-a-stricter-configuration-with-a-baseline": "/baseline#adopt-a-stricter-configuration-with-a-baseline",
   "/usage#baseline": "/baseline#baseline",
@@ -27,6 +46,7 @@ export const redirects: Record<string, string> = {
   "/usage#hk": "/hooks#hk",
   "/usage#how-fixing-converges-and-what-it-checks": "/fix#how-fixing-converges-and-what-it-checks",
   "/usage#ignore-some-errors": "/ignore#ignore-some-errors",
+  "/usage#jactionlint-command": "/usage#arbitre-command",
   "/usage#json-schema-of-the-output": "/output#json-schema-of-the-output",
   "/usage#lines-and-columns": "/output#lines-and-columns",
   "/usage#megalinter": "/hooks#editors-and-other-tools",
@@ -41,25 +61,31 @@ export const redirects: Record<string, string> = {
   "/usage#problem-matchers": "/ci#problem-matchers",
   "/usage#pulsar-edit": "/hooks#editors-and-other-tools",
   "/usage#reviewdog": "/hooks#editors-and-other-tools",
+  "/usage#run-jactionlint": "/usage#run-arbitre",
   "/usage#super-linter": "/hooks#editors-and-other-tools",
   "/usage#the-action": "/ci#the-action",
   "/usage#tools-integ": "/hooks#editors-and-other-tools",
   "/usage#tools-integration": "/hooks#editors-and-other-tools",
   "/usage#trunk": "/hooks#editors-and-other-tools",
   "/usage#typos-in-github-event": "/checks#check-contextual-github-event",
-  "/usage#use-jactionlint-on-github-actions": "/ci#use-jactionlint-on-github-actions",
+  "/usage#use-jactionlint-on-github-actions": "/ci#use-arbitre-on-github-actions",
   "/usage#using-jactionlint-from-go-program": "/api#go-api",
   "/usage#vim-and-neovim": "/hooks#editors-and-other-tools",
   "/usage#vs-code": "/hooks#editors-and-other-tools",
   "/usage#zizmor-ignore-comments": "/ignore#zizmor-ignore-comments",
+  "/zizmor-measurements#findings-only-jactionlint-reports": "/zizmor-measurements#findings-only-arbitre-reports",
   "/zizmor-parity#cache-poisoning-against-zizmor": "/zizmor-measurements#cache-poisoning-against-zizmor",
   "/zizmor-parity#decisions-kept": "/zizmor-measurements#decisions-kept",
   "/zizmor-parity#differential-harness": "/zizmor-measurements#differential-harness",
   "/zizmor-parity#effect-on-the-findings-that-were-reported-before": "/zizmor-measurements#effect-on-the-findings-that-were-reported-before",
   "/zizmor-parity#excessive-permissions": "/zizmor-measurements#excessive-permissions",
   "/zizmor-parity#false-positive-review": "/zizmor-measurements#false-positive-review",
-  "/zizmor-parity#findings-only-jactionlint-reports": "/zizmor-measurements#findings-only-jactionlint-reports",
+  "/zizmor-parity#findings-only-jactionlint-reports": "/zizmor-measurements#findings-only-arbitre-reports",
+  "/zizmor-parity#findings-that-zizmor-reports-and-jactionlint-does-not": "/zizmor-parity#findings-that-zizmor-reports-and-arbitre-does-not",
+  "/zizmor-parity#intentional-differences-where-jactionlint-goes-beyond-zizmor": "/zizmor-parity#intentional-differences-where-arbitre-goes-beyond-zizmor",
+  "/zizmor-parity#jactionlint-and-zizmor": "/zizmor-parity#arbitre-and-zizmor",
   "/zizmor-parity#lessons-applied": "/zizmor-measurements#lessons-applied",
+  "/zizmor-parity#move-from-zizmor-to-jactionlint": "/zizmor-parity#move-from-zizmor-to-arbitre",
   "/zizmor-parity#permissions-against-zizmor": "/zizmor-measurements#permissions-against-zizmor",
   "/zizmor-parity#undocumented-permissions": "/zizmor-measurements#undocumented-permissions",
 };

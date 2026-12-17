@@ -1,0 +1,25 @@
+[package]
+name = "arbitre-wasm"
+# Never published: it is the playground of the documentation site, built by `mise run docs:wasm`
+version = "0.0.0"
+publish = false
+description = "The playground of arbitre: the linter compiled to WebAssembly"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# cdylib for the .wasm module, rlib for the tests on the host
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Without `run` and `http`: the browser has no processes, sockets or files
+arbitre = { path = "../arbitre", default-features = false }
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true

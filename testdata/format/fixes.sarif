@@ -5,9 +5,9 @@
     {
       "tool": {
         "driver": {
-          "name": "jactionlint",
+          "name": "arbitre",
           "version": "(devel)",
-          "informationUri": "https://github.com/jdx/jactionlint",
+          "informationUri": "https://github.com/jdx/arbitre",
           "rules": [
             {
               "id": "insecure-commands",
@@ -15,7 +15,7 @@
               "shortDescription": {
                 "text": "ACTIONS_ALLOW_UNSECURE_COMMANDS enables the deprecated set-env and add-path commands."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#insecure-commands",
+              "helpUri": "https://arbitre.jdx.dev/rules#insecure-commands",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -32,7 +32,7 @@
               "shortDescription": {
                 "text": "Neither the workflow nor the job sets permissions:."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#missing-permissions",
+              "helpUri": "https://arbitre.jdx.dev/rules#missing-permissions",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -49,7 +49,7 @@
               "shortDescription": {
                 "text": "A job does not set timeout-minutes."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#missing-timeout",
+              "helpUri": "https://arbitre.jdx.dev/rules#missing-timeout",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -66,7 +66,7 @@
               "shortDescription": {
                 "text": "A runner label is an alias that GitHub moves to newer images, such as ubuntu-latest."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#mutable-runner-label",
+              "helpUri": "https://arbitre.jdx.dev/rules#mutable-runner-label",
               "defaultConfiguration": {
                 "level": "warning"
               },
@@ -83,7 +83,7 @@
               "shortDescription": {
                 "text": "A path at uses: or an expression is written in an obfuscated way."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#obfuscation",
+              "helpUri": "https://arbitre.jdx.dev/rules#obfuscation",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -100,7 +100,7 @@
               "shortDescription": {
                 "text": "A potentially untrusted input is expanded in a script, a container option or the prompt of an AI agent. With the option pedantic, so is any other expression."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#template-injection",
+              "helpUri": "https://arbitre.jdx.dev/rules#template-injection",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -117,7 +117,7 @@
               "shortDescription": {
                 "text": "An action, reusable workflow or Docker image is not pinned to a commit SHA or digest."
               },
-              "helpUri": "https://jactionlint.jdx.dev/rules#unpinned-uses",
+              "helpUri": "https://arbitre.jdx.dev/rules#unpinned-uses",
               "defaultConfiguration": {
                 "level": "error"
               },
@@ -191,7 +191,7 @@
             }
           ],
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "c6e10a616d74d7ad:1"
+            "arbitre/contextHash/v1": "c6e10a616d74d7ad:1"
           }
         },
         {
@@ -231,7 +231,7 @@
             }
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "895995f74aafab3e:1"
+            "arbitre/contextHash/v1": "895995f74aafab3e:1"
           }
         },
         {
@@ -285,12 +285,12 @@
             }
           ],
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "9b664f02dc904b5c:1"
+            "arbitre/contextHash/v1": "9b664f02dc904b5c:1"
           },
           "suppressions": [
             {
               "kind": "external",
-              "justification": "accepted by the jactionlint baseline"
+              "justification": "accepted by the arbitre baseline"
             }
           ]
         },
@@ -356,7 +356,7 @@
             }
           ],
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "08655477531d3ae9:1"
+            "arbitre/contextHash/v1": "08655477531d3ae9:1"
           }
         },
         {
@@ -387,7 +387,7 @@
             "noFixReason": "a fix exists (Prefix the command) but it may change the behavior of the workflow, so it is not offered here: review it and apply it with --fix=unsafe"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "9ed5015f32fc4bc2:1"
+            "arbitre/contextHash/v1": "9ed5015f32fc4bc2:1"
           }
         },
         {
@@ -441,7 +441,7 @@
             }
           ],
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "28745b9ff3183e1d:1"
+            "arbitre/contextHash/v1": "28745b9ff3183e1d:1"
           }
         },
         {
@@ -470,10 +470,10 @@
           "properties": {
             "kind": "expression",
             "noFixCode": "edit-conflict",
-            "noFixReason": "a fix exists (Delete the command) but its edit overlaps the fix of another finding in this log: apply that one, then run jactionlint again"
+            "noFixReason": "a fix exists (Delete the command) but its edit overlaps the fix of another finding in this log: apply that one, then run arbitre again"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "f3b1f7271bea432a:1"
+            "arbitre/contextHash/v1": "f3b1f7271bea432a:1"
           }
         },
         {
@@ -504,7 +504,7 @@
             "noFixReason": "a fix is attached but its edits do not fit the source (out of range, reversed, empty or overlapping), so it is not offered here"
           },
           "partialFingerprints": {
-            "jactionlint/contextHash/v1": "cfab187b34b9051c:1"
+            "arbitre/contextHash/v1": "cfab187b34b9051c:1"
           }
         }
       ]

@@ -1,0 +1,18 @@
+[package]
+name = "arbitre-data"
+version = "0.0.1"
+description = "Internal crate of arbitre: generated data about actions, events and runners. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+arbitre-core.workspace = true
+serde.workspace = true
+# float_roundtrip: read a number to the f64 Go wrote, as strconv.ParseFloat does, not one ulp away.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+

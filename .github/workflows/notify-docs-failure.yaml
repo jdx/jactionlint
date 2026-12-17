@@ -8,7 +8,7 @@ name: notify-docs-failure
 # send step of this workflow succeeded, so a Resend outage does not mute the
 # rest of the streak.
 # read-only token, no checkout, and it only fires for default-branch runs
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   workflow_run:
     workflows: [Pages, Docs]
@@ -22,7 +22,7 @@ jobs:
     # The docs workflow's name is part of the job name, so the check below
     # can tell which workflow an earlier email was about.
     name: notify (${{ github.event.workflow_run.name }})
-    if: ${{ github.repository == 'jdx/jactionlint' && github.event.workflow_run.head_branch == github.event.repository.default_branch && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event) && contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) }}
+    if: ${{ github.repository == 'jdx/arbitre' && github.event.workflow_run.head_branch == github.event.repository.default_branch && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event) && contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) }}
     # One at a time for each docs workflow, so a run sees whether the one
     # before it sent an email. The group is on the job, not the workflow:
     # GitHub keeps one pending run per group, and a completion whose job is
@@ -133,9 +133,9 @@ jobs:
             --arg run_url "$RUN_URL" \
             --arg repo "$GITHUB_REPOSITORY" \
             '{
-              from: "jactionlint Docs <mise@en.dev>",
+              from: "arbitre Docs <mise@en.dev>",
               to: [$to],
-              subject: "❌ jactionlint docs: \($workflow) \($conclusion) on \($branch)",
+              subject: "❌ arbitre docs: \($workflow) \($conclusion) on \($branch)",
               html: (
                 "<p>The <strong>\($workflow | @html)</strong> workflow in \($repo | @html) finished with <strong>\($conclusion | @html)</strong> on <strong>\($branch | @html)</strong> at \($sha | @html).</p>"
                 + "<p>The docs site is not updating. Further failures will not send another email until a run passes.</p>"

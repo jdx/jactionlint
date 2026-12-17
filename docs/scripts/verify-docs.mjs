@@ -7,8 +7,8 @@
 //      resolves: the page has the id, or .vitepress/redirects.ts maps it to a place that has it;
 //   2. every target of the redirect map exists;
 //   3. every link between pages of the site points at an id that exists (without the help of the redirect map);
-//   4. every https://jactionlint.jdx.dev/page#id and docs/page.md#id written in a file of the repository resolves.
-//      Go sources may use a redirected location, because binaries that were released print it; every other file
+//   4. every https://arbitre.jdx.dev/page#id and docs/page.md#id written in a file of the repository resolves.
+//      Rust sources may use a redirected location, because binaries that were released print it; every other file
 //      must name the final location.
 //
 // Usage: node scripts/verify-docs.mjs [--dist .vitepress/dist] [--baseline tests/anchors-baseline.json]
@@ -60,7 +60,7 @@ function model(html, page) {
   const links = new Set();
   for (const m of body.matchAll(/<a\b[^>]*?\shref="([^"]+)"/g)) {
     let href = m[1].replace(/&amp;/g, "&");
-    const site = /^https:\/\/jactionlint\.jdx\.dev(\/[^#?]*)?(#.*)?$/.exec(href);
+    const site = /^https:\/\/arbitre\.jdx\.dev(\/[^#?]*)?(#.*)?$/.exec(href);
     if (site) href = (site[1] || "/") + (site[2] || "");
     else if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
     if (href.startsWith("#")) href = page + href;
@@ -121,7 +121,7 @@ for (const [page, m] of Object.entries(pages)) {
 const root = resolve(docsDir, "..");
 const tracked = execSync("git ls-files -z", { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 })
   .split("\0")
-  // This file describes the references it looks for (jactionlint.jdx.dev/page#id): it is not one of them
+  // This file describes the references it looks for (arbitre.jdx.dev/page#id): it is not one of them
   .filter((f) => f && f !== "docs/scripts/verify-docs.mjs" && !/^(testdata\/|CHANGELOG\.md$|docs\/package-lock\.json$|docs\/tests\/)|\.(png|ico|svg|wasm|gif|zip)$/.test(f));
 let checked = 0;
 const seen = new Set();
@@ -132,9 +132,11 @@ for (const file of tracked) {
   } catch {
     continue;
   }
-  const lenient = file.endsWith(".go");
+  // The source of the command: a released binary prints its URLs, so an id that moved may keep working through a
+  // redirect there. Everything else names the final location.
+  const lenient = file.endsWith(".rs");
   const refs = [];
-  for (const m of text.matchAll(/jactionlint\.jdx\.dev(\/[A-Za-z0-9_./-]*)?#([A-Za-z0-9_%.-]+)/g)) refs.push([pagePath(m[1] || "/"), dec(m[2]), m[0]]);
+  for (const m of text.matchAll(/arbitre\.jdx\.dev(\/[A-Za-z0-9_./-]*)?#([A-Za-z0-9_%.-]+)/g)) refs.push([pagePath(m[1] || "/"), dec(m[2]), m[0]]);
   if (!file.startsWith("docs/")) for (const m of text.matchAll(/docs\/([a-z0-9-]+)\.md#([A-Za-z0-9_.-]+)/g)) refs.push(["/" + m[1], m[2], m[0]]);
   for (const [page, frag, raw] of refs) {
     if (page === "/" || isPermalink(frag)) continue;

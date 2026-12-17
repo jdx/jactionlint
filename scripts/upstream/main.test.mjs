@@ -233,7 +233,7 @@ test('reviewLeads surfaces changed Actionlint test and fixture patterns for revi
 })
 
 test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and check recovers interrupted apply offline', async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'jactionlint-manager-test-'))
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'arbitre-manager-test-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const remote = path.join(temp, 'remote.git')
   const source = path.join(temp, 'source')
@@ -284,8 +284,8 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   await mkdir(path.join(root, 'upstream/actionlint'), { recursive: true })
   const env = {
     ...process.env,
-    JACTIONLINT_UPSTREAM_TEST_ROOT: root,
-    JACTIONLINT_UPSTREAM_TEST_URL: `file://${remote}`,
+    ARBITRE_UPSTREAM_TEST_ROOT: root,
+    ARBITRE_UPSTREAM_TEST_URL: `file://${remote}`,
     GIT_TERMINAL_PROMPT: '0',
   }
   const run = (...args) => spawnSync(process.execPath, [manager, ...args], { cwd: root, env, encoding: 'utf8' })
@@ -346,7 +346,7 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   await rename(offlineRemote, remote)
   assert.equal(offlineSetup.status, 0, offlineSetup.stderr)
 
-  const managerLock = path.join(root, '.git/jactionlint-upstream.lock')
+  const managerLock = path.join(root, '.git/arbitre-upstream.lock')
   await mkdir(managerLock)
   await writeFile(path.join(managerLock, 'owner.json'), JSON.stringify({ pid: process.pid }))
   const lockedCheck = run('check')
@@ -359,7 +359,7 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   assert.match(malformedLock.stderr, /lock needs manual cleanup/)
   await rm(managerLock, { recursive: true })
 
-  const transactionPath = path.join(root, '.git/jactionlint-upstream-apply.json')
+  const transactionPath = path.join(root, '.git/arbitre-upstream-apply.json')
   await writeFile(transactionPath, '{}')
   const invalidRecovery = run('check')
   assert.match(invalidRecovery.stderr, /recovery record .* is invalid/)
@@ -452,14 +452,14 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const address = server.address()
-  env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${address.port}/archive`
+  env.ARBITRE_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${address.port}/archive`
 
   const testInputs = {
     'mise.toml': mise,
     'scripts/upstream/main.mjs': await readFile(manager, 'utf8'),
     'scripts/upstream/feature-review.mjs': await readFile(new URL('./feature-review.mjs', import.meta.url), 'utf8'),
-    'rule_if_cond.go': 'package jactionlint\ntype RuleIfCond struct{}\n',
-    'rule_new.go': 'package jactionlint\ntype RuleOld struct{}\n',
+    'crates/arbitre-rules/src/rules/if_cond.rs': 'pub struct RuleIfCond;\n',
+    'crates/arbitre-rules/src/rules/new.rs': 'pub(crate) struct RuleOld {}\n',
   }
   for (const [file, contents] of Object.entries(testInputs)) {
     const target = path.join(root, file)
@@ -497,28 +497,28 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
     import { existsSync, writeFileSync } from 'node:fs'
     import { spawnSync } from 'node:child_process'
     const args = process.argv.slice(2)
-    const matches = args.includes(process.env.JACTIONLINT_UPSTREAM_TEST_CHECKOUT_DIR) && args.includes('checkout') && args.includes('--detach') && args.includes(process.env.JACTIONLINT_UPSTREAM_TEST_FAIL_SHA)
-    if (matches && !existsSync(process.env.JACTIONLINT_UPSTREAM_TEST_FAIL_MARKER)) {
-      writeFileSync(process.env.JACTIONLINT_UPSTREAM_TEST_FAIL_MARKER, 'failed once')
+    const matches = args.includes(process.env.ARBITRE_UPSTREAM_TEST_CHECKOUT_DIR) && args.includes('checkout') && args.includes('--detach') && args.includes(process.env.ARBITRE_UPSTREAM_TEST_FAIL_SHA)
+    if (matches && !existsSync(process.env.ARBITRE_UPSTREAM_TEST_FAIL_MARKER)) {
+      writeFileSync(process.env.ARBITRE_UPSTREAM_TEST_FAIL_MARKER, 'failed once')
       process.exit(1)
     }
     const result = spawnSync('git', args, { stdio: 'inherit' })
     process.exit(result.status ?? 1)
   `)
-  env.JACTIONLINT_UPSTREAM_TEST_GIT = JSON.stringify([process.execPath, fakeGit])
-  env.JACTIONLINT_UPSTREAM_TEST_CHECKOUT_DIR = checkout
-  env.JACTIONLINT_UPSTREAM_TEST_FAIL_SHA = candidateSha
-  env.JACTIONLINT_UPSTREAM_TEST_FAIL_MARKER = failedOnce
+  env.ARBITRE_UPSTREAM_TEST_GIT = JSON.stringify([process.execPath, fakeGit])
+  env.ARBITRE_UPSTREAM_TEST_CHECKOUT_DIR = checkout
+  env.ARBITRE_UPSTREAM_TEST_FAIL_SHA = candidateSha
+  env.ARBITRE_UPSTREAM_TEST_FAIL_MARKER = failedOnce
   const rolledBackApply = await runAsync('update', '--apply', 'v1.0.1', candidateSha, '--accept-reviewed')
   assert.notEqual(rolledBackApply.status, 0)
   assert.match(rolledBackApply.stderr, /Command failed/)
   assert.equal(await readFile(path.join(root, '.gitmodules'), 'utf8'), gitmodules)
   assert.equal(execFileSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), pinnedSha)
-  await assert.rejects(readFile(path.join(root, '.git/jactionlint-upstream-apply.json')))
-  delete env.JACTIONLINT_UPSTREAM_TEST_GIT
-  delete env.JACTIONLINT_UPSTREAM_TEST_CHECKOUT_DIR
-  delete env.JACTIONLINT_UPSTREAM_TEST_FAIL_SHA
-  delete env.JACTIONLINT_UPSTREAM_TEST_FAIL_MARKER
+  await assert.rejects(readFile(path.join(root, '.git/arbitre-upstream-apply.json')))
+  delete env.ARBITRE_UPSTREAM_TEST_GIT
+  delete env.ARBITRE_UPSTREAM_TEST_CHECKOUT_DIR
+  delete env.ARBITRE_UPSTREAM_TEST_FAIL_SHA
+  delete env.ARBITRE_UPSTREAM_TEST_FAIL_MARKER
 
   const automaticApply = await runAsync('update', '--apply-latest')
   assert.equal(automaticApply.status, 0, automaticApply.stderr)
@@ -536,7 +536,7 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   assert.deepEqual(receipt.detection_audit.changed_detection_sources.sort(), ['actionlint.go', 'rule_if_cond.go', 'rule_new.go'].sort())
   assert.deepEqual(receipt.detection_audit.changed_detection_tests, ['rule_if_cond_test.go'])
   assert.deepEqual(receipt.detection_audit.changed_pattern_fixtures, ['testdata/err/sample.yaml'])
-  assert.ok(receipt.detection_audit.likely_local_rules.includes('RuleIfCond (rule_if_cond.go)'))
+  assert.ok(receipt.detection_audit.likely_local_rules.includes('RuleIfCond (crates/arbitre-rules/src/rules/if_cond.rs)'))
   assert.ok(receipt.detection_audit.unmatched_detection_symbols.includes('RuleNew'))
   assert.ok(!receipt.detection_audit.unmatched_detection_symbols.includes('RuleIfCond'))
   assert.match(receipt.verification_scope, /actionlint detection source, tests, patterns, and fixtures/)
@@ -571,7 +571,7 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
 })
 
 test('zizmor setup and check enforce the pinned sparse shallow detached checkout without gitlinks', async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'jactionlint-zizmor-manager-test-'))
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'arbitre-zizmor-manager-test-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const remote = path.join(temp, 'remote.git')
   const source = path.join(temp, 'source')
@@ -605,14 +605,14 @@ test('zizmor setup and check enforce the pinned sparse shallow detached checkout
   await writeFile(path.join(root, '.gitmodules'), gitmodules)
   await writeFile(path.join(root, '.config/repo/lockstep.json'), manifest)
   await writeFile(path.join(root, 'mise.toml'), '[tools]\nzizmor = "1.0.0"\n')
-  await writeFile(path.join(root, 'scripts/zizmor-diff/mapping.json'), '{"zizmor":"1.0.0","audits":{"old-audit":{"jactionlint":[{"rule":"existing-rule"}]}}}\n')
+  await writeFile(path.join(root, 'scripts/zizmor-diff/mapping.json'), '{"zizmor":"1.0.0","audits":{"old-audit":{"arbitre":[{"rule":"existing-rule"}]}}}\n')
   await writeFile(path.join(root, 'scripts/upstream/main.mjs'), await readFile(manager, 'utf8'))
   await writeFile(path.join(root, 'scripts/upstream/feature-review.mjs'), await readFile(new URL('./feature-review.mjs', import.meta.url), 'utf8'))
   const env = {
     ...process.env,
-    JACTIONLINT_UPSTREAM_TEST_ROOT: root,
-    JACTIONLINT_UPSTREAM_TEST_REPO: 'zizmor',
-    JACTIONLINT_UPSTREAM_TEST_URL: url,
+    ARBITRE_UPSTREAM_TEST_ROOT: root,
+    ARBITRE_UPSTREAM_TEST_REPO: 'zizmor',
+    ARBITRE_UPSTREAM_TEST_URL: url,
   }
   const run = (...args) => spawnSync(process.execPath, [manager, 'zizmor', ...args], { cwd: root, env, encoding: 'utf8' })
   const runAsync = (...args) => new Promise((resolve, reject) => {
@@ -668,7 +668,7 @@ test('zizmor setup and check enforce the pinned sparse shallow detached checkout
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
-  env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${server.address().port}/archive`
+  env.ARBITRE_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${server.address().port}/archive`
   const update = await runAsync('update')
   assert.equal(update.status, 0, update.stderr)
   const report = JSON.parse(update.stdout).verification
@@ -697,14 +697,14 @@ test('zizmor setup and check enforce the pinned sparse shallow detached checkout
   })
   await new Promise(resolve => emptyInventoryServer.listen(0, '127.0.0.1', resolve))
   t.after(() => emptyInventoryServer.close())
-  env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${emptyInventoryServer.address().port}/archive`
+  env.ARBITRE_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${emptyInventoryServer.address().port}/archive`
   const emptyInventory = await runAsync('update')
   assert.notEqual(emptyInventory.status, 0)
   assert.match(emptyInventory.stderr, /audit extraction found 0 audits/)
 
   execFileSync('git', ['-C', source, 'tag', '-f', 'v1.0.2', candidateSha])
   execFileSync('git', ['-C', source, 'push', 'origin', '--force', 'refs/tags/v1.0.2'])
-  env.JACTIONLINT_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${server.address().port}/archive`
+  env.ARBITRE_UPSTREAM_TEST_ARCHIVE = `http://127.0.0.1:${server.address().port}/archive`
   const apply = await runAsync('update', '--apply', 'v1.0.2', candidateSha, '--accept-reviewed')
   assert.equal(apply.status, 0, apply.stderr)
   assert.equal(JSON.parse(await readFile(path.join(root, 'scripts/zizmor-diff/mapping.json'), 'utf8')).zizmor, '1.0.2')
@@ -717,7 +717,7 @@ test('zizmor setup and check enforce the pinned sparse shallow detached checkout
 })
 
 test('check rejects metadata that points at a different declared project', async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'jactionlint-production-pin-test-'))
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'arbitre-production-pin-test-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const remote = path.join(temp, 'remote.git')
   const source = path.join(temp, 'source')
@@ -755,9 +755,9 @@ test('check rejects metadata that points at a different declared project', async
   execFileSync('git', ['-C', checkout, 'checkout', '--force', '--detach', sha])
   execFileSync('git', ['-C', checkout, 'read-tree', '-mu', 'HEAD'])
 
-  const env = { ...process.env, JACTIONLINT_UPSTREAM_TEST_ROOT: root }
-  delete env.JACTIONLINT_UPSTREAM_TEST_REPO
-  delete env.JACTIONLINT_UPSTREAM_TEST_URL
+  const env = { ...process.env, ARBITRE_UPSTREAM_TEST_ROOT: root }
+  delete env.ARBITRE_UPSTREAM_TEST_REPO
+  delete env.ARBITRE_UPSTREAM_TEST_URL
   const run = () => spawnSync(process.execPath, [manager, 'actionlint', 'check'], { cwd: root, env, encoding: 'utf8' })
   const accepted = run()
   assert.equal(accepted.status, 0, accepted.stderr)
@@ -777,21 +777,21 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
       sparse: '/src/** /test/** /ShellCheck.cabal /LICENSE', tool: 'shellcheck',
       file: 'src/ShellCheck/Analytics.hs', before: 'module Analytics where\n',
       after: 'module Analytics where\nnewFooCheck = SC1234\n',
-      projectInputs: ['rule_shellcheck.go', 'rule_shellcheck_test.go'],
-      adapter: ['rule_shellcheck.go', 'rule_shellcheck_test.go'],
+      projectInputs: ['crates/arbitre-rules/src/rules/shellcheck.rs', 'crates/arbitre-rules/src/rules/shellcheck/tests.rs'],
+      adapter: ['crates/arbitre-rules/src/rules/shellcheck.rs', 'crates/arbitre-rules/src/rules/shellcheck/tests.rs'],
     },
     {
       name: 'pyflakes', url: 'https://github.com/PyCQA/pyflakes.git',
       sparse: '/pyflakes/** /setup.py /setup.cfg /LICENSE', tool: '"pipx:pyflakes"',
       file: 'pyflakes/messages.py', before: 'class OldIssue(Message):\n    pass\n',
       after: 'class OldIssue(Message):\n    pass\n\nclass NewIssue(Message):\n    pass\n',
-      projectInputs: ['rule_pyflakes.go', 'rule_pyflakes_test.go'],
-      adapter: ['rule_pyflakes.go', 'rule_pyflakes_test.go'],
+      projectInputs: ['crates/arbitre-rules/src/rules/pyflakes.rs', 'crates/arbitre-rules/src/rules/pyflakes/tests.rs'],
+      adapter: ['crates/arbitre-rules/src/rules/pyflakes.rs', 'crates/arbitre-rules/src/rules/pyflakes/tests.rs'],
     },
   ]
 
   for (const definition of definitions) {
-    const temp = await mkdtemp(path.join(os.tmpdir(), `jactionlint-${definition.name}-manager-test-`))
+    const temp = await mkdtemp(path.join(os.tmpdir(), `arbitre-${definition.name}-manager-test-`))
     t.after(() => rm(temp, { recursive: true, force: true }))
     const remote = path.join(temp, 'remote.git')
     const source = path.join(temp, 'source')
@@ -830,7 +830,10 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
     await mkdir(path.join(root, 'scripts/upstream'), { recursive: true })
     await writeFile(path.join(root, 'scripts/upstream/main.mjs'), await readFile(manager, 'utf8'))
     await writeFile(path.join(root, 'scripts/upstream/feature-review.mjs'), await readFile(new URL('./feature-review.mjs', import.meta.url), 'utf8'))
-    for (const file of definition.adapter) await writeFile(path.join(root, file), file.endsWith('_test.go') ? 'package jactionlint\n' : definition.name === 'shellcheck' ? 'package jactionlint\nconst shellRule = "SC1234"\n' : 'package jactionlint\n')
+    for (const file of definition.adapter) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true })
+      await writeFile(path.join(root, file), file.endsWith('/tests.rs') ? '#[test]\nfn t() {}\n' : definition.name === 'shellcheck' ? 'const SHELL_RULE: &str = "SC1234";\n' : '// pyflakes\n')
+    }
 
     const archive = Buffer.from(`${definition.name} candidate archive`)
     const server = createServer((request, response) => {
@@ -841,10 +844,10 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
     t.after(() => server.close())
     const env = {
       ...process.env,
-      JACTIONLINT_UPSTREAM_TEST_ROOT: root,
-      JACTIONLINT_UPSTREAM_TEST_REPO: definition.name,
-      JACTIONLINT_UPSTREAM_TEST_URL: url,
-      JACTIONLINT_UPSTREAM_TEST_ARCHIVE: `http://127.0.0.1:${server.address().port}/archive`,
+      ARBITRE_UPSTREAM_TEST_ROOT: root,
+      ARBITRE_UPSTREAM_TEST_REPO: definition.name,
+      ARBITRE_UPSTREAM_TEST_URL: url,
+      ARBITRE_UPSTREAM_TEST_ARCHIVE: `http://127.0.0.1:${server.address().port}/archive`,
     }
     const run = (...args) => spawnSync(process.execPath, [manager, definition.name, ...args], { cwd: root, env, encoding: 'utf8' })
     const runAsync = (...args) => new Promise((resolve, reject) => {
@@ -862,8 +865,8 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
     const receipt = JSON.parse(plan.stdout).verification
     assert.equal(receipt.checks.at(-1).status, 'review-required')
     assert.equal(receipt.detection_audit.changed_detection_sources[0], definition.file)
-    if (definition.name === 'shellcheck') assert.deepEqual(receipt.detection_audit.local_review_files, ['rule_shellcheck.go', 'rule_shellcheck_test.go'])
-    else assert.deepEqual(receipt.detection_audit.local_review_files, ['rule_pyflakes.go', 'rule_pyflakes_test.go'])
+    if (definition.name === 'shellcheck') assert.deepEqual(receipt.detection_audit.local_review_files, ['crates/arbitre-rules/src/rules/shellcheck.rs', 'crates/arbitre-rules/src/rules/shellcheck/tests.rs'])
+    else assert.deepEqual(receipt.detection_audit.local_review_files, ['crates/arbitre-rules/src/rules/pyflakes.rs', 'crates/arbitre-rules/src/rules/pyflakes/tests.rs'])
 
     const reviewOnly = await runAsync('update', '--apply-latest')
     assert.equal(reviewOnly.status, 0, reviewOnly.stderr)

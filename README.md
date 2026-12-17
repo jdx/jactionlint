@@ -1,53 +1,55 @@
 <div align="center">
 
-<a href="https://jactionlint.jdx.dev"><img src="https://jactionlint.jdx.dev/logo.svg" alt="" width="88" height="88"></a>
+<a href="https://arbitre.jdx.dev"><img src="https://arbitre.jdx.dev/logo.svg" alt="" width="88" height="88"></a>
 
-# jactionlint
+# arbitre
 
 **Lint, fix and run GitHub Actions workflows before you push.**
 
-[![CI status](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml/badge.svg)](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml)
-[![Latest release](https://img.shields.io/github/v/release/jdx/jactionlint?label=release&color=0f766e)](https://github.com/jdx/jactionlint/releases/latest)
-[![Go reference](https://pkg.go.dev/badge/github.com/jdx/jactionlint/v2.svg)](https://pkg.go.dev/github.com/jdx/jactionlint/v2)
+[![CI status](https://github.com/jdx/arbitre/actions/workflows/ci.yaml/badge.svg)](https://github.com/jdx/arbitre/actions/workflows/ci.yaml)
+[![Latest release](https://img.shields.io/github/v/release/jdx/arbitre?label=release&color=0f766e)](https://github.com/jdx/arbitre/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/arbitre?color=0f766e)](https://crates.io/crates/arbitre)
 
-[Documentation](https://jactionlint.jdx.dev) · [Playground](https://jactionlint.jdx.dev/playground) · [Rules](https://jactionlint.jdx.dev/rules) · [Changelog](https://github.com/jdx/jactionlint/blob/main/CHANGELOG.md)
+[Documentation](https://arbitre.jdx.dev) · [Playground](https://arbitre.jdx.dev/playground) · [Rules](https://arbitre.jdx.dev/rules) · [Changelog](https://github.com/jdx/arbitre/blob/main/CHANGELOG.md)
 
 </div>
 
-jactionlint is a linter and a local runner for GitHub Actions. It finds the bugs and the security holes in your workflows, composite actions and `dependabot.yml` and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and it updates the actions that your workflows use. One binary does the four things:
+> arbitre was called jactionlint before v3: [the migration guide](https://arbitre.jdx.dev/v3-migration#jactionlint-is-now-arbitre) lists the new names.
+
+arbitre is a linter and a local runner for GitHub Actions. It finds the bugs and the security holes in your workflows, composite actions and `dependabot.yml` and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and it updates the actions that your workflows use. One binary does the four things:
 
 | Command | What it does |
 | --- | --- |
-| `jactionlint` | **Check.** Reports the mistakes that make a run fail or misbehave, the patterns that let an outsider run code in your repository or steal its token, and the conventions that you want to enforce. |
-| `jactionlint --fix` | **Fix.** Repairs the findings that have a mechanical fix. `--diff` shows the change first. |
-| `jactionlint run` | **Run.** Runs the jobs of a workflow here, with the actions that the steps use. The operating system isolates every step, and no container engine runs unless the workflow asks for a container. |
-| `jactionlint update` | **Update.** Moves each action to the latest release that your cooldown and your tag filters allow, pinned to a commit if you like. |
+| `arbitre` | **Check.** Reports the mistakes that make a run fail or misbehave, the patterns that let an outsider run code in your repository or steal its token, and the conventions that you want to enforce. |
+| `arbitre --fix` | **Fix.** Repairs the findings that have a mechanical fix. `--diff` shows the change first. |
+| `arbitre run` | **Run.** Runs the jobs of a workflow here, with the actions that the steps use. The operating system isolates every step, and no container engine runs unless the workflow asks for a container. |
+| `arbitre update` | **Update.** Moves each action to the latest release that your cooldown and your tag filters allow, pinned to a commit if you like. |
 
-jactionlint started as a fork of [actionlint](https://github.com/rhysd/actionlint) and covers its checks, and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor). Try the checks without installing anything in the [playground](https://jactionlint.jdx.dev/playground), which runs jactionlint in your browser.
+arbitre started as a fork of [actionlint](https://github.com/rhysd/actionlint) and covers its checks, and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor). Try the checks without installing anything in the [playground](https://arbitre.jdx.dev/playground), which runs arbitre in your browser.
 
 <a id="quick-start"></a>
 ## Quick start
 
-Install jactionlint with [mise](https://mise.jdx.dev) and run it at the root of a repository:
+Install arbitre with [mise](https://mise.jdx.dev) and run it at the root of a repository:
 
 ```sh
-mise use -g jactionlint
-jactionlint              # check the workflows
-jactionlint --diff       # preview the fixes
-jactionlint run --list   # the jobs that a local run would start
+mise use -g arbitre
+arbitre              # check the workflows
+arbitre --diff       # preview the fixes
+arbitre run --list   # the jobs that a local run would start
 ```
 
-With no arguments, jactionlint checks the workflows, composite actions, `dependabot.yml` and Actions lock file of the repository. Pass file names to check only those, or `-` to read standard input. It exits with status 1 when a finding of level `error` is left.
+With no arguments, arbitre checks the workflows, composite actions, `dependabot.yml` and Actions lock file of the repository. Pass file names to check only those, or `-` to read standard input. It exits with status 1 when a finding of level `error` is left.
 
 Other ways to install it:
 
-- **Homebrew:** `brew tap jdx/jactionlint https://github.com/jdx/jactionlint`, then `brew install --cask jdx/jactionlint/jactionlint`.
-- **PyPI:** `uvx jactionlint` runs it without installing it, and `pipx install jactionlint` or `uv tool install jactionlint` installs it.
-- **Docker:** the image `ghcr.io/jdx/jactionlint` also holds shellcheck and pyflakes. [Run the image](https://jactionlint.jdx.dev/ci#run-the-image) shows the command.
-- **Go:** `go install github.com/jdx/jactionlint/v2/cmd/jactionlint@latest`.
-- **Release archives:** download the archive for your platform from the [releases](https://github.com/jdx/jactionlint/releases) and [verify it](https://jactionlint.jdx.dev/install#verify-the-download).
+- **Homebrew:** `brew tap jdx/arbitre https://github.com/jdx/arbitre`, then `brew install --cask jdx/arbitre/arbitre`.
+- **PyPI:** `uvx arbitre` runs it without installing it, and `pipx install arbitre` or `uv tool install arbitre` installs it.
+- **Docker:** the image `ghcr.io/jdx/arbitre` also holds shellcheck and pyflakes. [Run the image](https://arbitre.jdx.dev/ci#run-the-image) shows the command.
+- **Cargo:** `cargo install arbitre` builds it from [crates.io](https://crates.io/crates/arbitre).
+- **Release archives:** download the archive for your platform from the [releases](https://github.com/jdx/arbitre/releases) and [verify it](https://arbitre.jdx.dev/install#verify-the-download).
 
-Packages named `actionlint`, as in Homebrew core, install the original project, not this fork. [Installation](https://jactionlint.jdx.dev/install) covers every method.
+Packages named `actionlint`, as in Homebrew core, install the original project, not this fork. [Installation](https://arbitre.jdx.dev/install) covers every method.
 
 <a id="example"></a>
 ## Check and fix workflows
@@ -58,7 +60,7 @@ The rules are in three groups:
 - **Security.** Script injection, excessive token permissions, dangerous triggers such as `pull_request_target`, cache poisoning, credentials left in the checkout and AI agent actions that outsiders can steer.
 - **Policy.** Actions used by a tag instead of a commit, and workflows without `permissions:`, a job timeout or a concurrency group.
 
-The checks use no network unless you ask. The [online checks](https://jactionlint.jdx.dev/online), which ask GitHub about archived repositories, impostor commits and published advisories, run only with `--online`.
+The checks use no network unless you ask. The [online checks](https://arbitre.jdx.dev/online), which ask GitHub about archived repositories, impostor commits and published advisories, run only with `--online`.
 
 This workflow has a typo in a trigger, untrusted input in a script and an undefined matrix property. It also uses an action by tag and sets no permissions, timeout or concurrency group. Save it as `test.yaml`:
 
@@ -76,7 +78,7 @@ jobs:
       - run: echo "${{ matrix.os }}"
 ```
 
-`jactionlint test.yaml` prints each finding with its position, a message, the line it points at and, in brackets, the ID of its rule:
+`arbitre test.yaml` prints each finding with its position, a message, the line it points at and, in brackets, the ID of its rule:
 
 <!-- demo:output -->
 ```
@@ -114,9 +116,9 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
    |                        ^~~~~~~~~
 ```
 
-`jactionlint --explain template-injection` prints what a rule checks, why it matters and how to fix it. With `--profile correctness`, jactionlint reports only `workflow-syntax`, `template-injection` and `undefined-property`. The other five findings come from the security and policy rules of the default profile, which applies when you configure nothing.
+`arbitre --explain template-injection` prints what a rule checks, why it matters and how to fix it. With `--profile correctness`, arbitre reports only `workflow-syntax`, `template-injection` and `undefined-property`. The other five findings come from the security and policy rules of the default profile, which applies when you configure nothing.
 
-`jactionlint --diff test.yaml` previews the safe fixes, and `jactionlint --fix test.yaml` applies them. Here they stop `actions/checkout` from persisting the token, give the token read-only permissions and pass the untrusted message through an environment variable:
+`arbitre --diff test.yaml` previews the safe fixes, and `arbitre --fix test.yaml` applies them. Here they stop `actions/checkout` from persisting the token, give the token read-only permissions and pass the untrusted message through an environment variable:
 
 <!-- demo:diff -->
 ```diff
@@ -145,7 +147,7 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
 
 ## Run a workflow locally
 
-`jactionlint run` runs the jobs of a workflow on your machine, so that you can debug a script, an expression, a matrix or the `needs:` wiring without a push. Take this workflow, `.github/workflows/ci.yml`, in a Node.js project:
+`arbitre run` runs the jobs of a workflow on your machine, so that you can debug a script, an expression, a matrix or the `needs:` wiring without a push. Take this workflow, `.github/workflows/ci.yml`, in a Node.js project:
 
 ```yaml
 name: CI
@@ -172,7 +174,7 @@ jobs:
       - run: npm test
 ```
 
-`jactionlint run ci` runs it. On Linux, the job for `ubuntu-latest` runs and the job for `macos-latest` is skipped, with the reason:
+`arbitre run ci` runs it. On Linux, the job for `ubuntu-latest` runs and the job for `macos-latest` is skipped, with the reason:
 
 ```text
 [job] test (ubuntu-latest)
@@ -180,7 +182,7 @@ jobs:
     actions/checkout is replaced by the workspace copy of your checkout (758275c0ee34); use --no-shim actions/checkout to run the real action
   [step 1] success
   [step 2] Run actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-    Found in cache @ ~/.cache/jactionlint/toolcache/linux-amd64/node/24.22.3/x64
+    Found in cache @ ~/.cache/arbitre/toolcache/linux-amd64/node/24.22.3/x64
     node: v24.22.3
     npm: 11.19.1
   [step 2] success
@@ -193,27 +195,27 @@ jobs:
   [post step 2] Post actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
   [post step 2] success
 [job] test (ubuntu-latest): success
-[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (arbitre run --explain runs-on-other-os))
 
 Summary
   success   test (ubuntu-latest)
-  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (arbitre run --explain runs-on-other-os))
 ```
 
 The output of the steps is shortened here. What happens in a run:
 
-- **Every step runs in a sandbox** that the operating system enforces: Landlock and seccomp on Linux, Seatbelt on macOS. A step works in a copy of your checkout with a throwaway home directory. It cannot read your real home directory, and your environment variables, such as your tokens, do not reach it. `jactionlint run --check-sandbox` tests what your machine can enforce.
+- **Every step runs in a sandbox** that the operating system enforces: Landlock and seccomp on Linux, Seatbelt on macOS. A step works in a copy of your checkout with a throwaway home directory. It cannot read your real home directory, and your environment variables, such as your tokens, do not reach it. `arbitre run --check-sandbox` tests what your machine can enforce.
 - **The actions are the real ones.** JavaScript, composite and Docker actions and reusable workflows run as they are. An action must be pinned to a commit SHA, because to run it is to run the code of someone else. `--trust-actions` lifts that rule.
 - **No container engine runs** unless the workflow asks for a container or you pass `--container`. There is no runner image to pull. The tools of a hosted runner are there only if your machine has them or a step installs them.
 - **A local cache service** answers `actions/cache` and the `setup-*` actions unmodified, so the second run restores what the first one saved.
 - **Secrets are yours to give.** No token is injected: `secrets.*` and `github.token` are empty until you pass `--secret`, and the output masks them.
-- **You can see the plan first.** `jactionlint run --list` prints the jobs and the matrix cells that would run, and `--dry-run` prints the commands with their expressions replaced.
+- **You can see the plan first.** `arbitre run --list` prints the jobs and the matrix cells that would run, and `--dry-run` prints the commands with their expressions replaced.
 
-A run answers the question "what does this do here", not "will this pass on GitHub". It lists everything that it skipped and why, and [Differences from GitHub](https://jactionlint.jdx.dev/run#differences-from-github) lists the rest. It runs on Linux and macOS. On Windows, use WSL2. See [Run workflows locally](https://jactionlint.jdx.dev/run).
+A run answers the question "what does this do here", not "will this pass on GitHub". It lists everything that it skipped and why, and [Differences from GitHub](https://arbitre.jdx.dev/run#differences-from-github) lists the rest. It runs on Linux and macOS. On Windows, use WSL2. See [Run workflows locally](https://arbitre.jdx.dev/run).
 
 ## Update actions
 
-`jactionlint update` reads the actions and reusable workflows that your workflows use and asks GitHub for the latest release of each that your policy allows. It lists the updates, `--diff` previews them and `--apply` writes them. For the workflow above, `jactionlint update --diff .github/workflows/ci.yml` prints:
+`arbitre update` reads the actions and reusable workflows that your workflows use and asks GitHub for the latest release of each that your policy allows. It lists the updates, `--diff` previews them and `--apply` writes them. For the workflow above, `arbitre update --diff .github/workflows/ci.yml` prints:
 
 ```diff
 --- a/.github/workflows/ci.yml
@@ -238,15 +240,15 @@ A run answers the question "what does this do here", not "will this pass on GitH
 - **`--check`** exits with status 1 when a reference has an update, for a hook or a CI job.
 - **A reference never moves to an older version**, whatever the policy says.
 
-`update` is separate from `--fix`, so a lint run never moves a version. See [Update actions](https://jactionlint.jdx.dev/update).
+`update` is separate from `--fix`, so a lint run never moves a version. See [Update actions](https://arbitre.jdx.dev/update).
 
 <a id="in-ci-with-mise"></a>
 ## Run it in CI
 
-The jactionlint action installs jactionlint, checks the repository and annotates the pull request with the findings. This workflow passes the default profile itself:
+The arbitre action installs arbitre, checks the repository and annotates the pull request with the findings. This workflow passes the default profile itself:
 
 ```yaml
-name: jactionlint
+name: arbitre
 on:
   push:
     branches: [main]
@@ -256,7 +258,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  jactionlint:
+  arbitre:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -265,67 +267,67 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: jdx/jactionlint@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
+      - uses: jdx/arbitre@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
 ```
 
-Set `advanced-security: true` under `with:` to upload the findings to code scanning instead, which needs `security-events: write`. [Run jactionlint in CI](https://jactionlint.jdx.dev/ci) also covers mise, which verifies the download, the Docker image and problem matchers. [Git hooks and editors](https://jactionlint.jdx.dev/hooks) covers hk and pre-commit.
+Set `advanced-security: true` under `with:` to upload the findings to code scanning instead, which needs `security-events: write`. [Run arbitre in CI](https://arbitre.jdx.dev/ci) also covers mise, which verifies the download, the Docker image and problem matchers. [Git hooks and editors](https://arbitre.jdx.dev/hooks) covers hk and pre-commit.
 
 <a id="choose-how-much-is-checked"></a>
 ## Adopt it on an existing repository
 
-The default profile can fail the first run on a repository that never followed it. Choose how much is checked with `--profile`, or with `profile:` in `.github/jactionlint.yaml`:
+The default profile can fail the first run on a repository that never followed it. Choose how much is checked with `--profile`, or with `profile:` in `.github/arbitre.yaml`:
 
 | Profile | What it checks |
 | --- | --- |
-| `correctness` | The checks of actionlint and the bug detectors of jactionlint. |
+| `correctness` | The checks of actionlint and the bug detectors of arbitre. |
 | `default` | `correctness`, plus the security and policy rules worth failing a build on. It applies when you configure nothing. |
 | `pedantic` | `default`, plus the noisier and opinionated rules. |
 
 Fix what the `correctness` profile reports first, because those findings are mistakes, not debt. Then record what the default profile still finds, and let the build fail only on new findings:
 
 ```sh
-jactionlint --profile correctness   # fix these first
-jactionlint --baseline-write        # record the findings that are left
-jactionlint --baseline              # fail only on new findings
+arbitre --profile correctness   # fix these first
+arbitre --baseline-write        # record the findings that are left
+arbitre --baseline              # fail only on new findings
 ```
 
-Silence a finding that you accept with a comment such as `# jactionlint ignore=unpinned-uses` on the line above it. `jactionlint --init-config` writes a config file to start from. See [Profiles](https://jactionlint.jdx.dev/config#profiles), [Adopt new checks with a baseline](https://jactionlint.jdx.dev/baseline) and [Ignore findings](https://jactionlint.jdx.dev/ignore).
+Silence a finding that you accept with a comment such as `# arbitre ignore=unpinned-uses` on the line above it. `arbitre --init-config` writes a config file to start from. See [Profiles](https://arbitre.jdx.dev/config#profiles), [Adopt new checks with a baseline](https://arbitre.jdx.dev/baseline) and [Ignore findings](https://arbitre.jdx.dev/ignore).
 
 ## Coming from actionlint or zizmor
 
-- **From actionlint.** jactionlint reads the config file of actionlint. `--profile correctness` keeps the checks that you have, and the default profile adds the security and policy rules when you are ready for them. [Coming from actionlint](https://jactionlint.jdx.dev/actionlint) lists the renamed options and the differences.
-- **From zizmor.** Each audit of zizmor 1.33.1 has a rule, under the same ID in every case but two, and `# zizmor: ignore[...]` comments keep working. [jactionlint and zizmor](https://jactionlint.jdx.dev/zizmor-parity) maps the audits, the personas and the settings of `zizmor.yml`.
+- **From actionlint.** arbitre reads the config file of actionlint. `--profile correctness` keeps the checks that you have, and the default profile adds the security and policy rules when you are ready for them. [Coming from actionlint](https://arbitre.jdx.dev/actionlint) lists the renamed options and the differences.
+- **From zizmor.** Each audit of zizmor 1.33.1 has a rule, under the same ID in every case but two, and `# zizmor: ignore[...]` comments keep working. [arbitre and zizmor](https://arbitre.jdx.dev/zizmor-parity) maps the audits, the personas and the settings of `zizmor.yml`.
 
 <a id="documents"></a>
 ## Documentation
 
-[jactionlint.jdx.dev](https://jactionlint.jdx.dev) has the full documentation, and the release archives hold the same pages. These are the ones to start with:
+[arbitre.jdx.dev](https://arbitre.jdx.dev) has the full documentation, and the release archives hold the same pages. These are the ones to start with:
 
-- [Installation](https://jactionlint.jdx.dev/install) and [Run jactionlint](https://jactionlint.jdx.dev/usage): install it, run it and read a finding.
-- [Checks](https://jactionlint.jdx.dev/checks) and [Rules](https://jactionlint.jdx.dev/rules): what each rule finds, with an example and the fix.
-- [Fix findings automatically](https://jactionlint.jdx.dev/fix): safe and unsafe fixes, and why a finding has none.
-- [Run workflows locally](https://jactionlint.jdx.dev/run): the sandbox, actions, containers, the cache and the differences from GitHub.
-- [Update actions](https://jactionlint.jdx.dev/update): how a release is chosen, pinning and the policy options.
-- [Configuration](https://jactionlint.jdx.dev/config): `.github/jactionlint.yaml`, profiles and rule levels.
-- [Go API](https://jactionlint.jdx.dev/api): use jactionlint from a Go program.
+- [Installation](https://arbitre.jdx.dev/install) and [Run arbitre](https://arbitre.jdx.dev/usage): install it, run it and read a finding.
+- [Checks](https://arbitre.jdx.dev/checks) and [Rules](https://arbitre.jdx.dev/rules): what each rule finds, with an example and the fix.
+- [Fix findings automatically](https://arbitre.jdx.dev/fix): safe and unsafe fixes, and why a finding has none.
+- [Run workflows locally](https://arbitre.jdx.dev/run): the sandbox, actions, containers, the cache and the differences from GitHub.
+- [Update actions](https://arbitre.jdx.dev/update): how a release is chosen, pinning and the policy options.
+- [Configuration](https://arbitre.jdx.dev/config): `.github/arbitre.yaml`, profiles and rule levels.
+- [Migrate from v2 to v3](https://arbitre.jdx.dev/v3-migration): v3 is a rewrite in Rust. What changes when you upgrade, and the `--format` templates in Tera.
 
-The site documents the `main` branch. `jactionlint --help` lists what your installed version supports.
+The site documents the `main` branch. `arbitre --help` lists what your installed version supports.
 
 <a id="bug-reporting"></a>
 ## Contributing
 
-To report a bug, a false positive or an idea for a check, [open an issue](https://github.com/jdx/jactionlint/issues/new) with a minimal workflow that shows it. [CONTRIBUTING.md](https://github.com/jdx/jactionlint/blob/main/CONTRIBUTING.md) explains how to build and test jactionlint and how to propose a change.
+To report a bug, a false positive or an idea for a check, [open an issue](https://github.com/jdx/arbitre/issues/new) with a minimal workflow that shows it. [CONTRIBUTING.md](https://github.com/jdx/arbitre/blob/main/CONTRIBUTING.md) explains how to build and test arbitre and how to propose a change.
 
 <a id="license"></a>
 ## License and acknowledgments
 
-jactionlint is distributed under the [MIT license](https://github.com/jdx/jactionlint/blob/main/LICENSE.txt). It is a fork of [actionlint](https://github.com/rhysd/actionlint) by [rhysd](https://github.com/rhysd), and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor). [NOTICE.md](https://github.com/jdx/jactionlint/blob/main/NOTICE.md) names every project that it builds on.
+arbitre is distributed under the [MIT license](https://github.com/jdx/arbitre/blob/main/LICENSE.txt). It is a fork of [actionlint](https://github.com/rhysd/actionlint) by [rhysd](https://github.com/rhysd), and its security rules follow the audits of [zizmor](https://github.com/zizmorcore/zizmor). [NOTICE.md](https://github.com/jdx/arbitre/blob/main/NOTICE.md) names every project that it builds on.
 
 ## Entire checkpoints
 
 This repository records [Entire](https://entire.io) checkpoints, which include
 agent session transcripts, and pushes them to the private
-`jdx/jactionlint-checkpoints` repository. Entire ignores that setting in a fork
+`jdx/arbitre-checkpoints` repository. Entire ignores that setting in a fork
 owned by another account and pushes checkpoints to the fork instead, which is
 public. If you work from a fork with Entire enabled, turn off session pushing
 before you push:

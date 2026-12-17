@@ -1,0 +1,8 @@
+# The build context of Dockerfile (BuildKit reads <Dockerfile>.dockerignore). The source build needs only the
+# workspace; the prebuilt one gets a directory of its own.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!linux_amd64/arbitre
+!linux_arm64/arbitre

@@ -2,6 +2,8 @@
 
 Upgrade a repository from jactionlint 1.x to v2: what breaks, the steps that fix it, the new option spellings and the features that v2 adds.
 
+> arbitre was called jactionlint before v3, and this page keeps the names of v2. After this upgrade, [Migrating to v3](./v3-migration.md#jactionlint-is-now-arbitre) covers the new name.
+
 jactionlint v2 reads the same workflow files. It selects rules by profile, gives every finding a rule ID and a level, and applies a stricter profile when you configure nothing, so a repository that was clean can fail after the upgrade. If you come from actionlint and not from jactionlint 1.x, read [Coming from actionlint](./actionlint.md) instead.
 
 <a id="what-changes-at-a-glance"></a>
@@ -66,7 +68,11 @@ jactionlint -profile=default
 ```
 
 ```
-jactionlint: unknown option -profile; did you mean --profile? (try --help)
+error: unexpected argument '-profile' found
+
+  tip: jactionlint spells long options with two dashes: '--profile'
+
+For more information, try '--help'.
 ```
 
 ### Before and after

@@ -2,17 +2,17 @@
 layout: page
 sidebar: false
 title: Lint, fix and run GitHub Actions workflows
-description: jactionlint checks GitHub Actions workflows, composite actions and dependabot.yml for bugs and security holes and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and updates the actions that the workflows use.
+description: arbitre checks GitHub Actions workflows, composite actions and dependabot.yml for bugs and security holes and fixes what it can. It also runs the jobs of a workflow on your machine, actions included, with every step in a sandbox, and updates the actions that the workflows use.
 ---
 
 <!--
-The page is drawn by theme/HomePage.vue, and the code blocks below fill its slots. TestDocsDemoIsCurrent
-(docs_demo_test.go) runs jactionlint on the demo:input block and compares its output with the demo:* blocks here and in
+The page is drawn by theme/HomePage.vue, and the code blocks below fill its slots. docs_demo_is_current
+(crates/arbitre/tests/repo_guards.rs) runs arbitre on the demo:input block and compares its output with the demo:* blocks here and in
 README.md, and home.data.ts reads the findings of demo:output to mark them in the workflow. The release workflow
-updates the pin of jdx/jactionlint in the CI workflow.
+updates the pin of jdx/arbitre in the CI workflow.
 
 No test runs the run and update blocks, because a run needs the sandbox and the network and an update needs GitHub.
-They are what `jactionlint run ci` and `jactionlint update --diff .github/workflows/ci.yml` printed for the workflow
+They are what `arbitre run ci` and `arbitre update --diff .github/workflows/ci.yml` printed for the workflow
 that README.md shows under "Run a workflow locally", with lines of the step output left out of the run. Regenerate
 both when the format of either command changes.
 -->
@@ -38,7 +38,7 @@ jobs:
 <template v-slot:output>
 
 <!-- demo:output -->
-```jactionlint-output
+```arbitre-output
 test.yaml:1:1: workflow has no "concurrency:", so every run of it executes at the same time even when a newer run supersedes the older ones. add a top-level "concurrency:" with a "group:" and "cancel-in-progress: true" [concurrency-limits]
   |
 1 | on:
@@ -104,13 +104,13 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
 </template>
 <template v-slot:run>
 
-```jactionlint-run
+```arbitre-run
 [job] test (ubuntu-latest)
   [step 1] Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
     actions/checkout is replaced by the workspace copy of your checkout (758275c0ee34); use --no-shim actions/checkout to run the real action
   [step 1] success
   [step 2] Run actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-    Found in cache @ ~/.cache/jactionlint/toolcache/linux-amd64/node/24.22.3/x64
+    Found in cache @ ~/.cache/arbitre/toolcache/linux-amd64/node/24.22.3/x64
     node: v24.22.3
     npm: 11.19.1
   [step 2] success
@@ -123,11 +123,11 @@ test.yaml:10:24: property "os" is not defined in object type {} [undefined-prope
   [post step 2] Post actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
   [post step 2] success
 [job] test (ubuntu-latest): success
-[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+[job] test (macos-latest): skipped (runs-on macos-latest needs macOS, this machine is Linux (arbitre run --explain runs-on-other-os))
 
 Summary
   success   test (ubuntu-latest)
-  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (jactionlint run --explain runs-on-other-os))
+  skipped   test (macos-latest)  (runs-on macos-latest needs macOS, this machine is Linux (arbitre run --explain runs-on-other-os))
 ```
 
 </template>
@@ -155,7 +155,7 @@ Summary
 <template v-slot:ci>
 
 ```yaml
-name: jactionlint
+name: arbitre
 on:
   push:
     branches: [main]
@@ -165,7 +165,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  jactionlint:
+  arbitre:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -174,7 +174,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: jdx/jactionlint@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
+      - uses: jdx/arbitre@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
 ```
 
 </template>

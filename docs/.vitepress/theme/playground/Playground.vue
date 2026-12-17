@@ -69,22 +69,12 @@ function onEditorChange(paste: boolean) {
   }
   window.clearTimeout(debounceId);
   if (paste) {
-    startLint(); // When pasting some code, apply jactionlint instantly
+    startLint(); // When pasting some code, apply arbitre instantly
     return;
   }
   // Mobile keyboards are slow, give them more time
   const delay = window.matchMedia("(pointer: coarse)").matches ? 1000 : 300;
   debounceId = window.setTimeout(startLint, delay);
-}
-
-function loadScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`Failed to load ${src}`));
-    document.head.appendChild(s);
-  });
 }
 
 async function checkUrl() {
@@ -179,17 +169,16 @@ onMounted(async () => {
   router.onBeforeRouteChange = onBeforeRouteChange;
 
   try {
-    if (typeof (window as any).Go === "undefined") {
-      await loadScript(withBase("/playground/wasm_exec.js"));
-    }
-    await loadLinter((window as any).Go, fetch(withBase("/playground/main.wasm")));
+    // The linter compiled from crates/arbitre-wasm, with its wasm-bindgen glue (`mise run docs:wasm`)
+    const glue = await import(/* @vite-ignore */ withBase("/playground/arbitre_wasm.js"));
+    await loadLinter(glue, fetch(withBase("/playground/arbitre_wasm_bg.wasm")));
     wasmReady = true;
     loading.value = false;
     startLint();
     if (initialError) errorMessage.value = initialError;
   } catch (e) {
     loading.value = false;
-    errorMessage.value = `Failed to load jactionlint WebAssembly: ${e instanceof Error ? e.message : String(e)}`;
+    errorMessage.value = `Failed to load arbitre WebAssembly: ${e instanceof Error ? e.message : String(e)}`;
   }
 });
 
@@ -217,10 +206,10 @@ onBeforeUnmount(() => {
         <a
           class="jal-version"
           rel="noopener"
-          :href="`https://github.com/jdx/jactionlint/releases/tag/v${version}`"
+          :href="`https://github.com/jdx/arbitre/releases/tag/v${version}`"
           >v{{ version }}</a
         >
-        <p>Run jactionlint in your browser. Nothing you type leaves the page.</p>
+        <p>Run arbitre in your browser. Nothing you type leaves the page.</p>
       </div>
       <div class="jal-controls">
         <button type="button" class="jal-button" @click="permalink">{{ permalinkLabel }}</button>

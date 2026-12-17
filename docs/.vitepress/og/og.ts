@@ -1,6 +1,6 @@
 // Generates og.png, the social card of the site (og:image and twitter:image in config.mts). Called from the VitePress
 // `buildEnd` hook, so the card follows each release without anyone redrawing it: the version comes from version.ts
-// (release-please bumps it) and the bars count the rules of docs/rules.md by group at this release and at the two
+// (the version bump commit after a release updates it) and the bars count the rules of docs/rules.md by group at this release and at the two
 // minor releases before it, read from their git tags.
 //
 // The card is an SVG rendered with resvg and the fonts next to this file, so the build needs no browser. Without git
@@ -169,7 +169,7 @@ export function cardSvg(releases: Release[], measure = textWidth): string {
   out.push(logo);
 
   out.push(
-    `<text x="${left - 4}" y="${baseline}" ${SG} font-size="96" font-weight="700" letter-spacing="-3" fill="#ecfdf5">jactionlint <tspan fill="#34d399">${current.label}</tspan></text>`,
+    `<text x="${left - 4}" y="${baseline}" ${SG} font-size="96" font-weight="700" letter-spacing="-3" fill="#ecfdf5">arbitre <tspan fill="#34d399">${current.label}</tspan></text>`,
     `<text x="${left}" y="${baseline + 62}" ${SG} font-size="40" font-weight="500" fill="#6ee7b7">${tagline}</text>`,
   );
 
@@ -211,7 +211,7 @@ export function cardSvg(releases: Release[], measure = textWidth): string {
   });
 
   out.push(
-    `<text x="90" y="580" ${JB} font-size="26" font-weight="500" fill="#7c8f8a">jactionlint.jdx.dev</text>`,
+    `<text x="90" y="580" ${JB} font-size="26" font-weight="500" fill="#7c8f8a">arbitre.jdx.dev</text>`,
   );
 
   // The legend, right-aligned: a swatch, 8px, the name, 22px to the next one.
