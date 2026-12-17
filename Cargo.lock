@@ -204,6 +204,7 @@ dependencies = [
  "jactionlint-expr",
  "jactionlint-shell",
  "jactionlint-workflow",
+ "jactionlint-yaml",
  "regex",
 ]
 

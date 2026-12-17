@@ -17,4 +17,5 @@ jactionlint-data.workspace = true
 jactionlint-expr.workspace = true
 jactionlint-shell.workspace = true
 jactionlint-workflow.workspace = true
+jactionlint-yaml.workspace = true
 regex.workspace = true

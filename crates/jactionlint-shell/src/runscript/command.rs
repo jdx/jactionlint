@@ -112,6 +112,16 @@ fn in_cluster(f: &str, n: &str) -> bool {
 }
 
 impl Command {
+    /// A command that another program starts with these words, not the script: the program of `find -exec`. Its
+    /// name, wrappers, tool, arguments and installation are resolved as for a command of the script; the fields that
+    /// describe its place in the script keep their defaults. Not in v2.
+    pub fn from_words(words: Vec<Arc<Word>>, loc: Loc) -> Command {
+        let mut c = Command { loc, words, ..Default::default() };
+        resolve(&mut c);
+        c.install = super::install::install_of(&c).map(Box::new);
+        c
+    }
+
     /// HasFlag: whether the command has any of the flags, given with their dashes (`-y`, `--yes`). Single letter
     /// options are also found in clusters (`-yq` has `-y`).
     pub fn has_flag(&self, names: &[&str]) -> bool {

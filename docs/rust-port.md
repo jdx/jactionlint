@@ -134,6 +134,147 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
+- **`find -exec` and inline `awk` and `sed` run code.** For `untrusted-checkout` and `untrusted-artifact`, `find`
+  with `-exec`, `-execdir`, `-ok` or `-okdir` and a program that may run code (`find pr -name '*.sh' -exec sh {} \;`,
+  `-exec env sh {} \;`, `-exec sed -f script.sed {} \;`) runs the code it finds. The program is read like a command
+  of the script, wrappers and options included. With a checkout or a download in a subdirectory, `find` also counts
+  when it looks above it (`find . -exec sh {} \;` reaches the scripts of `pr/`, unless `-maxdepth` stops it), and not
+  when the files it finds are only data of a script from elsewhere (`-exec python3 base/check.py {} \;`). Where it
+  looks from follows the `cd`, `pushd` and `popd` before it (`cd base && find . -exec sh {} \;` does not reach `pr/`)
+  and `$GITHUB_WORKSPACE` in braces. A move that may not happen keeps the directory before it as a place the later
+  commands may run in: one in a branch, a subshell or after `&&`, and one whose failure the script handles (`cd base
+  || true`, `cd base && make`, `if cd base; then`), unless the handler leaves the script (`cd base || exit 1`); the
+  handler after `||` runs in the directory before the move (`cd base || find . -exec sh {} \;` reaches `pr/`). Past
+  64 directories that a command may run in, it may run in any directory of the workspace. After
+  a `pushd` or `popd` that may not happen, a later `popd` may return to any place the stack may hold. The rule does
+  not follow the branches of the script, so a `pushd` and a `popd` in the same branch count as two moves that may not
+  happen. An inline `awk` program that starts commands (`system(...)`, `cmd | getline`, `print | cmd`, `|&`) runs
+  code too, and so does an inline `sed` program with GNU sed's `e` command or the `e` flag of `s` (`sed -n '1e sh
+  ./run.sh' input.txt`, not with `--sandbox`). With a checkout or a download in a subdirectory, the command that such
+  a program starts, as far as the program writes it (on several lines too, where awk goes on with the next line), is
+  read like a script of its own that starts where the command runs (`system("sh pr/run.sh")`, `system("cd pr &&
+  ./run.sh")`). v2 counts neither `find` nor an inline `awk` or `sed` program as running code, so it missed the
+  checkout or the artifact that such a step runs.
+- **A `cd` out of a checkout.** For `untrusted-checkout` and `untrusted-artifact`, the commands after a `cd` or
+  `pushd` into the directory of a checkout or a download run in it while it is one of the places they may run in (see
+  the previous item): a `cd ..` or a `popd` out of it ends that, and `cd pr` from `base/` goes to `base/pr`. After a
+  move to a directory that is not known (`cd "$DIR"`), the commands run in it once a move named it, as in v2. This
+  holds for the commands whose output `untrusted-artifact` sees written to `$GITHUB_ENV`, `$GITHUB_PATH` or
+  `$GITHUB_OUTPUT` too (`cat README` after `cd ..` reads no file of the artifact). A path is also read from the
+  directories the command may run in, besides the root of the workspace: after `cd base` or with `working-directory:
+  base`, `bash ../pr/run.sh` runs a file of `pr/`. v2 keeps every command after a `cd` that names the directory in
+  it, so it reported a command that ran elsewhere after the script had left the directory, and reads a path from the
+  root of the workspace only, so it missed `../pr/run.sh` run from `base/`.
+- **The default working directory.** For `untrusted-checkout` and `untrusted-artifact`, a run step without
+  `working-directory` runs in the one of `defaults.run` of its job, or else of the workflow: `make` under `defaults:
+  run: working-directory: pr` runs the code of a checkout in `pr/`, and so does a `git checkout` there put the code.
+  v2 reads the `working-directory` of the step only, so it missed the code that such a step runs.
+- **An action that runs the directory of a checkout.** For `untrusted-checkout`, an action that runs what is in the
+  workspace (a build, a linter, an installer) runs the code of a checkout in a subdirectory when the input that says
+  where it works names that directory: `context` or `file` of docker/build-push-action (`context: ./pr`),
+  `working-directory`, `workdir`, `path`, `package-dir` or `build-root-directory` of the others that have one. A
+  `file` of docker/build-push-action below `${{ github.workspace }}` runs a Dockerfile of the workspace with the
+  default git context too, as buildx reads a Dockerfile given by an absolute path from the runner. v2 counts such an
+  action only after a checkout at the root of the workspace, and docker/build-push-action only with a `context`, so it
+  missed `context: ./pr` and `file: ${{ github.workspace }}/pr/Dockerfile`.
+- **A guard on the event of the triggering run reads the whole condition.** For `untrusted-checkout` and
+  `untrusted-artifact`, a condition that reads `github.event.workflow_run.event` is a guard when the whole condition
+  keeps out the events of pull requests: `!(event == 'push')` and `event == 'push' || other` let them through, `event
+  == 'push' && other` does not. A comparison with a value that is not a literal, another use of the event and `event
+  != 'pull_request'` are guards, as in v2. v2 reads only the comparison the event is in, so a negation or an `||`
+  around it hid the use of the artifact.
+- **An artifact in the root of the workspace.** For `untrusted-artifact`, one artifact downloaded by name without a
+  directory (`actions/download-artifact` with `name:` and no `path:`, the same for dawidd6's unless `name_is_regexp`,
+  aochmann's and blablacar's, `gh run download <id> -n <name>` without `-D`), and the artifacts that
+  `actions/download-artifact` merges with `merge-multiple: true` without `path:`, land in the root of the workspace, over
+  the files there, so a later command anywhere in the workspace that runs code, extracts an archive or reads a file
+  into `$GITHUB_ENV` uses it (`bash run.sh`, `npm ci`, a local action, `cat pr_number.txt`), until a checkout at the
+  root without `clean: false` cleans the workspace. That checkout may fail before it cleans, so it does not count with
+  `continue-on-error`, and a later step that runs after a failure (`if: always()`) may still use the artifact. v2 takes the name of the artifact for its directory, so it missed
+  `cat pr_number.txt` after a download of `pr` and reported only `pr/...`.
+- **Printed text is no check.** For `untrusted-artifact`, a step validates the data only where its script makes the
+  check: the text of a check in a comment (`# grep -E ...`) or in the words of `echo`, `printf`, `:` or `true`
+  (`echo 'grep -E'`) is none. v2 takes any match in the text of the script, so such a step hid the use of the
+  artifact after it.
+- **A use in the step of the download or of a check.** For `untrusted-artifact`, the commands after `gh run download` in
+  the same script use the artifact as a later step would (`gh run download ... -D payload; bash payload/run.sh`), unless
+  a check of that script before them holds them back; and a step that validates uses the artifact in the commands that
+  none of its checks holds back (`bash payload/run.sh; test "$VALUE" -eq 123`), which still makes it a check for the
+  steps after it. A check holds a later command back when one of its outcomes ends the script or skips the command
+  (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command is in the same
+  statement after it (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), or after the call of the function the check
+  is in (`check && cmd`, not `cmd; check`, nor a command of the function after a check that lets it go on; a command of
+  the function only when the check holds it back at every call of the function, not `check || true; check`), and only a
+  command that does not run either when a part of the script that holds the check does not (`if [ -f pr/sums ]; then
+  sha256sum -c pr/sums; cmd; fi`, not a `cmd` after the `fi`), not when the script goes on after either outcome (`grep
+  -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and not for a command in a
+  later stage of the pipeline of the check, which runs beside it whatever its outcome (`grep -Eq ... f | bash
+  payload/run.sh`; the output of that pipeline is still what the check lets through, `grep -E ... f | head -n 1 >>
+  "$GITHUB_ENV"`, but not what such a stage reads on its own, `grep -qE ... f | cat f >> "$GITHUB_OUTPUT"` or `cat <
+  f`). v2 looks only at the steps after the download, and skips a step that validates, so it missed both.
+- **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
+  only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
+  the download or of the use: the same expression, string literals included, that reads only what stays the same for the
+  whole job, not `env`, `steps`, `job`, `hashFiles()` or the properties of `github` that belong to the step:
+  `github.action*` and the paths of the files the runner creates for each step, `github.env`, `github.path`,
+  `github.output`, `github.state` and `github.step_summary`) and stops the job when it fails (no `continue-on-error`),
+  and the use is not one that may run after a failure (`always()`, `failure()` or `cancelled()` in its `if:`, or
+  `success()` that is negated, compared or beside `||`, like `!success()`). A check in a `parallel:` group runs beside
+  the other steps of the group, so it holds back only the steps after the group, and it is no check of a download in the
+  same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
+  that is not tested under `set -e` (which GitHub's `bash` and `sh` set, and a shell of the step's own like `bash {0}`
+  or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
+  `pipefail` (which `shell: bash` sets, and a step without `shell:`, which GitHub runs as `bash -e {0}`, does not), and
+  not in a substitution whose status is lost (`echo "$(grep ...)"`); `set -e` and `pipefail` are taken with every state
+  that the `set` commands before the check may leave (up to `--` or their first operand: `set -- -e` sets the positional
+  parameters), so a `set +e` in a branch that may run (`if [ -f x ]; then set +e; fi`) or in a function counts, and so
+  does one that the function of the check runs at its call before the check (`audit() { set +e; sha256sum -c pr/sums; :;
+  }`); one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... && echo ok`, not
+  `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then
+  ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`|| exit 1`, `if ! ...; then
+  exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which outcome of a pattern is the
+  bad data), not because an `exit 1` is elsewhere in the script; an `exit` without a status leaves with the status of
+  the command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit` does not. A check in a function runs
+  at each call of the function after its declaration, and the call ends as the body does (`check || exit 1`, a `return
+  1` in the body is the status of the call); a check in a function that is not called is none; one in a function with
+  more ways to be called than the rule follows (64, or 8 functions deep) does not stop the step, and holds back no
+  command of a function. A check, or the call of its function, in a part of the script that may not run (a branch of an
+  `if` or a `case`, the right of `&&` or `||`, the body of a loop) stops the step only when the step also fails when
+  that part does not run (`if [ -f sums ]; then sha256sum -c sums; else exit 1; fi`, or `cd pr && sha256sum -c sums` at
+  the end of the script, not `if false; then check; fi`). A download step that validates (`gh run download ...` and a
+  check after it in the same script) is such a check for the steps after it; a check before the download looked at what
+  was there before, and is none. v2 takes any step that validates for a check, and skips a download step that validates,
+  so a skipped check (`if: false`), one beside the use or the download, or one that swallows its failure hid the use of
+  the artifact after it.
+- **Workflows with the same name.** For `untrusted-checkout` and `untrusted-artifact`, a `workflow_run` that waits
+  for a name waits for every workflow of the project with that name, so the name counts as started only by trusted
+  events (or only by pull requests) when each of them is. v2 keeps the facts of the last file
+  in the order of the directory, so a workflow named like a `pull_request` workflow and sorted after it hid the
+  `workflow_run` workflows that wait for that name.
+- **A permission check that exits with success is no gate.** For `untrusted-checkout`, an `actions/github-script`
+  step that checks the permission of the user is a gate when it throws, calls `setFailed` or calls `process.exit`
+  with a status that may not be 0. v2 takes any `process.exit` for a failure, so `process.exit(0)`, which lets the
+  job go on, hid the checkout after it.
+- **A permission check in a comment is no gate.** For `untrusted-checkout`, the script of an `actions/github-script`
+  step is read without its JavaScript comments for the call that checks the permission and for the failure, so a
+  check that was commented out (`// const { data } = await github.rest.repos.getCollaboratorPermissionLevel(...)`)
+  does not make the step a gate. v2 reads the comments too, so such a script hid the checkout after it.
+- **A failed check in a local action does not stop a caller that continues on error.** For `untrusted-checkout`, a
+  permission check that fails in a local composite action stops the job, so what the action checked out before or
+  beside the check runs only in the steps of the caller that run after a failure. When the step that calls the
+  action has `continue-on-error` that is true, or an expression that may be, the later steps of the caller run
+  whoever started the job, and the checkout is reported as one that no check holds back. v2 does not look at the
+  calling step, so `continue-on-error: true` on it hid the checkout of the action.
+- **A check in the background must be waited for.** For `untrusted-artifact` and `untrusted-checkout`, a check with
+  `background: true` (or a `background:` expression) runs while the job goes on with the next steps, so it holds
+  back only the steps after a `wait-all`, or a `wait` that names its ID, that comes after it, and not when a `cancel`
+  that may stop it comes before that wait. A wait that may be skipped waits for nothing: one with an `if:` other than
+  `success()`, `always()`, `!cancelled()` or `true` (`if: ${{ false }}`) does not count. This holds for a check of an artifact, a permission check in the job, one
+  in a job that the job needs (where a check that is never waited for may still run when that job ends), and one in a
+  local composite action (which fails the step that calls it only when the action waits for it). A download of an
+  artifact in the background may still write its files while the next steps run: a check counts only when it starts
+  after a wait for the download, and a checkout at the root cleans the files of the artifact away only when it does.
+  v2 does not look at `background:`, so a background check hid the use of the artifact or the checkout after it.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
@@ -507,7 +648,7 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 | actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12) |
 | scripts (6,738) | `rust/s06-rules-scripts` | `rule_pipeline_without_pipefail`(`_status`), `rule_shell_syntax`, `rule_shell_name`, `rule_multiline_plain_run`, `rule_macos_gnu_flags`, `rule_environment_file_redirect`, `rule_deprecated_commands`, `rule_insecure_commands`, `rule_run_policy`, `rule_gh_without_token`, `rule_insecure_url_scheme`, `rule_insecure_ssh_keyscan`, `rule_unverified_download`, `rule_download_util`, `rule_unlocked_install`(`_cooldown`, `_scripts`), `rule_unpinned_tools`, `rule_adhoc_packages` | `macos_script_aware.go`, `repo_files.go` | the fix of environment-file-redirect (11) |
 | taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go` | nothing |
-| untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | the environment gates (12: offline there are none); `LocalActionsCache.siblings` (below) |
+| untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). Waits: the lookup of the environment gates (12: offline there are none, so an environment is a gate, as in v2 without `JACTIONLINT_ONLINE`; the fixtures `err/environment_gate_*_online` stay gaps until then); `LocalActionsCache.siblings` (below) |
 | triggers (5,363) | `rust/s06-rules-triggers` | `rule_concurrency_cancels_prs`, `rule_concurrency_cancels_release`, `rule_concurrency_deadlock`, `rule_concurrency_limits`, `rule_release_commands`, `rule_gate_job_skipped_on_failure`, `rule_unused_job_output`, `rule_unused_needs`, `rule_unused_workflow_input`, `rule_unused_workflow_secret`, `rule_duplicate_triggers`, `rule_event_name_never_received`, `rule_cache_poisoning`(`_credentials`), `rule_checkout_static_credentials`, `rule_github_app`, `rule_bot_conditions`, `rule_unsound_contains`, `rule_unsound_prefix_match` | the scenarios of `cache_gate.go` (the evaluator is `support::gate`); the `calleeGroups` of `Workflow` (a TODO in `ast.rs`) | the fix of concurrency-limits (`srcDoc`, 11) |
 | workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | `glob.go`, `required_checks.go`; `checkSourceRules` and `finishRequiredChecksRun` of the linter (the `TODO(step 8)` comments) | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
 | permissions (3,028) | `rust/s06-rules-permissions` | `rule_permissions`, `rule_require_permissions`, `rule_insufficient_permissions`, `rule_excessive_permissions`, `rule_undocumented_permissions`, `rule_workflow_call`, `rule_secrets_inherit`, `rule_secrets_outside_env`, `rule_workflow_secret_scope`, `rule_overprovisioned_secrets` | `action_permissions.go`; `reusable_workflow.go` (below) | the fix of require-permissions and `fix_permissions_table.go` (11); the remote workflows of `rule_workflow_call` (12) |
@@ -561,6 +702,18 @@ jactionlint-config and are created by the linter for each project. The actions f
 and the permissions family `LocalReusableWorkflowCache`, each into `RuleEnv` (`localActions`,
 `localReusableWorkflows`) in a first commit of its own; the families that use a cache port the checks which need it
 after that commit lands, and the expression family comes after both.
+
+**The untrusted family** reads the workflows of the repository (`siblingWorkflows`: the names and events of the
+workflows that a `workflow_run` waits for, the calls of local reusable workflows and actions) once per file and
+rule, lazily, in `rules::untrusted::siblings`, as v2 does when `LocalActionsCache.siblings` is nil. The findings are
+the same; when the actions family ports `LocalActionsCache`, the rules take the shared reading from `RuleEnv`. The
+Go unit tests of the family need the whole linter (a repository with callers), so they are in
+`crates/jactionlint/tests/untrusted.rs` as data: `untrusted_cases.jsonl` has each lint call of the Go tests with the
+findings that v2 gave, which the port must give in full, message and position, not only the lines that the Go tests
+check. `TestRustUntrustedCases` (rust_untrusted_cases_test.go) runs those Go tests with hooks in their lint helpers
+and fails when the file is not what they give; `JACTIONLINT_UPDATE_RUST_UNTRUSTED=1 go test -run
+TestRustUntrustedCases .` writes it again after a change of the rules or of their tests. untrusted-checkout judges every job in `visit_workflow_pre`, where it can hold the workflow (v2 keeps it in
+the rule between `VisitWorkflowPre` and `VisitJobPre`).
 
 **For a family:**
 

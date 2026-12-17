@@ -228,6 +228,7 @@ func TestUntrustedCheckoutCallers(t *testing.T) {
 			root := writeProject(t, files)
 			l := newActionLinter(t, root, io.Discard, LinterOptions{}, "rules:\n  untrusted-checkout: error\n")
 			errs, err := l.LintFiles([]string{filepath.Join(root, target)}, nil)
+			recordUntrustedFiles(t, root, "rules:\n  untrusted-checkout: error\n", filepath.Join(root, target), errs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,6 +333,7 @@ func TestUntrustedCheckoutCallersGuard(t *testing.T) {
 				}
 				l := newActionLinter(t, root, io.Discard, LinterOptions{}, cfg)
 				errs, err := l.LintFiles([]string{filepath.Join(root, ".github", "workflows", "build.yml")}, nil)
+				recordUntrustedFiles(t, root, cfg, filepath.Join(root, ".github", "workflows", "build.yml"), errs)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -402,6 +404,7 @@ func TestUntrustedCheckoutCallersToctou(t *testing.T) {
 			root := writeProject(t, files)
 			l := newActionLinter(t, root, io.Discard, LinterOptions{}, "rules:\n  untrusted-checkout: error\n")
 			errs, err := l.LintFiles([]string{filepath.Join(root, ".github", "actions", "build", "action.yml")}, nil)
+			recordUntrustedFiles(t, root, "rules:\n  untrusted-checkout: error\n", filepath.Join(root, ".github", "actions", "build", "action.yml"), errs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -440,6 +443,7 @@ func TestUntrustedCheckoutCallersToctouCommand(t *testing.T) {
 			root := writeProject(t, files)
 			l := newActionLinter(t, root, io.Discard, LinterOptions{}, "rules:\n  untrusted-checkout: error\n")
 			errs, err := l.LintFiles([]string{filepath.Join(root, ".github", "workflows", "build.yml")}, nil)
+			recordUntrustedFiles(t, root, "rules:\n  untrusted-checkout: error\n", filepath.Join(root, ".github", "workflows", "build.yml"), errs)
 			if err != nil {
 				t.Fatal(err)
 			}

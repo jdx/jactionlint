@@ -17,6 +17,7 @@ func lintFileWithConfig(t *testing.T, cfg *Config, path, src string) []*Error {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordUntrustedNoProject(t, cfg, path, src, errs)
 	return errs
 }
 
