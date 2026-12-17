@@ -532,13 +532,14 @@ impl Engine {
             return skip("the matrix has no combinations");
         }
 
-        let strategy = pj.job.strategy.as_ref();
-        let fail_fast =
-            strategy.and_then(|s| s.fail_fast.as_ref()).filter(|f| f.expression.is_none()).is_none_or(|f| f.value);
-        let max_parallel = strategy
-            .and_then(|s| s.max_parallel.as_ref())
-            .filter(|m| m.expression.is_none() && m.value > 0)
-            .map_or(cells.len(), |m| m.value as usize);
+        let (fail_fast, max_parallel) = match strategy_limits(pj.job.strategy.as_ref(), &env, cells.len()) {
+            Ok(l) => l,
+            Err(err) => {
+                self.pr.note(0, &format!("error: job {}: {err}", pj.id));
+                self.add_summary(&pj.id, "failure", &err);
+                return JobResult::new("failure");
+            }
+        };
 
         // With --parallel the cells of a job run at once, up to max-parallel and to the free slots; a failed cell
         // cancels the ones that still run when fail-fast is on.
@@ -737,6 +738,52 @@ fn skip_reason(all_ok: bool, ctx: &Context) -> &'static str {
     }
 }
 
+/// The `fail-fast` and `max-parallel` of a job's strategy, with the expressions among them evaluated in the job's
+/// environment: true and the number of cells when the job sets none. A value of the wrong type is an error, as on
+/// GitHub, which fails the job.
+fn strategy_limits(
+    strategy: Option<&jactionlint_workflow::ast::Strategy>,
+    env: &Env,
+    cells: usize,
+) -> Result<(bool, usize), String> {
+    let fail_fast = match strategy.and_then(|s| s.fail_fast.as_ref()) {
+        None => true,
+        Some(f) => match &f.expression {
+            None => f.value,
+            Some(x) => match env.value_of(&x.value) {
+                Ok(Value::Bool(b)) => b,
+                Ok(v) => {
+                    return Err(format!(
+                        "fail-fast: {} is {}, not a boolean",
+                        crate::util::trim_space(&x.value),
+                        eval::to_string(&v)
+                    ));
+                }
+                Err(err) => return Err(format!("fail-fast: {err}")),
+            },
+        },
+    };
+    let max_parallel = match strategy.and_then(|s| s.max_parallel.as_ref()) {
+        None => cells,
+        Some(m) => match &m.expression {
+            None if m.value > 0 => m.value as usize,
+            None => cells,
+            Some(x) => match env.value_of(&x.value) {
+                Ok(Value::Number(n)) if n >= 1.0 && n.fract() == 0.0 => n.min(usize::MAX as f64) as usize,
+                Ok(v) => {
+                    return Err(format!(
+                        "max-parallel: {} is {}, not a number greater than zero",
+                        crate::util::trim_space(&x.value),
+                        eval::to_string(&v)
+                    ));
+                }
+                Err(err) => return Err(format!("max-parallel: {err}")),
+            },
+        },
+    };
+    Ok((fail_fast, max_parallel))
+}
+
 /// `sanitizeName`.
 pub fn sanitize_name(s: &str) -> String {
     crate::util::lower(s)
@@ -805,6 +852,31 @@ pub(crate) mod tests {
                 "{args:?}\n{out}"
             );
             assert!(out.contains("other-ran") && !out.contains("never"), "{args:?}\n{out}");
+        }
+    }
+
+    /// `fail-fast` and `max-parallel` written as expressions are evaluated: `${{ false }}` lets the other cells run
+    /// after one fails, and `${{ 1 }}` is one cell at a time. Before, both were ignored, as true and the number of
+    /// cells. A value of the wrong type fails the job.
+    #[test]
+    fn strategy_limits_written_as_expressions_are_evaluated() {
+        let wf = "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    strategy:\n      fail-fast: ${{ false }}\n      max-parallel: ${{ 1 }}\n      matrix:\n        x: [1, 2]\n    steps:\n      - run: echo \"cell=${{ matrix.x }} ff=${{ strategy.fail-fast }} mp=${{ strategy.max-parallel }}\"; test ${{ matrix.x }} = 2\n";
+        for args in [&[][..], &["--parallel", "2"][..]] {
+            let (code, out) = crate::bg::tests::run_workflow(wf, args).expect("the run panicked or did not end");
+            assert_eq!(code, crate::cli::EXIT_FAILURE, "{args:?}\n{out}");
+            assert!(out.contains("cell=1 ff=false mp=1"), "{args:?}\n{out}");
+            assert!(out.contains("cell=2 ff=false mp=1"), "the second cell did not run: {args:?}\n{out}");
+        }
+        for (field, value, err) in [
+            ("fail-fast", "${{ 'no' }}", "fail-fast: ${{ 'no' }} is no, not a boolean"),
+            ("max-parallel", "${{ 0 }}", "max-parallel: ${{ 0 }} is 0, not a number greater than zero"),
+        ] {
+            let wf = format!(
+                "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    strategy:\n      {field}: {value}\n      matrix:\n        x: [1]\n    steps:\n      - run: echo never\n"
+            );
+            let (code, out) = crate::bg::tests::run_workflow(&wf, &[]).expect("the run panicked or did not end");
+            assert_eq!(code, crate::cli::EXIT_FAILURE, "{out}");
+            assert!(out.contains(&format!("error: job j: {err}")) && !out.contains("never"), "{out}");
         }
     }
 

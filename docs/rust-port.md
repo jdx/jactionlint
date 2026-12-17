@@ -848,6 +848,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   its job. In v2 a panic in a goroutine ends the program.
 - The `strategy` context holds the `fail-fast` and `max-parallel` of the job, the settings its cells run with (true
   and the number of cells when the job sets none). v2 gives every job `true` and the number of cells.
+- A `fail-fast` or `max-parallel` written as an expression (`fail-fast: ${{ false }}`) is evaluated with the
+  contexts of the job, and a value of the wrong type (not a boolean, not a whole number above zero) fails the job,
+  as on GitHub. v2 ignores such a value and uses `true` and the number of cells, so a failed cell stopped the cells
+  that were meant to go on, and with `--parallel` cells meant to run one at a time ran together.
 - The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
   the sizes that its messages print differ, and an archive saved by either binary restores with the other.
 - `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that
