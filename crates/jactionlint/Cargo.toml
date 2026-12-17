@@ -21,8 +21,8 @@ required-features = ["run", "http"]
 # no processes, sockets or files.
 [features]
 default = ["run", "http"]
-# `jactionlint run` and `jactionlint cache`
-run = ["dep:jactionlint-runner"]
+# The command line (`jactionlint::cli`), with `jactionlint run` and `jactionlint cache`
+run = ["dep:jactionlint-runner", "dep:usage-rs"]
 # The HTTP clients of the online checks
 http = ["jactionlint-github/http"]
 
@@ -42,6 +42,7 @@ regex.workspace = true
 sha2.workspace = true
 tera.workspace = true
 unicode-segmentation.workspace = true
+usage-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

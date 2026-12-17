@@ -35,6 +35,14 @@ run = "cargo xtask rules-doc"
 description = "Fail when docs/rules.md is outdated"
 run = "cargo xtask rules-doc --check"
 
+[tasks.cli-doc]
+description = "Regenerate the usage spec jactionlint.usage.kdl and docs/cli-reference.md from the declaration of the command line (run after changing an option)"
+run = "cargo xtask cli-doc"
+
+[tasks."cli-doc:check"]
+description = "Fail when jactionlint.usage.kdl or docs/cli-reference.md is outdated"
+run = "cargo xtask cli-doc --check"
+
 [tasks.schema]
 description = "Regenerate schema/*.json from the rule registry (run after adding or changing a rule, an option, a config key or a field of the output or the facts)"
 run = "cargo xtask schema"

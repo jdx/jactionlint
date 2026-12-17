@@ -240,7 +240,7 @@ fn placement(o: &Options, pj: &PlannedJob, c: &Cell) -> String {
         };
         return format!("runs in the job container{img}");
     }
-    if !o.ro.container.is_empty() && !o.ro.no_containers && target == "linux" {
+    if o.ro.container_on() && !o.ro.no_containers && target == "linux" {
         return match crate::containers::image_for_labels(&labels, container_override(o), &o.image_map()) {
             Err(err) => format!("skipped: {err}"),
             Ok(img) => format!("runs in a container: {img}"),
@@ -261,7 +261,7 @@ fn placement(o: &Options, pj: &PlannedJob, c: &Cell) -> String {
 
 /// `containerOverride`.
 fn container_override(o: &Options) -> &str {
-    if o.ro.container == "default" { "" } else { &o.ro.container }
+    o.ro.container_image()
 }
 
 impl Options {

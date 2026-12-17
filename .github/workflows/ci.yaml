@@ -88,8 +88,8 @@ jobs:
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
       - run: rustup component add clippy rustfmt
-      # rustfmt, clippy, shellcheck, the workflows of this repository, and docs/rules.md, schema/*.json and the
-      # examples of docs/checks.md, which cargo xtask writes (hk.pkl)
+      # rustfmt, clippy, shellcheck, the workflows of this repository, and docs/rules.md, schema/*.json, the
+      # examples of docs/checks.md, jactionlint.usage.kdl and docs/cli-reference.md, which cargo xtask writes (hk.pkl)
       - run: hk check --all
   docker:
     name: Dockerfile

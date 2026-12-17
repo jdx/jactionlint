@@ -66,7 +66,11 @@ jactionlint -profile=default
 ```
 
 ```
-jactionlint: unknown option -profile; did you mean --profile? (try --help)
+error: unexpected argument '-profile' found
+
+  tip: jactionlint spells long options with two dashes: '--profile'
+
+For more information, try '--help'.
 ```
 
 ### Before and after

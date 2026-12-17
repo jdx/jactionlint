@@ -2,7 +2,7 @@
 
 This page lists every jactionlint option, environment variable, file, program, network host and exit status, for people who write commands, CI steps and hooks. [Installation](./install.md) says how to tell which of these your release supports.
 
-For the tasks behind the options, start with [Run jactionlint](./usage.md). [Online checks](./online.md#online-checks) explains the online options, and [the configuration file](./config.md) the keys that mirror options.
+For the tasks behind the options, start with [Run jactionlint](./usage.md). [The command reference](./cli-reference.md) is the text of `--help` of every command, generated from the [usage spec](https://usage.jdx.dev) `jactionlint.usage.kdl`. [Online checks](./online.md#online-checks) explains the online options, and [the configuration file](./config.md) the keys that mirror options.
 
 ## Synopsis and operands
 
@@ -14,7 +14,7 @@ jactionlint cache ls|rm|prune|path
 jactionlint update [--check|--diff|--apply] [OPTIONS] [FILES...]
 ```
 
-`run`, `cache` and `update` are subcommands with their own options: see [Run workflows locally](./run.md) and [Update actions](./update.md). `update` accepts the output, configuration and GitHub API options of the linter. A file that is named `run`, `cache` or `update` is checked as `./run`, `./cache` or `./update`.
+`run`, `cache` and `update` are subcommands with their own options: see [Run workflows locally](./run.md) and [Update actions](./update.md). The subcommand is the first word: the options of the linter go after it, as in `jactionlint update -v`, and `jactionlint -v update` is an invalid command line. `update` accepts the output, configuration and GitHub API options of the linter. A file that is named `run`, `cache` or `update` is checked as `./run`, `./cache` or `./update`, and `jactionlint ci.yaml update` checks two files.
 
 - **No operand:** jactionlint checks the repository that holds the working directory: its workflow files, Dependabot configuration, composite actions and Actions lock file. See [what a run checks](./usage.md#what-a-run-checks).
 - **File operands:** jactionlint checks exactly these YAML files, wherever they are. A directory is not an operand: it exits with status 3 and the message `is a directory`.
@@ -28,12 +28,23 @@ Standard output carries the result you asked for: the findings, the diff of `--d
 - **Long options** are kebab-case with two dashes and take their value as `--format=json` or `--format json`.
 - **Short options** exist for `-h`, `-V`, `-v`, `-f`, `-p`, `-c` and `-i` only. They bundle, and a value follows attached or separate: `-vfjson`, `-cconfig.yaml` and `-c config.yaml` all work.
 - **Optional values:** `--color`, `--fix`, `--online`, `--baseline` and `--baseline-write` take a value only with `=`, as in `--fix=unsafe` and `--online=cache`. `--fix unsafe` is `--fix` plus an operand `unsafe`, which jactionlint tries to read as a file. The tables below write such a value in brackets, as in `[=WHEN]`.
-- **Switches:** an option without a value is a switch. `--oneline=false` is accepted as well.
+- **Switches:** an option without a value is a switch. `--oneline=true` and `--oneline=false` are accepted as well; other values such as `=1` are not, and a short switch takes no value.
 - **`--no-` options:** `--no-online` and `--no-baseline` override what the config file or `JACTIONLINT_ONLINE` turned on. `--no-color` is `--color=never` and wins over `--color` in any order. `--no-hints` and `--no-ignores` are switches of their own.
 - **Repeated options:** `--ignore`, `--select`, `--online-allow` and `--online-deny` can be given several times. `--select`, `--online-allow` and `--online-deny` also accept a comma-separated list. `--ignore` does not: `--ignore a,b` is one [pattern](./ignore.md#write-a-pattern), the regular expression `a,b`, so repeat `--ignore`. `--fix-rules` takes one comma-separated list.
-- **No abbreviations:** `--form` is not `--format`. An unknown option, a missing value or a value that cannot be parsed prints one line, for example `jactionlint: unknown option --form (try --help)`, and exits with status 2.
+- **No abbreviations:** `--form` is not `--format`. An unknown option, a missing value or a value that cannot be parsed prints an error that names the option, a similar option when there is one, and the usage line, and exits with status 2:
+
+  ```text
+  error: unexpected argument '--form' found
+
+    tip: a similar argument exists: '--format'
+
+  Usage: jactionlint [FLAGS] [FILES]… [SUBCOMMAND]
+
+  For more information, try '--help'.
+  ```
+
 - **Single-dash long options:** the old spellings that actionlint uses, with one dash, are rejected with a message that names the replacement, and exit with status 2. See [the migration table](./v2-migration.md#command-line-options).
-- **Options that print and exit:** when you give several, the first one in this order runs and the others are ignored, whatever their order on the command line: `--help`, `--version`, `--list-rules`, `--print-config-schema`, `--print-output-schema` or `--print-facts-schema` (giving two of the three is one of the [option combinations that fail](#option-combinations-that-fail)), `--completion`, `--explain`. A command line that cannot be parsed exits with status 2 before any of them, `--help` included. `--export-facts` and `--suggest-timeouts` also print a document and exit, but they read the repository, so every option of this list wins over them.
+- **Options that print and exit:** when you give several, the first one in this order runs and the others are ignored, whatever their order on the command line: `--help`, `--version`, `--list-rules`, `--print-config-schema`, `--print-output-schema` or `--print-facts-schema` (giving two of the three is one of the [option combinations that fail](#option-combinations-that-fail)), `--completion`, `--explain`. A command line that cannot be parsed exits with status 2 before any of them, except `--help` and `-h`, which print the help as soon as they are read: `jactionlint --help --nope` prints the help and `jactionlint --nope --help` fails. `--export-facts` and `--suggest-timeouts` also print a document and exit, but they read the repository, so every option of this list wins over them.
 
 <a id="command-line-options"></a>
 
@@ -45,11 +56,11 @@ Each table lists the options of one group of `jactionlint --help`, in the order 
 
 | Option | Short | Value | Default | Effect |
 | --- | --- | --- | --- | --- |
-| `--help` | `-h` | | | Print the usage and the option list, then exit. |
+| `--help` | `-h` | | | Print the usage and the option list, then exit. `-h` prints a shorter page: `--help` adds what a run without FILES checks, and the descriptions of the examples. |
 | `--version` | `-V` | | | Print the version, how this binary was installed, and the platform it was built for, then exit. |
 | `--verbose` | `-v` | | | Log to stderr what jactionlint does: the repository, the collected files and the time spent on each file. |
 | `--debug` | | | | Log debug output to stderr. It is meant for developing jactionlint. |
-| `--completion` | | `SHELL` | | Print the completion script of a shell and exit. SHELL is `bash`, `zsh`, `fish` or `powershell`; `pwsh` is accepted as `powershell`. Any other value exits with status 2. See [shell completion](./usage.md#shell-completion). |
+| `--completion` | | `SHELL` | | Print the completion script of a shell and exit. SHELL is `bash`, `zsh`, `fish`, `powershell`, `elvish` or `nu`; `pwsh` is accepted as `powershell` and `nushell` as `nu`. Any other value exits with status 2. See [shell completion](./usage.md#shell-completion). |
 | `--stdin-filename` | | `NAME` | `<stdin>` | The name that findings show for the input read from stdin. The name also decides what the input is: a workflow, a Dependabot configuration, a composite action or the Actions lock file. When the name is the path of an existing file in a repository, the config file of that repository applies to the input. Otherwise the user-global config file or the defaults apply. See [files and stdin](./usage.md#files-and-stdin). |
 
 ### Output

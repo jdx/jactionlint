@@ -33,6 +33,12 @@ local slow = new Mapping<String, Step> {
         fix = "cargo xtask rules-doc"
         exclusive = true
     }
+    ["cli_doc"] {
+        glob = List("jactionlint.usage.kdl", "docs/cli-reference.md", "crates/**/*.rs")
+        check = "cargo xtask cli-doc --check"
+        fix = "cargo xtask cli-doc"
+        exclusive = true
+    }
     ["config_schema"] {
         glob = List("schema/*.json", "crates/**/*.rs", "crates/jactionlint-data/src/facts_schema.json")
         check = "cargo xtask schema --check"

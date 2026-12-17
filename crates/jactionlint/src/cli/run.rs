@@ -1,27 +1,31 @@
-//! `jactionlint run` and `jactionlint cache`, which live in the jactionlint-runner crate. Like v2, the command line
-//! hands the arguments after the subcommand to the runner before it parses any option of its own.
+//! `jactionlint run` and `jactionlint cache`, which live in the jactionlint-runner crate. The runner declares their
+//! options, and the command line of jactionlint parses them with its own.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use jactionlint_config::registry::Profile;
 use jactionlint_core::Severity;
+use jactionlint_runner::cachecmd::CacheArgs;
+use jactionlint_runner::cli::Options;
 use jactionlint_runner::printer::Out;
 
 use crate::linter::{Linter, LinterOptions};
 use crate::output::Output;
 use crate::project::Project;
 
-/// Runs `run` or `cache` when the first argument names one, and returns its exit status.
-pub(super) fn main(args: &[String], stdout: &Output, stderr: &Output) -> Option<i32> {
-    let sub = args.get(1)?;
+/// Runs `jactionlint run` and returns its exit status.
+pub(super) fn run(o: Options, stdout: &Output, stderr: &Output) -> i32 {
     let out: Out = Arc::new(Mutex::new(stdout.clone()));
     let err: Out = Arc::new(Mutex::new(stderr.clone()));
-    match sub.as_str() {
-        "run" => Some(jactionlint_runner::cli::main(&args[2..], out, err, &lint_workflow)),
-        "cache" => Some(jactionlint_runner::cachecmd::main(&args[2..], out, err)),
-        _ => None,
-    }
+    jactionlint_runner::cli::run(o, out, err, &lint_workflow)
+}
+
+/// Runs `jactionlint cache` and returns its exit status.
+pub(super) fn cache(o: CacheArgs, stdout: &Output, stderr: &Output) -> i32 {
+    let out: Out = Arc::new(Mutex::new(stdout.clone()));
+    let err: Out = Arc::new(Mutex::new(stderr.clone()));
+    jactionlint_runner::cachecmd::main(o, out, err)
 }
 
 /// `relPath` of the runner.

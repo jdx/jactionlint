@@ -2,6 +2,7 @@
 //! that those files are current. Run them from the root of the repository.
 
 mod check_checks;
+mod cli_doc;
 mod generate;
 mod rules_doc;
 mod schema;
@@ -35,6 +36,7 @@ Tools:
   event-payloads ...    generate-event-payloads with its flags
   rules-doc [--check]   write docs/rules.md from the rule registry, or check that it is current
   schema [--check]      write schema/*.json, or check that they are current
+  cli-doc [--check]     write the usage spec jactionlint.usage.kdl and docs/cli-reference.md, or check them
   check-checks [-fix] [-quiet] FILE
                         generate the outputs and playground links of the examples of FILE (docs/checks.md),
                         or check that they are current
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
         "rules-doc" => rules_doc::main(rest),
         "check-checks" => check_checks::main(rest),
         "schema" => schema::main(rest),
+        "cli-doc" => cli_doc::main(rest),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             Ok(())

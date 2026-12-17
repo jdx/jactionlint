@@ -28,6 +28,7 @@ export const sidebar: SidebarItem[] = [
     items: [
       { text: "Configuration", link: "/config" },
       { text: "Command line", link: "/cli" },
+      { text: "Command reference", link: "/cli-reference" },
       { text: "Output formats", link: "/output" },
       { text: "Checks", link: "/checks" },
       { text: "Rules", link: "/rules" },
