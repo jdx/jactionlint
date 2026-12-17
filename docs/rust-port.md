@@ -307,7 +307,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `tags-ignore` for one kind), so the ref type is known: a `docker/build-push-action` with `push: ${{
   github.ref_type == 'tag' }}` in an `on: push` workflow is a release, and `cancel-in-progress: true` with a group
   shared by all refs is reported. v2 looked at one push of an unknown ref, in which the condition was unknown, so it
-  did not see the release and `concurrency-limits` advised `cancel-in-progress: true`.
+  did not see the release and `concurrency-limits` advised `cancel-in-progress: true`. With filters of both kinds,
+  each kind follows its own filter, as on GitHub: `branches: [main]` with `tags-ignore: [wip]` runs for the tags
+  other than `wip` too, and `branches-ignore: [wip]` with `tags: ['v*']` for the branches other than `wip`. v2 looked
+  only at the branches of the first and only at the tags of the second.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

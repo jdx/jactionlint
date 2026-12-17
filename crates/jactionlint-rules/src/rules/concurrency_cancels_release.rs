@@ -292,18 +292,24 @@ fn scenario(event: &str, ref_prefix: &str) -> Scenario {
 }
 
 /// `pushScenarios`: the scenarios of a push event: one for pushed tags when the tag filter lets some through, one per
-/// pattern of the branch filter (with the exact ref for the name of a branch), and one for the branches and one for the
-/// tags that a push without either filter runs for. concurrency-limits evaluates its release jobs in the same scenarios, so that both rules know
-/// the same of the ref.
+/// pattern of the branch filter (with the exact ref for the name of a branch), one for the branches of a
+/// `branches-ignore` filter and one for the tags of a `tags-ignore` filter. A push without either filter runs for
+/// branches and for tags, and a filter of one kind only leaves out the refs of the other kind; with filters of both
+/// kinds each kind follows its own. concurrency-limits evaluates its release jobs in the same scenarios, so that both
+/// rules know the same of the ref.
 pub(crate) fn push_scenarios(we: &WebhookEvent) -> Vec<ReleaseScenario> {
     let rs = |sc, high, explicit, what: String| ReleaseScenario { sc, high, explicit, what };
     let mut out = Vec::new();
-    let has_tags = tag_filter_matches(we.tags.as_ref());
-    let has_branches = !filter_is_empty(we.branches.as_ref());
-    if has_tags {
+    let tags = !filter_is_empty(we.tags.as_ref());
+    let tags_ignore = !filter_is_empty(we.tags_ignore.as_ref());
+    let branches = !filter_is_empty(we.branches.as_ref());
+    let branches_ignore = !filter_is_empty(we.branches_ignore.as_ref());
+    let unfiltered = !tags && !tags_ignore && !branches && !branches_ignore;
+    // A tags filter that lets no tag through (`tags: ['!**']`) leaves no tag
+    if tag_filter_matches(we.tags.as_ref()) {
         out.push(rs(scenario("push", "refs/tags/"), true, true, "pushes of tags".to_string()));
     }
-    if has_branches {
+    if branches {
         for b in &we.branches.as_ref().expect("the filter is not empty").values {
             let mut sc = scenario("push", "refs/heads/");
             if is_literal_branch(&b.value) {
@@ -313,21 +319,14 @@ pub(crate) fn push_scenarios(we: &WebhookEvent) -> Vec<ReleaseScenario> {
             out.push(rs(sc, false, false, format!("pushes to {}", go_quote(&b.value))));
         }
     }
-    if !has_tags && !has_branches {
-        // Without a filter of either kind a push runs for branches and for tags, and a filter of one kind only
-        // (branches-ignore, tags-ignore) leaves out the refs of the other kind. A scenario per kind keeps the ref type
-        // known (`push: ${{ github.ref_type == 'tag' }}`). Neither is a release by itself: only a job that releases
-        // makes the workflow one, so a test workflow that runs for any push is not reported.
-        let branch_filter = !filter_is_empty(we.branches_ignore.as_ref());
-        let tags_ignore = !filter_is_empty(we.tags_ignore.as_ref());
-        let tag_filter = tags_ignore || !filter_is_empty(we.tags.as_ref());
-        if branch_filter || !tag_filter {
-            out.push(rs(scenario("push", "refs/heads/"), false, false, "pushes".to_string()));
-        }
-        // A tags filter that lets no tag through (`tags: ['!**']`) leaves no tag
-        if tags_ignore || !tag_filter && !branch_filter {
-            out.push(rs(scenario("push", "refs/tags/"), false, true, "pushes of tags".to_string()));
-        }
+    // A scenario per kind keeps the ref type known (`push: ${{ github.ref_type == 'tag' }}`). Neither is a release
+    // by itself: only a job that releases makes the workflow one, so a test workflow that runs for any push is not
+    // reported.
+    if !branches && (branches_ignore || unfiltered) {
+        out.push(rs(scenario("push", "refs/heads/"), false, false, "pushes".to_string()));
+    }
+    if !tags && (tags_ignore || unfiltered) {
+        out.push(rs(scenario("push", "refs/tags/"), false, true, "pushes of tags".to_string()));
     }
     out
 }
