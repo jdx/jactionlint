@@ -197,6 +197,9 @@ case "$cmd" in
     if [ -n "$FAKE_DOCKER_HANG" ]; then trap '' TERM; sleep 30; fi
     echo "docker-action-output" ;;
   exec)
+    # the kill after a step that timed out or was cancelled would kill every process of the user here, never run it;
+    # FAKE_KILL_HANG: the kill of the image hangs
+    case "$*" in *" kill -KILL -1") if [ -n "$FAKE_KILL_HANG" ]; then exec sleep 30; fi; exit 0 ;; esac
     if [ -n "$FAKE_DOCKER_NO_MOUNTS" ] && [ "$2" = test ]; then exit 1; fi
     # the environment of the container, as the engine keeps it for every exec
     if [ -f "$log.cenv" ]; then while IFS= read -r l; do [ -n "$l" ] && export "$l"; done < "$log.cenv"; fi

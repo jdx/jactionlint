@@ -445,6 +445,23 @@ pub fn set_chown_timeout(d: Duration) {
     CHOWN_TIMEOUT_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The deadline of the `kill` that stops what a step left running in the job container after it timed out or was
+/// cancelled.
+static EXEC_KILL_TIMEOUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60 * 1000);
+
+/// How long the `kill` after a step that timed out or was cancelled in the job container may take. It is the image's
+/// `kill`, which could hang; past the deadline the step ends, and the containers are still removed when the job is
+/// done. v2 gives it no deadline.
+pub(crate) fn exec_kill_timeout() -> Duration {
+    Duration::from_millis(EXEC_KILL_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Changes the deadline of the `kill` after a step in the job container, for tests.
+#[doc(hidden)]
+pub fn set_exec_kill_timeout(d: Duration) {
+    EXEC_KILL_TIMEOUT_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `hardening`: the arguments every container of jactionlint gets: no capability beyond what a root userland needs,
 /// no new privileges, no privileged mode, no host network, no Docker socket, only the mounts jactionlint adds.
 pub fn hardening() -> Vec<String> {

@@ -413,8 +413,12 @@ impl JobRun {
                 Err(err) => Err(RunError::Io(std::io::Error::other(err))),
             };
             if sctx.is_done() {
-                // the command may still run inside the container: stop what is left before the next step
-                let _ = ctr.eng.output(&Context::background(), &["exec", &ctr.name, "kill", "-KILL", "-1"]);
+                // the command may still run inside the container: stop what is left before the next step. The
+                // `kill` is the image's: a fresh deadline keeps one that hangs from holding up the step, and the
+                // removal of the containers after the job
+                let kctx = Context::background().with_timeout(crate::containers::exec_kill_timeout());
+                let _ = ctr.eng.output(&kctx, &["exec", &ctr.name, "kill", "-KILL", "-1"]);
+                kctx.cancel();
             }
             r
         } else if cfg.sandbox {

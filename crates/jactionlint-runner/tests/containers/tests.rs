@@ -37,6 +37,7 @@ pub(super) const TESTS: &[super::Test] = &[
     ("docker_action_output_and_status_in_docker", docker_action_output_and_status_in_docker),
     ("docker_action_chown_is_restricted", docker_action_chown_is_restricted),
     ("docker_action_chown_is_restricted_in_docker", docker_action_chown_is_restricted_in_docker),
+    ("hung_kill_after_a_timed_out_step_still_removes", hung_kill_after_a_timed_out_step_still_removes),
 ];
 
 const DIGEST_IMAGE: &str = "ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852";
@@ -1040,4 +1041,68 @@ fn docker_action_chown_is_restricted_in_docker() {
     assert!(took < Duration::from_secs(120), "the run waited for the chown: {took:?}\n{out}");
     let net = std::fs::read_to_string(dir.join("chown-net.txt")).unwrap_or_else(|e| panic!("{e}\n{out}"));
     assert_eq!(net, "lo\n", "the chown had a network");
+}
+
+/// Restores the deadline of the `kill` after a step in the job container when a test is done.
+struct ExecKillTimeout;
+
+impl ExecKillTimeout {
+    fn set(d: Duration) -> ExecKillTimeout {
+        jactionlint_runner::containers::set_exec_kill_timeout(d);
+        ExecKillTimeout
+    }
+}
+
+impl Drop for ExecKillTimeout {
+    fn drop(&mut self) {
+        jactionlint_runner::containers::set_exec_kill_timeout(Duration::from_secs(60));
+    }
+}
+
+/// After a step of a container job times out, the image's `kill` stops what the step left in the container. A `kill`
+/// that hangs is given up after its deadline: the job goes on, and its container, services and network are removed.
+/// v2 waits for it without a deadline.
+fn hung_kill_after_a_timed_out_step_still_removes() {
+    let mut t = T::default();
+    let (bin, log) = fake_engine(&mut t);
+    t.setenv("FAKE_KILL_HANG", "1");
+    let _grace = KillGrace::set(Duration::from_millis(200));
+    let _timeout = ExecKillTimeout::set(Duration::from_millis(300));
+    let wf = format!(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    container:
+      image: {DIGEST_IMAGE}
+    services:
+      cache:
+        image: redis@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    steps:
+      - run: sleep 30
+        timeout-minutes: 0.01
+      - run: echo after
+        if: always()
+"#
+    );
+    let dir = action_repo(&mut t, &wf, &[]);
+    let start = Instant::now();
+    let out = must_run(&dir, 1, &["--container-engine", &bin]);
+    assert!(start.elapsed() < Duration::from_secs(20), "the run waited for the kill: {:?}", start.elapsed());
+    assert!(out.contains("timed out after 0.01 minutes") && out.contains("after"), "output:\n{out}");
+    let l = read_log(&log);
+    let job = l
+        .lines()
+        .find_map(|l| l.split(" --name ").nth(1).and_then(|r| r.split(' ').next()).filter(|n| n.ends_with("-job")))
+        .unwrap_or_default()
+        .to_string();
+    assert!(!job.is_empty(), "no job container\n{l}");
+    let pos = |want: &str| l.lines().position(|x| x.starts_with(want));
+    let kill = pos(&format!("exec {job} kill -KILL -1"));
+    assert!(kill.is_some(), "no kill after the timeout\n{l}");
+    let prefix = job.trim_end_matches("-job");
+    for want in [format!("rm -f -v {prefix}-svc-cache"), format!("rm -f -v {job}"), format!("network rm {prefix}-net")]
+    {
+        assert!(pos(&want).is_some_and(|p| Some(p) > kill), "{want:?} not after the kill\n{l}");
+    }
 }
