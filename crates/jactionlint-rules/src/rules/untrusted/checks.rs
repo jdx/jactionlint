@@ -26,6 +26,9 @@ type Opts = (bool, bool);
 #[derive(Default)]
 pub struct Checks {
     fates: Vec<Fate>,
+    /// The bodies of the functions of the script, which a check that the rule did not follow at every call of its
+    /// function (see [`Fate::cut`]) does not hold back.
+    funcs: Vec<(usize, usize)>,
 }
 
 struct Fate {
@@ -49,6 +52,9 @@ struct Fate {
     /// The bodies of the functions on the way (see [`Run::bodies`]). A command in one runs at each call of the
     /// function, and the ranges above hold it back only at the call of this way.
     bodies: Vec<(usize, usize)>,
+    /// The rule did not follow every way the check runs (see [`runs`]): it stops the step no more, and holds back no
+    /// command of a function.
+    cut: bool,
 }
 
 impl Checks {
@@ -68,8 +74,10 @@ impl Checks {
                     sentences: Vec::new(),
                     concurrent: Vec::new(),
                     bodies: Vec::new(),
+                    cut: false,
                 })
                 .collect(),
+            funcs: Vec::new(),
         };
         let shell = e.shell.as_ref().map(|s| s.value.as_str()).or(default_shell).unwrap_or("");
         let Some(analyzed) = analyze_run(Some(e)).filter(|_| supports_shell(shell)) else {
@@ -83,7 +91,7 @@ impl Checks {
             .into_iter()
             .flat_map(|start| {
                 // a check in a function runs where the function is called, and not at all when it is not
-                let runs = runs(&file, start);
+                let (runs, cut) = runs(&file, start);
                 if runs.is_empty() {
                     return vec![Fate {
                         start,
@@ -93,12 +101,20 @@ impl Checks {
                         sentences: Vec::new(),
                         concurrent: Vec::new(),
                         bodies: Vec::new(),
+                        cut,
                     }];
                 }
-                runs.iter().map(|run| fate(&file, start, run, opts0)).collect()
+                runs.iter().map(|run| fate(&file, start, run, opts0, cut)).collect()
             })
             .collect();
-        Checks { fates }
+        let mut funcs = Vec::new();
+        walk(Node::File(&file), &mut |n| {
+            if let Some(Node::FuncDecl(f)) = n {
+                funcs.push((f.body.pos().offset(), f.body.end().offset()));
+            }
+            n.is_some()
+        });
+        Checks { fates, funcs }
     }
 
     /// The offsets of the checks.
@@ -131,7 +147,9 @@ impl Checks {
         };
         let inside = |f: &Fate| at(&f.bodies);
         self.fates.iter().any(|f| {
-            holds(f) && (!inside(f) || self.fates.iter().filter(|g| g.start == f.start && inside(g)).all(holds))
+            holds(f)
+                && !(f.cut && at(&self.funcs))
+                && (!inside(f) || self.fates.iter().filter(|g| g.start == f.start && inside(g)).all(holds))
         })
     }
 }
@@ -199,10 +217,11 @@ struct Gap {
 }
 
 /// The ways the check at the offset runs: each call of a function on the way after its declaration (up to 64 places,
-/// 8 functions deep). None when a function on the way is not called.
-fn runs(file: &File, start: usize) -> Vec<Run> {
-    fn go(file: &File, off: usize, mut run: Run, out: &mut Vec<Run>, budget: &mut usize) {
+/// 8 functions deep), and whether there were more. None when a function on the way is not called.
+fn runs(file: &File, start: usize) -> (Vec<Run>, bool) {
+    fn go(file: &File, off: usize, mut run: Run, out: &mut Vec<Run>, budget: &mut usize, cut: &mut bool) {
         if run.chain.len() >= 8 || *budget == 0 {
+            *cut = true;
             return;
         }
         *budget -= 1;
@@ -218,12 +237,12 @@ fn runs(file: &File, start: usize) -> Vec<Run> {
         run.chain.push((off, Some(f.pos().offset())));
         run.bodies.push((f.body.pos().offset(), f.body.end().offset()));
         for call in calls(file, f) {
-            go(file, call, run.clone(), out, budget);
+            go(file, call, run.clone(), out, budget, cut);
         }
     }
-    let mut out = Vec::new();
-    go(file, start, Run::default(), &mut out, &mut 64);
-    out
+    let (mut out, mut cut) = (Vec::new(), false);
+    go(file, start, Run::default(), &mut out, &mut 64, &mut cut);
+    (out, cut)
 }
 
 /// The parts of the tree that hold the offset, the place at `level`, and may not run when the command around them does.
@@ -315,8 +334,8 @@ fn calls(file: &File, f: &FuncDecl) -> Vec<usize> {
     out
 }
 
-/// What the outcomes of the check at `start` do on one way it runs.
-fn fate(file: &File, start: usize, run: &Run, opts0: Opts) -> Fate {
+/// What the outcomes of the check at `start` do on one way it runs; `cut` when [`runs`] did not follow every way.
+fn fate(file: &File, start: usize, run: &Run, opts0: Opts, cut: bool) -> Fate {
     let (top, _) = run.chain[run.chain.len() - 1];
     let mut states = vec![opts0];
     opts_before(&file.stmts, top, &mut states, false);
@@ -391,7 +410,16 @@ fn fate(file: &File, start: usize, run: &Run, opts0: Opts) -> Fate {
         stops &= stop;
         skipped.push([f, p]);
     }
-    Fate { start, stops, skipped, absent, sentences, concurrent: concurrent.concat(), bodies: run.bodies.clone() }
+    Fate {
+        start,
+        stops: stops && !cut,
+        skipped,
+        absent,
+        sentences,
+        concurrent: concurrent.concat(),
+        bodies: run.bodies.clone(),
+        cut,
+    }
 }
 
 /// The options at the offset: the `set` commands of the statements before it apply to every state, or add a state

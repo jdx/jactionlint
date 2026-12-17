@@ -987,6 +987,9 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(later(&format!("sha256sum -c payload/sums || exit 1\n{dl}\necho done")), 1);
     assert_eq!(later(&format!("{dl}\nsha256sum -c payload/sums")), 0);
     assert_eq!(later(&format!("grep -Eq '^[0-9]+$' id\n{dl}\nsha256sum -c payload/sums")), 0);
+    // past the calls of a function that the rule follows, a check in it stops the step no more
+    let calls = "check\n".repeat(65);
+    assert_eq!(later(&format!("{dl}\ncheck() {{ sha256sum -c payload/sums; }}\n{calls}")), 1);
 
     let check = |run: &str| {
         let run = run.replace('\n', "\n          ");
@@ -1034,6 +1037,8 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check(&format!("{body}\ncheck\ncheck")), 0);
     assert_eq!(check(&format!("{body}\ncheck || true\ncheck")), 1);
     assert_eq!(check(&format!("{body}\ncheck\ncheck || true")), 1);
+    // nor past the calls that the rule follows, so a call it does not follow may run it unchecked
+    assert_eq!(check(&format!("{body}\n{}check || true", "check\n".repeat(64))), 1);
     // the options at a check in a function are those of the call, changed by what the function runs before the check
     let run = "set -e\naudit\nbash payload/run.sh";
     assert_eq!(check(&format!("audit() {{ sha256sum -c payload/sums; :; }}\n{run}")), 0);

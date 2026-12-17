@@ -236,14 +236,16 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   bad data), not because an `exit 1` is elsewhere in the script; an `exit` without a status leaves with the status of
   the command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit` does not. A check in a function runs
   at each call of the function after its declaration, and the call ends as the body does (`check || exit 1`, a `return
-  1` in the body is the status of the call); a check in a function that is not called is none. A check, or the call of
-  its function, in a part of the script that may not run (a branch of an `if` or a `case`, the right of `&&` or `||`,
-  the body of a loop) stops the step only when the step also fails when that part does not run (`if [ -f sums ]; then
-  sha256sum -c sums; else exit 1; fi`, or `cd pr && sha256sum -c sums` at the end of the script, not `if false; then
-  check; fi`). A download step that validates (`gh run download ...` and a check after it in the same script) is such a
-  check for the steps after it; a check before the download looked at what was there before, and is none. v2 takes any
-  step that validates for a check, and skips a download step that validates, so a skipped check (`if: false`), one
-  beside the use or the download, or one that swallows its failure hid the use of the artifact after it.
+  1` in the body is the status of the call); a check in a function that is not called is none; one in a function with
+  more ways to be called than the rule follows (64, or 8 functions deep) does not stop the step, and holds back no
+  command of a function. A check, or the call of its function, in a part of the script that may not run (a branch of an
+  `if` or a `case`, the right of `&&` or `||`, the body of a loop) stops the step only when the step also fails when
+  that part does not run (`if [ -f sums ]; then sha256sum -c sums; else exit 1; fi`, or `cd pr && sha256sum -c sums` at
+  the end of the script, not `if false; then check; fi`). A download step that validates (`gh run download ...` and a
+  check after it in the same script) is such a check for the steps after it; a check before the download looked at what
+  was there before, and is none. v2 takes any step that validates for a check, and skips a download step that validates,
+  so a skipped check (`if: false`), one beside the use or the download, or one that swallows its failure hid the use of
+  the artifact after it.
 - **Workflows with the same name.** For `untrusted-checkout` and `untrusted-artifact`, a `workflow_run` that waits
   for a name waits for every workflow of the project with that name, so the name counts as started only by trusted
   events (or only by pull requests) when each of them is. v2 keeps the facts of the last file
