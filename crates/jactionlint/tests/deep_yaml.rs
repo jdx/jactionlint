@@ -145,3 +145,42 @@ fn deep_rule_options_are_read_by_migrate_config() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("could not parse config file"), "{stderr}");
 }
+
+/// A matrix value as deep as the reader accepts: 10,000 levels of block indentation (the item, then nested sequences)
+/// and, in the innermost one, 10,000 levels of flow mappings, plus `extra` more of them.
+fn deepest_matrix_workflow(extra: usize) -> String {
+    let flow = 10_000 + extra;
+    let value = format!("          - {}{}x{}", "- ".repeat(9_994), "{a: ".repeat(flow), "}".repeat(flow));
+    let lines =
+        ["on: push", "jobs:", "  test:", "    runs-on: ubuntu-latest", "    strategy:", "      matrix:", "        x:"];
+    [&lines[..], &[value.as_str(), "    steps:", "      - run: echo hi", ""]].concat().join("\n")
+}
+
+#[test]
+fn a_matrix_value_as_deep_as_the_reader_accepts_is_linted() {
+    let r = Repo::new("deepest");
+    r.write(".github/workflows/deep.yaml", &deepest_matrix_workflow(0));
+    r.write(".github/workflows/deeper.yaml", &deepest_matrix_workflow(1));
+    let out = assert_status(&r.lint(&[".github/workflows/deep.yaml"], None), 0);
+    assert_eq!(out, "");
+    // Both files, by the workers
+    let out = assert_status(&r.lint(&[], None), 1);
+    assert_eq!(out.lines().filter(|l| l.contains("deep.yaml")).count(), 0, "{out}");
+    assert!(out.contains("deeper.yaml:8:60001: could not parse as YAML: exceeded max depth of 10000"), "{out}");
+}
+
+#[test]
+fn rule_options_as_deep_as_the_reader_accepts_are_reported() {
+    let r = Repo::new("deepest-config");
+    r.write(
+        ".github/workflows/ok.yaml",
+        "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
+    );
+    let value = format!("{}{}x{}", "- ".repeat(9_996), "[".repeat(10_000), "]".repeat(10_000));
+    r.write(".github/jactionlint.yaml", &format!("rules:\n  forbidden-uses:\n    images-deny:\n      - {value}\n"));
+    let out = r.lint(&[], None);
+    assert_status(&out, 3);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("could not parse config file"), "{stderr}");
+    assert!(!stderr.contains("exceeded max depth"), "{stderr}");
+}

@@ -191,25 +191,21 @@ fn flow_mapping_last_entry_end(lines: &[&str], line: usize, column: usize) -> Op
     None
 }
 
-/// The lines of the source as the YAML parser numbers them, each with the line break which ends it: `\r\n`, `\r` or
-/// `\n`. The last line ends with an empty break.
+/// The lines of the source as the YAML parser numbers them, each with the line break which ends it: `\r\n`, `\r`,
+/// `\n`, or one of NEL, LS and PS, which libyaml counts as line breaks too (`is_break`). The last line ends with an
+/// empty break.
 fn split_lines(src: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut start = 0;
-    let b = src.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let len = match b[i] {
-            b'\r' if b.get(i + 1) == Some(&b'\n') => 2,
-            b'\r' | b'\n' => 1,
-            _ => {
-                i += 1;
-                continue;
-            }
+    let mut it = src.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let len = match c {
+            '\r' if it.next_if(|&(_, c)| c == '\n').is_some() => 2,
+            '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}' => c.len_utf8(),
+            _ => continue,
         };
         out.push((&src[start..i], &src[i..i + len]));
-        i += len;
-        start = i;
+        start = i + len;
     }
     out.push((&src[start..], ""));
     out
@@ -296,11 +292,17 @@ fn alias_keys(pairs: &[(&Node, &Node)]) -> Vec<bool> {
 
 /// `MigrateConfig`: the content of a config file with its deprecated keys rewritten into "rules", and the keys which
 /// were migrated. The content is the input and the list is empty when there is nothing to migrate.
-pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
-    parse_config_inner(src.as_bytes())?;
+pub fn migrate_config(input: &str) -> Result<(String, Vec<String>), String> {
+    parse_config_inner(input.as_bytes())?;
+    // The reader of yaml.v4 skips a byte order mark at the start, and the migrated config which v2 encodes has none.
+    // A second mark is dropped too, as `load` drops it ("A second byte order mark" in docs/rust-port.md): the lines
+    // which are edited must be the text whose columns the nodes count. A third is part of a key, which the parse
+    // above has refused.
+    let src = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let doc = jactionlint_yaml::load(src).map_err(|e| yaml_error_message(&e).replace('\n', " "))?;
     let Some(top) = doc.root.content.first().filter(|n| n.kind == Kind::Mapping) else {
-        return Ok((src.to_string(), Vec::new()));
+        return Ok((input.to_string(), Vec::new()));
     };
     let mut legacy = LegacyConfig::default();
     let mut ctor = Ctor::default();
@@ -321,7 +323,7 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
             .then_some(*v)
     });
     if entries.is_empty() && profile_value.is_none() {
-        return Ok((src.to_string(), Vec::new()));
+        return Ok((input.to_string(), Vec::new()));
     }
     if top.style == Style::Flow {
         return Err("could not migrate the config: write its top-level mapping in block style".to_string());
@@ -341,8 +343,8 @@ pub fn migrate_config(src: &str) -> Result<(String, Vec<String>), String> {
         return Err("could not migrate the config: its lines do not match its YAML".to_string());
     }
     let ls = Lines { text: lines.clone(), in_scalar };
-    // The line break of the lines the migration writes: the first one of the file
-    let nl = split.iter().map(|(_, b)| *b).find(|b| !b.is_empty()).unwrap_or("\n");
+    // The line break of the lines the migration writes: the first `\n`, `\r\n` or `\r` of the file
+    let nl = split.iter().map(|(_, b)| *b).find(|b| matches!(*b, "\n" | "\r\n" | "\r")).unwrap_or("\n");
     // The line numbers of the parser must index the lines
     let in_range = |n: &Node| n.line >= 1 && lines.get(n.line - 1).is_some_and(|l| l.chars().count() >= n.column);
     if !pairs.iter().all(|(k, _)| in_range(k)) {
@@ -813,6 +815,11 @@ paths:
                 "require-shell: true\nconfig-variables: [\n  A\n]\n",
                 "rules:\n  require-shell: error\nconfig-variables: [\n  A\n]\n",
             ),
+            ("rules: {\n}\nrequire-shell: true\n", "rules:\n  require-shell: error\n"),
+            (
+                "rules:\n  unpinned-uses: {\n    level: warn\n}\nrequire-shell: true\n",
+                "rules:\n  unpinned-uses: {\n    level: warn\n}\n  require-shell: error\n",
+            ),
         ] {
             let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
             assert_eq!(out, want, "{src:?}");
@@ -837,6 +844,24 @@ paths:
             let (out, _) = migrate_config(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
             assert_eq!(out, want, "{src:?}");
         }
+    }
+
+    /// NEL, LS and PS are line breaks for libyaml, also in a quoted scalar, which keeps them as they are written
+    #[test]
+    fn unicode_line_breaks() {
+        for lb in ["\u{85}", "\u{2028}", "\u{2029}"] {
+            let src = format!("self-hosted-runner:\n  labels: [\"x{lb}  y\"]\nrequire-shell: true\n");
+            let (out, migrated) = migrate_config(&src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            assert_eq!(migrated, ["require-shell"], "{src:?}");
+            assert_eq!(
+                out,
+                format!("self-hosted-runner:\n  labels: [\"x{lb}  y\"]\nrules:\n  require-shell: error\n"),
+                "{src:?}"
+            );
+        }
+        // The lines the migration writes end with `\n`, as in v2
+        let (out, _) = migrate_config("# a\u{85}require-shell: true\u{85}").unwrap();
+        assert_eq!(out, "# a\nrules:\n  require-shell: error\n");
     }
 
     #[test]
@@ -1077,6 +1102,37 @@ paths:
         }
         // "profile" is kept when it is not migrated
         assert_eq!(keeps_the_rest(top, &load(ok), false), changed("the value of \"profile\""));
+    }
+
+    #[test]
+    fn byte_order_mark() {
+        // What v2 writes: yaml.v4 skips the mark and encodes the config without it
+        for (src, want) in [
+            ("\u{feff}require-shell: true\n", "rules:\n  require-shell: error\n"),
+            ("\u{feff}# shell\nrequire-shell: true\n", "# shell\nrules:\n  require-shell: error\n"),
+            (
+                "\u{feff}rules:\n  unpinned-uses: warn\nrequire-shell: true\n",
+                "rules:\n  unpinned-uses: warn\n  require-shell: error\n",
+            ),
+            ("\u{feff}profile: strict\n", "profile: pedantic\n"),
+        ] {
+            let (out, migrated) = migrate_config(src).unwrap();
+            assert!(!migrated.is_empty(), "{src:?}");
+            assert_eq!(out, want, "{src:?}");
+        }
+        let src = "\u{feff}rules: {}\n";
+        assert_eq!(migrate_config(src).unwrap(), (src.to_string(), Vec::new()));
+        // After a second mark, the lines of a block scalar are still known to be text, as in the tree
+        let src = "\u{feff}\u{feff}\nconfig-variables:\n  - |\n    x\n\n    # y\nrequire-shell: true\n";
+        let (out, migrated) = migrate_config(src).unwrap();
+        assert_eq!(migrated, ["require-shell"]);
+        assert_eq!(out, "\nconfig-variables:\n  - |\n    x\n\n    # y\nrules:\n  require-shell: error\n");
+        // The columns of the first line are counted after both marks, which are dropped: v2 writes "profile: pedantic"
+        // for the first. It also loses the first character of the lines after them, which the port does not
+        let (out, migrated) = migrate_config("\u{feff}\u{feff}profile: strict\n").unwrap();
+        assert_eq!((out.as_str(), migrated), ("profile: pedantic\n", vec!["profile".to_string()]));
+        let (out, _) = migrate_config("\u{feff}\u{feff}profile: 'strict' # x\nrequire-shell: true\n").unwrap();
+        assert_eq!(out, "profile: pedantic # x\nrules:\n  require-shell: error\n");
     }
 
     #[test]
