@@ -1257,10 +1257,11 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
     let res = resolve_check(ws, &rc.name);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let branches: Vec<String> = if rc.branches.is_empty() { vec![String::new()] } else { rc.branches.clone() };
     for event in events_of(rc) {
-        let sc = CheckScenario { event: event.clone(), ..Default::default() };
-        let mut skips: Vec<CheckProblem> = Vec::new();
-        let mut runs = false;
+        let activity = if event == "pull_request" || event == "pull_request_target" { "opened" } else { "" };
+        // The jobs of the workflows subscribed to the event, with the position of the `if:` that skips them, if any
+        let mut subscribed: Vec<(&CheckSource<'_>, Option<(&CheckJob<'_>, Pos)>)> = Vec::new();
         for s in &res.sources {
             if event_hook(s.w, &event).is_none() {
                 continue;
@@ -1270,26 +1271,30 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
                 let (node, _, _) = parse_whole_expr(c)?;
                 (eval_for_event(&node, &event) == Reach::No).then_some((cj, c.pos))
             });
-            match skip {
-                Some((cj, pos)) => skips.push(CheckProblem {
-                    file: cj.file.to_string(),
-                    pos,
-                    msg: format!(
-                        "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
-                        go_quote(&rc.name),
-                        go_quote(&event)
-                    ),
-                }),
-                None => runs = true,
+            subscribed.push((s, skip));
+        }
+        for branch in &branches {
+            let sc = CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
+            // A job that runs reports the check for the change when its workflow starts for it; a job that may
+            // report the name counts as one that runs
+            let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && starts(s.root, s.w, &sc).0 != Reach::No)
+                || res.maybe.iter().any(|m| starts(m.root, m.w, &sc).0 != Reach::No);
+            if runs {
+                continue;
             }
-        }
-        // A job that may report the name counts as one that runs
-        if runs || res.maybe.iter().any(|m| starts(m.root, m.w, &sc).0 != Reach::No) {
-            continue;
-        }
-        for p in skips {
-            if seen.insert((p.file.clone(), p.pos.line, p.pos.col, event.clone())) {
-                out.push(p);
+            for (_, skip) in &subscribed {
+                let Some((cj, pos)) = skip else { continue };
+                if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {
+                    out.push(CheckProblem {
+                        file: cj.file.to_string(),
+                        pos: *pos,
+                        msg: format!(
+                            "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
+                            go_quote(&rc.name),
+                            go_quote(&event)
+                        ),
+                    });
+                }
             }
         }
     }

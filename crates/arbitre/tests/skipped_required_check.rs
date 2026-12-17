@@ -94,3 +94,20 @@ fn off_outside_pedantic() {
     let cfg = CFG.replace("profile: pedantic\n", "");
     assert!(lint(&cfg, &[("ci.yaml", &workflow("${{ github.event_name == 'pull_request' }}"))]).is_empty());
 }
+
+#[test]
+fn reports_a_job_that_never_runs() {
+    for cond in ["${{ false }}", "false", "${{ !true }}"] {
+        let got = lint(CFG, &[("ci.yaml", &workflow(cond))]);
+        assert_eq!(got.len(), 2, "{cond}: {got:?}"); // merge_group and pull_request
+    }
+}
+
+#[test]
+fn an_alternate_workflow_must_start_for_the_branch() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n    branches: [main]\n    events: [merge_group]\n";
+    let release = "on:\n  merge_group:\n    branches: [release]\njobs:\n  check:\n    name: Check\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let main = "on:\n  merge_group:\njobs:\n  check:\n    name: Check\n    if: ${{ github.event_name == 'pull_request' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let got = lint(cfg, &[("a.yaml", main), ("b.yaml", release)]);
+    assert_eq!(got.len(), 1, "{got:?}");
+}

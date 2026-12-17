@@ -1594,6 +1594,10 @@ fn workflow_dir_error(dir: &str, e: &std::io::Error) -> String {
 fn drop_unreachable(errs: &mut Vec<Error>, idx: &ScopeIndex) {
     errs.retain(|e| {
         let Some(info) = lookup_rule(&e.id) else { return true };
+        // skipped-required-check is about a job that never runs for an event, so its finding sits in a dead job
+        if e.id == "skipped-required-check" {
+            return true;
+        }
         !(info.group != RuleGroup::Correctness && e.line > 0 && idx.unreachable_at(e.line))
     });
 }
