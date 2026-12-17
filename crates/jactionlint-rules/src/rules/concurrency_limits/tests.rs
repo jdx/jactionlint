@@ -150,6 +150,11 @@ fn agrees_with_cancels_release() {
             false,
         ),
         (
+            "a Docker image pushed by an expression with commas in outputs",
+            "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          outputs: type=image,push=${{ startsWith(github.ref, 'refs/heads/') }}\n",
+            false,
+        ),
+        (
             "a Docker image exported locally",
             "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          outputs: type=docker\n",
             true,

@@ -190,18 +190,46 @@ fn outputs_push(sc: &Scenario, outputs: &str) -> bool {
     })
 }
 
-/// Splits a line of CSV on the commas outside double quotes and drops the quotes.
+/// Splits a line of CSV on the commas outside double quotes and drops the quotes. A `${{ }}` expression is kept
+/// whole, as GitHub replaces it before buildx reads the CSV: a comma or a quote in it, or a `}}` in one of its
+/// string literals, is part of the expression.
 fn csv_fields(line: &str) -> Vec<String> {
     let (mut out, mut cur, mut quoted) = (Vec::new(), String::new(), false);
-    for c in line.chars() {
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("${{") {
+            let len = expr_len(rest);
+            cur.push_str(&rest[..len]);
+            rest = &rest[len..];
+            continue;
+        }
         match c {
             '"' => quoted = !quoted,
             ',' if !quoted => out.push(std::mem::take(&mut cur)),
             _ => cur.push(c),
         }
+        rest = &rest[c.len_utf8()..];
     }
     out.push(cur);
     out
+}
+
+/// The length of the `${{ }}` expression at the start of `s`, up to the first `}}` outside a string literal, or all
+/// of `s` when it does not end. A quote in a literal is doubled (`'it''s'`), which leaves the literal and enters it
+/// again.
+fn expr_len(s: &str) -> usize {
+    let mut in_str = false;
+    let mut i = 3;
+    let b = s.as_bytes();
+    while i < b.len() {
+        match b[i] {
+            b'\'' => in_str = !in_str,
+            b'}' if !in_str && b.get(i + 1) == Some(&b'}') => return i + 2,
+            _ => {}
+        }
+        i += 1;
+    }
+    s.len()
 }
 
 /// `scenario.conditionIn`: evaluates the `if:` condition in the scenario. A missing condition is true.

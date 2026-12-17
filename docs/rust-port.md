@@ -313,13 +313,14 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   each kind follows its own filter, as on GitHub: `branches: [main]` with `tags-ignore: [wip]` runs for the tags
   other than `wip` too, and `branches-ignore: [wip]` with `tags: ['v*']` for the branches other than `wip`. v2 looked
   only at the branches of the first and only at the tags of the second.
-- **An export to a registry in `outputs` is a release.** `concurrency-cancels-release` and `concurrency-limits`
-  take a `docker/build-push-action` whose `outputs` has a line with `type=registry`, or with `type=image` and
-  `push=true`, for a publish, as they take `push: true`, the shorthand for `type=registry`. An expression in `push=`
-  is evaluated as the `push` input is, and one that picks the type is not known, so it does not count. A local
-  export (`type=docker`, `type=local`, `type=tar`, `type=image` without `push=true`, a path) is not a publish. v2
-  only looked at `push`, so `concurrency-limits` advised `cancel-in-progress: true` for a workflow that pushes an
-  image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
+- **An export to a registry in `outputs` is a release.** `concurrency-cancels-release` and `concurrency-limits` take a
+  `docker/build-push-action` whose `outputs` has a line with `type=registry`, or with `type=image` and `push=true`, for
+  a publish, as they take `push: true`, the shorthand for `type=registry`. An expression in `push=` is evaluated as the
+  `push` input is, and a comma in it does not end the option (`push=${{ startsWith(github.ref, 'refs/heads/') }}`). One
+  that picks the type is not known, so it does not count. A local export (`type=docker`, `type=local`, `type=tar`,
+  `type=image` without `push=true`, a path) is not a publish. v2 only looked at `push`, so `concurrency-limits` advised
+  `cancel-in-progress: true` for a workflow that pushes an image through `outputs` and `concurrency-cancels-release` did
+  not report the release that setting cancels.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
