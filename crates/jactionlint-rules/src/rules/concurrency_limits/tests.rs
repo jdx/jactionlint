@@ -125,6 +125,16 @@ fn agrees_with_cancels_release() {
             false,
         ),
         (
+            "a Docker image pushed for the tags of a push without filters",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: ${{ github.ref_type == 'tag' }}\n",
+            false,
+        ),
+        (
+            "a Docker image pushed for tags when only branches are pushed",
+            "on:\n  push:\n    branches-ignore: [wip]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: ${{ github.ref_type == 'tag' }}\n",
+            true,
+        ),
+        (
             "a Docker image that is not pushed",
             "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: false\n",
             true,

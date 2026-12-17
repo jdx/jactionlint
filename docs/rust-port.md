@@ -293,6 +293,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==
   'refs/heads/main' }}` gets the advice of a release, `cancel-in-progress: false`. v2 did not know the ref in
   `concurrency-limits`, so it advised `cancel-in-progress: true`, which `concurrency-cancels-release` then reported.
+- **A push without filters runs for branches and for tags.** `concurrency-cancels-release` and `concurrency-limits`
+  look at such a push once for a branch and once for a tag (a push with only `branches-ignore` or only
+  `tags-ignore` for one kind), so the ref type is known: a `docker/build-push-action` with `push: ${{
+  github.ref_type == 'tag' }}` in an `on: push` workflow is a release, and `cancel-in-progress: true` with a group
+  shared by all refs is reported. v2 looked at one push of an unknown ref, in which the condition was unknown, so it
+  did not see the release and `concurrency-limits` advised `cancel-in-progress: true`.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

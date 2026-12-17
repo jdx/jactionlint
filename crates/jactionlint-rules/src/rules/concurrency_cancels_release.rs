@@ -292,8 +292,8 @@ fn scenario(event: &str, ref_prefix: &str) -> Scenario {
 }
 
 /// `pushScenarios`: the scenarios of a push event: one for pushed tags when the tag filter lets some through, one per
-/// pattern of the branch filter (with the exact ref for the name of a branch), and one for any push when the event
-/// has neither filter. concurrency-limits evaluates its release jobs in the same scenarios, so that both rules know
+/// pattern of the branch filter (with the exact ref for the name of a branch), and one for the branches and one for the
+/// tags that a push without either filter runs for. concurrency-limits evaluates its release jobs in the same scenarios, so that both rules know
 /// the same of the ref.
 pub(crate) fn push_scenarios(we: &WebhookEvent) -> Vec<ReleaseScenario> {
     let rs = |sc, high, explicit, what: String| ReleaseScenario { sc, high, explicit, what };
@@ -314,7 +314,20 @@ pub(crate) fn push_scenarios(we: &WebhookEvent) -> Vec<ReleaseScenario> {
         }
     }
     if !has_tags && !has_branches {
-        out.push(rs(scenario("push", ""), false, false, "pushes".to_string()));
+        // Without a filter of either kind a push runs for branches and for tags, and a filter of one kind only
+        // (branches-ignore, tags-ignore) leaves out the refs of the other kind. A scenario per kind keeps the ref type
+        // known (`push: ${{ github.ref_type == 'tag' }}`). Neither is a release by itself: only a job that releases
+        // makes the workflow one, so a test workflow that runs for any push is not reported.
+        let branch_filter = !filter_is_empty(we.branches_ignore.as_ref());
+        let tags_ignore = !filter_is_empty(we.tags_ignore.as_ref());
+        let tag_filter = tags_ignore || !filter_is_empty(we.tags.as_ref());
+        if branch_filter || !tag_filter {
+            out.push(rs(scenario("push", "refs/heads/"), false, false, "pushes".to_string()));
+        }
+        // A tags filter that lets no tag through (`tags: ['!**']`) leaves no tag
+        if tags_ignore || !tag_filter && !branch_filter {
+            out.push(rs(scenario("push", "refs/tags/"), false, true, "pushes of tags".to_string()));
+        }
     }
     out
 }
