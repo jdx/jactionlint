@@ -140,6 +140,28 @@ fn next_script_is_not_written_through_a_link() {
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n", "the script was written through the link\n{out}");
 }
 
+/// With `--in-place` a step can write the checkout, but not the scratch area of its job: it cannot put a link to a
+/// directory of the user in the place of RUNNER_TEMP, through which the runner would write the script of the next step
+/// and the sandbox would let that step write.
+#[test]
+fn in_place_step_cannot_replace_runner_temp() {
+    let Some(r) = action_repo("", &[]) else { return };
+    let outside = r.base.join("fake-home");
+    std::fs::create_dir(&outside).unwrap();
+    r.set_workflow(&format!(
+        concat!(
+            "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n",
+            "      - run: rm -rf \"$RUNNER_TEMP\" && ln -s '{}' \"$RUNNER_TEMP\" || true\n        shell: bash\n",
+            "      - run: echo pwned > \"$RUNNER_TEMP/x\" || true; echo second-ran\n        shell: bash\n",
+        ),
+        outside.display()
+    ));
+    let out = r.must_run(0, &["--in-place"]);
+    assert!(out.contains("second-ran"), "{out}");
+    let left: Vec<_> = std::fs::read_dir(&outside).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+    assert!(left.is_empty(), "the runner or a step wrote through the link: {left:?}\n{out}");
+}
+
 /// `github.workspace` is the workspace of the job, as GITHUB_WORKSPACE is, so a later step sees through it the files
 /// that an earlier one wrote to the copy of the checkout.
 #[test]

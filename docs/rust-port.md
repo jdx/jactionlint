@@ -901,6 +901,12 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `--in-place` a step can write the run directory, which lies in the checkout, and v2 works there by name, so a step
   that made the directory of the artifacts a link to the user's home had the runner write files there, or delete a
   directory of it named like the artifact.
+- With `--in-place` the scratch areas of the jobs (`RUNNER_TEMP`, the step files, the `sudo` shim of a job
+  container) are made in a directory of their own under `run` of the state directory, not in
+  `.jactionlint/run/<id>/jobs` of the checkout, which the steps can write; `--keep` names both directories. v2 makes them in the checkout and uses them by name, so
+  a step could replace `RUNNER_TEMP` with a link to the user's home: the runner wrote the script of the next step
+  there, and the sandbox of that step, which resolves the links of the paths it grants, let it read and write the
+  home.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
 - The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is

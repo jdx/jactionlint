@@ -305,7 +305,7 @@ impl Engine {
             e.write_summary();
             return Ok(ok);
         }
-        let rd = RunDir::new(&self.cfg.root)?;
+        let rd = RunDir::new(&self.cfg.root, self.cfg.in_place)?;
         let mut svc: Option<Service> = None;
         let shared = Arc::get_mut(&mut self.shared).expect("the engine is not shared before it runs");
         shared.rd = Some(rd.clone());
@@ -329,6 +329,9 @@ impl Engine {
         e.keep_artifacts();
         if keep {
             e.pr.note(0, &format!("run directory kept: {}", rd.root));
+            if let Some(j) = rd.jobs_outside() {
+                e.pr.note(0, &format!("job directories kept: {j}"));
+            }
         }
         if let Some(mut s) = svc {
             s.close();

@@ -29,6 +29,12 @@ pub struct RunDir {
     /// stays the same from run to run, because the version of a cache entry is computed from the paths that it
     /// holds: a home somewhere new every time would never hit.
     pub home_base: String,
+    /// Where the scratch areas of the jobs are made: `<root>/jobs`, or with `--in-place` a new directory under the
+    /// state directory. A step of an in-place run can write the checkout, and with it `.jactionlint/run`, so it could
+    /// put a link in the place of `RUNNER_TEMP` or of the directory of the step files, and the runner would then write
+    /// the scripts, mount the directories and grant the sandbox of the next step whatever the link leads to, such as
+    /// the user's home. Empty in the area of a job.
+    pub jobs: String,
 }
 
 /// `StateDir`: the persistent directory of jactionlint (the cache service, the tool cache, action checkouts):
@@ -166,15 +172,29 @@ fn home_dirs(home: &str) -> [String; 4] {
 }
 
 impl RunDir {
-    /// `NewRunDir`: creates the scratch area for a run of the repository at `repo_root`.
-    pub fn new(repo_root: &str) -> Result<RunDir, String> {
-        RunDir::new_in(repo_root, &state_dir()?)
+    /// `NewRunDir`: creates the scratch area for a run of the repository at `repo_root`. With `in_place` the steps
+    /// work in the checkout, and the areas of the jobs are made outside it, where the steps cannot write.
+    pub fn new(repo_root: &str, in_place: bool) -> Result<RunDir, String> {
+        RunDir::new_in(repo_root, &state_dir()?, in_place)
     }
 
     /// [`RunDir::new`] with the state directory given.
-    fn new_in(repo_root: &str, state: &str) -> Result<RunDir, String> {
+    fn new_in(repo_root: &str, state: &str, in_place: bool) -> Result<RunDir, String> {
         let state = state.to_string();
         let root = make_run_area(repo_root)?;
+        let jobs = if in_place {
+            let runs = join2(&state, "run");
+            mkdir_all(&runs)?;
+            match crate::fetch::mkdir_temp(Path::new(&runs), &timestamp()) {
+                Ok(p) => p.to_string_lossy().into_owned(),
+                Err(e) => {
+                    let _ = crate::util::remove_tree(&root);
+                    return Err(e);
+                }
+            }
+        } else {
+            join2(&root, "jobs")
+        };
         let p = crate::platform::host_platform();
         let rd = RunDir {
             home_base: join(&[
@@ -188,6 +208,7 @@ impl RunDir {
             files: join2(&root, "files"),
             tool_cache: join(&[&state, "toolcache", &format!("{}-{}", p.os, p.arch)]),
             root,
+            jobs,
         };
         for d in [&rd.work, &rd.home, &rd.temp, &rd.files, &rd.tool_cache] {
             mkdir_all(d)?;
@@ -198,9 +219,17 @@ impl RunDir {
         Ok(rd)
     }
 
-    /// `Remove`: deletes the scratch area (not the tool cache).
+    /// `Remove`: deletes the scratch area (not the tool cache), with the areas of the jobs.
     pub fn remove(&self) {
         let _ = crate::util::remove_tree(&self.root);
+        if let Some(d) = self.jobs_outside() {
+            let _ = crate::util::remove_tree(d);
+        }
+    }
+
+    /// The directory of the areas of the jobs when it is not in the run directory (`--in-place`).
+    pub fn jobs_outside(&self) -> Option<&str> {
+        Some(self.jobs.as_str()).filter(|j| !j.is_empty() && *j != join2(&self.root, "jobs"))
     }
 
     /// `BaseEnv`: the environment every step starts from, before the GITHUB_* variables and the step's own env.
@@ -239,7 +268,7 @@ impl RunDir {
     /// machine. The home is shared with the other jobs of this repository, one at a time: the lock gives it back
     /// when it is dropped.
     pub fn job(&self, n: usize, slot: usize) -> Result<(RunDir, crate::cache::DirLock), String> {
-        let root = join(&[&self.root, "jobs", &n.to_string()]);
+        let root = join2(&self.jobs, &n.to_string());
         // Cells that run at once each have a home of their own; the first slot keeps the path that caches were saved
         // with.
         let hb = if slot > 0 { format!("{}-{slot}", self.home_base) } else { self.home_base.clone() };
@@ -265,6 +294,7 @@ impl RunDir {
             tool_cache: self.tool_cache.clone(),
             home_base: self.home_base.clone(),
             root,
+            jobs: String::new(),
         };
         for d in [&j.work, &j.home, &j.temp, &j.files] {
             mkdir_all(d)?;
@@ -691,7 +721,7 @@ mod tests {
     fn new_run_dir() {
         let state = temp_dir("state");
         let repo = temp_dir("repo");
-        let rd = RunDir::new_in(&repo, &state).unwrap();
+        let rd = RunDir::new_in(&repo, &state, false).unwrap();
         for d in [&rd.work, &rd.home, &rd.temp, &rd.files, &rd.tool_cache, &join2(&rd.home, ".config")] {
             assert!(std::fs::metadata(d).is_ok_and(|m| m.is_dir()), "{d}");
         }
@@ -706,6 +736,32 @@ mod tests {
         }
         rd.remove();
         assert!(std::fs::metadata(&rd.root).is_err(), "run dir not removed");
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// With `--in-place` the steps write the checkout, so the areas of the jobs (RUNNER_TEMP, the step files) are made
+    /// in the state directory, and removed with the run.
+    #[test]
+    fn in_place_jobs_are_outside_the_checkout() {
+        let state = temp_dir("inplace-state");
+        let repo = temp_dir("inplace-repo");
+        let rd = RunDir::new_in(&repo, &state, true).unwrap();
+        let (j, lock) = rd.job(1, 0).unwrap();
+        for d in [&j.root, &j.temp, &j.files, &j.home] {
+            assert!(!Path::new(d).starts_with(&repo), "{d} is in the checkout");
+            assert!(Path::new(d).starts_with(&state), "{d}");
+        }
+        assert!(std::fs::metadata(&j.temp).is_ok_and(|m| m.is_dir()));
+        let jobs = rd.jobs_outside().unwrap().to_string();
+        drop(lock);
+        rd.remove();
+        assert!(std::fs::metadata(&rd.root).is_err() && std::fs::metadata(&jobs).is_err(), "not removed");
+        // Without it they stay in the run directory
+        let rd = RunDir::new_in(&repo, &state, false).unwrap();
+        let (j, _lock) = rd.job(1, 0).unwrap();
+        assert!(j.temp.starts_with(&rd.root) && rd.jobs_outside().is_none(), "{}", j.temp);
+        rd.remove();
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&repo);
     }
@@ -730,14 +786,14 @@ mod tests {
         };
 
         symlink(&outside, &b).unwrap();
-        let err = RunDir::new_in(&repo, &state).unwrap_err();
+        let err = RunDir::new_in(&repo, &state, false).unwrap_err();
         assert!(err.contains("symbolic link or not a directory"), "{err}");
         assert!(listing().is_empty(), "the setup wrote through .jactionlint: {:?}", listing());
         std::fs::remove_file(&b).unwrap();
 
         std::fs::create_dir(&b).unwrap();
         symlink(&outside, join2(&b, "run")).unwrap();
-        let err = RunDir::new_in(&repo, &state).unwrap_err();
+        let err = RunDir::new_in(&repo, &state, false).unwrap_err();
         assert!(err.contains("symbolic link or not a directory"), "{err}");
         assert!(listing().is_empty(), "the setup wrote through .jactionlint/run: {:?}", listing());
         std::fs::remove_file(join2(&b, "run")).unwrap();
@@ -745,7 +801,7 @@ mod tests {
         let target = join2(&outside, "keep");
         std::fs::write(&target, "the user's file\n").unwrap();
         symlink(&target, join2(&b, ".gitignore")).unwrap();
-        let rd = RunDir::new_in(&repo, &state).unwrap();
+        let rd = RunDir::new_in(&repo, &state, false).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "the user's file\n", "written through the link");
         let gi = join2(&b, ".gitignore");
         assert!(std::fs::symlink_metadata(&gi).unwrap().file_type().is_file());
@@ -753,7 +809,7 @@ mod tests {
         assert!(rd.root.starts_with(&join2(&b, "run/")), "{}", rd.root);
         assert_eq!(listing().len(), 1, "{:?}", listing());
         // a second run replaces the file again, and leaves no temporary file behind
-        let rd2 = RunDir::new_in(&repo, &state).unwrap();
+        let rd2 = RunDir::new_in(&repo, &state, false).unwrap();
         let mut names: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
         assert_eq!(names, [".gitignore", "run"]);
