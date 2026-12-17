@@ -8,7 +8,8 @@
 //!
 //! The rule judges what is written with the data flow of github-env ([`Flow`]). What differs:
 //!
-//!   - only input that can hold a line break counts;
+//!   - only input that can hold a line break counts, unless it is written as a whole line (`echo "$TITLE"`), which
+//!     is a record of its own (`approved=true`);
 //!   - the step needs an `id` and the job (or, in an action, its outputs) must read an output of the step other than
 //!     the one that is written: the attacker can only change what is read;
 //!   - `inputs.*` of a composite action does not count.
@@ -300,7 +301,7 @@ fn printed_lines(c: &Command) -> Vec<String> {
 }
 
 /// `untrustedRecordNames`: the names of the records, among the lines that an echo or a printf prints, whose value is
-/// untrusted text that can hold a line break.
+/// untrusted text that can hold a line break, or untrusted text at all when the line is a whole record.
 fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<String> {
     if p.name != "echo" && p.name != "printf" {
         return Vec::new();
@@ -313,12 +314,14 @@ fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<Stri
     let (first, rest) = (words[0], &words[1..]);
     f.at = p.loc.offset;
     f.in_loop = p.loop_body || p.in_func;
-    let hostile = |d: Data| d.is_untrusted() && d.may_have_newline();
     let mut conv = 0;
     let mut names = Vec::new();
     for l in printed_lines(p) {
         let mut tainted = false;
-        f.dest = if is_whole_line(&l) { DEST_OUTPUT_LINE } else { DEST_OUTPUT };
+        let whole = is_whole_line(&l);
+        // a whole line is a record even without a line break
+        let hostile = |d: Data| d.is_untrusted() && (whole || d.may_have_newline());
+        f.dest = if whole { DEST_OUTPUT_LINE } else { DEST_OUTPUT };
         for m in RE_VAR_REF.captures_iter(&l) {
             for v in &first.vars {
                 if *v == m[1] && hostile(f.judge_var(s, v, 0)) {
@@ -496,7 +499,11 @@ impl RuleOutputClobbering {
         }
         let r = w.redirect;
         let src = format!("untrusted input {}", describe_untrusted(&c.d));
-        let msg = if kind == "delimiter" {
+        let msg = if kind == "line" {
+            format!(
+                "{src} is written to $GITHUB_OUTPUT as a whole line, so an attacker who controls it writes the name of the record too (approved=true) and sets the other outputs of the step (steps.{id}.outputs.*) that later steps trust. write it after a constant name (name=$value), or cut it down to letters, digits, _ and - (tr -cd 'a-zA-Z0-9_-')"
+            )
+        } else if kind == "delimiter" {
             format!(
                 "{src} is written to $GITHUB_OUTPUT between the delimiter {}, which is a constant, so the value can hold a line with the delimiter and then any other record: an attacker who controls it sets the other outputs of the step (steps.{id}.outputs.*) that later steps trust. a constant delimiter is not a fix. use a delimiter that nobody can guess (delimiter=$(uuidgen); echo \"{name}<<$delimiter\" ...; echo \"$delimiter\") or write a value without line breaks",
                 quote(delim)
@@ -563,8 +570,10 @@ impl Pass for RuleOutputClobbering {
         for w in &writes {
             for mut c in chunks_of(&mut f, s, w) {
                 let t = trim_space(&c.text).to_string();
-                // a text that is a whole line is judged strictly, except inside a multi-line record
-                if open.is_none() && is_whole_line(&t) && !RE_RECORD_START.is_match(&t) {
+                // a text that is a whole line is judged strictly, except inside a multi-line record: one line of it
+                // is a record already, so an input without line breaks (a title) can forge one
+                let whole = open.is_none() && is_whole_line(&t) && !RE_RECORD_START.is_match(&t);
+                if whole {
                     c.d = c.d_line.clone();
                 }
                 if let Some(o) = &open {
@@ -602,7 +611,7 @@ impl Pass for RuleOutputClobbering {
                     open = Some(o);
                     continue;
                 }
-                if c.d.is_untrusted() && c.d.may_have_newline() {
+                if c.d.is_untrusted() && (whole || c.d.may_have_newline()) {
                     let name = if let Some(n) = c.names.first() {
                         n.clone() // the record whose value is untrusted, not the first of the command
                     } else if let Some(m) = RE_RECORD_NAME.captures(&t) {
@@ -610,7 +619,8 @@ impl Pass for RuleOutputClobbering {
                     } else {
                         String::new()
                     };
-                    reports.push((w, c, name, String::new(), "record"));
+                    let kind = if c.d.may_have_newline() { "record" } else { "line" };
+                    reports.push((w, c, name, String::new(), kind));
                 }
             }
         }

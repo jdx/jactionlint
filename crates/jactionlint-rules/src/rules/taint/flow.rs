@@ -24,7 +24,8 @@ use super::run_exprs::{
     node_reads_untrusted_input, parse_expr_text,
 };
 use super::sanitize::{
-    charset_safe, sanitized_commands, sanitized_expansions, strict_dest, subtract_once, validating_regex,
+    DEST_OUTPUT_LINE, charset_safe, sanitized_commands, sanitized_expansions, strict_dest, subtract_once,
+    validating_regex,
 };
 use super::{GoRe, go_regex, quote};
 use crate::support::helpers::set_option;
@@ -99,7 +100,8 @@ pub struct FlowOptions {
     /// `inputs.*` of a composite action is an ordinary value instead of an outsider's input.
     pub skip_inputs: bool,
     /// An input that is one line (a title, a branch name) is an ordinary value: the output-clobbering rule is about
-    /// a line break in the value.
+    /// a line break in the value. Not for a whole line of $GITHUB_OUTPUT ([`DEST_OUTPUT_LINE`]): there one line is
+    /// already a record (`approved=true`).
     pub multiline_only: bool,
     /// The name of a branch, of a label or of an account is an ordinary value: the argument-injection rule is about
     /// text that a person types.
@@ -256,6 +258,12 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// Only an input that can hold a line break counts ([`FlowOptions::multiline_only`]), unless the text is a whole
+    /// line of $GITHUB_OUTPUT, which one line can forge. Unlike v2, which dropped a title written as a whole line.
+    fn multiline_only(&self) -> bool {
+        self.opts.multiline_only && self.dest != DEST_OUTPUT_LINE
+    }
+
     /// `judgeWrite`: judges the data written to the file.
     pub fn judge_write(&mut self, s: &Script, w: &Write<'_>) -> Data {
         let mut d = Data::default();
@@ -390,7 +398,7 @@ impl<'a> Flow<'a> {
         // the output of `gh pr view --json title` and of `git log --format=%s` is text of outsiders
         for &c in &subs {
             if let Some(src) = self.script_taint(s, &s.commands[c])
-                && (!self.opts.multiline_only || src.multiline())
+                && (!self.multiline_only() || src.multiline())
                 && !((src.name_only() && self.dest == "GITHUB_ENV")
                     || (src.ref_or_login_only() && self.opts.free_text_only))
             {
@@ -460,7 +468,7 @@ impl<'a> Flow<'a> {
             judge_exprs(&[e])
         };
         // only an untrusted value is asked whether it can hold a line break
-        if self.opts.multiline_only && d.is_untrusted() && !expr_may_have_newline(e) {
+        if self.multiline_only() && d.is_untrusted() && !expr_may_have_newline(e) {
             return Data::default();
         }
         if self.opts.free_text_only && d.is_untrusted() && expr_is_name(e) {

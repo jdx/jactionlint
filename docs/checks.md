@@ -7593,7 +7593,7 @@ The rule reports only when the output can be misused: the step has an `id` and t
 
 **What is not reported.**
 
-- A title, the name of a branch and the name of an account: they are one line.
+- A title, the name of a branch and the name of an account after a constant name (`echo "title=$TITLE"`): they are one line. Written as a whole line (`echo "$TITLE" >> "$GITHUB_OUTPUT"`) they are reported, since a title of `approved=true` is a record.
 - `inputs.*` of a composite action.
 - A step that only trusted people reach. The rule cannot judge whether the check is enough, so it accepts a step whose `if:` or whose job's `if:` reads `author_association`, the actor or the user of the event, or whose script asks for the permission of the user (`gh api repos/$REPO/collaborators/$USER/permission`).
 - A pipeline whose later stage is a program that parses the text (`echo "$BODY" | python parse_args.py >> "$GITHUB_OUTPUT"`): that program decides what is written.

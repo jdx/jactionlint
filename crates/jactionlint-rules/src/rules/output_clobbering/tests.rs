@@ -617,3 +617,52 @@ fn output_clobbering_names_the_record_of_the_value() {
         );
     }
 }
+
+/// A whole line of $GITHUB_OUTPUT is a record of its own, so an input without line breaks forges one when nothing
+/// constant comes before it: an issue titled `approved=true` sets the output `approved`.
+#[test]
+fn output_clobbering_one_line_input_as_a_whole_line() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    outputs:\n      approved: ${{ steps.check.outputs.approved }}\n    steps:\n      - id: check\n        env:\n          TITLE: ${{ github.event.issue.title }}\n          REF: ${{ github.head_ref }}\n          LIT: fixed\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("a title as a whole line", "echo \"$TITLE\" >> \"$GITHUB_OUTPUT\"", 1),
+        ("a branch name as a whole line", "echo \"$REF\" >> \"$GITHUB_OUTPUT\"", 1),
+        ("printf of a title as a whole line", "printf '%s\\n' \"$TITLE\" >> \"$GITHUB_OUTPUT\"", 1),
+        (
+            "an expression of the title as a whole line",
+            "echo \"${{ github.event.issue.title }}\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        ("a title in a here document", "cat <<EOF >> \"$GITHUB_OUTPUT\"\n$TITLE\nEOF", 1),
+        (
+            "a title of gh as a whole line",
+            "echo \"$(gh issue view 1 --json title -q .title)\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        ("a title after a constant name", "echo \"title=$TITLE\" >> \"$GITHUB_OUTPUT\"", 0),
+        ("a title cut down to a set", "echo \"$TITLE\" | tr -cd 'a-zA-Z0-9_-' >> \"$GITHUB_OUTPUT\"", 0),
+        (
+            "a title inside a record with a delimiter",
+            "d=$(uuidgen)\n{ echo \"t<<$d\"; echo \"$TITLE\"; echo \"$d\"; } >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        ("a literal as a whole line", "echo \"$LIT\" >> \"$GITHUB_OUTPUT\"", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let src = format!("{HEAD}{}", indent(script));
+        let errs: Vec<_> = lint_path("test.yaml", &[&FACTORY], &src, CONFIG)
+            .into_iter()
+            .filter(|e| e.id == "output-clobbering")
+            .collect();
+        if errs.len() != *want {
+            failed.push(format!("{what}: {} findings, want {want}\n{src}", errs.len()));
+        }
+        // the message does not claim a line break that the input cannot hold
+        for e in &errs {
+            if !e.message.contains("as a whole line") || e.message.contains("can hold a line break") {
+                failed.push(format!("{what}: wrong message: {}", e.message));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

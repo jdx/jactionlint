@@ -387,6 +387,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   bracket of a validating pattern (`[[ "$v" =~ ^[SET]+$ ]]`) is safe only when every character its ranges allow is
   harmless, so `0-z` (which allows `;`, `<` and `` ` ``) or `+-=` does not make the value safe. v2 checked only the
   characters that spell the set, so such a range hid the injection.
+- **A one-line input written as a whole line of `$GITHUB_OUTPUT`.** For `output-clobbering`, a title, a branch
+  name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
+  "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output
+  `approved`. v2 dropped every input that cannot hold a line break, even there.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
