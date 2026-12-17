@@ -509,15 +509,16 @@ fn sed_part<'a>(script: &'a str, i: &mut usize, d: u8, regex: bool) -> Option<&'
 
 /// `keepsSanitized`: the stage of a pipeline, which comes after the sanitizing one, cannot bring back what the
 /// sanitizer took out. Only stages that select, cut or reorder the lines they get qualify, and the translations that
-/// are proven not to write a newline (or, for a path, anything but a deletion). sed, tr, awk, printf, xargs and the
-/// like can write a newline or a dot whatever they read, so unless one of them is proven harmless below the pipeline
-/// is not trusted.
+/// are proven not to write a newline (or, for a path, anything but a deletion; for the shell, anything outside the
+/// harmless set). sed, tr, awk, printf, xargs and the like can write a newline or a dot whatever they read, so
+/// unless one of them is proven harmless below the pipeline is not trusted. Unlike v2, which let a later sed or tr
+/// write any character but a newline into the code of a shell (`tr -cd a-z | sed 's/x/;/g'`).
 pub fn keeps_sanitized(c: &Command, dest: &str) -> bool {
     match c.name.as_str() {
         "head" | "tail" | "sort" | "uniq" | "wc" | "rev" | "tee" => true,
         "cut" => !c.has_flag(&["--output-delimiter"]),
         "tr" => tr_keeps(c, dest),
-        "sed" => !strict_dest(dest) && sed_keeps(c),
+        "sed" => !strict_dest(dest) && sed_keeps(c, dest),
         _ => false,
     }
 }
@@ -525,7 +526,7 @@ pub fn keeps_sanitized(c: &Command, dest: &str) -> bool {
 static RE_TR_PLAIN: GoRe = GoRe::new(|| go_regex(r"^[A-Za-z0-9 _.,:;@/+=-]*$"));
 
 /// `trKeeps`: `tr -d SET`, `tr -s SET` and, for the environment, `tr SET1 SET2` with plain sets: none of them can
-/// write a newline that was not in the input.
+/// write a newline that was not in the input. For the shell SET2 must also be harmless: `tr x ';'` writes a `;`.
 fn tr_keeps(c: &Command, dest: &str) -> bool {
     if c.flags.iter().any(|f| !matches!(f.name.as_str(), "-d" | "-s" | "-c" | "-C" | "-ds" | "-sd")) {
         return false;
@@ -539,6 +540,9 @@ fn tr_keeps(c: &Command, dest: &str) -> bool {
     if c.positional.len() == 2 && (strict_dest(dest) || c.has_flag(&["-d"])) {
         return !strict_dest(dest) && !c.has_flag(&["-d"]);
     }
+    if c.positional.len() == 2 && dest == DEST_SHELL {
+        return set_safe(&c.positional[1].value, false);
+    }
     true
 }
 
@@ -549,8 +553,9 @@ static RE_SED_FLAGS: GoRe = GoRe::new(|| go_regex(r"^[gIi0-9]*$"));
 static RE_SED_ESCAPE: GoRe = GoRe::new(|| go_regex(r"\\[nrtfvaxocd0-9]"));
 
 /// `sedPlainSubstitution`: the script is one `s/old/new/flags` (any of / | # , as the delimiter) whose parts write
-/// no newline: no `\n`, `\r`, `\t` or numbered escape, and no newline.
-fn sed_plain_substitution(script: &str) -> bool {
+/// no newline: no `\n`, `\r`, `\t` or numbered escape, and no newline. For the shell the replacement writes only
+/// harmless characters and `&`, the match, which holds what the sanitizer kept.
+fn sed_plain_substitution(script: &str, dest: &str) -> bool {
     let b = script.as_bytes();
     if b.len() < 4 || b[0] != b's' || !b"/|#,".contains(&b[1]) {
         return false;
@@ -559,16 +564,19 @@ fn sed_plain_substitution(script: &str) -> bool {
     if parts.len() != 3 || !RE_SED_FLAGS.is_match(parts[2]) {
         return false;
     }
+    if dest == DEST_SHELL && !charset_safe(&parts[1].replace('&', ""), false) {
+        return false;
+    }
     !script.contains('\n') && !RE_SED_ESCAPE.is_match(script)
 }
 
 /// `sedKeeps`: only `s/old/new/flags` scripts whose parts hold no backslash and no newline; a newline in the input
 /// is not possible (it was removed), so & cannot bring one either.
-fn sed_keeps(c: &Command) -> bool {
+fn sed_keeps(c: &Command, dest: &str) -> bool {
     if c.has_flag(&["-z", "-s", "-i", "-n", "--null-data", "--in-place"]) {
         return false;
     }
-    sed_scripts(c).is_some_and(|scripts| scripts.iter().all(|s| sed_plain_substitution(s)))
+    sed_scripts(c).is_some_and(|scripts| scripts.iter().all(|s| sed_plain_substitution(s, dest)))
 }
 
 /// `sanitizedCommands`: the commands of the substitutions of the word (indexes of the commands of the script) whose

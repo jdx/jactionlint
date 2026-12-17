@@ -253,6 +253,32 @@ fn command_injection_sed_script_sequence() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// A stage after the one that cuts a value down keeps it safe for a shell only when it writes nothing outside the
+/// harmless set: a later sed or tr that writes `;` turns a comment `truexid` into `true;id`.
+#[test]
+fn command_injection_later_stages() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("a later sed writes ;", "V=$(printf %s \"$BODY\" | tr -cd a-z | sed 's/x/;/g'); eval \"echo $V\"", 1),
+        ("a later tr writes ;", "V=$(printf %s \"$BODY\" | tr -cd a-z | tr x ';'); eval \"echo $V\"", 1),
+        ("a later sed writes ; before bash", "printf %s \"$BODY\" | tr -cd a-z | sed 's/x/;/g' | bash", 1),
+        ("a later tr writes ; before bash", "printf %s \"$BODY\" | tr -cd a-z | tr x ';' | bash", 1),
+        ("a later sed writes a letter", "V=$(printf %s \"$BODY\" | tr -cd a-z | sed 's/x/y/g'); eval \"echo $V\"", 0),
+        ("a later tr writes letters", "V=$(printf %s \"$BODY\" | tr -cd a-z | tr a-z A-Z); eval \"echo $V\"", 0),
+        ("a later sed writes the match", "printf %s \"$BODY\" | tr -cd a-z | sed 's/x/&-&/g' | bash", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let body: String = script.split('\n').map(|l| format!("          {l}\n")).collect();
+        let src = format!("{HEAD}{body}");
+        let got = count_command_injection(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// `TestCommandInjectionContext`: pwsh and cmd scripts are not parsed, and the rule works the same under a custom
 /// bash.
 #[test]

@@ -403,6 +403,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   only when every alternative is anchored at both ends (`^abc$|^xyz$`) or the alternatives are in one anchored group
   (`^(abc|xyz)$`). v2 took the first `^` and the last `$` for the anchors of the whole pattern, and refused
   `^abc$|^xyz$`.
+- **A stage after the one that cuts a value down for a shell.** For `command-injection`, a `sed` or `tr` after the stage
+  that cuts a value down to a set keeps it safe only when it writes nothing outside the set: `tr -cd a-z | sed
+  's/x/;/g'` and `tr -cd a-z | tr x ';'` turn a comment `truexid` into `true;id`, whether the result goes to `eval` or
+  is piped into `bash`. v2 let such a stage write any character but a newline, and did not look at a `sed` or `tr`
+  between the cut and a shell at all.
 - **A gate of `output-clobbering` must keep the user out.** A step is skipped only when its `if:` or the job's lets
   through only trusted users: a trusted `author_association`, an actor or a login compared with a constant (with
   `==`, or found in a `fromJSON` array), a label, or a pull request from the repository itself, following the

@@ -31,7 +31,7 @@ use jactionlint_workflow::ast::{Exec, ExecAction, ExecRun, Job, Pos, Step, Str, 
 
 use super::github_env::rule_enabled;
 use super::taint::flow::describe_untrusted;
-use super::taint::sanitize::{DEST_SHELL, command_sanitizes};
+use super::taint::sanitize::{DEST_SHELL, command_sanitizes, keeps_sanitized};
 use super::taint::{Data, Flow, FlowOptions, StepCursor};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
@@ -298,13 +298,17 @@ const REWRITERS: &[&str] = &[
     "xargs", "printf", "echo", "eval",
 ];
 
-/// `rewritesAfter`: a stage after the stage i, before the stage end, rewrites what it reads.
+/// `rewritesAfter`: a stage after the stage i, before the stage end, rewrites what it reads. A sed or a tr does
+/// unless it can only write harmless characters ([`keeps_sanitized`]): `tr -cd a-z | sed 's/x/;/g' | bash` runs
+/// `true;id` for a comment `truexid`. Unlike v2, which let any sed or tr through.
 fn rewrites_after(s: &Script, p: &Pipeline, i: usize, end: usize) -> bool {
     p.stages[i + 1..end].iter().any(|st| {
         st.commands.iter().any(|&sc| {
-            let n = &s.commands[sc].name;
-            let name = n.strip_suffix(".exe").unwrap_or(n);
-            REWRITERS.contains(&name) || name.starts_with("python")
+            let c = &s.commands[sc];
+            let name = c.name.strip_suffix(".exe").unwrap_or(&c.name);
+            REWRITERS.contains(&name)
+                || name.starts_with("python")
+                || (matches!(name, "sed" | "tr") && !keeps_sanitized(c, DEST_SHELL))
         })
     })
 }
