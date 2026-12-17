@@ -1,7 +1,6 @@
 //! `httpGitHubClient` (github_http.go, github_owner_http.go, github_release_http.go, github_release_date_http.go,
 //! github_environment_http.go, github_runs_http.go): the client of the GitHub REST and GraphQL APIs.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -45,8 +44,6 @@ const BACKOFF_CAP: Duration = Duration::from_secs(8);
 const UNKNOWN_LIMIT_WAIT: Duration = Duration::from_secs(60);
 /// `maxAPIMessageBytes`.
 const MAX_API_MESSAGE_BYTES: usize = 200;
-/// `sharedVisibilityTTL`: the age of the confirmation that a repository is public which allows sharing.
-pub(crate) const SHARED_VISIBILITY_TTL: Duration = Duration::from_secs(5 * 60);
 /// `maxFileContentBytes`.
 const MAX_FILE_CONTENT_BYTES: i64 = 1 << 20;
 /// `maxBulkAdvisoryPages`.
@@ -54,7 +51,6 @@ pub(crate) const MAX_BULK_ADVISORY_PAGES: usize = 5;
 /// `ownerLookupAPIHost`: the API host whose answers about owners mean something.
 pub(crate) const OWNER_LOOKUP_API_HOST: &str = "api.github.com";
 
-const MINUTE: i128 = 60_000_000_000;
 const SECOND: i128 = 1_000_000_000;
 const MILLISECOND: i128 = 1_000_000;
 
@@ -107,20 +103,12 @@ pub(crate) struct HttpGitHubOptions {
 /// `defaultOnlineMaxWait`: how long a request waits for a rate limit by default.
 pub(crate) const DEFAULT_ONLINE_MAX_WAIT: Duration = Duration::from_secs(30);
 
-/// `visibilityFact`: what the repository endpoint said about a repository, and when the server said it.
-#[derive(Clone, Copy, Debug)]
-struct VisibilityFact {
-    public: bool,
-    at: Option<SystemTime>,
-}
-
 #[derive(Default)]
 struct State {
     answers: OnlineAnswers,
     token: String,
     limit: Option<RateLimitError>,
     noticed_anon: bool,
-    visibility: HashMap<String, VisibilityFact>,
 }
 
 /// A counting semaphore which a cancelled run stops waiting for (`sem chan struct{}`).
@@ -164,29 +152,10 @@ pub(crate) struct Answer {
     pub status: u16,
     pub body: Vec<u8>,
     pub link: String,
-    pub etag: String,
-    /// When the request that the server gave this answer to was sent, after any wait for a rate limit, a slot or a
-    /// retry: the server said what the answer says after that. `None` for an answer of the cache.
-    pub sent: Option<SystemTime>,
-    /// When the answer arrived (for a 304, the confirmation): the server said what it says before that. `None` for an
-    /// answer of the cache.
-    pub received: Option<SystemTime>,
 }
 
 fn answer_from_entry(e: &CacheEntry) -> Answer {
-    Answer {
-        status: e.status,
-        body: e.body.clone(),
-        link: e.link.clone(),
-        etag: e.etag.clone(),
-        sent: None,
-        received: None,
-    }
-}
-
-/// An answer that the server just gave: sent at `sent`, arrived when `e` was made.
-fn answer_arrived(e: &CacheEntry, sent: SystemTime) -> Answer {
-    Answer { sent: Some(sent), received: Some(e.fetched), ..answer_from_entry(e) }
+    Answer { status: e.status, body: e.body.clone(), link: e.link.clone() }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -252,9 +221,6 @@ pub struct HttpGitHubClient {
     pub(crate) sleep: Sleep,
     pub(crate) jitter: Jitter,
     state: Mutex<State>,
-    /// Held while a shared copy is written or removed after a look at the visibility, so that a denial which lands
-    /// in between cannot be undone by a copy decided before it.
-    sharing: Mutex<()>,
 }
 
 /// `parseAPIURL` as a [`Url`].
@@ -505,7 +471,6 @@ impl HttpGitHubClient {
             sleep: Arc::new(sleep_context),
             jitter: Arc::new(jitter_backoff),
             state: Mutex::new(State { token: o.token.clone(), ..State::default() }),
-            sharing: Mutex::new(()),
         };
         if !o.token.is_empty() && !token_is_safe_to_send(&c.base) {
             c.state.get_mut().unwrap().token.clear();
@@ -583,11 +548,6 @@ impl HttpGitHubClient {
         }
     }
 
-    /// `sharedScope`: the slot of the copies that a token made for everybody.
-    fn shared_scope(&self) -> String {
-        format!("{}|shared", self.base.host)
-    }
-
     #[cfg(test)]
     pub(crate) fn base_string(&self) -> &str {
         &self.base_str
@@ -603,69 +563,42 @@ impl HttpGitHubClient {
         }
     }
 
-    fn cache_remove(&self, key: &str) {
-        if let Some(c) = &self.cache {
-            c.remove(key);
-        }
-    }
-
     /// `lookup`: the cached answer of a request, and the key of the client's own answers.
     fn lookup(&self, u: &str, token: &str) -> (Option<CacheEntry>, String) {
         let key = cache_key(&self.scope(token), u);
-        let e = self.find_cached(&key, u, token, &self.repo_id(u));
+        let e = self.find_cached(&key, u, token);
         (e, key)
     }
 
-    /// `findCached`: the slot of the client; for a client with a token the 200 answers fetched without one; then the
-    /// shared copies, while they are usable.
-    fn find_cached(&self, key: &str, name: &str, token: &str, id: &str) -> Option<CacheEntry> {
+    /// `findCached`: the slot of the client, then for a client with a token the 200 answers fetched without one
+    /// (public by definition; a "not found" does not serve a token, which may see more). An answer fetched with a
+    /// token serves only that token: whether its repository was public when GitHub gave it cannot be told from the
+    /// outside. v2 also serves a copy that a token made for everybody while its repository is known to be public; such
+    /// a copy (an entry with `shared`) is never served, and the slot v2 keeps them in is not read.
+    fn find_cached(&self, key: &str, name: &str, token: &str) -> Option<CacheEntry> {
         if let Some(e) = self.cache_get(key, name)
-            && self.shared_usable(&e, id)
+            && e.shared.is_none()
         {
             return Some(e);
         }
         if !token.is_empty()
             && let Some(e) = self.cache_get(&cache_key(&self.scope(""), name), name)
             && e.status == 200
-            && self.shared_usable(&e, id)
-        {
-            return Some(e);
-        }
-        if let Some(e) = self.cache_get(&cache_key(&self.shared_scope(), name), name)
-            && e.status == 200
-            && self.shared_usable(&e, id)
+            && e.shared.is_none()
         {
             return Some(e);
         }
         None
     }
 
-    fn repo_id(&self, u: &str) -> String {
-        match self.repo_of(u) {
-            Some((owner, repo, _)) => format!("{owner}/{repo}").to_lowercase(),
-            None => String::new(),
-        }
-    }
-
-    /// `sharedUsable`: a copy made from the answer of a token is served only while its confirmation is fresh and this
-    /// run has not seen the repository turn private.
-    fn shared_usable(&self, e: &CacheEntry, id: &str) -> bool {
-        let Some(shared) = e.shared else { return true };
-        let age = sub(self.now(), shared);
-        if age >= dur_nanos(SHARED_VISIBILITY_TTL) || age < -MINUTE {
-            return false;
-        }
-        !matches!(self.visibility_of(id), Some(f) if !f.public)
-    }
-
     /// `get`: fetches an API URL (a path relative to the API, or an absolute URL of the same host).
     pub(crate) fn get(&self, ctx: &Ctx, target: &str) -> GhResult<Answer> {
-        self.fetch(ctx, target, false, false)
+        self.fetch(ctx, target, false)
     }
 
-    /// `fetch`. With `revalidate` a cached answer is never served without asking the server; with `immutable` the
-    /// answer cannot change, so a cached 200 is used whatever its age, unless the TTL is zero.
-    fn fetch(&self, ctx: &Ctx, target: &str, revalidate: bool, immutable: bool) -> GhResult<Answer> {
+    /// `fetch`. With `immutable` the answer cannot change, so a cached 200 is used whatever its age, unless the TTL
+    /// is zero.
+    fn fetch(&self, ctx: &Ctx, target: &str, immutable: bool) -> GhResult<Answer> {
         let u = if target.starts_with("http://") || target.starts_with("https://") {
             target.to_string()
         } else {
@@ -686,9 +619,7 @@ impl HttpGitHubClient {
 
         let token = self.current_token();
         let (entry, key) = self.lookup(&u, &token);
-        if let Some(e) = &entry
-            && !revalidate
-        {
+        if let Some(e) = &entry {
             let age = sub(self.now(), e.fetched);
             if self.offline || (!self.ttl.is_zero() && age < dur_nanos(self.ttl)) {
                 self.logf(&format!("GET {target}: from the cache"));
@@ -723,176 +654,13 @@ impl HttpGitHubClient {
         if res.is_ok() {
             self.note_answer(AnswerSource::Network, None);
         }
-        if !token.is_empty() && !revalidate {
-            self.after_token_request(ctx, &u, &token, &res);
-        }
         res
-    }
-
-    /// `afterTokenRequest`: a good answer may be shared, and a repository endpoint that no longer answers the token
-    /// purges what was shared about the repository.
-    fn after_token_request(&self, ctx: &Ctx, u: &str, token: &str, res: &GhResult<Answer>) {
-        let Some((owner, repo, is_self)) = self.repo_of(u) else { return };
-        if is_self && self.refused(token, res) {
-            self.note_refused(&owner, &repo);
-            return;
-        }
-        if let Ok(ans) = res
-            && ans.status == 200
-            && self.current_token() == token
-        {
-            self.share_if_public(ctx, u, &owner, &repo, is_self, ans);
-        }
-    }
-
-    /// Whether the answer of the repository endpoint to a request made with `token` says that the token may not read
-    /// the repository (any more): a 401 or 403 that is not a rate limit, a "not found", or the token was rejected and
-    /// dropped. The answer of the anonymous request that follows a rejected token does not count: what the token
-    /// vouched for is not vouched for any more.
-    fn refused(&self, token: &str, res: &GhResult<Answer>) -> bool {
-        match res {
-            Err(e) => matches!(e.status_code(), Some(403 | 401)),
-            Ok(ans) => {
-                self.current_token() != token || is_not_found_status(ans.status) || matches!(ans.status, 401 | 403)
-            }
-        }
-    }
-
-    /// The repository no longer answers the token: it counts as private from now on, and its shared copy of the
-    /// repository endpoint goes. The other shared copies are not served for the rest of the run, and expire with
-    /// their confirmation elsewhere.
-    fn note_refused(&self, owner: &str, repo: &str) {
-        let _sharing = self.sharing.lock().unwrap();
-        self.set_visibility(&format!("{owner}/{repo}").to_lowercase(), false, Some(self.now()));
-        if let Ok(path) = repo_url(owner, repo, &[]) {
-            self.cache_remove(&cache_key(&self.shared_scope(), &format!("{}{path}", self.base_str)));
-        }
     }
 
     /// `doLimited`: sends the request while holding one of the slots for concurrent requests.
     fn do_limited(&self, ctx: &Ctx, u: &str, token: &str, entry: Option<CacheEntry>, key: &str) -> GhResult<Answer> {
         let _permit = self.sem.acquire(ctx)?;
         self.do_request(ctx, u, token, entry, key, false, false)
-    }
-
-    /// `repoOf`: the repository a URL of the API is about, and whether it is the repository endpoint itself.
-    fn repo_of(&self, u: &str) -> Option<(String, String, bool)> {
-        let pu = Url::parse(u)?;
-        let prefix = format!("{}/repos/", self.base.path.trim_end_matches('/'));
-        let rest = pu.path.strip_prefix(&prefix)?;
-        let segs: Vec<&str> = rest.split('/').collect();
-        if segs.len() < 2 || !valid_github_owner(segs[0]) || !valid_github_repo(segs[1]) {
-            return None;
-        }
-        Some((segs[0].to_string(), segs[1].to_string(), segs.len() == 2))
-    }
-
-    /// `shareIfPublic`: makes an answer that the server just gave to the token available to every other token, when
-    /// the repository is public. Fails closed.
-    ///
-    /// Everything is decided from what the server just said, never from what the cache holds: the cache may hold an
-    /// older answer, because the write of this one failed or another request or process wrote its own meanwhile.
-    /// `fresh` is the answer itself (the GraphQL scan makes one of its summary); an answer of the cache is never
-    /// shared. What goes to the shared slot is `fresh`, not the slot of the token read back, so the time an answer
-    /// counts from is always when `fresh` arrived. v2 reads the answer and its visibility back from the cache.
-    ///
-    /// The answer of the repository endpoint itself (`is_self`) says whether it may be shared, as of when its request
-    /// was sent. Any other answer needs a check of the repository that was sent after the answer arrived: one made
-    /// before it, even a minute before, does not cover an answer that the server gave after the repository turned
-    /// private. v2 shares on a check up to `SHARED_VISIBILITY_TTL` old. The check is dated when its request went out,
-    /// after any wait for the rate limit, a slot or a retry: dated before those waits, a check that waited
-    /// `SHARED_VISIBILITY_TTL` was already too old to share on when it succeeded. The check is a conditional request,
-    /// which GitHub answers with a 304 that costs no rate limit while the repository is unchanged, and none is made for
-    /// a repository that a recent check found private. A check that the token is refused for counts like any other
-    /// refused request for the repository: the repository is private from then on (v2 only skips the copy).
-    pub(crate) fn share_if_public(&self, ctx: &Ctx, u: &str, owner: &str, repo: &str, is_self: bool, fresh: &Answer) {
-        if self.cache.is_none() || self.offline {
-            return;
-        }
-        let id = format!("{owner}/{repo}").to_lowercase();
-        let anon = cache_key(&self.shared_scope(), u);
-        let (Some(sent), Some(received)) = (fresh.sent, fresh.received) else {
-            self.cache_remove(&anon); // not an answer of the server
-            return;
-        };
-        if fresh.status != 200 {
-            return;
-        }
-        if is_self {
-            self.set_visibility(&id, repo_body_public(&fresh.body), Some(sent));
-        } else if !self.confirms(&id, received) {
-            if matches!(self.visibility_of(&id), Some(f) if !f.public) && self.visibility_current(&id) {
-                self.cache_remove(&anon); // private a moment ago: not worth a request
-                return;
-            }
-            if self.rate_limited().is_some() {
-                return; // sharing is an optimization: it never waits for the limit
-            }
-            let Ok(path) = repo_url(owner, repo, &[]) else { return };
-            let token = self.current_token();
-            let res = self.fetch(ctx, &path, true, false);
-            if self.refused(&token, &res) {
-                self.note_refused(owner, repo);
-                self.cache_remove(&anon);
-                return;
-            }
-            match res {
-                // An answer without a request came from the cache (the limit was reached meanwhile): unknown
-                Ok(Answer { status, body, sent: Some(sent), .. }) => {
-                    self.set_visibility(&id, status == 200 && repo_body_public(&body), Some(sent));
-                }
-                _ => {
-                    self.cache_remove(&anon); // could not refresh: unknown
-                    return;
-                }
-            }
-        }
-        let _sharing = self.sharing.lock().unwrap();
-        match self.visibility_of(&id) {
-            Some(f) if f.public && self.visibility_current(&id) && (is_self || self.confirms(&id, received)) => {
-                let mut shared = CacheEntry::new(u, received, 200);
-                shared.etag = fresh.etag.clone();
-                shared.link = fresh.link.clone();
-                shared.body = fresh.body.clone();
-                shared.shared = f.at;
-                // Removed first: when the copy cannot be written (too big, a full disk), no older one stays behind
-                self.cache_remove(&anon);
-                self.cache_put(&anon, &shared);
-            }
-            _ => self.cache_remove(&anon),
-        }
-    }
-
-    /// Whether the last check of the visibility of the repository was sent at or after `received`, so that it speaks
-    /// for an answer that arrived then.
-    fn confirms(&self, id: &str, received: SystemTime) -> bool {
-        matches!(self.visibility_of(id), Some(VisibilityFact { at: Some(at), .. }) if at >= received)
-    }
-
-    fn visibility_of(&self, id: &str) -> Option<VisibilityFact> {
-        self.state.lock().unwrap().visibility.get(id).copied()
-    }
-
-    /// `visibilityCurrent`: a recent answer of the server tells the visibility of the repository.
-    fn visibility_current(&self, id: &str) -> bool {
-        let Some(f) = self.visibility_of(id) else { return false };
-        let Some(at) = f.at else { return false };
-        let age = sub(self.now(), at);
-        age < dur_nanos(SHARED_VISIBILITY_TTL) && age > -MINUTE
-    }
-
-    /// Records what the server said about the visibility of a repository at `at`, unless an observation already
-    /// recorded is newer. Concurrent lookups finish in any order: a check that saw the repository public and was slow
-    /// to answer must not replace what a newer check or denial saw. On a tie "private" stays, the cautious choice.
-    /// v2 replaces the fact whatever its age.
-    fn set_visibility(&self, id: &str, public: bool, at: Option<SystemTime>) {
-        let mut st = self.state.lock().unwrap();
-        if let Some(old) = st.visibility.get(id)
-            && (old.at > at || (old.at == at && !old.public))
-        {
-            return;
-        }
-        st.visibility.insert(id.to_string(), VisibilityFact { public, at });
     }
 
     /// `waitOutRateLimit`: a limit which ends within the maximum wait is waited for (`Ok(None)`); one which ends later
@@ -972,7 +740,6 @@ impl HttpGitHubClient {
         let mut limit_waits = 0;
         let mut attempt: i64 = 0;
         loop {
-            let sent = self.now();
             let res = match self.send(ctx, u, token, entry.as_ref()) {
                 Ok(r) => r,
                 Err((err, retryable)) => {
@@ -1005,9 +772,8 @@ impl HttpGitHubClient {
                 304 if entry.is_some() => {
                     let mut e = entry.take().unwrap();
                     e.fetched = self.now();
-                    e.shared = None; // the server just answered this client itself
                     self.cache_put(key, &e);
-                    return Ok(answer_arrived(&e, sent));
+                    return Ok(answer_from_entry(&e));
                 }
                 200 => {
                     let mut e = CacheEntry::new(u, self.now(), st);
@@ -1015,13 +781,13 @@ impl HttpGitHubClient {
                     e.link = res.header("Link").to_string();
                     e.body = res.body;
                     self.cache_put(key, &e);
-                    return Ok(answer_arrived(&e, sent));
+                    return Ok(answer_from_entry(&e));
                 }
                 st if is_not_found_status(st) => {
                     // Remember that it does not exist for the TTL so that the same lookup is not repeated
                     let e = CacheEntry::new(u, self.now(), st);
                     self.cache_put(key, &e);
-                    return Ok(answer_arrived(&e, sent));
+                    return Ok(answer_from_entry(&e));
                 }
                 401 if !token.is_empty() && !retry_anon => {
                     self.drop_token();
@@ -1685,7 +1451,7 @@ impl GitHubClient for HttpGitHubClient {
         let mut tail = vec!["contents"];
         tail.extend(path.split('/'));
         let target = format!("{}?ref={}", repo_url(owner, repo, &tail)?, query_escape(git_ref));
-        let ans = self.fetch(ctx, &target, false, valid_git_sha(git_ref))?;
+        let ans = self.fetch(ctx, &target, valid_git_sha(git_ref))?;
         let not_found = || GhError::with(format!("{owner}/{repo}: {path} at {git_ref}"), Sentinel::NotFound);
         if ans.status != 200 {
             return Err(not_found());
@@ -1745,7 +1511,7 @@ impl GitHubClient for HttpGitHubClient {
         );
         let key = cache_key(&self.scope(&token), &name);
         let mut stale: Option<(GitHubBranchScan, SystemTime)> = None;
-        if let Some(e) = self.find_cached(&key, &name, &token, &format!("{owner}/{repo}").to_lowercase())
+        if let Some(e) = self.find_cached(&key, &name, &token)
             && let Ok(s) = serde_json::from_slice::<CachedScan>(&e.body)
         {
             let scan = GitHubBranchScan { found: s.found, complete: s.complete };
@@ -1759,12 +1525,7 @@ impl GitHubClient for HttpGitHubClient {
         if self.offline {
             return unavailable(); // Compared one by one from the cache
         }
-        let res = self.scan(ctx, &token, owner, repo, sha, limit, &stale);
-        if let Ok((_, Some(fresh))) = &res {
-            // Sharing asks for the repository, which needs a slot of its own: after this one is released
-            self.share_if_public(ctx, &name, owner, repo, false, fresh);
-        }
-        res.map(|(s, _)| s)
+        self.scan(ctx, &token, owner, repo, sha, limit, &stale)
     }
 
     fn owner(&self, ctx: &Ctx, login: &str) -> GhResult<GitHubOwner> {
@@ -1957,8 +1718,7 @@ impl GitHubClient for HttpGitHubClient {
 }
 
 impl HttpGitHubClient {
-    /// The requests of [`GitHubClient::commit_on_any_branch`] once the cache did not answer: the scan, and whether it
-    /// was fetched now (and so may be shared).
+    /// The requests of [`GitHubClient::commit_on_any_branch`] once the cache did not answer.
     #[allow(clippy::too_many_arguments)]
     fn scan(
         &self,
@@ -1969,18 +1729,17 @@ impl HttpGitHubClient {
         sha: &str,
         limit: usize,
         stale: &Option<(GitHubBranchScan, SystemTime)>,
-    ) -> GhResult<(GitHubBranchScan, Option<Answer>)> {
+    ) -> GhResult<GitHubBranchScan> {
         // The same policy as for the REST requests: wait for a limit that ends soon, otherwise stale data is better
         // than none
         if let Some(rl) = self.wait_out_rate_limit(ctx)? {
             if let Some((s, fetched)) = stale {
                 self.note_answer(AnswerSource::Stale, Some(*fetched));
-                return Ok((*s, None));
+                return Ok(*s);
             }
             return Err(rl);
         }
         let _permit = self.sem.acquire(ctx)?;
-        let sent = self.now();
         let mut scan = GitHubBranchScan { found: false, complete: true };
         let mut seen = 0;
         let mut after: Option<String> = None;
@@ -1993,7 +1752,7 @@ impl HttpGitHubClient {
                         && err.is(Sentinel::RateLimited)
                     {
                         self.note_answer(AnswerSource::Stale, Some(*fetched));
-                        return Ok((*s, None)); // like the REST requests: stale data is better than none
+                        return Ok(*s); // like the REST requests: stale data is better than none
                     }
                     return Err(err);
                 }
@@ -2029,8 +1788,6 @@ impl HttpGitHubClient {
             after = Some(refs.page_info.end_cursor.unwrap_or_default());
         }
         self.note_answer(AnswerSource::Network, None);
-        // The answer that just arrived, for sharing: whatever the cache holds after the write below
-        let mut fresh = None;
         if let Ok(b) = serde_json::to_vec(&CachedScan { found: scan.found, complete: scan.complete }) {
             let name = format!(
                 "graphql:branch-scan:{}/{}@{}:{limit}",
@@ -2042,8 +1799,7 @@ impl HttpGitHubClient {
             let mut e = CacheEntry::new(name, self.now(), 200);
             e.body = b;
             self.cache_put(&key, &e);
-            fresh = Some(answer_arrived(&e, sent));
         }
-        Ok((scan, fresh))
+        Ok(scan)
     }
 }

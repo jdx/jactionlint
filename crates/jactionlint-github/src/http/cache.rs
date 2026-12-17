@@ -28,7 +28,8 @@ pub(crate) struct CacheEntry {
     pub status: u16,
     pub link: String,
     pub body: Vec<u8>,
-    /// On a copy made into the shared slot from the answer of a token: when the repository was last confirmed public.
+    /// On a copy that v2 made of the answer of a token for every other token: when the repository was last confirmed
+    /// public. v3 makes no such copy, and never serves an entry that has this.
     pub shared: Option<SystemTime>,
 }
 
@@ -173,11 +174,6 @@ impl DiskCache {
             return;
         }
         self.grew(b.len() as u64);
-    }
-
-    /// `remove`.
-    pub fn remove(&self, key: &str) {
-        let _ = std::fs::remove_file(self.path(key));
     }
 
     fn grew(&self, n: u64) {

@@ -1189,6 +1189,11 @@ Step 12 (`rust/s10-online`) ported the online checks:
 On purpose:
 
 - The disk cache keeps v2's format and keys, so a cache written by v2 serves `--online=cache` in v3.
+- An answer fetched with a token serves only that token. v2 copies it for every other token and for runs without a
+  token while the repository is known to be public, which needs a check of the repository after each answer and
+  cannot tell whether the repository was public when GitHub gave the answer. v3 makes no such copy, and does not serve
+  the copies of v2 (the entries with `shared`, and v2's `|shared` slot). An answer fetched without a token still
+  serves a token, as in v2.
 - The messages of a failed connection are reqwest's, not Go's.
 - `Ctx` is a cancel flag with no deadline.
 - The command does not catch Ctrl-C: v2 cancels the lookups so as not to stop in the middle of a cache write, and
