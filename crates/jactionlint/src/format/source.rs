@@ -78,11 +78,19 @@ impl<'a> LineIndex<'a> {
     /// The 1-based line and the 1-based column, in code points, of the byte offset (`lineIndex.position`). A carriage
     /// return before a line feed is not counted, so that the end of a line is the same position with LF and CRLF.
     pub fn position(&self, off: usize) -> (usize, usize) {
+        self.position_from(&mut ColumnCursor::default(), off)
+    }
+
+    /// [`LineIndex::position`] that goes on from where the cursor stopped when the offset is not before it on its
+    /// line, so that offsets in increasing order read each line once and not once per offset.
+    pub fn position_from(&self, cur: &mut ColumnCursor, off: usize) -> (usize, usize) {
         let src = self.src;
         let off = off.min(src.len());
         let line = self.starts.partition_point(|&s| s <= off);
-        let mut col = 1;
-        let mut i = self.starts[line - 1];
+        // The characters are read from the start of the line on, so the read up to an earlier offset of the line is
+        // the start of the read up to this one: it stopped at the first character which does not start before it
+        let (mut i, mut col) =
+            if cur.line == line && cur.off <= off { (cur.i, cur.col) } else { (self.starts[line - 1], 1) };
         while i < off {
             let (r, w) = decode_rune(&src[i..]);
             if !(r == '\r' && i + 1 < src.len() && src[i + 1] == b'\n') {
@@ -90,8 +98,20 @@ impl<'a> LineIndex<'a> {
             }
             i += w;
         }
+        *cur = ColumnCursor { line, off, i, col };
         (line, col)
     }
+}
+
+/// Where [`LineIndex::position_from`] stopped: the offset it was asked for, on its line, and the character it read up
+/// to with its column.
+#[derive(Default, Clone, Copy)]
+pub struct ColumnCursor {
+    /// 0 when nothing was read.
+    line: usize,
+    off: usize,
+    i: usize,
+    col: usize,
 }
 
 /// The byte offset of the 1-based column of a line, counted in code points (`columnInLine`). `None` when the line
@@ -131,6 +151,21 @@ mod tests {
             (17, 3, 5),
         ] {
             assert_eq!(x.position(off), (line, col), "offset {off}");
+        }
+    }
+
+    #[test]
+    fn position_from_a_cursor_is_position() {
+        let mut src = "ab\r\nこ😀d\nlast\r\n".as_bytes().to_vec();
+        src.extend_from_slice(b"\xff\xe3\x81z\r\n");
+        let x = LineIndex::new(&src);
+        // Every pair of offsets, in increasing order or not, also inside a character
+        for a in 0..=src.len() {
+            for b in 0..=src.len() {
+                let mut cur = ColumnCursor::default();
+                assert_eq!(x.position_from(&mut cur, a), x.position(a), "offset {a}");
+                assert_eq!(x.position_from(&mut cur, b), x.position(b), "offset {b} after {a}");
+            }
         }
     }
 

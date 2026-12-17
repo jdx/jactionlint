@@ -9,6 +9,7 @@ pub(crate) mod context;
 mod generated;
 pub mod hint;
 mod ignores;
+mod required_checks;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -34,6 +35,7 @@ pub use baseline::WriteBaselineResult;
 use baseline::{LinterBaseline, SharedBaseline};
 use context::FindingContext;
 use ignores::IgnoreRun;
+use required_checks::RequiredChecksRun;
 
 use crate::diagnostic::{fill_region, source_lines};
 use crate::format::{FileResult, PrintError, Printer, PrinterOptions, RunInfo};
@@ -212,7 +214,16 @@ pub struct Linter {
     /// The rule IDs which the port does not report yet. They count as rules which did not run, so that an ignore or
     /// a baseline entry of one is not reported as unused.
     unported: BTreeSet<String>,
+    /// The workflows of each repository, read once per run for unreachable-required-check (`checkWorkflows`, see
+    /// `check_workflows_of`).
+    check_workflows: Mutex<CheckWorkflowsByRoot>,
+    /// The configurations which declare "required-checks" in the run (`requiredChecks`).
+    required_checks: Mutex<RequiredChecksRun>,
 }
+
+/// The workflows of the repositories by their root, read once.
+type CheckWorkflowsByRoot =
+    HashMap<String, Arc<OnceLock<Arc<jactionlint_rules::rules::required_checks::CheckWorkflowFiles>>>>;
 
 /// Whether the colors of the text formats are on, as fatih/color decides: `--color=always` forces them, and otherwise
 /// `NO_COLOR`, `TERM=dumb` and an output which is not a terminal turn them off.
@@ -327,6 +338,8 @@ impl Linter {
             notes: Mutex::new(Vec::new()),
             shared: Mutex::new(HashSet::new()),
             unported,
+            check_workflows: Mutex::new(HashMap::new()),
+            required_checks: Mutex::new(RequiredChecksRun::default()),
         };
         if !opts.select.is_empty() {
             l.select_ids = Some(parse_select(&opts.select).map_err(LintError::usage)?);
@@ -747,11 +760,20 @@ impl Linter {
         Ok(())
     }
 
+    /// The start of a run: the state of the previous run is dropped, also what a run which failed before
+    /// `finish_run` (a file it could not read) recorded. The workflows which unreachable-required-check reads for each
+    /// repository are read once in the run, so that a linter used again sees the files as they are now, also the ones
+    /// it does not lint.
+    fn begin_run(&self) {
+        self.begin_ignore_run();
+        self.check_workflows.lock().unwrap().clear();
+        *self.required_checks.lock().unwrap() = RequiredChecksRun::default();
+    }
+
     /// `finishRun`: the results which belong to the run and not to a file: the problems of the ignores of the config
     /// files and the unused entries of the baselines.
     fn finish_run(&self, results: Vec<FileResult>) -> Vec<FileResult> {
-        // TODO(step 8): finishRequiredChecksRun, with the rule unreachable-required-check
-        self.with_baseline_results(self.finish_ignore_run(results))
+        self.with_baseline_results(self.finish_ignore_run(self.finish_required_checks_run(results)))
     }
 
     /// `lintFilesQuietly`: checks the files in parallel and returns their results, in the order of the paths, without
@@ -762,7 +784,7 @@ impl Linter {
         project: Option<Arc<Project>>,
     ) -> Result<Vec<FileResult>, LintError> {
         self.log(&format!("Linting {} files", paths.len()));
-        self.begin_ignore_run();
+        self.begin_run();
         // The projects are found first: finding one changes the state of the linter
         let mut projs = Vec::with_capacity(paths.len());
         for p in paths {
@@ -818,7 +840,7 @@ impl Linter {
         };
         let src = gopath::read_file(path).map_err(|(_, msg)| format!("could not read {}: {msg}", go_quote(path)))?;
         let shown = self.rel_to_cwd(path);
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(project.as_ref());
         let errs = self.check(&shown, &src, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, &shown, src, errs))
@@ -843,7 +865,7 @@ impl Linter {
         {
             project = self.project_at(path)?;
         }
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(project.as_ref());
         let errs = self.check(path, content, project.as_ref(), &actions)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
@@ -852,7 +874,7 @@ impl Linter {
     /// Checks the content as the file at the path, like [`Linter::lint`], without looking for the repository of the
     /// path: no configuration, baseline or call graph of a repository applies.
     pub(crate) fn lint_content(&self, path: &str, content: &[u8]) -> Result<Vec<Error>, LintError> {
-        self.begin_ignore_run();
+        self.begin_run();
         let actions = self.local_actions_cache(None);
         let errs = self.check(path, content, None, &actions)?;
         self.print_one(new_file_result(path, path, content.to_vec(), errs))
@@ -1006,6 +1028,18 @@ impl Linter {
             if self.log_level >= LogLevel::Verbose {
                 env.log = Some(&log);
             }
+            if let (false, Some(p), Some(c)) = (is_action, project, &cfg)
+                && !c.required_checks.is_empty()
+                && c.rule_enabled(jactionlint_rules::rules::unreachable_required_check::ID)
+            {
+                env.check_workflows = Some(self.check_workflows_of(p));
+                env.check_rel = jactionlint_rules::rules::unreachable_required_check::check_workflow_rel(
+                    p.root_dir(),
+                    &self.abs_file_path(path),
+                )
+                .unwrap_or_default();
+                self.track_required_checks(c, p, &env.check_rel, Some(w));
+            }
             let created = new_builtin_rules(&mut env);
             if let Some(e) = env.err.take() {
                 return Err(e);
@@ -1090,7 +1124,7 @@ impl Linter {
         ic: Option<&IgnoreContext>,
     ) -> Vec<Error> {
         self.note_run_profile(cfg);
-        // TODO(step 8): checkSourceRules (invisible-characters), the rules which read the source and not the tree
+        all.extend(jactionlint_rules::check_source_rules(content, or_default(cfg)));
         if let Some(sc) = ic.and_then(|ic| ic.scopes.as_ref()) {
             drop_unreachable(&mut all, sc);
         }

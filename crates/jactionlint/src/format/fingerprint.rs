@@ -149,15 +149,25 @@ fn hash_parts(parts: &[&[u8]]) -> String {
 }
 
 /// The context hash of each finding of a file (`context` of `computeBaselineInfo`).
+/// The hash depends on the rule and the line only, so it is computed once for the findings of a rule on a line: a
+/// line with 20,000 findings was normalized and hashed again for each of them.
 pub fn context_hashes(errs: &[Error], src: &[u8]) -> Vec<String> {
     let lines = source_lines(src);
     let scopes = baseline_scopes(&lines);
+    let mut done = std::collections::HashMap::<(usize, &str), String>::new();
     errs.iter()
         .map(|e| {
-            let text =
-                if e.line >= 1 && e.line <= lines.len() { normalize_spaces(lines[e.line - 1]) } else { Vec::new() };
-            let scope: &[u8] = if e.line >= 1 && e.line <= scopes.len() { &scopes[e.line - 1] } else { b"" };
-            hash_parts(&[e.id.as_bytes(), scope, &text])
+            done.entry((e.line, e.id.as_str()))
+                .or_insert_with(|| {
+                    let text = if e.line >= 1 && e.line <= lines.len() {
+                        normalize_spaces(lines[e.line - 1])
+                    } else {
+                        Vec::new()
+                    };
+                    let scope: &[u8] = if e.line >= 1 && e.line <= scopes.len() { &scopes[e.line - 1] } else { b"" };
+                    hash_parts(&[e.id.as_bytes(), scope, &text])
+                })
+                .clone()
         })
         .collect()
 }

@@ -8,7 +8,7 @@ use jactionlint_core::{Error, Fix, NoFix, NoFixCode, Severity, TextEdit};
 
 use super::fingerprint::sarif_fingerprints;
 use super::json::{Encoding, Json, Object, encode, sorted_map};
-use super::source::LineIndex;
+use super::source::{ColumnCursor, LineIndex};
 use super::{FileResult, RunInfo, to_pascal_case};
 
 /// The level of a SARIF result or rule.
@@ -127,7 +127,12 @@ fn message(text: &str) -> Json {
 /// edits are invalid or conflict with the edits which are already in the log, with the reason in the last cases.
 /// Tools like `hk util sarif-diff` apply the fixes of all results together and give up when one of them is broken,
 /// so a fix which could not be applied is better left out.
-fn sarif_fixes(e: &Error, x: &LineIndex, accepted: &mut EditSet) -> (Option<Json>, Option<NoFix>) {
+fn sarif_fixes(
+    e: &Error,
+    x: &LineIndex,
+    cur: &mut ColumnCursor,
+    accepted: &mut EditSet,
+) -> (Option<Json>, Option<NoFix>) {
     let Some(f) = &e.fix else { return (None, None) };
     let no_fix = |code, reason: String| NoFix { code, reason, option: String::new() };
     if !f.valid_for(x.src) {
@@ -164,8 +169,9 @@ fn sarif_fixes(e: &Error, x: &LineIndex, accepted: &mut EditSet) -> (Option<Json
     edits.sort_by_key(|e| (e.start, e.end));
     let mut replacements = Vec::new();
     for edit in &edits {
-        let (sl, sc) = x.position(edit.start);
-        let (el, ec) = x.position(edit.end);
+        // The findings are in the order of the source, so the cursor reads a line once for all of its fixes
+        let (sl, sc) = x.position_from(cur, edit.start);
+        let (el, ec) = x.position_from(cur, edit.end);
         replacements.push(
             Object::new()
                 .field("deletedRegion", region(sl, sc, el, ec))
@@ -263,6 +269,7 @@ pub(super) fn print(results: &[FileResult], info: &RunInfo, hide_baselined: bool
     for (r, errs) in &files {
         let mut accepted = EditSet::default();
         let x = LineIndex::new(&r.src);
+        let mut cur = ColumnCursor::default();
         let fingerprints = sarif_fingerprints(errs, &r.src);
         for (i, e) in errs.iter().enumerate() {
             let uri = sarif_uri(&e.filepath);
@@ -287,7 +294,7 @@ pub(super) fn print(results: &[FileResult], info: &RunInfo, hide_baselined: bool
             if !e.permissions.is_empty() {
                 props.push(("permissions", sorted_map(e.permissions.iter().map(|(k, v)| (k.as_str(), v.as_str())))));
             }
-            let (fixes, mut why) = sarif_fixes(e, &x, &mut accepted);
+            let (fixes, mut why) = sarif_fixes(e, &x, &mut cur, &mut accepted);
             if e.no_fix.is_some() && e.fix.is_none() {
                 why = e.no_fix.clone();
             }
@@ -438,6 +445,36 @@ mod tests {
             assert!(s.conflicts(&e(9, 9, "b")), "{edits:?}");
             assert!(!s.conflicts(&e(10, 11, "b")), "{edits:?}");
         }
+    }
+
+    #[test]
+    fn many_fixes_on_a_line() {
+        // The column of each end of each edit was counted from the start of the line, and the line normalized and
+        // hashed for the fingerprint of each finding: 20,000 findings on an 80 KB line took 10 seconds
+        let head = "on: push # ";
+        let src = format!("{head}{}\n", "a\u{200b}".repeat(20000));
+        let errs: Vec<Error> = (0..20000)
+            .map(|k| {
+                let start = head.len() + 4 * k + 1;
+                let mut e = Error::new("invisible-characters", "invisible-characters", 1, head.len() + 2 * k + 2, "m");
+                e.filepath = "a.yaml".to_string();
+                e.fix = Some(Fix {
+                    description: "d".to_string(),
+                    unsafe_: false,
+                    edits: vec![TextEdit { start, end: start + 3, new_text: String::new() }],
+                });
+                e
+            })
+            .collect();
+        let results = [FileResult { path: "a.yaml".to_string(), src: src.into_bytes(), errs, ..Default::default() }];
+        let start = std::time::Instant::now();
+        let out = print(&results, &RunInfo::default(), false, "test");
+        assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
+        let out: String = out.split_whitespace().collect();
+        let first = r#""deletedRegion":{"startLine":1,"startColumn":13,"endLine":1,"endColumn":14}"#;
+        let last = r#""deletedRegion":{"startLine":1,"startColumn":40011,"endLine":1,"endColumn":40012}"#;
+        assert!(out.contains(first) && out.contains(last));
+        assert!(out.contains(":20000\""), "the fingerprints are numbered");
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod action_metadata;
 pub mod environment_gate;
 pub mod exprs;
 pub mod gate;
+pub mod generated;
 pub mod github;
 pub mod helpers;
 pub mod matrix;

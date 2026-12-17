@@ -167,3 +167,98 @@ fn scalars() {
         assert_eq!(scalars_may_be_equal(a, b), want, "{a} {b}");
     }
 }
+
+/// The values of `name` of the `include` entries which no job has, in the order of the entries.
+fn overwritten(matrix: &str, name: &str) -> Vec<String> {
+    let src = format!(
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n{matrix}    steps:\n      - run: echo\n"
+    );
+    let w: Workflow = jactionlint_workflow::parse(&src).0.unwrap();
+    let m = w.jobs.as_ref().unwrap()["a"].strategy.as_ref().unwrap().matrix.as_ref().unwrap();
+    let set = overwritten_include_values(m, name);
+    let mut out = Vec::new();
+    for (i, c) in m.include.as_ref().unwrap().combinations.iter().enumerate() {
+        if set.contains(&i) {
+            match &c.assigns.as_ref().unwrap()[name].value {
+                RawYamlValue::String { value, .. } => out.push(value.clone()),
+                v => panic!("{v:?}"),
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn overwritten_include_values_of_a_key() {
+    let inc = "        include:\n";
+    for (what, matrix, want) in [
+        (
+            "a later entry replaces what an earlier one added",
+            format!("        os: [ubuntu]\n{inc}          - v: wrong\n          - v: latest\n"),
+            "wrong",
+        ),
+        (
+            "replaced in some combinations only",
+            format!("        os: [a, b]\n{inc}          - v: x\n          - os: a\n            v: y\n"),
+            "",
+        ),
+        (
+            "replaced in every combination by two entries",
+            format!(
+                "        os: [a, b]\n{inc}          - v: x\n          - os: a\n            v: y\n          - os: b\n            v: z\n"
+            ),
+            "x",
+        ),
+        (
+            "an entry which matches no combination is a new job",
+            format!("        os: [a]\n{inc}          - os: b\n            v: x\n          - v: y\n"),
+            "",
+        ),
+        (
+            "an earlier entry does not replace a later one",
+            format!("        os: [a]\n{inc}          - v: x\n          - v: y\n          - v: z\n"),
+            "x,y",
+        ),
+        ("a row value is never replaced", format!("        v: [a]\n{inc}          - v: b\n          - v: c\n"), ""),
+        ("without rows each entry is a job", format!("{inc}          - v: x\n          - v: y\n"), ""),
+        (
+            "an entry which may not be added does not replace",
+            format!("        os: [a]\n{inc}          - v: x\n          - os: A\n            v: y\n"),
+            "",
+        ),
+        (
+            "an entry which may be added elsewhere is kept",
+            format!(
+                "        os: [a, b]\n{inc}          - os: ${{{{ x }}}}\n            v: x\n          - os: a\n            v: y\n"
+            ),
+            "",
+        ),
+        (
+            "a string does not certainly match a number of the same text",
+            format!("        n: [1]\n{inc}          - n: '1'\n            v: x\n          - v: y\n"),
+            "",
+        ),
+        (
+            "a number does not certainly match a string of the same text",
+            format!("        n: ['1']\n{inc}          - n: 1\n            v: x\n          - v: y\n"),
+            "",
+        ),
+        (
+            "a quoted string matches a plain one",
+            format!("        os: [ubuntu]\n{inc}          - os: 'ubuntu'\n            v: x\n          - v: y\n"),
+            "x",
+        ),
+        (
+            "a number matches the same number",
+            format!("        n: [1]\n{inc}          - n: 1\n            v: x\n          - v: y\n"),
+            "x",
+        ),
+        (
+            "an exclude can leave an entry alone",
+            format!("        os: [a]\n        exclude:\n          - os: a\n{inc}          - v: x\n          - v: y\n"),
+            "",
+        ),
+    ] {
+        assert_eq!(overwritten(&matrix, "v").join(","), want, "{what}");
+    }
+}
