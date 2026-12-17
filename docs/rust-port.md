@@ -41,7 +41,7 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   before it in the chain deeper, so chains wrapped in chains (`{ a && a; } && a`, `1*1+1`) add up. The body of a
   here-document nests from its `<<` operator, with the links read after the operator on its line. mvdan.cc/sh has
   no limit, and in a debug build about 130 levels, or a pipeline of 2,000 commands, overflowed the 2 MiB stack of a
-  thread.
+  thread. `runscript::syntax_error` does not report it, since bash has no limit either.
 - **Braces in update tag patterns.** A group of braces in `update.include-tags` or `update.exclude-tags` nested
   inside more than 100 others (`{{{...}}}`) is a config error, "the braces nest more than 100 deep". v2 expands
   braces by recursion with no limit, which in Rust would overflow the stack; a long chain of groups (`{a}{a}...`)
@@ -237,7 +237,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`); the rules are left |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`); the rules are left |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
@@ -300,6 +300,17 @@ The maintainer decided these on 2026-12-14:
    owns its nodes, so a here-document body is attached to its redirect when the parse ends. TestRustShellAST in
    `rust_shell_ast_test.go` writes mvdan's dump of each script to `crates/jactionlint-shell/tests/data`, and
    `tests/syntax_differential.rs` compares; how to run the whole corpus is in that test.
+
+   `internal/runscript` is `jactionlint_shell::runscript`: `analyze(script, shell)` returns a `Script` with the
+   commands, pipelines, redirects, assignments, guards, totals and `for` variables of v2, and the same methods
+   (`installs`, `publishes`, `shell_string`, `inline_code`, `writes_to`, `shell_pipes`, `position`, ...). Go's
+   pointers between them are indices into the lists of the `Script` (`Command::pipeline`, `Redirect::cmd`,
+   `Word::subs`, ...), and the words of a command are `Arc<Word>`s shared by `words`, `args`, `flags`, `positional`
+   and the packages, so `Arc::ptr_eq` is Go's `==`. `syntax_error` is `SyntaxError`, and `check_invariants`
+   `CheckInvariants`. The Go tests are ported, TestGolden reads `internal/runscript/testdata`, and TestRustRunscript
+   in `rust_runscript_test.go` writes a dump of everything runscript finds in each script of the shell corpus to
+   `crates/jactionlint-shell/tests/data/runscript.txt`, which `tests/runscript_differential.rs` compares; how to run
+   the whole corpus is in that test.
 2. **`--format` templates (step 4): Tera 2.** The template language of mise, hk, tak, fnox and pitchfork. A v2
    template (Go `text/template`, which actionlint also takes) does not work in v3: [v3.md](../v3.md) says so, and a
    value that looks like one (`{{range`, `{{.Field}}`, `{{json .}}`) exits with status 2 and a message which points

@@ -291,6 +291,7 @@ name = "jactionlint-shell"
 version = "0.0.1"
 dependencies = [
  "jactionlint-core",
+ "regex",
 ]
 
 [[package]]
