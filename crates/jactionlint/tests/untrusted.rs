@@ -593,3 +593,38 @@ fn a_permission_check_in_the_background_must_be_waited_for() {
     assert_eq!(action(""), 1);
     assert_eq!(action("    - wait-all:\n"), 0);
 }
+
+/// The findings of one rule of the family for a workflow in a project with no other files, as "line:column".
+fn found(id: &str, src: &str) -> Vec<String> {
+    let case = serde_json::json!({"config": format!("rules:\n  {id}: error\n"), "others": {}, "path": ".github/workflows/main.yml", "src": src});
+    // each call its own directory, as the tests run in parallel
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(20_000);
+    run(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), &case)
+        .into_iter()
+        .filter(|f| f.ends_with(&format!("[{id}]")))
+        .map(|f| f.splitn(3, ':').take(2).collect::<Vec<_>>().join(":"))
+        .collect()
+}
+
+/// Many assignments and many git commands in one script: each command asks only about the variables it reads, and
+/// the value of a variable is walked once for each of its assignments, not for each command. Asking about every
+/// variable at every command, each time walking all the assignments, took about a minute for a script of 3,000 of
+/// each.
+#[test]
+fn many_assignments_and_git_commands() {
+    let n = 1500;
+    let mut run_ = String::new();
+    for i in 0..n {
+        run_.push_str(&format!("          V{i}=x{i}\n"));
+    }
+    run_.push_str("          REF=${{ github.event.pull_request.head.sha }}\n");
+    for _ in 0..n {
+        run_.push_str("          git status\n");
+    }
+    run_.push_str("          git checkout \"$REF\"\n          make\n");
+    let src =
+        format!("on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n{run_}");
+    let start = std::time::Instant::now();
+    assert_eq!(found("untrusted-checkout", &src).len(), 1);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+}

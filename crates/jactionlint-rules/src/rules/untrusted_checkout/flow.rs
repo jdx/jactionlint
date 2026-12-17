@@ -76,86 +76,117 @@ pub struct RevTaint<'s, 'p> {
     /// The environment the script starts with: for each name where an untrusted value comes from, "" for a variable
     /// that is exported but clean.
     pub base: HashMap<String, String>,
-    memo: HashMap<(String, usize), String>,
+    /// The assignments and `for` variables of the script by name, in the order of the script: what [`Self::var_at`]
+    /// walks, so that a query visits only the history of its variable.
+    events: HashMap<&'s str, Vec<(usize, VarEvent)>>,
+    /// What [`Self::var_at`] found for a name and the number of its events before the offset, which is all the value
+    /// depends on: the queries at all the offsets between two assignments share one entry.
+    memo: HashMap<String, HashMap<usize, String>>,
+}
+
+/// An event of [`RevTaint::events`]: an assignment or a `for` variable, by its index in the script.
+#[derive(Clone, Copy)]
+enum VarEvent {
+    Assign(usize),
+    For(usize),
+}
+
+/// The assignments that set a variable of the script (not the ones in front of a command, which only its environment
+/// sees, unless the command declares) and the `for` variables, by name, in the order of the script.
+fn var_events(s: &Script) -> HashMap<&str, Vec<(usize, VarEvent)>> {
+    let mut m: HashMap<&str, Vec<(usize, VarEvent)>> = HashMap::new();
+    for (i, a) in s.assignments.iter().enumerate() {
+        if a.cmd.is_none_or(|c| s.commands[c].decl) {
+            m.entry(a.name.as_str()).or_default().push((a.loc.offset, VarEvent::Assign(i)));
+        }
+    }
+    for (i, fv) in s.for_vars.iter().enumerate() {
+        m.entry(fv.name.as_str()).or_default().push((fv.loc.offset, VarEvent::For(i)));
+    }
+    for evs in m.values_mut() {
+        evs.sort_by_key(|e| e.0);
+    }
+    m
 }
 
 impl<'s, 'p> RevTaint<'s, 'p> {
     /// `newRevTaint`.
     pub fn new(s: &'s Script, base: HashMap<String, String>, pred: Pred<'p>) -> RevTaint<'s, 'p> {
-        RevTaint { s, pred, refs: true, num: None, base, memo: HashMap::new() }
+        RevTaint { s, pred, refs: true, num: None, base, events: var_events(s), memo: HashMap::new() }
     }
 
     /// `newNumberTaint`: follows the number of the pull request that a comment is on, which `gh pr checkout` takes as
     /// a revision.
     pub fn number(s: &'s Script, base: HashMap<String, String>, p: &'p Preds) -> RevTaint<'s, 'p> {
-        RevTaint { s, pred: Pred::Number(p), refs: false, num: None, base, memo: HashMap::new() }
+        RevTaint { s, pred: Pred::Number(p), refs: false, num: None, base, events: var_events(s), memo: HashMap::new() }
     }
 
-    /// `names`: the variables that hold a revision of a pull request at the offset.
+    /// `names`: the variables that hold a revision of a pull request at the offset: each name of the environment or
+    /// set before the offset, asked once.
     pub fn names(&mut self, off: usize) -> HashSet<String> {
         let mut cands: Vec<String> = self.base.keys().cloned().collect();
-        for a in &self.s.assignments {
-            if a.loc.offset < off {
-                cands.push(a.name.clone());
-            }
-        }
-        for fv in &self.s.for_vars {
-            if fv.loc.offset < off {
-                cands.push(fv.name.clone());
+        for (n, evs) in &self.events {
+            if evs.first().is_some_and(|e| e.0 < off) && !self.base.contains_key(*n) {
+                cands.push((*n).to_string());
             }
         }
         let mut out = HashSet::new();
         for n in cands {
-            if !out.contains(&n) && !self.var_at(&n, off).is_empty() {
+            if !self.var_at(&n, off).is_empty() {
                 out.insert(n);
             }
         }
         out
     }
 
+    /// The variables that the words of the command read and that hold a revision of a pull request at the offset:
+    /// the part of [`Self::names`] that [`Preds::command_names_untrusted`](super::Preds::command_names_untrusted) asks
+    /// about, without asking about every variable of the script at each command.
+    pub fn names_of(&mut self, c: &Command, off: usize) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for w in &c.words {
+            for v in &w.vars {
+                if !out.contains(v) && !self.var_at(v, off).is_empty() {
+                    out.insert(v.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// `varAt`: what the variable holds at the offset when it is untrusted ("" when it is not or when that is not
-    /// known). See the invariant at the top of the module. The results are remembered because a chain like `A=$A$A`
-    /// would otherwise be walked exponentially.
+    /// known). See the invariant at the top of the module. The results are remembered by the number of events of the
+    /// variable before the offset (see [`Self::memo`]): a chain like `A=$A$A` would otherwise be walked exponentially,
+    /// and many commands after many assignments would ask the same question again for each.
     pub fn var_at(&mut self, name: &str, off: usize) -> String {
-        let key = (name.to_string(), off);
-        if let Some(d) = self.memo.get(&key) {
+        let k = self.events.get(name).map_or(0, |evs| evs.partition_point(|e| e.0 < off));
+        if k == 0 {
+            return self.base.get(name).cloned().unwrap_or_default();
+        }
+        if let Some(d) = self.memo.get(name).and_then(|m| m.get(&k)) {
             return d.clone();
         }
-        let d = self.walk_var(name, off);
-        self.memo.insert(key, d.clone());
+        let d = self.walk_var(name, k);
+        self.memo.entry(name.to_string()).or_default().insert(k, d.clone());
         d
     }
 
-    fn walk_var(&mut self, name: &str, off: usize) -> String {
-        enum Ev {
-            Assign(usize),
-            For(usize),
-        }
+    /// Walks the first `k` events of the variable backwards, see the invariant at the top of the module.
+    fn walk_var(&mut self, name: &str, k: usize) -> String {
         let s = self.s;
-        let mut evs: Vec<(usize, Ev)> = Vec::new();
-        for (i, a) in s.assignments.iter().enumerate() {
-            if a.name == name && a.loc.offset < off && a.cmd.is_none_or(|c| s.commands[c].decl) {
-                evs.push((a.loc.offset, Ev::Assign(i)));
-            }
-        }
-        for (i, fv) in s.for_vars.iter().enumerate() {
-            if fv.name == name && fv.loc.offset < off {
-                evs.push((fv.loc.offset, Ev::For(i)));
-            }
-        }
-        evs.sort_by_key(|e| e.0);
-        for (eoff, e) in evs.iter().rev() {
+        for idx in (0..k).rev() {
+            let Some(&(eoff, e)) = self.events.get(name).and_then(|evs| evs.get(idx)) else { break };
             match e {
-                Ev::For(i) => {
-                    for w in &s.for_vars[*i].items {
-                        let d = self.word_at(Some(w), *eoff);
+                VarEvent::For(i) => {
+                    for w in &s.for_vars[i].items {
+                        let d = self.word_at(Some(w), eoff);
                         if !d.is_empty() {
                             return d;
                         }
                     }
                 }
-                Ev::Assign(i) => {
-                    let a = &s.assignments[*i];
+                VarEvent::Assign(i) => {
+                    let a = &s.assignments[i];
                     if a.array {
                         continue; // the elements are not followed
                     }
@@ -518,7 +549,7 @@ fn script_checks_out(
         t.num = Some(Box::new(RevTaint::number(sc, nb, p)));
     }
     for (i, c) in sc.commands.iter().enumerate() {
-        let env = if c.name == "git" || c.name == "gh" { t.names(c.loc.offset) } else { HashSet::new() };
+        let env = if c.name == "git" || c.name == "gh" { t.names_of(c, c.loc.offset) } else { HashSet::new() };
         let mut at = i; // the command after which the code is in the working tree
         let mut found = p.command_checks_out_untrusted(c, &env, t.num.as_deref_mut()).map(|w| (w, String::new()));
         if found.is_none()

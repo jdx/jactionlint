@@ -953,7 +953,7 @@ impl<'a> Checker<'a> {
         let workdir = step_workdir(s);
         for (i, c) in script.commands.iter().enumerate() {
             let off = c.loc.offset;
-            let env = if c.name == "git" || c.name == "gh" { taint.names(off) } else { HashSet::new() };
+            let env = if c.name == "git" || c.name == "gh" { taint.names_of(c, off) } else { HashSet::new() };
             let mut fetch_at = off as isize; // where the revision reaches the working tree
             let mut what = preds.command_checks_out_untrusted(c, &env, taint.num.as_deref_mut());
             if let Some(w) = what.take() {
