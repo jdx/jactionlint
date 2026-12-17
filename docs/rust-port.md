@@ -226,7 +226,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
   grep -qE ... ; then ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`||
   exit 1`, `if ! ...; then exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which
-  outcome of a pattern is the bad data), not because an `exit 1` is elsewhere in the script. A check in a function
+  outcome of a pattern is the bad data), not because an `exit 1` is elsewhere in the script; an `exit` without a
+  status leaves with the status of the command before it, so `grep -qE ... || exit` fails and `grep -qE ... && exit`
+  does not. A check in a function
   runs at the first call of the function after its declaration, and the call ends as the body does (`check || exit
   1`, a `return 1` in the body is the status of the call); a check in a function that is not called is none. A
   download step that validates (`gh run download

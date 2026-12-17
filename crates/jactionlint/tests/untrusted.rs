@@ -902,6 +902,12 @@ fn the_failure_of_a_check_must_end_its_step() {
     assert_eq!(lint(&format!("{check} || exit 1\nexit 0"), ""), 0);
     assert_eq!(lint(&format!("{check} && :\n:"), ""), 1);
     assert_eq!(lint(&format!("{check} && :"), ""), 0);
+    // `exit` without a status leaves with the status of the command before it
+    assert_eq!(lint(&format!("{check} && exit\n:"), ""), 1);
+    assert_eq!(lint(&format!("{check} || exit\n:"), ""), 0);
+    assert_eq!(lint(&format!("if ! {check}; then exit; fi\n:"), ""), 1);
+    assert_eq!(lint(&format!("{check} || {{ echo bad; exit; }}\n:"), ""), 1);
+    assert_eq!(lint(&format!("{check} || {{ echo bad; false; exit; }}\n:"), "        shell: bash {0}\n"), 0);
     // a check in a function runs where the function is called, and not at all when it is not
     let func = format!("check() {{ {check}; }}");
     assert_eq!(lint(&format!("{func}\necho done"), ""), 1);

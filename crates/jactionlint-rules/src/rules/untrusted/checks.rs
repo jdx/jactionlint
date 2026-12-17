@@ -503,7 +503,7 @@ impl Sim {
                     let Up::Status(f) = r else { return Some(r) };
                     // && runs the right side after a success, || after a failure
                     if f != and {
-                        return Some(self.run(&b.y, sup));
+                        return Some(self.run(&b.y, sup, f));
                     }
                     self.skip(std::slice::from_ref(&b.y));
                     Some(Up::Status(f))
@@ -628,14 +628,14 @@ impl Sim {
             if f {
                 self.skip(&i.then);
                 return Some(match &i.else_ {
-                    Some(e) if e.cond.is_empty() => self.run_list(&e.then, sup),
+                    Some(e) if e.cond.is_empty() => self.run_list(&e.then, sup, true),
                     _ => Up::Status(false), // no else, or an elif whose condition is not known
                 });
             }
             if let Some(e) = &i.else_ {
                 self.skipped.push((e.pos().offset(), e.end().offset()));
             }
-            return Some(self.run_list(&i.then, sup));
+            return Some(self.run_list(&i.then, sup, false));
         }
         if let Some(r) = self.list(&i.then, sup, true) {
             return Some(r);
@@ -644,8 +644,9 @@ impl Sim {
     }
 
     /// A statement that runs because of the outcome, as far as it surely ends: an `exit` or `return` (with a failure
-    /// unless its status is 0), `false`, and the lists, groups and `&&`/`||` of them. Anything else may succeed.
-    fn run(&mut self, st: &Stmt, sup: bool) -> Up {
+    /// unless its status is 0; without one, with the status of the command before it, which failed when `prev`),
+    /// `false`, and the lists, groups and `&&`/`||` of them. Anything else may succeed.
+    fn run(&mut self, st: &Stmt, sup: bool, prev: bool) -> Up {
         if st.background || st.coprocess {
             return Up::Status(false);
         }
@@ -653,21 +654,21 @@ impl Sim {
         let r = match &st.cmd {
             Some(Cmd::CallExpr(c)) => match call_name(c).as_str() {
                 n @ ("exit" | "return") => Up::Exit {
-                    fail: c.args.get(1).is_none_or(|w| w.lit() != "0"),
+                    fail: c.args.get(1).map_or(prev, |w| w.lit() != "0"),
                     at: c.pos().offset(),
                     ret: n == "return",
                 },
                 "false" => self.fresh(true, sup2, c.pos().offset()),
                 _ => Up::Status(false),
             },
-            Some(Cmd::Block(b)) => self.run_list(&b.stmts, sup2),
-            Some(Cmd::Subshell(b)) => match self.run_list(&b.stmts, sup2) {
+            Some(Cmd::Block(b)) => self.run_list(&b.stmts, sup2, prev),
+            Some(Cmd::Subshell(b)) => match self.run_list(&b.stmts, sup2, prev) {
                 Up::Exit { fail, .. } | Up::Status(fail) => self.fresh(fail, sup2, b.end().offset()),
             },
             Some(Cmd::BinaryCmd(b)) if matches!(b.op, BinCmdOperator::AndStmt | BinCmdOperator::OrStmt) => {
                 let and = b.op == BinCmdOperator::AndStmt;
-                match self.run(&b.x, true) {
-                    Up::Status(f) if f != and => self.run(&b.y, sup2),
+                match self.run(&b.x, true, prev) {
+                    Up::Status(f) if f != and => self.run(&b.y, sup2, f),
                     r => r,
                 }
             }
@@ -679,13 +680,12 @@ impl Sim {
         }
     }
 
-    fn run_list(&mut self, stmts: &[Stmt], sup: bool) -> Up {
-        let mut last = Up::Status(false);
+    /// [`Sim::run`] of each statement, after a command whose status is a failure when `prev`.
+    fn run_list(&mut self, stmts: &[Stmt], sup: bool, prev: bool) -> Up {
+        let mut last = Up::Status(prev);
         for s in stmts {
-            last = self.run(s, sup);
-            if let Up::Exit { .. } = last {
-                return last;
-            }
+            let Up::Status(prev) = last else { return last };
+            last = self.run(s, sup, prev);
         }
         last
     }
