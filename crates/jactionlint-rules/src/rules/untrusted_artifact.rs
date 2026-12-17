@@ -135,7 +135,8 @@ impl Pass for RuleUntrustedArtifact {
             let mut checks = if fates[i].starts().any(|o| o >= after) { vec![i] } else { Vec::new() };
             // the commands of the download step after the download that no check of it before them holds back
             let mut used = dl.end.and_then(|end| {
-                artifact_use(s, &dl, &default_wd, end, &|off| fates[i].blocks(end, off)).map(|how| (s, how))
+                artifact_use(s, &dl, &default_wd, end, &|off, output| fates[i].blocks(end, off, output))
+                    .map(|how| (s, how))
             });
             // a checkout cleaned the workspace, if it did not fail first
             let mut cleaned = false;
@@ -173,7 +174,8 @@ impl Pass for RuleUntrustedArtifact {
                     continue; // a step a maintainer has to allow does not use the artifact on its own
                 }
                 // a step that validates may use the artifact where none of its checks holds the use back
-                used = artifact_use(later, &dl, &default_wd, 0, &|off| fates[j].blocks(0, off)).map(|how| (later, how));
+                used = artifact_use(later, &dl, &default_wd, 0, &|off, output| fates[j].blocks(0, off, output))
+                    .map(|how| (later, how));
             }
             let Some((at, how)) = used else { continue };
             let mut gate = String::new();
@@ -586,15 +588,17 @@ fn downloads_other_run(c: &Command) -> bool {
 /// `artifactUse`: the step runs or extracts something from the artifact, or writes its content to the environment
 /// of later steps, and how.
 /// Only the commands of a run script that start at `from` or after it (offsets in the script), and that a check
-/// does not hold back (`blocked`), count.
+/// does not hold back (`blocked`, which is also asked whether a check filters the output written at an offset),
+/// count.
 fn artifact_use(
     s: &Step,
     dl: &ArtifactDownload,
     default_wd: &str,
     from: usize,
-    blocked: &dyn Fn(usize) -> bool,
+    blocked: &dyn Fn(usize, bool) -> bool,
 ) -> Option<String> {
-    let counts = |off: usize| off >= from && !blocked(off);
+    let counts = |off: usize| off >= from && !blocked(off, false);
+    let output_counts = |off: usize| off >= from && !blocked(off, true);
     let e = match &s.exec {
         Some(Exec::Action(a)) => {
             // an action below the download directory is code of the artifact
@@ -651,7 +655,7 @@ fn artifact_use(
         under(c, cwd) || (*here && reads_relative_file(c))
     };
     for w in script.writes_to(&["GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"]) {
-        if !counts(w.redirect.loc.offset) {
+        if !output_counts(w.redirect.loc.offset) {
             continue;
         }
         let writes = || Some(format!("writes its content to ${}", w.var));

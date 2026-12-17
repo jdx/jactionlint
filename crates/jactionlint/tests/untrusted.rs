@@ -938,6 +938,8 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     // after a check that does not hold the use back
     assert_eq!(same("grep -Eq '^[0-9]+$' payload/id || true\nbash payload/run.sh"), ["9:9"]);
     assert_eq!(same("grep -Eq '^[0-9]+$' payload/id | tee log\nbash payload/run.sh"), ["9:9"]);
+    // a later stage of the pipeline of the check runs beside it, whatever its outcome
+    assert_eq!(same("grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh"), ["9:9"]);
     assert_eq!(same("if grep -Eq '^[0-9]+$' payload/id; then echo ok; fi\nbash payload/run.sh"), ["9:9"]);
     assert_eq!(same("if grep -Eq '[^0-9]' payload/id; then exit 1; fi\nbash payload/run.sh"), [""; 0]);
 
@@ -976,4 +978,8 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(check("grep -Eq '^[0-9]+$' payload/id || echo bad; bash payload/run.sh"), 1);
     assert_eq!(check("grep -Eq '^[0-9]+$' payload/id || exit 1; bash payload/run.sh"), 0);
     assert_eq!(check("echo \"ID=$(grep -E '^[0-9]+$' payload/id)\" >> \"$GITHUB_ENV\""), 0);
+    // the output of the pipeline is what the check lets through, but a later stage runs whatever it lets through
+    assert_eq!(check("grep -E '^[0-9]+$' payload/id | head -n 1 >> \"$GITHUB_ENV\""), 0);
+    assert_eq!(check("grep -Eq '^[0-9]+$' payload/id | bash payload/run.sh"), 1);
+    assert_eq!(check("set -o pipefail\ngrep -Eq '^[0-9]+$' payload/id | tar -xf payload/a.tar"), 1);
 }

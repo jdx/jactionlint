@@ -38,6 +38,9 @@ struct Fate {
     /// command of that statement after the check is guarded by it or reads what it lets through (`grep -qE ... &&
     /// cmd`, `echo "X=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`).
     sentence_end: usize,
+    /// The stages of a pipeline after the stage of the check, which run beside it, whatever its outcome: only the
+    /// output of the pipeline is what the check lets through.
+    concurrent: Vec<(usize, usize)>,
 }
 
 impl Checks {
@@ -54,6 +57,7 @@ impl Checks {
                     stops: true,
                     skipped: vec![[vec![(start, usize::MAX)], Vec::new()]],
                     sentence_end: start,
+                    concurrent: Vec::new(),
                 })
                 .collect(),
         };
@@ -73,11 +77,19 @@ impl Checks {
                 let mut stops = true;
                 let mut skipped = Vec::new();
                 let mut sentence_end = start;
+                let mut concurrent = Vec::new();
                 for &(errexit, pipefail) in &states {
                     let mut any_stop = false;
                     let outcomes = [true, false].map(|fail| {
-                        let mut sim =
-                            Sim { off: start, fail, errexit, pipefail, skipped: Vec::new(), sentence_end: start };
+                        let mut sim = Sim {
+                            off: start,
+                            fail,
+                            errexit,
+                            pipefail,
+                            skipped: Vec::new(),
+                            sentence_end: start,
+                            concurrent: Vec::new(),
+                        };
                         let stop = match sim.list(&file.stmts, false, true) {
                             Some(Up::Exit { fail, at }) => {
                                 sim.skipped.push((at, usize::MAX));
@@ -92,12 +104,13 @@ impl Checks {
                         };
                         any_stop |= stop;
                         sentence_end = sim.sentence_end;
+                        concurrent = std::mem::take(&mut sim.concurrent);
                         sim.skipped
                     });
                     stops &= any_stop;
                     skipped.push(outcomes);
                 }
-                Fate { start, stops, skipped, sentence_end }
+                Fate { start, stops, skipped, sentence_end, concurrent }
             })
             .collect();
         Checks { fates }
@@ -114,12 +127,14 @@ impl Checks {
     }
 
     /// A check at the offset `from` or after it, and before `off`, keeps the command at `off` from running on one of
-    /// its outcomes, or is in the same statement.
-    pub fn blocks(&self, from: usize, off: usize) -> bool {
+    /// its outcomes, or is in the same statement. A command in a later stage of the pipeline of the check runs beside
+    /// it whatever its outcome (`grep -Eq ... f | bash run.sh`); `output` asks for the output of that pipeline instead
+    /// (a write of it to `$GITHUB_ENV`), which is what the check lets through.
+    pub fn blocks(&self, from: usize, off: usize, output: bool) -> bool {
         self.fates.iter().any(|f| {
             f.start >= from
                 && f.start < off
-                && (off < f.sentence_end
+                && ((off < f.sentence_end && (output || !f.concurrent.iter().any(|&(a, b)| a <= off && off < b)))
                     || f.skipped.iter().all(|o| o.iter().any(|r| r.iter().any(|&(a, b)| a <= off && off < b))))
         })
     }
@@ -313,6 +328,8 @@ struct Sim {
     pipefail: bool,
     skipped: Vec<(usize, usize)>,
     sentence_end: usize,
+    /// See [`Fate::concurrent`].
+    concurrent: Vec<(usize, usize)>,
 }
 
 impl Sim {
@@ -395,6 +412,9 @@ impl Sim {
                     // pipefail of any that fails
                     let last = !stmt_has(&b.x, self.off);
                     let st = if last { &b.y } else { &b.x };
+                    if !last {
+                        self.concurrent.push((b.y.pos().offset(), b.y.end().offset()));
+                    }
                     let f = match self.stmt(st, sup)? {
                         Up::Exit { fail, at } => {
                             self.skipped.push((at, st.end().offset()));

@@ -203,7 +203,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   check for the steps after it. A check holds a later command back when one of its outcomes ends the script or skips
   the command (`grep -Eq ... || exit 1`, `grep -Eq ... && cmd`, `if grep -Eq ...; then cmd; fi`), or when the command
   is in the same statement (`echo "ID=$(grep -E '^[0-9]+$' f)" >> "$GITHUB_ENV"`), not when the script goes on after
-  either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`). v2
+  either outcome (`grep -Eq ... || true; cmd`, a check in a pipeline stage before the last without `pipefail`), and
+  not for a command in a later stage of the pipeline of the check, which runs beside it whatever its outcome (`grep -Eq
+  ... f | bash payload/run.sh`; the output of that pipeline is still what the check lets through). v2
   looks only at the steps after the download, and skips a step that validates, so it missed both.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
