@@ -234,6 +234,33 @@ fn a_check_of_an_artifact_must_run() {
     assert_eq!(lint("", "        if: ${{ !success() }}\n"), ["9"]);
     assert_eq!(lint("", "        if: success() == false\n"), ["9"]);
     assert_eq!(lint("", "        if: success() || github.ref == 'refs/heads/main'\n"), ["9"]);
+
+    // a check beside the download in a parallel group runs while the artifact is downloaded, so it may finish before
+    // the artifact is there and does not hold back a use after the group
+    let grouped = |group: &str, after: &str| -> Vec<String> {
+        let src = format!(
+            "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - parallel:\n          - uses: actions/download-artifact@v4\n            with:\n              name: pr\n              path: pr\n              run-id: ${{{{ github.event.workflow_run.id }}}}\n              github-token: ${{{{ github.token }}}}\n{group}{after}      - run: bash pr/run.sh\n"
+        );
+        let case = serde_json::json!({"config": "rules:\n  untrusted-artifact: error\n", "others": {}, "path": ".github/workflows/main.yml", "src": src});
+        run(10_001, &case)
+            .into_iter()
+            .filter(|f| f.contains("[untrusted-artifact]"))
+            .map(|f| f.split(':').next().unwrap().to_string())
+            .collect()
+    };
+    let check = "sha256sum -c pr/checksums";
+    assert_eq!(grouped(&format!("          - run: {check}\n"), ""), ["10"]);
+    // a check after the group of the download runs after the download, in a step or in a later group
+    assert_eq!(grouped("          - run: echo hi\n", &format!("      - run: {check}\n")), [""; 0]);
+    assert_eq!(
+        grouped(
+            "          - run: echo hi\n",
+            &format!("      - parallel:\n          - run: {check}\n          - run: echo hi\n")
+        ),
+        [""; 0]
+    );
+    // a check in the group does not count, even when another check follows the group
+    assert_eq!(grouped(&format!("          - run: {check}\n"), &format!("      - run: {check}\n")), [""; 0]);
 }
 
 /// A `github-script` that checks the permission of the user is a gate when it throws, fails or exits with a status

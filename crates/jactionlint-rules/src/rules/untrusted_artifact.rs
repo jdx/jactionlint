@@ -112,7 +112,11 @@ impl Pass for RuleUntrustedArtifact {
             let mut checks = if script_validates(s) { vec![i] } else { Vec::new() };
             for (j, later) in steps.iter().copied().enumerate().skip(i + 1) {
                 if script_validates(later) {
-                    checks.push(j);
+                    // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
+                    // finish before the artifact is there and cannot vouch for it
+                    if groups[i] == 0 || groups[j] != groups[i] {
+                        checks.push(j);
+                    }
                     continue;
                 }
                 // the steps from here on may rely on a check that runs before them and stops the job when it fails.
