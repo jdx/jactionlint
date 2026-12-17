@@ -160,6 +160,8 @@ impl Engine {
         uses: &str,
     ) -> Result<(Workflow, String, Option<WorkflowSource>), String> {
         let r = UsesRef::parse(uses);
+        // the root that a local call is read under, without following a link out of it
+        let mut beneath = None;
         let (file, display, source) = match r.kind {
             UsesKind::Local => {
                 let rel = r.path.strip_prefix("./").unwrap_or(&r.path).to_string();
@@ -168,6 +170,7 @@ impl Engine {
                 if !in_dir(root, &file) {
                     return Err(format!("{uses} points outside the repository"));
                 }
+                beneath = crate::util::rel(root, &file).map(|r| (root.to_string(), r));
                 match &self.source {
                     None => (file, rel, None),
                     Some(s) => (file, s.display(&rel), Some(s.clone())),
@@ -197,8 +200,13 @@ impl Engine {
             _ => return Err(format!("{} is not a reusable workflow", jactionlint_core::gofmt::go_quote(uses))),
         };
         // a regular file only: with --in-place a step of an earlier job can write the checkout, and a named pipe there
-        // would block the runner for ever
-        let b = crate::util::read_regular_file(&file).map_err(|e| {
+        // would block the runner for ever. A file of this repository is read from its root one name at a time, and a
+        // link on the way that leads out of it (to a file of this machine) is refused; v2 follows it.
+        let b = match &beneath {
+            Some((root, rel)) => crate::util::read_file_beneath(root, rel),
+            None => crate::util::read_regular_file(&file),
+        };
+        let b = b.map_err(|e| {
             format!("cannot read the reusable workflow {display}: {}", crate::util::path_error("open", &file, &e))
         })?;
         let (w, errs) = crate::cli::parse_workflow_bytes(&b);

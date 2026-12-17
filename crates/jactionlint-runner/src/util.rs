@@ -218,11 +218,11 @@ pub(crate) fn write_new_file(p: &str, data: &[u8], mode: u32) -> Result<(), Stri
     f.write_all(data).map_err(|e| path_error("write", p, &e))
 }
 
-/// `os.ReadFile` of a file that a step could have replaced, such as the action.yml of a local action: on Unix the
-/// open does not block, and anything but a regular file is refused before it is read. A named pipe with no writer
-/// would otherwise block the runner for ever, outside the step and its timeout, and a device such as /dev/zero would
-/// never end. A link is followed, as in v2, because a repository may hold an action.yml that is a link. v2 reads
-/// whatever is there.
+/// `os.ReadFile` of a file that a step could have replaced: on Unix the open does not block, and anything but a
+/// regular file is refused before it is read. A named pipe with no writer would otherwise block the runner for ever,
+/// outside the step and its timeout, and a device such as /dev/zero would never end. A link is followed, as in v2;
+/// a file under a directory whose links must not lead out of it, such as the action.yml of a local action, is read
+/// with [`read_file_beneath`]. v2 reads whatever is there.
 pub(crate) fn read_regular_file(p: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut o = std::fs::OpenOptions::new();
@@ -238,6 +238,109 @@ pub(crate) fn read_regular_file(p: impl AsRef<Path>) -> std::io::Result<Vec<u8>>
         return Err(std::io::Error::other("not a regular file"));
     }
     let mut b = Vec::with_capacity(usize::try_from(st.len()).unwrap_or(0));
+    f.read_to_end(&mut b)?;
+    Ok(b)
+}
+
+/// The error of [`open_file_beneath`] for a path that leaves its root through a link.
+#[derive(Debug)]
+pub(crate) struct LeadsOutside;
+
+impl std::fmt::Display for LeadsOutside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a symbolic link on the way leads out of the directory it must stay in")
+    }
+}
+
+impl std::error::Error for LeadsOutside {}
+
+/// Whether an error of [`open_file_beneath`] is [`LeadsOutside`].
+pub(crate) fn leads_outside(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|x| x.is::<LeadsOutside>())
+}
+
+/// Opens the regular file at `rel` (a `/`-separated path) under `root` for reading, for a file that the repository
+/// or a step could have made a link, such as the action.yml of a local action. A link on the way is followed only
+/// while it stays under `root`: one whose target is absolute, or whose `..` climbs above `root`, is refused with
+/// [`LeadsOutside`], so the runner never reads a file of this machine through it. A chain of more than 40 links is
+/// refused too. On Unix the walk opens one name at a time from directory handles without following a link (`openat`
+/// with `O_NOFOLLOW`) and reads each link itself, so a link that a step puts in place while the runner walks is
+/// checked like any other. Elsewhere the path is resolved and must lie in the resolved `root`. The open does not
+/// block on a named pipe, and anything but a regular file is refused, as [`read_regular_file`] does. `root` itself
+/// is opened as it is.
+pub(crate) fn open_file_beneath(root: &str, rel: &str) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::collections::VecDeque;
+        let outside = || std::io::Error::other(LeadsOutside);
+        let mut stack = vec![BeneathDir(open_at(None, root, libc::O_RDONLY | libc::O_DIRECTORY, 0)?)];
+        let mut todo: VecDeque<OsString> = path_names(OsStr::new(rel)).map(OsStr::to_os_string).collect();
+        let mut hops = 0;
+        while let Some(name) = todo.pop_front() {
+            if name == ".." {
+                if stack.len() == 1 {
+                    return Err(outside());
+                }
+                stack.pop();
+                continue;
+            }
+            let Some(top) = stack.last() else { return Err(outside()) };
+            let last = todo.is_empty();
+            let flags = if last {
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK
+            } else {
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW
+            };
+            match open_at(Some(&top.0), &name, flags, 0) {
+                Ok(fd) if last => {
+                    let f = std::fs::File::from(fd);
+                    if !f.metadata()?.is_file() {
+                        return Err(std::io::Error::other("not a regular file"));
+                    }
+                    return Ok(f);
+                }
+                Ok(fd) => stack.push(BeneathDir(fd)),
+                Err(e) => {
+                    // ELOOP (ENOTDIR with O_DIRECTORY, EMLINK on FreeBSD) for a link: its target is walked in its place
+                    let Some(target) = top.read_link(&name) else { return Err(e) };
+                    hops += 1;
+                    if hops > 40 {
+                        return Err(std::io::Error::from_raw_os_error(libc::ELOOP));
+                    }
+                    if target.as_bytes().starts_with(b"/") {
+                        return Err(outside());
+                    }
+                    for n in target.as_bytes().split(|b| *b == b'/').rev() {
+                        if !n.is_empty() && n != b"." {
+                            todo.push_front(OsStr::from_bytes(n).to_os_string());
+                        }
+                    }
+                }
+            }
+        }
+        // `rel` names `root` or a directory under it
+        Err(std::io::Error::other("not a regular file"))
+    }
+    #[cfg(not(unix))]
+    {
+        let real_root = std::fs::canonicalize(root)?;
+        let p = std::fs::canonicalize(Path::new(root).join(rel))?;
+        if !p.starts_with(&real_root) {
+            return Err(std::io::Error::other(LeadsOutside));
+        }
+        let f = std::fs::File::open(&p)?;
+        if !f.metadata()?.is_file() {
+            return Err(std::io::Error::other("not a regular file"));
+        }
+        Ok(f)
+    }
+}
+
+/// [`open_file_beneath`], then the whole file.
+pub(crate) fn read_file_beneath(root: &str, rel: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut f = open_file_beneath(root, rel)?;
+    let mut b = Vec::with_capacity(usize::try_from(f.metadata()?.len()).unwrap_or(0));
     f.read_to_end(&mut b)?;
     Ok(b)
 }
@@ -585,6 +688,24 @@ impl BeneathDir {
         Ok(f)
     }
 
+    /// The target of the link `name` in the directory; None when it is not a link (or is gone).
+    fn read_link(&self, name: impl AsRef<OsStr>) -> Option<OsString> {
+        use std::os::fd::AsRawFd;
+        let c = c_name(name).ok()?;
+        let mut buf = vec![0u8; 4096];
+        loop {
+            // SAFETY: a valid descriptor, C string and buffer of that length; the result is checked
+            let n = unsafe { libc::readlinkat(self.0.as_raw_fd(), c.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
+            let n = usize::try_from(n).ok()?;
+            if n < buf.len() {
+                buf.truncate(n);
+                return Some(OsString::from_vec(buf));
+            }
+            // the target may have been cut: read it again with room for more
+            buf.resize(buf.len() * 2, 0);
+        }
+    }
+
     /// Makes the link `name` in the directory, which leads to `target`.
     pub(crate) fn symlink(&self, target: impl AsRef<OsStr>, name: impl AsRef<OsStr>) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;
@@ -836,6 +957,48 @@ mod tests {
         std::fs::write(sub.join("f"), "f").unwrap();
         assert!(write_new_file(&s(&sub), b"z", 0o600).is_err());
         assert!(sub.join("f").exists());
+    }
+
+    /// A file under a root is read through the links that stay under it, and not through one that leads out: an
+    /// absolute target, a `..` above the root (also through a linked directory), or a link to the root's parent.
+    #[cfg(unix)]
+    #[test]
+    fn read_file_beneath_stays_under_the_root() {
+        use std::os::unix::fs::symlink;
+        let d = crate::fetch::tests::TempDir::new();
+        let root = d.0.join("work");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(d.0.join("secret"), "SECRET").unwrap();
+        std::fs::write(root.join("a/b/action.yml"), "inside").unwrap();
+        symlink("a/b/action.yml", root.join("rel-link")).unwrap();
+        symlink("../b/action.yml", root.join("a/b/up-link")).unwrap();
+        symlink("a/b", root.join("dir-link")).unwrap();
+        symlink("dir-link/../b/action.yml", root.join("through")).unwrap();
+        symlink(d.0.join("secret"), root.join("abs-link")).unwrap();
+        symlink("../secret", root.join("out-link")).unwrap();
+        symlink("..", root.join("parent")).unwrap();
+        symlink("loop-b", root.join("loop-a")).unwrap();
+        symlink("loop-a", root.join("loop-b")).unwrap();
+        let r = root.to_str().unwrap();
+        let read = |rel: &str| read_file_beneath(r, rel).map(|b| String::from_utf8(b).unwrap());
+        for rel in ["a/b/action.yml", "rel-link", "a/b/up-link", "dir-link/action.yml", "./a/../a/b/action.yml"] {
+            assert_eq!(read(rel).unwrap(), "inside", "{rel}");
+        }
+        for rel in ["abs-link", "out-link", "parent/secret", "../secret", "a/../../secret", "dir-link/../../../secret"]
+        {
+            let e = read(rel).unwrap_err();
+            assert!(leads_outside(&e), "{rel}: {e}");
+        }
+        // `dir-link/..` is the parent of `a/b` (a link is walked, not taken as text), so `through` reads `a/b/action.yml`
+        assert_eq!(read("through").unwrap(), "inside");
+        assert_eq!(read("loop-a").unwrap_err().raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(read("missing").unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(read("a").is_err(), "a directory was read");
+        assert!(read("").is_err(), "the root was read");
+        let fifo = std::ffi::CString::new(root.join("fifo").to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(read("fifo").is_err(), "a named pipe was read");
     }
 
     /// A directory that cannot be read to its end is an error, not a shorter listing: here the descriptor of the

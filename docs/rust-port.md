@@ -874,6 +874,12 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - That `node` is looked for on every JavaScript action, on the PATH of its step; only a Node.js of the tool cache is
   remembered for later jobs. v2 remembers the one on PATH too, so a later job could get a node that an earlier job
   had put under its own workspace or home, which the later job's sandbox cannot run.
+- The `action.yml` of a local action and a reusable workflow of the repository are opened one name at a time from
+  the workspace (the checkout for the workflow), and a link on the way is followed only while it stays inside; the
+  engine is not given the `Dockerfile` of a local action behind a link that leads out. v2 reads through any link, so a
+  step could link the `action.yml` of a later local action to a private key of the user, and the decode error
+  printed its start. The decode errors of an `action.yml` name the type of the value and not the value, where
+  yaml.v4 quotes up to ten characters of it.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
 - The download-artifact shim and the restore of the cache shim write in the workspace one name at a time from the

@@ -72,6 +72,17 @@ impl JobRun {
             if !in_dir(&ra.dir, &dockerfile) {
                 return failf(format!("the Dockerfile {} is outside the action", meta.image));
             }
+            // the engine reads the Dockerfile of a local action as the user, outside the sandbox: a link on its way
+            // that leads out of the workspace, which a step may have made, is refused (v2 lets the engine follow it)
+            if ra.local
+                && let Err(e) = crate::util::rel(&self.work, &dockerfile)
+                    .map_or(Err(std::io::Error::other(crate::util::LeadsOutside)), |r| {
+                        crate::util::open_file_beneath(&self.work, &r)
+                    })
+                && crate::util::leads_outside(&e)
+            {
+                return failf(format!("the Dockerfile {dockerfile} resolves outside the workspace (a symlink?)"));
+            }
             let sum = Sha256::digest(format!("{dockerfile}|{}|{}", ra.sha, cfg.platform).as_bytes());
             image = format!("jactionlint-action:{}", sum[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
             say(&format!("building the image of {}", ra.spec));

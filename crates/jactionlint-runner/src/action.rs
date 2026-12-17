@@ -67,9 +67,11 @@ fn node_tag(n: &Node) -> &str {
 }
 
 impl Decoder {
+    /// The error for a node of the wrong kind. It names the tag of the node and not its value, which yaml.v4 quotes
+    /// (its first seven characters): the file may not be one the repository meant as metadata, and its text must not
+    /// reach the output of the run.
     fn mismatch(&mut self, n: &Node, into: &str) {
-        let v = if n.kind == Kind::Scalar { format!(" `{}`", n.value) } else { String::new() };
-        self.errors.push(format!("line {}: cannot unmarshal {}{v} into {into}", n.line, node_tag(n)));
+        self.errors.push(format!("line {}: cannot unmarshal {} into {into}", n.line, node_tag(n)));
     }
 
     /// Decodes a node into a Go string.
@@ -191,12 +193,30 @@ fn parse_go_int(s: &str) -> Option<i64> {
 /// local action, so the file is read only if it is a regular file ([`crate::util::read_regular_file`]): a named pipe
 /// there would block the runner for ever. Anything else is passed over like a missing file. v2 reads it whatever it
 /// is.
-pub(crate) fn load_action_meta(d: &str) -> Result<ActionMeta, String> {
+///
+/// With `workspace` (a local action, whose directory lies in it), the file is opened from the workspace one name at a
+/// time ([`crate::util::open_file_beneath`]): a link on the way, which the repository or an earlier step may have
+/// made, is followed only while it stays in the workspace. One that leads out, to a private file of this machine
+/// say, fails the step, so the runner does not read, outside the sandbox, a file that the steps cannot. v2 follows
+/// it.
+pub(crate) fn load_action_meta(d: &str, workspace: Option<&str>) -> Result<ActionMeta, String> {
     let mut b = None;
     for name in ["action.yml", "action.yaml"] {
-        if let Ok(x) = crate::util::read_regular_file(join2(d, name)) {
-            b = Some(x);
-            break;
+        let p = join2(d, name);
+        let r = match workspace.and_then(|w| crate::util::rel(w, &p).map(|r| (w, r))) {
+            Some((w, r)) => crate::util::read_file_beneath(w, &r),
+            None if workspace.is_some() => return Err(format!("{p} is outside the workspace")),
+            None => crate::util::read_regular_file(&p),
+        };
+        match r {
+            Ok(x) => {
+                b = Some(x);
+                break;
+            }
+            Err(e) if crate::util::leads_outside(&e) => {
+                return Err(format!("{p} resolves outside the workspace (a symlink?)"));
+            }
+            Err(_) => {}
         }
     }
     let Some(b) = b else { return Err(format!("{d} has no action.yml or action.yaml")) };
@@ -526,7 +546,7 @@ impl JobRun {
             Ok(ra) => ra,
             Err(err) => return fail(self, err),
         };
-        let meta = match load_action_meta(&ra.dir) {
+        let meta = match load_action_meta(&ra.dir, ra.local.then_some(self.work.as_str())) {
             Ok(m) => m,
             Err(err) => return fail(self, err),
         };
@@ -933,12 +953,45 @@ mod tests {
         let load = move || {
             let (tx, rx) = std::sync::mpsc::channel();
             let d = d.clone();
-            std::thread::spawn(move || tx.send(super::load_action_meta(&d).map(|m| m.using)));
+            std::thread::spawn(move || tx.send(super::load_action_meta(&d, None).map(|m| m.using)));
             rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the read of action.yml blocked on a named pipe")
         };
         let err = load().unwrap_err();
         assert!(err.ends_with("has no action.yml or action.yaml"), "{err}");
         std::fs::write(t.0.join("action.yaml"), "runs:\n  using: node20\n  main: index.js\n").unwrap();
         assert_eq!(load(), Ok("node20".to_string()));
+    }
+
+    /// The action.yml of a local action that is a link out of the workspace, to a private file of this machine, is
+    /// not read; one that stays in the workspace is. A file that is a YAML string, which is what a private key reads
+    /// as, gives an error that names its type and not its text.
+    #[test]
+    fn load_action_meta_stays_in_the_workspace() {
+        let t = crate::fetch::tests::TempDir::new();
+        let (work, act) = (t.0.join("work"), t.0.join("work/act"));
+        std::fs::create_dir_all(act.join("inner")).unwrap();
+        std::fs::write(t.0.join("id_rsa"), "SECRET-private-key-material\n").unwrap();
+        symlink(t.0.join("id_rsa"), act.join("action.yml")).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let w = s(&work);
+        let err = super::load_action_meta(&s(&act), Some(&w)).unwrap_err();
+        assert!(err.contains("resolves outside the workspace"), "{err}");
+        assert!(!err.contains("SECRET"), "{err}");
+        // a relative link that climbs out is refused as well
+        std::fs::remove_file(act.join("action.yml")).unwrap();
+        symlink("../../id_rsa", act.join("action.yml")).unwrap();
+        let err = super::load_action_meta(&s(&act), Some(&w)).unwrap_err();
+        assert!(err.contains("resolves outside the workspace") && !err.contains("SECRET"), "{err}");
+        // a link that stays in the workspace is followed
+        std::fs::remove_file(act.join("action.yml")).unwrap();
+        std::fs::write(act.join("inner/real.yml"), "runs:\n  using: node20\n  main: index.js\n").unwrap();
+        symlink("inner/real.yml", act.join("action.yml")).unwrap();
+        assert_eq!(super::load_action_meta(&s(&act), Some(&w)).map(|m| m.using), Ok("node20".to_string()));
+        // the error of a file that is a string does not hold its text
+        std::fs::remove_file(act.join("action.yml")).unwrap();
+        std::fs::write(act.join("action.yml"), "SECRET-private-key-material\n").unwrap();
+        let err = super::load_action_meta(&s(&act), Some(&w)).unwrap_err();
+        assert!(err.contains("cannot unmarshal !!str into runner.rawAction"), "{err}");
+        assert!(!err.contains("SECRET"), "{err}");
     }
 }

@@ -187,6 +187,43 @@ jobs:
     assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
 }
 
+/// A step that makes the action.yml of a local action a link to a private file of this machine, outside the
+/// workspace, does not get the runner to read it: the step that uses the action fails, and the text of the file,
+/// which is a YAML string as a private key is, is not in the output. A link that stays in the workspace, to the
+/// action.yml or to the directory of the action, still works. v2 reads the file through the link and prints its
+/// start in the decode error.
+#[test]
+fn local_action_metadata_linked_out_of_the_workspace() {
+    let _serial = one_at_a_time();
+    let act = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo inside-the-action\n";
+    let Some(r) = action_repo("on: push\n", &[("act/action.yml", act), ("inner/action.yml", act)]) else { return };
+    let secret = r.base.join("id_ed25519");
+    std::fs::write(&secret, "SECRET-private-key-material-0123456789\n").unwrap();
+    r.set_workflow(&format!(
+        r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - run: rm act/action.yml && ln -s '{}' act/action.yml && mkdir linked && ln -s ../inner/action.yml linked/action.yml && ln -s inner dirlink
+      - uses: ./linked
+      - uses: ./dirlink
+      - uses: ./act
+      - if: always()
+        run: echo "after the action"
+"#,
+        secret.display()
+    ));
+    let out = r.must_run(1, &[]);
+    assert_has(&out, &["act/action.yml resolves outside the workspace", "after the action"], "output");
+    assert!(!out.contains("SECRET"), "the private file reached the output:\n{out}");
+    assert_eq!(
+        out.lines().filter(|l| l.trim() == "inside-the-action").count(),
+        2,
+        "the linked actions inside did not both run:\n{out}"
+    );
+}
+
 /// `TestNodeActionPrePostState`.
 #[test]
 fn node_action_pre_post_state() {
