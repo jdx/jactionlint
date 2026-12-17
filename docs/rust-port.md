@@ -282,7 +282,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **The group that `concurrency-limits` suggests differs from the groups of the jobs in any case.** GitHub compares
   the names of concurrency groups ignoring case, so the group that the advice for a scheduled or manual workflow
   names skips a group of a job that differs from it only in case (`${{ github.workflow }}-WORKFLOW`). v2 compared
-  them with case, and suggested a group in which a job would wait for its own workflow run.
+  them with case, and suggested a group in which a job would wait for its own workflow run. The group suggested for
+  a workflow of pull requests, or for one that calls reusable workflows, skips the groups of the jobs too, with
+  `-workflow` at its end; v2 suggested it even when a job already used it.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

@@ -45,18 +45,11 @@ fn fields_joined(s: &str) -> String {
     s.split(go_space).filter(|f| !f.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// `scheduledMessage`: the advice for a workflow that only a schedule or a manual run starts and that has no
-/// concurrency. A run of it is not superseded by a newer commit, so the advice names a group that keeps runs from
-/// overlapping and does not suggest "cancel-in-progress: true": a cancelled scheduled run is not started again and
-/// can leave its work half done. The fix is never offered, because the right group is the choice of the author.
-fn scheduled_message(w: &Workflow, path: &str) -> String {
-    let mut group = "${{ github.workflow }}".to_string();
-    if calls_reusable_workflow(w) {
-        group += &caller_group_suffix(w, path);
-    }
-    // The group of a workflow and the groups of its jobs are one namespace and at most one run holds a group, so a
-    // job in the group of its own workflow run waits for the run that contains it. Take a group no job uses. GitHub
-    // compares the names of groups ignoring case, and so are expressions read
+/// The group, with "-workflow" added until no job of the workflow uses it. The group of a workflow and the groups
+/// of its jobs are one namespace and at most one run holds a group, so a job in the group of its own workflow run
+/// waits for the run that contains it (GitHub cancels it as a deadlock). GitHub compares the names of groups ignoring
+/// case, and so are expressions read.
+fn unused_group(w: &Workflow, mut group: String) -> String {
     let used: Vec<String> = w
         .jobs
         .iter()
@@ -67,6 +60,19 @@ fn scheduled_message(w: &Workflow, path: &str) -> String {
     while used.contains(&go_to_lower(&group)) {
         group += "-workflow";
     }
+    group
+}
+
+/// `scheduledMessage`: the advice for a workflow that only a schedule or a manual run starts and that has no
+/// concurrency. A run of it is not superseded by a newer commit, so the advice names a group that keeps runs from
+/// overlapping and does not suggest "cancel-in-progress: true": a cancelled scheduled run is not started again and
+/// can leave its work half done. The fix is never offered, because the right group is the choice of the author.
+fn scheduled_message(w: &Workflow, path: &str) -> String {
+    let mut group = "${{ github.workflow }}".to_string();
+    if calls_reusable_workflow(w) {
+        group += &caller_group_suffix(w, path);
+    }
+    let group = unused_group(w, group);
     let mut msg = format!(
         "workflow has no \"concurrency:\", so a run that a schedule or a person starts executes at the same time as a run that is still going. add a top-level \"concurrency:\" with a \"group:\" such as \"{group}\", so that a new run waits for the running one. do not add \"cancel-in-progress: true\" unless a run can be thrown away without losing work: nothing supersedes such a run, so a cancelled one is not started again. only one run can wait, and a newer run that is waiting replaces the older one that is waiting, so an occurrence can be skipped: add \"queue: max\" (up to 100 runs wait) when every occurrence must run"
     );
@@ -289,10 +295,10 @@ impl Pass for RuleConcurrencyLimits {
         } else if started_by_pull_request(n) {
             msg += &format!(
                 ". use a group per pull request such as \"{}\", so that a new push cancels only the older runs of the same pull request and not the runs of the others",
-                caller_aware_group(n, &self.path)
+                unused_group(n, caller_aware_group(n, &self.path))
             );
         } else if calls_reusable_workflow(n) {
-            msg += &format!(". use a group such as \"{}\"", caller_aware_group(n, &self.path));
+            msg += &format!(". use a group such as \"{}\"", unused_group(n, caller_aware_group(n, &self.path)));
         }
         if calls_reusable_workflow(n) {
             msg += ". the workflow has jobs that call reusable workflows, and inside a called workflow \"github.workflow\" is the name of the caller, so a group that the caller and the called workflow both build from \"${{ github.workflow }}\" is the same one and the called workflow is cancelled at once. give the group of the caller its own part, such as \"-caller\", so that it never equals the group of a called workflow";

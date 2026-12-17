@@ -164,3 +164,29 @@ fn scheduled_advice_skips_job_groups_in_any_case() {
     let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
     assert!(msg.contains("such as \"${{ github.workflow }}-workflow-workflow\""), "{msg}");
 }
+
+/// The group that the advice for pull requests names is not one that a job already uses: the job would wait for its
+/// own workflow run.
+#[test]
+fn pull_request_advice_skips_job_groups() {
+    let src = "on: pull_request\njobs:\n  a:\n    concurrency:\n      group: ${{github.workflow}}-${{ github.event.pull_request.number || github.ref }}\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let errs = lint(&[&FACTORY], Some(rule_config(&[ID])), src);
+    let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
+    assert!(
+        msg.contains(
+            "such as \"${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-workflow\""
+        ),
+        "{msg}"
+    );
+    // Without a job group the advice names the usual group
+    let src = src.replace(
+        "    concurrency:\n      group: ${{github.workflow}}-${{ github.event.pull_request.number || github.ref }}\n",
+        "",
+    );
+    let errs = lint(&[&FACTORY], Some(rule_config(&[ID])), &src);
+    let msg = &errs.iter().find(|e| e.id == ID).unwrap().message;
+    assert!(
+        msg.contains("such as \"${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\","),
+        "{msg}"
+    );
+}
