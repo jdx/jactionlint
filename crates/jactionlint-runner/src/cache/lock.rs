@@ -13,7 +13,6 @@ pub struct DirLock {
 /// rewrite the index of a store at once. It blocks until the lock is free.
 #[cfg(unix)]
 pub fn lock_dir(dir: &Path) -> io::Result<DirLock> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
 
     let file = std::fs::OpenOptions::new()
@@ -23,6 +22,15 @@ pub fn lock_dir(dir: &Path) -> io::Result<DirLock> {
         .write(true)
         .mode(0o600)
         .open(dir.join(".lock"))?;
+    lock_file(file)
+}
+
+/// The lock of [`lock_dir`] on a `.lock` file that the caller opened, such as one opened from a directory handle
+/// without following a link. It blocks until the lock is free.
+#[cfg(unix)]
+pub fn lock_file(file: std::fs::File) -> io::Result<DirLock> {
+    use std::os::fd::AsRawFd;
+
     loop {
         // SAFETY: flock on a descriptor that the file owns
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {

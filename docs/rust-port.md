@@ -89,16 +89,15 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
   editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
   and the new entries of "rules" would differ, as in v2 nothing else changes.
-- **What is not ported yet stops the command.** The subcommands `run`, `cache` and `update` stop at once, before
-  their options are read (so `--help` after them does not print their help either): their command lines come with
-  their machinery, `run` and `cache` in step 11 and `update` in step 12. The command exits with status 3 and `the
-  subcommand "<name>" is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
-  are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
-  status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without these
-  options the command runs what is ported. The external tools (step 9) and the online checks (step 12, see [The
-  online checks](#the-online-checks)) are ported.
+- **What is not ported yet stops the command.** The subcommand `update` stops at once, before its options are read
+  (so `--help` after it does not print its help either): its command line comes with its machinery in step 12. The
+  command exits with status 3 and `the subcommand "update" is not ported to this version of jactionlint yet. use
+  jactionlint v2 for it (see docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later
+  step parse like v2 and are validated like v2 (with the same messages and exit status 2 for a wrong value), and then
+  the command exits with status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2
+  for it (see docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`. Without
+  these options the command runs what is ported. The external tools (step 9), the online checks (step 12, see [The
+  online checks](#the-online-checks)) and `jactionlint run` and `jactionlint run cache` (step 13) are ported.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
@@ -676,7 +675,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` wait for step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
-| 13. `jactionlint run` | `internal/runner` | 10,700 | started: the evaluator (`jactionlint_expr::eval`), the actions cache and the sandbox (`jactionlint-runner`) are done, see [`jactionlint run`](#jactionlint-run); the runner itself waits for the linter |
+| 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
@@ -798,6 +797,211 @@ Differences from v2, on purpose or unavoidable:
   socket with the protocol 0 or `IPPROTO_TCP`. v2 refuses datagram and raw sockets only, so a step could open an
   SCTP, MPTCP or DCCP socket, whose connections Landlock does not restrict, and reach any host past the proxy.
 
+The runner itself, `internal/runner`, is ported module by module into `jactionlint-runner`: `engine` (`engine.go`),
+`job`, `step`, `contexts`, `plan` and `matrix`, `action` (JavaScript and composite actions), `workflowcall`,
+`containers` (`containers.go`, `jobcontainer.go`, `dockeraction.go`), `shims` (the actions that run in-process:
+cache, checkout and the others of `shim*.go`), `fetch`, `node`, `netproxy`, `wfcmd` (`filecmd*.go` and the workflow
+commands), `hashfiles`, `rundir`, `bg`, `dryrun`, `explain`, `list`, `cli` (`cli.go`, with a clone of pflag in
+`flags`) and `cachecmd`. `jactionlint run` and `jactionlint cache` dispatch from `crates/jactionlint/src/cli/run.rs`,
+which also lints the workflow before a run, as v2 does. The tests:
+
+- the unit tests of `internal/runner/*_test.go`, next to their modules;
+- `crates/jactionlint/tests/run_*.rs`: the tests that run steps, through the binary, because the sandbox starts it
+  again as its helper. `run_golden.rs` is `TestGoldenTranscripts` on `internal/runner/testdata/run`, against v2's
+  transcripts. They skip where v2 skips: on Windows and where the sandbox is not available;
+- `crates/jactionlint-runner/tests/containers`, without libtest, which needs Docker or Podman for most of its cases
+  (it uses a fake engine for the others), and `remote_actions.rs`, which needs the network and skips without it.
+
+Differences from v2 in the runner, on purpose or unavoidable:
+
+- Go's maps have no order; where v2 prints or writes the keys of one in that random order (the inputs of a
+  dispatch, the outputs of a job, the env file of a container), the port uses the order of the file or sorts.
+- A step's name is cut to 77 bytes as v2 does, and a letter that the cut splits is printed as `�`.
+- `github.workspace` is the workspace of the job (its copy of the checkout, or the checkout with `--in-place`), the
+  directory GITHUB_WORKSPACE names. v2 leaves it at the checkout, so `${{ github.workspace }}/file` missed the files
+  of earlier steps.
+- The post step of an action runs with a fresh context where v2 uses `context.WithoutCancel`; both ignore the
+  cancellation of the job.
+- The `timeout-minutes` of a step that uses a composite action bounds the steps of the action together, and the step
+  fails with "timed out after N minutes" when they take longer. v2 ignores it for a composite action, which ran until
+  the job timed out.
+- A `timeout-minutes` too large for a duration (`1e300`, which `--no-lint` lets through) is the longest
+  duration, so the job or step runs without a deadline in practice. v2 converts it with `time.Duration`, whose
+  result depends on the CPU: on amd64 it is negative, so the job timed out before its first step.
+- The `timeout-minutes` of a step that uses a JavaScript action bounds the step as a whole: the check of the version
+  of `node`, the `pre` script and the `main` script together. v2 gives `pre` and `main` a timeout each, so the step
+  could take twice as long, and checks the version of `node` with no timeout but the job's.
+- The container of a Docker action has a name of its own (`jactionlint-<pid>-<n>-action`) and is removed with
+  `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
+  timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
+  went on running, with the workspace mounted and the network, while the later steps ran.
+- The container of a Docker action is made with `docker create`, by a client that neither the timeout of the step
+  nor a cancellation stops, and the step is `docker start -a` of it, so the container exists before anything can
+  stop the step and its removal always finds it. The timeout of the step starts with `start`. v2 runs `docker run`
+  as the step: a step that timed out or was cancelled before the engine had created the container killed the client
+  while the engine went on to create it, and the container stayed, never started, in the state "Created". The
+  output and the exit status of the action are those of `docker start -a`, which are the container's, as with
+  `docker run`; an error of the engine in making the container fails the step with its message.
+- A panic in a matrix cell run with `--parallel` makes that cell fail, with a note and a line in the summary, and
+  gives back its permit of `max-parallel` and its slot, so the other cells and jobs go on. Before, the permit and
+  the slot were kept, so the cells waiting for them waited for ever, and a lone cell vanished from the result of
+  its job. In v2 a panic in a goroutine ends the program.
+- The `strategy` context holds the `fail-fast` and `max-parallel` of the job, the settings its cells run with (true
+  and the number of cells when the job sets none). v2 gives every job `true` and the number of cells.
+- A `fail-fast` or `max-parallel` written as an expression (`fail-fast: ${{ false }}`) is evaluated with the
+  contexts of the job, and a value of the wrong type (not a boolean, not a whole number above zero) fails the job,
+  as on GitHub. v2 ignores such a value and uses `true` and the number of cells, so a failed cell stopped the cells
+  that were meant to go on, and with `--parallel` cells meant to run one at a time ran together.
+- A `timeout-minutes` written as an expression (`${{ fromJSON(env.LIMIT) }}`) is evaluated before the step or job
+  starts, the one of a step with the contexts of the step, the one of a job with github, needs, strategy, matrix, vars
+  and inputs, and a value that is not a number above zero (a string such as `"5"` too) fails the step or the job, as on
+  GitHub. v2 ignores such a value, so the step ran with no deadline and the job with six hours.
+- The gzip of the cache shim stores its data without compressing it, because the workspace has no deflate crate;
+  the sizes that its messages print differ, and an archive saved by either binary restores with the other.
+- `hashFiles()` hashes regular files only. v2 also opens named pipes and devices under the workspace, so a pipe that
+  a step made with `mkfifo` blocked the run for ever, outside the timeout of the job.
+- Fetching actions and the network proxy check for cancellation between requests and reads, not during one. The
+  status texts of HTTP errors are the standard reason phrases, and the texts of the errors of reqwest and serde are
+  their own. The proxy passes on the bytes a client sends right after `CONNECT`, closes the connection after a
+  request with a body, and adds no gzip. Names in a tar that are not UTF-8 are decoded lossily.
+- A downloaded action that another job or run installed first is kept: the second download is dropped, and only an
+  unfinished directory is replaced, under a lock on the `actions` directory of the cache (on Unix). v2 removes the
+  directory before it moves its own download there, so it could delete the files of an action that a parallel job
+  was running.
+- The same goes for a Node.js release that the runner downloads into the tool cache, under a lock on the directory
+  of the release: one that another job or run installed meanwhile is kept, and the second download is dropped.
+- The links of a downloaded action must stay inside its directory on disk, not only as text: a link whose path or
+  target goes through another link that leads out (`x/up -> ..`, then `y -> x/up/..`) is dropped. The marker of a
+  finished download, of an action or of a Node.js release, is created as a new file, after whatever the archive put
+  at its name is removed. v2 checks the text of a link only and writes the marker through a link, so a repository
+  could make the runner truncate a file outside the download, such as a file of another cached commit.
+- The tag of an image built from a Dockerfile hashes the absolute path of the action, as v2 does, so it differs
+  between two checkouts.
+- The `node` on the PATH of a step, which a step can put there with GITHUB_PATH, is asked for its version in the
+  sandbox of the step and with its environment. v2 runs it directly, with the rights and the variables of the runner.
+- That `node` is looked for on every JavaScript action, on the PATH of its step; only a Node.js of the tool cache is
+  remembered for later jobs. v2 remembers the one on PATH too, so a later job could get a node that an earlier job
+  had put under its own workspace or home, which the later job's sandbox cannot run.
+- The `action.yml` of a local action and a reusable workflow of the repository are opened one name at a time from
+  the workspace (the checkout for the workflow), and a link on the way is followed only while it stays inside; the
+  engine is not given the `Dockerfile` of a local action behind a link that leads out. v2 reads through any link, so a
+  step could link the `action.yml` of a later local action to a private key of the user, and the decode error
+  printed its start. The decode errors of an `action.yml` name the type of the value and not the value, where
+  yaml.v4 quotes up to ten characters of it.
+- A `Dockerfile` of a local action that cannot be opened as above, such as a named pipe that a step put in its place
+  or a missing file, fails the step before the build. v2 starts the build, whose client then waits on the pipe
+  outside the step's timeout.
+- The image of a local action is built from copies that the runner makes in the job's own directory, outside what steps
+  can write: the `Dockerfile` from the file it checked, under its own file name and with its own ignore files beside it
+  (`<name>.dockerignore`, `<name>.containerignore`, copied as `.dockerignore` is below), and the action's directory one
+  name at a time without following a link (links are copied as links; named pipes, sockets and devices are left out).
+  The engine's client, which runs as the user outside the sandbox, is given the copies. v2 gives it the paths in the
+  workspace, so a `background: true` step could swap the `Dockerfile` or the action's directory for a link to a file or
+  a directory of this machine between the check and the build, and have it sent to the builder. The copy costs a copy of
+  the whole workspace for a Docker action at the root of the repository (`uses: ./`).
+- The client reads `.dockerignore` (the classic builder, podman) and `.containerignore` (podman) at the root of the
+  context itself, following a link, where the links of the rest are sent as links and resolved inside the context.
+  In the copy such a link becomes the file it leads to inside the action, and one that leads out of the action is
+  left out (BuildKit resolves it inside the context, so it does not read the file it leads to either). v2 has the
+  client read through it, so the classic builder applied the rules of a file of this machine that a step linked as
+  `.dockerignore`.
+- The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
+  `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
+  new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
+  `.jactionlint/artifacts`. v2 follows these links, so a checkout whose `.jactionlint/.gitignore` was a link had the
+  file it led to overwritten with `*` before any step ran, even with the sandbox.
+- The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
+  fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
+- The download-artifact shim and the restore of the cache shim write in the workspace one name at a time from the
+  workspace's directory, without following a link (`openat` with `O_NOFOLLOW` on Unix): a link that a step, such as
+  a `background: true` one, puts in the place of a directory or of a file of the download after the path was
+  checked makes the step fail. v2 checks the path, then opens it by name, so such a link could make the runner
+  overwrite a file of this machine that the sandbox keeps from the step.
+- The upload-artifact shim reads the files of an artifact the same way, one name at a time from the resolved
+  workspace without following a link: a link that a step put in the place of a file or of one of its directories
+  after the check makes the step fail. v2 opens the checked path by name, so a `background: true` step could swap a
+  directory for a link to, say, `~/.ssh` and have the runner copy a private file of this machine into the artifact.
+- The upload-artifact shim also looks for, removes (`overwrite: true`), makes and writes the artifact one name at a
+  time from the checkout without following a link, so a link in the run directory makes the step fail. With
+  `--in-place` a step can write the run directory, which lies in the checkout, and v2 works there by name, so a step
+  that made the directory of the artifacts a link to the user's home had the runner write files there, or delete a
+  directory of it named like the artifact.
+- With `--in-place` the scratch areas of the jobs (`RUNNER_TEMP`, the step files, the `sudo` shim of a job
+  container) are made in a directory of their own under `run` of the state directory, not in
+  `.jactionlint/run/<id>/jobs` of the checkout, which the steps can write; `--keep` names both directories. v2 makes them in the checkout and uses them by name, so
+  a step could replace `RUNNER_TEMP` with a link to the user's home: the runner wrote the script of the next step
+  there, and the sandbox of that step, which resolves the links of the paths it grants, let it read and write the
+  home. On macOS the Seatbelt profile also denies `file-write-unlink` on each directory it lets a step write: a
+  `subpath` rule holds the directory itself, so a step could remove or rename `RUNNER_TEMP` and put the link in its
+  place, while Landlock on Linux grants only what is beneath it. v2's profile has the same `subpath` rules.
+- A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
+  checks through its parent, outside them, so the restore failed the step.
+- The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is
+  reached through a link (a repository under a linked directory, `/var` on macOS). v2 checks the target of a link,
+  in the resolved directory, against the unresolved root, so every link looked outside it and was silently dropped.
+- The subpath of a remote action (`owner/repo/sub@sha`) must stay inside the commit fetched. v2 checks it against its
+  own parent, so `owner/repo/../<other sha>@<sha>` loads another commit of the cache, or a directory elsewhere.
+- A reusable workflow of another repository that calls `./.github/workflows/<file>` calls the file of its own
+  repository at the same commit, as on GitHub. v2 reads the file of the checkout, so the call failed or ran another
+  workflow.
+- `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
+  `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
+  jactionlint, so a workflow could read a token of the user that it was never given.
+- The sandbox lets a step read and run from the directories of its PATH only when they are on the PATH of the user
+  who started the run too. v2 opens every directory of the step's PATH, which the workflow sets, so `env: PATH:
+  /:/usr/bin:/bin` let a step read the whole home of the user. A directory of the user's that a workflow puts on its
+  PATH needs `--allow-read`.
+- The upload-artifact shim refuses the artifact names `.` and `..`. In v2 they name the directory of the artifacts
+  or the run directory itself, which `overwrite: true` deletes.
+- The upload-artifact shim makes the directory of the artifact in the same step as its check of the name, so of two
+  parallel jobs that upload the same name, the second is refused (or replaces the first with `overwrite: true`).
+  v2 makes it when it copies the first file, so both could pass the check and merge their files.
+- The script of a `run:` step and the files of a step (`GITHUB_ENV` and the others, the event file) are written
+  without following a link: whatever an earlier step left at that path in `RUNNER_TEMP`, or in the directory of the
+  step files that a job container mounts, is removed and the file is created anew. v2 writes through such a link,
+  so a step could have the runner overwrite a file of this machine that the sandbox keeps from it.
+  The same goes for the env files of containers and the file that checks that a job container sees its mounts.
+  The event file, which the steps of a job share, is kept only while it is a regular file: v2 keeps whatever is at
+  its path, so a link that a step in a job container left there exposed the file it leads to, to the sandbox of the
+  next step and to the mounts of a Docker action.
+- Each step run in a job container gets an env file with a name of its own, from the clock and a counter. v2 names
+  it from the clock only, so two steps of a job that start in the same tick (`parallel`, a background step) shared
+  one file, and a step could start with the environment, and the secrets, of the other.
+- The env files that the engine's client is given for a container (`--env-file` of the job container, its services, each
+  step in it and each Docker action) are written in a directory of the job's own, `client` with the mode 0o700, which no
+  container mounts and no step can write. v2 writes them in the directory of the step files, which a job container
+  mounts writable, so a step running meanwhile (`background: true`) could add a bare `GITHUB_TOKEN` line to the file of
+  a later step before the client read it, and the client, which runs on this machine with its environment, would copy
+  that variable into the container past `--secret` and `--pass-env`.
+- The `package.json` files in the parents of the workspace, of the working directory and of a JavaScript action,
+  which a step may read because Node.js looks for them, leave out a file that is, or lies behind, a link in a
+  directory the step can write. The sandbox grants a path where its links lead, and v2 follows such a link, so a
+  step could replace `package.json` of the workspace with a link and have the next step read any file of this
+  machine.
+- `--net=none` and `--net=proxy` restrict containers too: the network of a job is created `--internal` and a Docker
+  action outside a job container runs with `--network none`; with `--net=proxy` a note says that containers have no
+  network, since they cannot reach the proxy. v2 gives containers the network whatever `--net` says.
+- The `chown` that gives the files root wrote in the mounts of a Docker action back to the user runs the action's
+  image, so it gets `--network none` whatever `--net` says, the hardening of the action's container, a name, and a
+  deadline of ten minutes, after which its container is removed by that name. v2 runs it with the network and no
+  deadline, so an image with a `chown` of its own could send the workspace anywhere under `--net=none`, or hang
+  the run.
+- Every line of the transcript is masked, the headers and notes of the runner too, not only the output of the steps:
+  a step named `Deploy ${{ secrets.TOKEN }}` prints `Deploy ***`, also with `--dry-run`. v2 prints the secret.
+- A job whose containers fail to start removes everything it started: a service that starts but does not become
+  healthy, and the network and services when the setup of the job container fails (an env value with a line break,
+  an expression that does not evaluate). v2 leaves those running, with their published ports.
+- The files a step writes for the runner (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_PATH`,
+  `GITHUB_STEP_SUMMARY`) are read without following a link in the place of their directory either, and without
+  blocking on a named pipe, and a link left at the directory of a later step is removed before that step's files
+  are made. A step in a job container can write to that directory; v2 only refuses a link in the place of the file
+  itself, so such a step could have it read files of this machine as its environment or outputs, create the step
+  files in a directory of this machine, or hang on a pipe.
+- The directory of a step's files is opened once, by name and without following a link, and the files are removed
+  and created in that handle (`openat` with `O_NOFOLLOW` and `O_EXCL` on Unix). Checking the path and then writing
+  `<dir>/env` by path, as v2 does, follows a link that a step in a job container (a `background: true` one) puts in
+  the place of the directory between the two, so the runner removed and wrote files of a directory of this machine.
+
 ## Decisions
 
 The maintainer decided these on 2026-12-14:
@@ -852,11 +1056,11 @@ depend on each other are written in parallel and stacked after.
 | Linter and command line | `rust/s05-linter` | 7 |
 | Shared support of the rules | `rust/s06a-rule-infra` | 8a: `jactionlint_rules::support`, `jactionlint_workflow::uses` and `scalar_map`, the plan of the families |
 | Rules | `rust/s06-rules-*` | 8, one pull request per family, each based on `rust/s06a-rule-infra` |
-| Shell and taint analysis | `rust/s07-shell` | the rest of 9 |
+| External tools and `--changed-since` | `rust/s07-shell` | the rest of 9 |
 | Dependabot, action metadata, actions.lock | `rust/s08-dependabot` | 10 |
-| Fixes and `update` | `rust/s09-fix` | 11 |
 | Online checks | `rust/s10-online` | 12 |
 | `jactionlint run` | `rust/s11-run` | 13 |
+| Fixes and `update` | `rust/s09-fix` | 11, last of the ports: the pin fixes need actions.lock (10) and the online lookups (12) |
 | Release, playground, Docker | `rust/s12-release` | 14 |
 | Switch to Rust | `rust/s13-switch` | v3 releases from Rust; the Go code is deleted |
 

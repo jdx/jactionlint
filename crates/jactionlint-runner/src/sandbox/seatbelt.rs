@@ -36,6 +36,14 @@ pub(crate) fn seatbelt_profile(p: &Policy) -> String {
     w("(deny file-write*)");
     if !p.write.is_empty() {
         w(&format!("(allow file-write* {})", subpaths(&p.write)));
+        // A subpath holds the directory itself too, so the step could remove or rename RUNNER_TEMP or the workspace and
+        // put a link in its place, which the runner and the next step's grant would then follow. Landlock grants only
+        // what is beneath a directory; this keeps the same shape. The ancestors' file-write-create below stays: the
+        // root cannot go away, so creating it only answers "exists".
+        let mut roots = clean_paths(&p.write);
+        roots.sort();
+        let literals = roots.iter().map(|s| format!("(literal {})", q(s))).collect::<Vec<_>>().join(" ");
+        w(&format!("(deny file-write-unlink {literals})"));
     }
     w(
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/dtracehelper\") (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+$\"))",

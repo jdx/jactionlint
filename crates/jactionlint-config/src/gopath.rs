@@ -94,6 +94,14 @@ pub fn slash_clean(p: &str) -> String {
     imp::clean(p, false)
 }
 
+/// `filepath.EvalSymlinks` of a path that exists: its real path. On Windows `canonicalize` returns a verbatim path
+/// (`\\?\C:\...`, `\\?\UNC\host\share\...`), in which `/` does not separate and which Go never returns; the
+/// path it names is returned instead (`C:\...`, `\\host\share\...`).
+pub fn eval_symlinks(p: &str) -> io::Result<String> {
+    let r = std::fs::canonicalize(p)?;
+    Ok(imp::strip_verbatim(&r.to_string_lossy(), WINDOWS))
+}
+
 /// `filepath.IsLocal`: the path is relative, not empty, and stays below the directory it is evaluated in. On Windows
 /// `\` separates too, a path rooted in the drive or with a colon is not local, and neither is a reserved device name
 /// (`NUL`, `COM1`, ...).
@@ -490,6 +498,23 @@ mod imp {
         name.eq_ignore_ascii_case("CONIN$") || name.eq_ignore_ascii_case("CONOUT$")
     }
 
+    /// The path that a verbatim path of Windows (`\\?\C:\x`, `\\?\UNC\host\share\x`) names; any other path
+    /// as it is.
+    pub(super) fn strip_verbatim(p: &str, win: bool) -> String {
+        if !win {
+            return p.to_string();
+        }
+        if let Some(unc) = p.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        match p.strip_prefix(r"\\?\") {
+            Some(d) if d.len() >= 2 && d.as_bytes()[0].is_ascii_alphabetic() && d.as_bytes()[1] == b':' => {
+                d.to_string()
+            }
+            _ => p.to_string(),
+        }
+    }
+
     /// [`rel_slash`] when the target is not outside the base.
     pub(super) fn rel_slash_inside(base: &str, target: &str, win: bool) -> Option<String> {
         rel_slash(base, target, win).filter(|r| r != ".." && !r.starts_with("../"))
@@ -595,6 +620,12 @@ mod tests {
     fn windows_like_go() {
         // Cases of the tests of path/filepath on Windows (Go 1.27), which these functions pass on any host
         let w = true;
+        // the real path of canonicalize, as EvalSymlinks gives it
+        assert_eq!(imp::strip_verbatim(r"\\?\C:\Users\x", w), r"C:\Users\x");
+        assert_eq!(imp::strip_verbatim(r"\\?\UNC\host\share\x", w), r"\\host\share\x");
+        assert_eq!(imp::strip_verbatim(r"\\?\Volume{1}\x", w), r"\\?\Volume{1}\x");
+        assert_eq!(imp::strip_verbatim(r"C:\x", w), r"C:\x");
+        assert_eq!(imp::strip_verbatim(r"\\?\C:\x", false), r"\\?\C:\x");
         assert_eq!(imp::clean(r"C:\a\..\b", w), r"C:\b");
         assert_eq!(imp::clean("a/b/", w), r"a\b");
         assert_eq!(imp::clean("c:", w), "c:.");

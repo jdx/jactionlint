@@ -194,6 +194,10 @@ fn seatbelt() {
     // the last rule that matches wins, so each allow comes after the deny it opens up
     let at = |needle: &str| s.find(needle).unwrap();
     assert!(at("(deny file-write*)") < at("(allow file-write* (subpath"));
+    // a granted directory itself cannot be removed or renamed, only what is beneath it (as with Landlock)
+    let roots = r#"(deny file-write-unlink (literal "/we\"ird") (literal "/work dir"))"#;
+    assert!(s.contains(roots), "profile lacks {roots}\n{s}");
+    assert!(at("(allow file-write* (subpath") < at(roots));
     assert!(at("(deny file-read-data (subpath \"/Users\")") < at("(allow file-read-data (subpath"));
     assert!(at("(deny network-outbound (remote ip))") < at("(allow network-outbound (remote ip"));
     p.net = Net::Open;

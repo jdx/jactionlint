@@ -24,6 +24,7 @@ jactionlint-data.workspace = true
 jactionlint-dependabot.workspace = true
 jactionlint-github = { workspace = true, features = ["http"] }
 jactionlint-rules.workspace = true
+jactionlint-runner.workspace = true
 jactionlint-workflow.workspace = true
 jactionlint-yaml.workspace = true
 regex.workspace = true

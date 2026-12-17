@@ -9,6 +9,8 @@ mod time;
 #[cfg(test)]
 mod tests;
 
+#[cfg(unix)]
+pub use lock::lock_file;
 pub use lock::{DirLock, lock_dir};
 pub use service::{LogFn, Service};
 pub use store::{CacheError, Clock, DEFAULT_MAX_BYTES, DEFAULT_TTL, Entry, Pending, Store};

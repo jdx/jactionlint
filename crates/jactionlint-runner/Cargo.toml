@@ -12,7 +12,14 @@ categories = ["development-tools"]
 
 [dependencies]
 getrandom.workspace = true
+indexmap.workspace = true
+jactionlint-config.workspace = true
 jactionlint-core.workspace = true
+jactionlint-expr.workspace = true
+jactionlint-workflow.workspace = true
+jactionlint-yaml.workspace = true
+regex.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -25,4 +32,16 @@ libc.workspace = true
 # sandbox::maybe_helper before anything else: it cannot use libtest.
 [[test]]
 name = "sandbox_escape"
+harness = false
+
+# The container tests run jobs whose steps go through the sandbox, and set environment variables for the fake
+# engine: they have their own harness too.
+[[test]]
+name = "containers"
+harness = false
+
+# The test of remote actions points the downloads at a fake GitHub with fetch::set_bases, which only reaches its own
+# process, so it runs the workflow there and its steps through the sandbox: it has its own harness too.
+[[test]]
+name = "remote_actions"
 harness = false

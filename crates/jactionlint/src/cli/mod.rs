@@ -1,14 +1,14 @@
 //! The port of command.go: the command line of jactionlint. [`main`] runs what the options ask for and returns the
 //! exit status.
 //!
-//! The subcommands `run`, `cache` and `update` stop with an error which says they are not ported, before their options
-//! are read: their command lines come with their machinery. The options which the port does not have yet parse like v2
-//! and then stop with such an error, at the point where v2 would start the work (docs/rust-port.md lists them): `--fix`
-//! and `--diff`, and the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`).
+//! The subcommand `update` stops with an error which says it is not ported, before its options are read: its command
+//! line comes with its machinery. The options which the port does not have yet, `--fix` and `--diff`, parse like v2
+//! and then stop with such an error, at the point where v2 would start the work (docs/rust-port.md lists them).
 
 pub mod completion;
 pub mod explain;
 pub mod options;
+mod run;
 
 use std::io::Read;
 
@@ -268,7 +268,10 @@ impl Command<'_> {
 
     /// `Main`: runs the command with the arguments, the program name first, and returns the exit status.
     pub fn main(&mut self, args: &[String]) -> i32 {
-        if let Some(sub) = args.get(1).filter(|a| matches!(a.as_str(), "run" | "cache" | "update")) {
+        if let Some(code) = run::main(args, &self.stdout, &self.stderr) {
+            return code;
+        }
+        if let Some(sub) = args.get(1).filter(|a| a.as_str() == "update") {
             self.eprintln(&not_ported(&format!("the subcommand {}", go_quote(sub))).message);
             return EXIT_FAILURE;
         }
@@ -660,7 +663,7 @@ mod tests {
         assert!(err.contains("not ported"), "{err}");
         // A subcommand stops before its options are read, as docs/rust-port.md says: its help and its options come
         // with its machinery
-        for args in [&["cache", "--help"][..], &["run", "-h"], &["cache", "--nope"], &["update", "--min-age=x"]] {
+        for args in [&["update", "--help"][..], &["update", "-h"], &["update", "--min-age=x"]] {
             let (code, out, err) = run(args);
             assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""), "{args:?}");
             let sub = args[0];
