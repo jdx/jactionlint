@@ -279,20 +279,27 @@ fn build_inputs(
         return Ok((dockerfile.to_string(), ra.dir.clone(), None));
     }
     let f = open_local_dockerfile(work, dockerfile)?;
-    Ok(match stage_local_build(into, work, &ra.dir, f)? {
-        Some(s) => (join2(&s, "Dockerfile"), join2(&s, "context"), Some(s)),
+    let in_action = crate::util::rel(&ra.dir, dockerfile)
+        .filter(|r| !crate::util::leaves_dir(r))
+        .ok_or_else(|| format!("the Dockerfile {dockerfile} is outside the action"))?;
+    Ok(match stage_local_build(into, work, &ra.dir, &in_action, f)? {
+        Some(s) => {
+            (crate::util::join(&[&s, "dockerfile", &crate::util::base(dockerfile)]), join2(&s, "context"), Some(s))
+        }
         None => (dockerfile.to_string(), ra.dir.clone(), None),
     })
 }
 
 /// Copies what the build of a local action reads into a new directory under `into`, a directory of the runner that
-/// no step can write: `Dockerfile`, the contents of `dockerfile` (the file that [`open_local_dockerfile`] opened), and
-/// `context`, the tree of the action's directory `dir`. The directory is opened from the workspace `work` as the
+/// no step can write: `dockerfile/<name>`, the contents of `dockerfile` (the file that [`open_local_dockerfile`]
+/// opened), whose path in the action's directory `dir` is `in_action` and whose file name is `<name>`; beside it the
+/// ignore files of that Dockerfile, `<name>.dockerignore` and `<name>.containerignore`, which BuildKit and podman look
+/// for beside the Dockerfile they are given ([`copy_ignore_file`]); and `context`, the tree of `dir`. The directory is opened from the workspace `work` as the
 /// Dockerfile is, a link on its way followed only while it stays inside, and its tree is copied one name at a time
 /// without following a link ([`crate::util::BeneathDir::copy_tree_into`]). The engine's client is then given the
 /// copies, which a step cannot replace by a link to a file or a directory of this machine between the check and the
 /// build. The client sends the links of the context to the builder as links, which resolves them inside the context,
-/// but it opens the ignore files at the root of the context itself, following a link ([`CONTEXT_IGNORE_FILES`]): a
+/// but it opens the ignore files at the root of the context itself, following a link ([`IGNORE_FILES`]): a
 /// link there is replaced by a copy of the file it leads to inside the action, or left out when it leads out
 /// ([`copy_ignore_file`]). The new directory is returned, for the caller to remove after the build. v2 passes the
 /// paths in the workspace.
@@ -301,6 +308,7 @@ fn stage_local_build(
     into: &str,
     work: &str,
     dir: &str,
+    in_action: &str,
     mut dockerfile: std::fs::File,
 ) -> Result<Option<String>, String> {
     use crate::util::{BeneathDir, leads_outside, path_error};
@@ -318,11 +326,17 @@ fn stage_local_build(
     let stage = join2(into, &name);
     let copied = (|| -> std::io::Result<()> {
         let d = root.open_dir(&name)?;
-        std::io::copy(&mut dockerfile, &mut d.create_file("Dockerfile", 0o644, true)?)?;
+        d.make_dir("dockerfile")?;
+        let file_dir = d.open_dir("dockerfile")?;
+        let file_name = crate::util::base(in_action);
+        std::io::copy(&mut dockerfile, &mut file_dir.create_file(&file_name, 0o644, true)?)?;
+        for ext in IGNORE_FILES {
+            copy_ignore_file(&src, &format!("{in_action}{ext}"), &file_dir, &format!("{file_name}{ext}"))?;
+        }
         d.make_dir("context")?;
         let ctx = d.open_dir("context")?;
         src.copy_tree_into(&ctx)?;
-        for name in CONTEXT_IGNORE_FILES {
+        for name in IGNORE_FILES {
             if ctx.read_link(name).is_some() {
                 ctx.remove(name);
                 copy_ignore_file(&src, name, &ctx, name)?;
@@ -338,9 +352,11 @@ fn stage_local_build(
 }
 
 /// The ignore files that the engine's client opens itself at the root of the build context, on this machine and
-/// following a link: `.dockerignore` (the classic builder of docker, podman) and `.containerignore` (podman).
+/// following a link: `.dockerignore` (the classic builder of docker, podman) and `.containerignore` (podman). Added to
+/// the file name of a Dockerfile, they name its own ignore files, which take the place of those of the context
+/// (BuildKit, podman).
 #[cfg(unix)]
-const CONTEXT_IGNORE_FILES: [&str; 2] = [".dockerignore", ".containerignore"];
+const IGNORE_FILES: [&str; 2] = [".dockerignore", ".containerignore"];
 
 /// Copies the regular file at `rel` under the action's directory `src`, a link on the way followed only while it
 /// stays in the action ([`crate::util::BeneathDir::open_file_beneath`]), to the new regular file `name` of `dst`.
@@ -374,6 +390,7 @@ fn stage_local_build(
     _into: &str,
     _work: &str,
     _dir: &str,
+    _in_action: &str,
     _dockerfile: std::fs::File,
 ) -> Result<Option<String>, String> {
     Ok(None)
@@ -458,7 +475,7 @@ mod tests {
         std::fs::rename(&act, t.0.join("old")).unwrap();
         symlink(&secret, &act).unwrap();
         let f = std::fs::File::open(secret.join("Dockerfile")).unwrap();
-        let err = super::stage_local_build(&s(&runner), &w, &s(&act), f).unwrap_err();
+        let err = super::stage_local_build(&s(&runner), &w, &s(&act), "Dockerfile", f).unwrap_err();
         assert!(err.contains("resolves outside the workspace"), "{err}");
         assert_eq!(std::fs::read_dir(&runner).unwrap().count(), 0, "copies were left behind");
     }
@@ -488,12 +505,12 @@ mod tests {
             (std::path::PathBuf::from("../shared.ignore"), None),
             (std::path::PathBuf::from("sub/ignore"), Some("*.md\n")),
         ] {
-            for name in super::CONTEXT_IGNORE_FILES {
+            for name in super::IGNORE_FILES {
                 let _ = std::fs::remove_file(act.join(name));
                 symlink(&target, act.join(name)).unwrap();
             }
             let (_, dir, stage) = super::build_inputs(&s(&runner), &s(&work), &ra, &df).unwrap();
-            for name in super::CONTEXT_IGNORE_FILES {
+            for name in super::IGNORE_FILES {
                 let p = std::path::Path::new(&dir).join(name);
                 let what = format!("{name} -> {}", target.display());
                 match want {
@@ -506,5 +523,43 @@ mod tests {
             }
             crate::util::remove_tree(&stage.unwrap()).unwrap();
         }
+    }
+
+    /// BuildKit and podman look for the ignore files of a Dockerfile beside the Dockerfile they are given: the copy
+    /// keeps its file name and has copies of `build.Dockerfile.dockerignore` and `build.Dockerfile.containerignore`
+    /// beside it, as regular files, the one behind a link only while the link stays in the action.
+    #[test]
+    fn local_build_keeps_the_ignore_files_of_the_dockerfile() {
+        use std::os::unix::fs::symlink;
+        let t = crate::fetch::tests::TempDir::new();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let (work, act, runner) = (t.0.join("work"), t.0.join("work/act"), t.0.join("runner"));
+        for d in [&act.join("docker"), &runner] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(act.join("docker/build.Dockerfile"), "FROM scratch\n").unwrap();
+        std::fs::write(act.join("docker/build.Dockerfile.dockerignore"), "secret.txt\n").unwrap();
+        std::fs::write(act.join("rules"), "*.md\n").unwrap();
+        symlink("../rules", act.join("docker/build.Dockerfile.containerignore")).unwrap();
+        let df = s(&act.join("docker/build.Dockerfile"));
+        let ra = crate::action::ResolvedAction { dir: s(&act), local: true, ..Default::default() };
+        let (file, _, stage) = super::build_inputs(&s(&runner), &s(&work), &ra, &df).unwrap();
+        let file = std::path::Path::new(&file);
+        assert_eq!(file.file_name().unwrap(), "build.Dockerfile");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "FROM scratch\n");
+        for (ext, want) in [(".dockerignore", "secret.txt\n"), (".containerignore", "*.md\n")] {
+            let p = file.with_file_name(format!("build.Dockerfile{ext}"));
+            assert!(std::fs::symlink_metadata(&p).unwrap().is_file(), "{} is not a regular file", p.display());
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), want, "{}", p.display());
+        }
+        crate::util::remove_tree(&stage.unwrap()).unwrap();
+        // a link that leads out of the action is left out
+        std::fs::remove_file(act.join("docker/build.Dockerfile.containerignore")).unwrap();
+        std::fs::write(work.join("rules"), "*.md\n").unwrap();
+        symlink("../../rules", act.join("docker/build.Dockerfile.containerignore")).unwrap();
+        let (file, _, stage) = super::build_inputs(&s(&runner), &s(&work), &ra, &df).unwrap();
+        let p = std::path::Path::new(&file).with_file_name("build.Dockerfile.containerignore");
+        assert!(std::fs::symlink_metadata(&p).is_err(), "{} was copied", p.display());
+        crate::util::remove_tree(&stage.unwrap()).unwrap();
     }
 }
