@@ -187,6 +187,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   step that checks the permission of the user is a gate when it throws, calls `setFailed` or calls `process.exit`
   with a status that may not be 0. v2 takes any `process.exit` for a failure, so `process.exit(0)`, which lets the
   job go on, hid the checkout after it.
+- **A failed check in a local action does not stop a caller that continues on error.** For `untrusted-checkout`, a
+  permission check that fails in a local composite action stops the job, so what the action checked out before or
+  beside the check runs only in the steps of the caller that run after a failure. When the step that calls the
+  action has `continue-on-error` that is true, or an expression that may be, the later steps of the caller run
+  whoever started the job, and the checkout is reported as one that no check holds back. v2 does not look at the
+  calling step, so `continue-on-error: true` on it hid the checkout of the action.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

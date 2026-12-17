@@ -393,7 +393,12 @@ impl Checker<'_> {
     /// with a default that names it) are untrusted in the steps of the action. The checkout is reported at the step
     /// that calls the action. A step of the action that is guarded, or an action that calls another one, is not
     /// followed.
-    pub(super) fn local_action_checkouts(&mut self, e: &ExecAction) -> Vec<UntrustedCheckout> {
+    ///
+    /// A permission check that fails stops the action, and its failure stops the job unless the step `s` that calls
+    /// the action continues on error (`continue-on-error` that is true or an expression, which may be). Then the later
+    /// steps of the caller run whoever started the job, so what the action checked out before or beside the check is
+    /// not behind it. v2 does not look at the step for this.
+    pub(super) fn local_action_checkouts(&mut self, s: &Step, e: &ExecAction) -> Vec<UntrustedCheckout> {
         if self.root.is_none() {
             return Vec::new();
         }
@@ -437,6 +442,7 @@ impl Checker<'_> {
         let saved_number = std::mem::replace(&mut self.preds.input_number, local_number);
         let saved_calls = std::mem::take(&mut self.preds.calls);
 
+        let continues = s.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value);
         let mut ret: Vec<UntrustedCheckout> = Vec::new();
         let mut gate = PermissionGateState::default(); // the permission checks that hold
         let mut stale_gate = PermissionGateState::default(); // and the ones that hold at one moment
@@ -447,21 +453,23 @@ impl Checker<'_> {
             for (i, cs) in steps.iter().enumerate() {
                 let g = step_groups[i];
                 if is_permission_gate(cs) {
-                    // the action fails here for a user who may not write, and so does the step that calls it: what it
-                    // checked out before or beside the check is run by the steps of the caller that run after a
-                    // failure only
+                    // the action fails here for a user who may not write, and so does the step that calls it unless it
+                    // continues on error: what the action checked out before or beside the check is then run by the
+                    // steps of the caller that run after a failure only
                     let pg = permission_gate(comment_only);
                     if pg.safe {
                         gate.see(g);
                         for c in &mut ret {
-                            c.after_failure = true;
+                            c.after_failure = !continues;
                         }
                     } else {
                         // the check holds at one moment: what was checked out before it is behind it too
                         stale_gate.see(g);
                         stale = stale.merge(&pg);
-                        for c in &mut ret {
-                            c.gates = std::mem::take(&mut c.gates).merge(&pg);
+                        if !continues {
+                            for c in &mut ret {
+                                c.gates = std::mem::take(&mut c.gates).merge(&pg);
+                            }
                         }
                     }
                     continue;
@@ -490,7 +498,7 @@ impl Checker<'_> {
                     && let Some(mut c) = self.action_checkout(ce, &cu, &action.comments, Some(&subst), Some(uses.pos))
                 {
                     c.gates = step_gate;
-                    c.after_failure = gate.set; // after the check or beside it
+                    c.after_failure = gate.set && !continues; // after the check or beside it
                     c.what = format!("{} in {}", c.what, t.path);
                     ret.push(c);
                 }

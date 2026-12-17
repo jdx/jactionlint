@@ -452,3 +452,54 @@ fn a_path_from_the_directory_of_the_command() {
     assert_eq!(artifact(wd, "read -r X < ../pr/id\n          echo \"X=$X\" >> \"$GITHUB_ENV\""), ["9"]);
     assert_eq!(artifact(wd, "unzip ../base2/x.zip"), [""; 0]);
 }
+
+/// A permission check that fails in a local action stops the job, so what the action checked out before or beside it
+/// runs only in the steps of the caller that run after a failure; unless the step that calls the action continues on
+/// error, when the later steps run whoever started the job. `continue-on-error` written as an expression may be true.
+/// v2 does not look at the calling step for this (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_failed_check_in_an_action_does_not_stop_a_caller_that_continues_on_error() {
+    let lint = |event: &str, action_steps: &str, with: &str, continue_on_error: &str| -> Vec<String> {
+        let action = format!("name: x\ndescription: d\nruns:\n  using: composite\n  steps:\n{action_steps}");
+        let src = format!(
+            "on: {event}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/checkout-pr\n{continue_on_error}        with:\n          {with}\n      - run: make\n"
+        );
+        let case = serde_json::json!({
+            "config": "rules:\n  untrusted-checkout: error\n",
+            "others": {".github/actions/checkout-pr/action.yml": action},
+            "path": ".github/workflows/main.yml",
+            "src": src,
+        });
+        run(10_008, &case).into_iter().filter(|f| f.contains("[untrusted-checkout]")).collect()
+    };
+    let lines = |v: Vec<String>| v.iter().map(|f| f.split(':').next().unwrap().to_string()).collect::<Vec<_>>();
+    let checkout = "    - uses: actions/checkout@v1\n      with:\n        ref: ${{ inputs.ref }}\n";
+    let check =
+        "    - uses: sushichop/action-repository-permission@v3\n      with:\n        required-permission: write\n";
+    let beside = "    - parallel:\n        - uses: actions/checkout@v1\n          with:\n            ref: ${{ inputs.ref }}\n        - uses: sushichop/action-repository-permission@v3\n          with:\n            required-permission: write\n".to_string();
+    let before = format!("{checkout}{check}");
+    let after_always = format!("{check}{}", checkout.replace("      with:\n", "      if: always()\n      with:\n"));
+    let after = format!("{check}{checkout}");
+    let head = "ref: ${{ github.event.pull_request.head.sha }}";
+    let prt = "pull_request_target";
+    for steps in [&before, &beside, &after_always] {
+        assert_eq!(lines(lint(prt, steps, head, "")), [""; 0], "{steps}");
+        assert_eq!(lines(lint(prt, steps, head, "        continue-on-error: false\n")), [""; 0], "{steps}");
+        assert_eq!(lines(lint(prt, steps, head, "        continue-on-error: true\n")), ["6"], "{steps}");
+        assert_eq!(
+            lines(lint(prt, steps, head, "        continue-on-error: ${{ github.event.pull_request.draft }}\n")),
+            ["6"],
+            "{steps}"
+        );
+    }
+    // the action stops at the check, before its checkout, whatever the caller does
+    assert_eq!(lines(lint(prt, &after, head, "        continue-on-error: true\n")), [""; 0]);
+    // a check of the commenter holds at one moment, so a checkout of the branch before it is reported as behind it,
+    // unless the caller goes on after the check fails
+    let pr = "ref: refs/pull/${{ github.event.issue.number }}/head";
+    let behind = "a permission check of the user who commented lets the job start";
+    let found = lint("issue_comment", &before, pr, "");
+    assert!(found.len() == 1 && found[0].contains(behind), "{found:#?}");
+    let found = lint("issue_comment", &before, pr, "        continue-on-error: true\n");
+    assert!(found.len() == 1 && !found[0].contains(behind), "{found:#?}");
+}

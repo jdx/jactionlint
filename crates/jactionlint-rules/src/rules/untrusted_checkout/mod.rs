@@ -904,7 +904,7 @@ impl<'a> Checker<'a> {
             Some(Exec::Action(e)) => {
                 let Some((_, u)) = step_action(s) else { return Vec::new() };
                 if u.kind == UsesKind::Local {
-                    return self.local_action_checkouts(e);
+                    return self.local_action_checkouts(s, e);
                 }
                 if !u.is_repo_action("actions/checkout") {
                     return Vec::new();
