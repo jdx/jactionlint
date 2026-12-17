@@ -201,10 +201,11 @@ static RE_SED_NEWLINE: GoRe = GoRe::new(|| go_regex(r"s/(\\n|\\r\\n|\\s|\[\[:spa
 
 /// `sedSanitizes`: judges the script of sed, all its `-e` parts in order. sed works on one line at a time, so a
 /// whitelist replaces every character of a line but never its newline (unless -z puts the whole input in one line):
-/// a set that holds `=` still lets a value carry a second line `NAME=value`. See [`sed_whitelists`] for the whole
-/// script that cuts a value down to a set.
+/// a set that holds `=` still lets a value carry a second line `NAME=value`, and for a shell, where a newline ends a
+/// command, no set is enough (`ok` and `id` on two lines run `id`). See [`sed_whitelists`] for the whole script that
+/// cuts a value down to a set. Unlike v2, which trusted a whitelist of lines for a shell.
 fn sed_sanitizes(scripts: &[String], nul_separated: bool, dest: &str) -> SanitizeKind {
-    if sed_whitelists(&scripts.join("\n"), nul_separated, dest) {
+    if (nul_separated || dest != DEST_SHELL) && sed_whitelists(&scripts.join("\n"), nul_separated, dest) {
         return SanitizeKind::Charset;
     }
     if scripts.iter().any(|s| RE_SED_NEWLINE.is_match(s) && (nul_separated || s.contains('N'))) {

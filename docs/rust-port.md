@@ -408,6 +408,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   's/x/;/g'` and `tr -cd a-z | tr x ';'` turn a comment `truexid` into `true;id`, whether the result goes to `eval` or
   is piped into `bash`. v2 let such a stage write any character but a newline, and did not look at a `sed` or `tr`
   between the cut and a shell at all.
+- **sed cuts down each line, not the newlines between them.** For `command-injection`, `sed 's/[^SET]//g'` makes a value
+  safe only with `-z` (`--null-data`), which reads the whole input as one line: without it each line is cut down but the
+  newlines stay, and a newline ends a command, so a comment of `ok` and `id` on two lines runs `id` in `eval "echo $V"`.
+  `tr -cd SET` and `${v//[^SET]/}` remove the newlines with the rest. v2 trusted the sed of each line.
 - **A gate of `output-clobbering` must keep the user out.** A step is skipped only when its `if:` or the job's lets
   through only trusted users: a trusted `author_association`, an actor or a login compared with a constant (with
   `==`, or found in a `fromJSON` array), a label, or a pull request from the repository itself, following the

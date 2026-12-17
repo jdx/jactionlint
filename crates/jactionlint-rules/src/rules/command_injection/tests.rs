@@ -76,12 +76,12 @@ fn command_injection_shell() {
         ),
         (
             "cut down by sed to a set, the rest turned into ;",
-            "V=$(printf %s \"$BODY\" | sed 's/[^a-z]/;/g'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]/;/g'); eval \"echo $V\"",
             1,
         ),
         ("cut down by tr to a set, the rest turned into ;", "echo \"$BODY\" | tr -c 'a-z' ';' | bash", 1),
         ("cut down by an expansion to a set, the rest turned into ;", "eval \"echo ${BODY//[^a-z]/;}\"", 1),
-        ("cut down by sed to a set, the rest turned into -", "echo \"$BODY\" | sed 's/[^a-z]/-/g' | bash", 0),
+        ("cut down by sed to a set, the rest turned into -", "echo \"$BODY\" | sed -z 's/[^a-z]/-/g' | bash", 0),
         ("cut down by tr to a set, the rest turned into -", "echo \"$BODY\" | tr -c 'a-z' '-' | bash", 0),
         ("cut down to a set", "echo \"$BODY\" | tr -cd 'a-z0-9' | bash", 0),
         ("decoded before it is cut down", "echo \"$BODY\" | base64 -d | tr -cd 'a-z0-9' | bash", 0),
@@ -136,7 +136,7 @@ fn command_injection_shell() {
         ("alternatives each anchored", "[[ \"$BODY\" =~ ^abc$|^xyz$ ]] || exit 1\neval \"echo $BODY\"", 0),
         ("cut down to a character set", "V=$(echo \"$BODY\" | tr -cd 'a-z0-9')\neval \"echo $V\"", 0),
         ("cut down with an expansion", "eval \"echo ${BODY//[^a-z0-9]/}\"", 0),
-        ("cut down with sed", "V=$(echo \"$BODY\" | sed 's/[^a-zA-Z0-9]/-/g')\nbash -c \"echo $V\"", 0),
+        ("cut down with sed", "V=$(echo \"$BODY\" | sed -z 's/[^a-zA-Z0-9]/-/g')\nbash -c \"echo $V\"", 0),
         ("quoted with printf %q", "eval \"echo $(printf '%q' \"$BODY\")\"", 0),
         ("read directly next to a printf %q of the same variable", "eval \"echo $BODY $(printf '%q' \"$BODY\")\"", 1),
         (
@@ -176,7 +176,7 @@ fn command_injection_set_ranges() {
     let tests: &[(&str, &str, usize)] = &[
         ("tr with a range over punctuation", "V=$(printf %s \"$BODY\" | tr -cd '0-z')\neval \"echo $V\"", 1),
         ("tr with a range of safe ends", "V=$(printf %s \"$BODY\" | tr -cd 'a-z+-=')\neval \"echo $V\"", 1),
-        ("sed with a range over punctuation", "V=$(echo \"$BODY\" | sed 's/[^0-z]//g')\neval \"echo $V\"", 1),
+        ("sed with a range over punctuation", "V=$(echo \"$BODY\" | sed -z 's/[^0-z]//g')\neval \"echo $V\"", 1),
         ("an expansion with a range over punctuation", "eval \"echo ${BODY//[^0-z]/}\"", 1),
         ("a pattern with a range over punctuation", "[[ \"$BODY\" =~ ^[0-z]+$ ]] || exit 1\neval \"echo $BODY\"", 1),
         ("a reversed range", "V=$(printf %s \"$BODY\" | tr -cd 'z-a')\neval \"echo $V\"", 1),
@@ -203,43 +203,81 @@ fn command_injection_set_ranges() {
 fn command_injection_sed_script_sequence() {
     const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n        run: |\n";
     let tests: &[(&str, &str, usize)] = &[
-        ("a later substitution writes ;", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]/-/g;s/x/;/g'); eval \"echo $V\"", 1),
-        ("a later -e writes ;", "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]/-/g' -e 's/x/;/g'); eval \"echo $V\"", 1),
+        (
+            "a later substitution writes ;",
+            "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]/-/g;s/x/;/g'); eval \"echo $V\"",
+            1,
+        ),
+        (
+            "a later -e writes ;",
+            "V=$(printf %s \"$BODY\" | sed -z -e 's/[^a-z]/-/g' -e 's/x/;/g'); eval \"echo $V\"",
+            1,
+        ),
         (
             "a later --expression writes ;",
-            "V=$(printf %s \"$BODY\" | sed --expression='s/[^a-z]/-/g' --expression 's/x/;/g'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z --expression='s/[^a-z]/-/g' --expression 's/x/;/g'); eval \"echo $V\"",
             1,
         ),
         (
             "a later -e in a cluster",
-            "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]//g' -ne 's/x/;/gp'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z -e 's/[^a-z]//g' -ne 's/x/;/gp'); eval \"echo $V\"",
             1,
         ),
-        ("a later line of the script", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g\ns/x/`/g'); eval \"echo $V\"", 1),
-        ("a script from a file", "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]//g' -f x.sed); eval \"echo $V\"", 1),
-        ("the next line is read raw", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g;N'); eval \"echo $V\"", 1),
-        ("the raw line is printed first", "V=$(printf %s \"$BODY\" | sed 'p;s/[^a-z]//g'); eval \"echo $V\"", 1),
-        ("the whitelist for some lines only", "V=$(printf %s \"$BODY\" | sed '1s/[^a-z]//g'); eval \"echo $V\"", 1),
-        ("the whitelist skips the first match", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//2g'); eval \"echo $V\"", 1),
-        ("a later y writes ;", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g;y/x/;/'); eval \"echo $V\"", 1),
+        ("a later line of the script", "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]//g\ns/x/`/g'); eval \"echo $V\"", 1),
+        ("a script from a file", "V=$(printf %s \"$BODY\" | sed -z -e 's/[^a-z]//g' -f x.sed); eval \"echo $V\"", 1),
+        ("the next line is read raw", "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]//g;N'); eval \"echo $V\"", 1),
+        ("the raw line is printed first", "V=$(printf %s \"$BODY\" | sed -z 'p;s/[^a-z]//g'); eval \"echo $V\"", 1),
+        ("the whitelist for some lines only", "V=$(printf %s \"$BODY\" | sed -z '1s/[^a-z]//g'); eval \"echo $V\"", 1),
+        (
+            "the whitelist skips the first match",
+            "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]//2g'); eval \"echo $V\"",
+            1,
+        ),
+        ("a later y writes ;", "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]//g;y/x/;/'); eval \"echo $V\"", 1),
         (
             "a later substitution writes a letter",
-            "V=$(printf %s \"$BODY\" | sed 's/[^a-z]/-/g;s/x/y/g'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]/-/g;s/x/y/g'); eval \"echo $V\"",
             0,
         ),
         (
             "later -e parts that write letters or delete",
-            "V=$(printf %s \"$BODY\" | sed -E -e 's/^-+//' -e 's/[^a-z]/-/g' -e 's/-+/-/g' -e '/^$/d'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z -E -e 's/^-+//' -e 's/[^a-z]/-/g' -e 's/-+/-/g' -e '/^$/d'); eval \"echo $V\"",
             0,
         ),
-        ("another delimiter", "V=$(printf %s \"$BODY\" | sed 's|[^a-z]||g'); eval \"echo $V\"", 0),
-        ("a slash in the set", "V=$(printf %s \"$BODY\" | sed 's/[^a-z./]//g'); eval \"echo $V\"", 0),
+        ("another delimiter", "V=$(printf %s \"$BODY\" | sed -z 's|[^a-z]||g'); eval \"echo $V\"", 0),
+        ("a slash in the set", "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z./]//g'); eval \"echo $V\"", 0),
         (
             "a slash in the set, then a later ;",
-            "V=$(printf %s \"$BODY\" | sed 's/[^a-z/]//g;s/x/;/g'); eval \"echo $V\"",
+            "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z/]//g;s/x/;/g'); eval \"echo $V\"",
             1,
         ),
-        ("printed with -n and p", "V=$(printf %s \"$BODY\" | sed -n 's/[^a-z]//gp'); eval \"echo $V\"", 0),
+        ("printed with -n and p", "V=$(printf %s \"$BODY\" | sed -z -n 's/[^a-z]//gp'); eval \"echo $V\"", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let body: String = script.split('\n').map(|l| format!("          {l}\n")).collect();
+        let src = format!("{HEAD}{body}");
+        let got = count_command_injection(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A newline ends a command of a shell, so a set that a value is cut down to must not keep it: sed cuts down each
+/// line but keeps the newlines between them unless -z reads the whole input as one line.
+#[test]
+fn command_injection_newline_kept() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("sed cuts down each line", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g'); eval \"echo $V\"", 1),
+        ("sed cuts down each line before bash", "printf %s \"$BODY\" | sed 's/[^a-z]//g' | bash", 1),
+        ("sed -z cuts down the whole input", "V=$(printf %s \"$BODY\" | sed -z 's/[^a-z]//g'); eval \"echo $V\"", 0),
+        ("sed --null-data", "printf %s \"$BODY\" | sed --null-data 's/[^a-z]//g' | bash", 0),
+        ("tr keeps the newline", "V=$(printf %s \"$BODY\" | tr -cd 'a-z\\n'); eval \"echo $V\"", 1),
+        ("tr removes the newline", "V=$(printf %s \"$BODY\" | tr -cd 'a-z'); eval \"echo $V\"", 0),
+        ("an expansion removes the newline", "eval \"echo ${BODY//[^a-z]/}\"", 0),
     ];
     let mut failed = Vec::new();
     for (what, script, want) in tests {
