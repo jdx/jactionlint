@@ -96,19 +96,16 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   docs/rust-port.md)` on stderr. The options of the linter whose machinery comes in a later step parse like v2 and
   are validated like v2 (with the same messages and exit status 2 for a wrong value), and then the command exits with
   status 3 and `<feature> is not ported to this version of jactionlint yet. use jactionlint v2 for it (see
-  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; the online checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`,
-  `--online-report`); `--changed-since`; and an external tool named on the command line (`--shellcheck=CMD`,
-  `--pyflakes=CMD`, `--ruff`, `--shellcheck-rcfile`). So a tool stops the command when the linting would start, and
-  `--online-report` when the work is done, where v2 writes the report: `--init-config`, `--migrate-config` and
-  `--export-facts` do their work with them. Without these options the command runs what is ported. A
-  config file which turns the online checks on does not stop the command: the online rules are not run.
+  docs/rust-port.md)` on stderr, at the point where v2 would start the work: `--fix` and `--diff`; and the online
+  checks (`--online`, `JACTIONLINT_ONLINE`, `--suggest-timeouts`, `--online-report`). `--online-report` stops the
+  command when the work is done, where v2 writes the report: `--init-config`, `--migrate-config` and
+  `--export-facts` do their work with it. Without these options the command runs what is ported. A config file which
+  turns the online checks on does not stop the command: the online rules are not run.
 - **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
   a rule which the port does not have is never reported as unused, as for a rule whose external command is
   missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
-  since the run cannot tell whether they still match. The Dependabot configuration and
-  `.github/workflows/actions.lock` are found and listed like in v2 but not checked yet (step 10). shellcheck is such
-  a rule until step 9: `shell-syntax` runs whenever it is enabled, as in v2 when the shellcheck command is missing
-  (v2 leaves the built-in parser off when shellcheck runs).
+  since the run cannot tell whether they still match. The Dependabot configuration and `.github/workflows/actions.lock` are found and listed like in v2
+  but not checked yet (step 10).
 - **Fixes.** The rules with a fix report their findings like v2, without the fix and without the reason why a
   finding has none (`fix`, `no_fix` and the SARIF `fixes` and `noFix*` properties, `= fix:` of
   `--show-fix-status`), until step 11: `TODO(step 11)` in the code marks each one.
@@ -126,6 +123,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   again after a workflow it does not lint changed (its only job that reports a required check renamed) still saw the old
   jobs. Each run also starts with no declarations of "required-checks": v2 keeps the ones a run which failed (a file it
   could not read) recorded, and the next run reports them, also when it lints another repository.
+- **What `--changed-since` knows.** Each run of a `Linter` asks git again which lines changed, and counts the
+  findings it left out in that run only. v2 asks once for the life of the linter, so a library which lints again
+  after a file was edited hides the findings of the newly changed lines, keeps a git error of the first run, and adds
+  the hidden findings of every run to the count.
 - **The paths of the facts.** `Linter::export_facts` resolves a relative path against the working directory of
   the process, where the file is read; v2 resolves it against the working directory of the linter, so a library
   call which sets another one gets the path of a file it did not read. The command line sets them to the same
@@ -173,6 +174,19 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   - invisible-characters quotes the first 40 characters of a longer key in a message, followed by `...`, where it
     names the key of a finding or the key whose value it is in. v2 quotes the whole key in each message: 10,000
     zero width spaces in a 30 KB key (60 KB of YAML) made about 1 GB of messages.
+- **The external tools** (step 9):
+  - `--changed-since` runs git without the 60 second timeout of v2, as `git_read_command` does.
+  - When shellcheck prints something which is not its JSON, the error quotes the parser's message, which is serde's
+    (`expected value at line 1 column 1`) where v2 has the text of `encoding/json`
+    (`invalid character 'x' looking for beginning of value`); the rest of the message and its `stdout=` are v2's.
+  - The runner of the commands starts a thread only once a slot is free (as many as CPUs, like v2's semaphore), and
+    the findings of a command join those of its rule when the file is done, so the order does not depend on which
+    process ends first; v2 sorts them the same way.
+  - On Windows, `exec.LookPath` accepts a command found in the current directory when `PATH` has the same file at an
+    absolute path, which it checks with `os.SameFile`; the port compares the canonical paths of the two files.
+  - git is looked up as `exec.Command` looks it up in v2, so one found relative to the current directory is not run
+    and counts as missing. On Unix the lookup of git checks the permission bits of the file, where Go asks the system
+    (`eaccess`), which can differ for an ACL or a file system mounted `noexec`.
 - **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
   which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
   (in key order for the values of an option).
@@ -644,9 +658,9 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) goes with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2, and what waits for a later step exits with "not ported" (see [above](#where-the-port-differs-from-v2-on-purpose)). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them, and shellcheck, pyflakes and github-script-syntax (`process.go`) are left |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile` waits for `--fix` (11), which lints a file again: `ExternalTools::record` already counts the scripts of a path once |
 | 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | |
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | |
@@ -869,8 +883,8 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 The rules which report nothing without machinery of a later step are ported with it:
 
 - step 9 (`process.go`, the external commands): `rule_shellcheck`, `rule_pyflakes`, `rule_github_script_syntax`.
-  Porting shellcheck also turns on the check of `SHELLCHECK_PORTED` in the factory of `shell-syntax`.
-  `sanitizeExpressionsInScript` of `rule_shellcheck.go` is already in `support::helpers`, for macos-gnu-flags.
+  **Done** (`jactionlint_rules::external`, `rules::shellcheck`, `rules::pyflakes`, `rules::github_script_syntax`);
+  `shell-syntax` is silent when shellcheck runs, as in v2.
 - step 10: `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
   update, registry credentials).
 - step 12, online only: `rule_archived_uses`, `rule_impostor_commit`, `rule_known_vulnerable_actions`,
@@ -1188,3 +1202,13 @@ checking the baseline, `--migrate-ignores`, `--init-config`, `--migrate-config`,
 options and their errors. The 8 others: 3 runs without `--select` (findings of rules which are not ported), 4
 about templates (decision 2: a Go template, and the wording of an invalid format) and 1 run with two unreadable files
 (see above).
+
+At the end of step 9 (the external tools and `--changed-since`) the same runs, with `--select` of the 146 ported
+IDs and the fixes left out of the comparison (step 11), were 783 of 807 identical both with shellcheck 0.11.0,
+pyflakes 4.0.3 and node 26 on `PATH` and with none of them; the 24 others are the same with the port before step 9
+(the `kind` of a finding of a reusable workflow, which v2 picks at random, an empty `properties` of SARIF, the order
+of `-v`, `--show-fix-status` and two unreadable files). The 1,503 workflows of `testdata/realworld/dataset.zip`, one
+by one, were all identical with the tools (42,379 findings of v2, 2,716 of them from the tools) and without them
+(39,663 and the notes). `--changed-since` was compared on a repository of testdata/examples with committed,
+uncommitted and new files, a deleted line and a renamed file: 28 of 28 runs identical (four revisions, the scopes and
+the formats, `--baseline-write`, an unknown revision).

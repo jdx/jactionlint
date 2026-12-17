@@ -6,6 +6,7 @@
 //! ([`factories`]) are here; the rules themselves are in [`rules`], one module per rule implementation, ported from
 //! `rule_*.go` family by family (docs/rust-port.md, "How to port a rule").
 
+pub mod external;
 pub mod pass;
 pub mod rule;
 pub mod rules;

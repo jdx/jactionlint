@@ -130,7 +130,14 @@ impl Linter {
         if self.unported.contains(id) {
             return false;
         }
-        or_default(cfg).rule_runs(id, self.online_on(cfg))
+        if !or_default(cfg).rule_runs(id, self.online_on(cfg)) {
+            return false;
+        }
+        match id {
+            "shellcheck" => !tool_unavailable(&self.shellcheck),
+            "pyflakes" => !tool_unavailable(&self.pyflakes),
+            _ => true,
+        }
     }
 
     /// `withBaselineResults`: one more result per baseline file, which lists its unused entries. They are findings only
@@ -362,7 +369,7 @@ pub(crate) fn write_file_keeping_mode(path: &str, b: &[u8]) -> Result<(), LintEr
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod mode_tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -463,5 +470,41 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// `toolUnavailable`: the external command of the rule cannot run, so the rule checked no script in this run.
+fn tool_unavailable(cmd: &str) -> bool {
+    cmd.is_empty() || jactionlint_rules::external::look_path(cmd).is_err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linter::LinterOptions;
+    use crate::output::Output;
+
+    #[test]
+    fn external_rules_without_their_tool_did_not_run_as_is() {
+        let linter = |shellcheck: &str, pyflakes: &str| {
+            let opts = LinterOptions {
+                shellcheck: shellcheck.to_string(),
+                pyflakes: pyflakes.to_string(),
+                ..Default::default()
+            };
+            Linter::new(Output::discard(), Output::discard(), opts).unwrap()
+        };
+        // an empty command turns the tool off; a missing one cannot run: their baseline entries are not unused
+        let off = linter("", "");
+        assert!(!off.rule_ran_as_is("shellcheck", &None));
+        assert!(!off.rule_ran_as_is("pyflakes", &None));
+        assert!(off.rule_ran_as_is("missing-action-input", &None));
+        let missing = linter("/nonexistent/dir/shellcheck", "/nonexistent/dir/pyflakes");
+        assert!(!missing.rule_ran_as_is("shellcheck", &None));
+        assert!(!missing.rule_ran_as_is("pyflakes", &None));
+        // a command that runs: the rule ran
+        if let Ok(sh) = jactionlint_rules::external::look_path("sh") {
+            assert!(linter(&sh, "").rule_ran_as_is("shellcheck", &None));
+        }
     }
 }

@@ -206,10 +206,6 @@ fn known_unix_runner(r: Option<&Runner>) -> bool {
     unix
 }
 
-/// shellcheck is not ported yet (step 9), so it never runs, as in v2 when its command is missing or empty. Step 9
-/// removes this constant, and the factory then stays silent when shellcheck runs.
-const SHELLCHECK_PORTED: bool = false;
-
 /// The factory of the rule, which `rule::PORTED` lists.
 pub static FACTORY: RuleFactory = RuleFactory {
     name: "shell-syntax",
@@ -223,8 +219,7 @@ pub static FACTORY: RuleFactory = RuleFactory {
         // shellcheck reports the same mistakes (SC1xxx) when it runs. The factory of shellcheck runs before this one
         // and records that it could not be created; a rule which is switched off in the configuration still runs the
         // command, but its findings are dropped, so the built-in parser is needed then too.
-        if SHELLCHECK_PORTED && !env.skipped.contains("shellcheck") && rule_enabled(env.config.as_deref(), "shellcheck")
-        {
+        if !env.skipped.contains("shellcheck") && rule_enabled(env.config.as_deref(), "shellcheck") {
             return vec![];
         }
         vec![Box::new(RuleShellSyntax::new())]

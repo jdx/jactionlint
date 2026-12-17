@@ -29,6 +29,27 @@ pub fn testdata() -> PathBuf {
     root().join("testdata")
 }
 
+/// The path of the external tool, or `None` (with a line on stderr) when it is not installed: the tests which need it
+/// are skipped then, as in the Go tests.
+pub fn tool(name: &str) -> Option<String> {
+    match jactionlint_rules::external::look_path(name) {
+        Ok(p) => Some(p),
+        Err(_) => {
+            eprintln!("skipped because {name:?} command does not exist in system");
+            None
+        }
+    }
+}
+
+/// `skipWithoutNode`: whether node 20 or later is installed, for github-script-syntax.
+pub fn have_node() -> bool {
+    let ok = tool("node").is_some_and(|p| jactionlint_rules::rules::github_script_syntax::node_is_recent(&p));
+    if !ok {
+        eprintln!("skipped because node 20 or later is not installed");
+    }
+    ok
+}
+
 /// The kinds whose findings the port reports: the names of the ported rule implementations, the findings of the
 /// parsers, and the findings of the linter about the ignores and the baseline.
 pub fn ported_kinds() -> &'static BTreeSet<String> {
@@ -310,10 +331,27 @@ pub fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A new empty directory for one test, under the target directory.
+/// A new empty directory for one test, under the system temporary directory.
+///
+/// Not under the target directory: in a checkout whose `target` is a plain directory, as in CI, that is inside the
+/// jactionlint repository, which its `.gitignore` hides. A test project would then be part of that repository, and
+/// git (which skips a project's fake, empty `.git`) would answer for the jactionlint checkout instead of the project.
+///
+/// Directly in the temporary directory, with a name no other call has used, and created anew (private on Unix), so
+/// that neither another user on the host nor an earlier run owns it or put files in it.
 pub fn temp_dir(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    loop {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("jactionlint-test-{name}-{}-{n}", std::process::id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        match b.create(&d) {
+            Ok(()) => return d.canonicalize().unwrap(),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("{}: {e}", d.display()),
+        }
+    }
 }

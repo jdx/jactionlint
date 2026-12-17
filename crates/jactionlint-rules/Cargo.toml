@@ -22,3 +22,6 @@ jactionlint-yaml.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

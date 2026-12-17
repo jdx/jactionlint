@@ -357,12 +357,13 @@ pub fn git_action_files(root: &str) -> Option<ActionFiles> {
     fs::metadata(gopath::join(&[root, ".git"])).ok()?;
     let deadline = std::time::Instant::now() + GRAPH_READ_TIMEOUT;
     let mut args = vec!["ls-files", "-z", "--cached"];
-    let show = output_until(&mut git_read_command(root, ["config", "--get", "status.showUntrackedFiles"]), deadline);
+    let show = git_read_command(root, ["config", "--get", "status.showUntrackedFiles"])
+        .and_then(|mut c| output_until(&mut c, deadline));
     if !show.is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "no") {
         args.extend(["--others", "--exclude-standard"]);
     }
     args.extend(["--", ":(glob)**/action.yml", ":(glob)**/action.yaml"]);
-    let out = output_until(&mut git_read_command(root, args), deadline).ok()?;
+    let out = output_until(&mut git_read_command(root, args).ok()?, deadline).ok()?;
     if !out.status.success() {
         return None;
     }

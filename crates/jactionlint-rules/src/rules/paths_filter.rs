@@ -296,8 +296,9 @@ fn git_listed_paths_within(root: &str, max: usize, limit: Duration) -> GitListin
         return GitListing::Unavailable;
     }
     let deadline = std::time::Instant::now() + limit;
-    let mut cmd = git_read_command(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
-    let out = match output_until(&mut cmd, deadline) {
+    let out = match git_read_command(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .and_then(|mut c| output_until(&mut c, deadline))
+    {
         Ok(o) if o.status.success() => o.stdout,
         _ => return GitListing::Unavailable,
     };

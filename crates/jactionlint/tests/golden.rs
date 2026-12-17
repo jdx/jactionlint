@@ -102,6 +102,18 @@ fn check(path: &Path) -> Option<String> {
         config: Some(config_of(&base, &name)),
         ..Default::default()
     };
+    // The fixtures of the external tools run with them, and are skipped without them, as in the Go test
+    if name.contains("shellcheck") {
+        let p = common::tool("shellcheck")?;
+        opts.shellcheck = p;
+    }
+    if name.contains("pyflakes") {
+        let p = common::tool("pyflakes")?;
+        opts.pyflakes = p;
+    }
+    if name.contains("github_script") && !common::have_node() {
+        return None;
+    }
     // A fixture named ..._asof_YYYY_MM_DD is linted on that day
     if let Some(i) = name.rfind("_asof_") {
         let d: Vec<i64> = name[i + 6..].split('_').map(|s| s.parse().unwrap()).collect();

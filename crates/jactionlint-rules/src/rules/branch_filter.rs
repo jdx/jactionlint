@@ -233,7 +233,7 @@ fn git_repo_branches(root: &str) -> Option<RepoBranches> {
     }
     let deadline = Instant::now() + GIT_READ_TIMEOUT;
     let git = |args: &[&str]| -> Option<String> {
-        let out = output_until(&mut git_read_command(root, args), deadline).ok()?;
+        let out = output_until(&mut git_read_command(root, args).ok()?, deadline).ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
 

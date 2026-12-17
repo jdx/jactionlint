@@ -2,9 +2,12 @@
 
 use std::ffi::OsStr;
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+use jactionlint_core::gofmt::go_quote;
 
 /// The time which the reads of git for the call graph have together (`gitActionFiles`).
 pub const GRAPH_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -48,19 +51,129 @@ pub fn clean_git_env<S: AsRef<str>>(env: &[S]) -> Vec<String> {
 /// the repository from the environment, does not write the index or take its lock (`--no-optional-locks`), and does
 /// not quote the names of the files (`core.quotepath`). Run it with [`output_until`] to bound it in time, as v2 does
 /// with the context of `exec.CommandContext`.
-pub fn git_read_command<I, S>(dir: impl AsRef<OsStr>, args: I) -> Command
+///
+/// git is looked up as `exec.Command` of v2 looks it up ([`look_path`]): a git found relative to the current directory
+/// is an error of kind `NotFound`, as a missing git is, so that reading a checkout never runs a git of the checkout.
+pub fn git_read_command<I, S>(dir: impl AsRef<OsStr>, args: I) -> io::Result<Command>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(look_path("git")?);
     cmd.args(["--no-optional-locks", "-c", "core.quotepath=false", "-C"]).arg(dir).args(args);
     for (name, _) in std::env::vars_os() {
         if name.to_str().is_some_and(is_git_redirecting_env) {
             cmd.env_remove(name);
         }
     }
-    cmd
+    Ok(cmd)
+}
+
+/// `exec.LookPath` of v2, which `exec.Command` runs: the path of the executable named `file` in the directories of
+/// `PATH`. A file found relative to the current directory (through `.`, an empty or a relative directory of `PATH`, or
+/// on Windows the current directory itself) is `exec.ErrDot`, which `exec.Command` does not run. Both errors are of
+/// kind `NotFound`, with the text of Go's `*exec.Error`.
+///
+/// The lookups of the external tools are `jactionlint_rules::external::look_path`; this one lives here because git is
+/// read below the crates which have them.
+pub fn look_path(file: &str) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        look_path_windows(file)
+    }
+    #[cfg(not(windows))]
+    {
+        look_path_in(file, &std::env::var_os("PATH").unwrap_or_default())
+    }
+}
+
+fn exec_error(file: &str, why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("exec: {}: {why}", go_quote(file)))
+}
+
+/// `exec.ErrDot`.
+fn err_dot(file: &str) -> io::Error {
+    exec_error(file, "cannot run executable found relative to current directory")
+}
+
+/// [`look_path`] of Unix with the directories of `PATH` given.
+#[cfg(not(windows))]
+fn look_path_in(file: &str, path: &OsStr) -> io::Result<PathBuf> {
+    // `findExecutable`: a file which is not a directory and has a permission to execute
+    let executable = |p: &Path| {
+        std::fs::metadata(p).is_ok_and(|m| {
+            #[cfg(unix)]
+            let x = std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0;
+            #[cfg(not(unix))]
+            let x = true;
+            !m.is_dir() && x
+        })
+    };
+    // An empty directory of PATH is the current directory; the path joined to it is relative as "./file" is
+    for dir in std::env::split_paths(path) {
+        let p = dir.join(file);
+        if executable(&p) {
+            return if p.is_absolute() { Ok(p) } else { Err(err_dot(file)) };
+        }
+    }
+    Err(exec_error(file, "executable file not found in $PATH"))
+}
+
+/// [`look_path`] of Windows (`lookPath` of os/exec): the current directory is looked at before `PATH` unless
+/// `NoDefaultCurrentDirectoryInExePath` is set, and a file found there or through a relative directory of `PATH` is
+/// `exec.ErrDot` unless `PATH` has the same file at an absolute path. `jactionlint_config::golookpath` has the same
+/// lookup for the external tools.
+#[cfg(windows)]
+fn look_path_windows(file: &str) -> io::Result<PathBuf> {
+    let exts: Vec<String> = match std::env::var("PATHEXT") {
+        Ok(v) if !v.is_empty() => v
+            .to_lowercase()
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| if e.starts_with('.') { e.to_string() } else { format!(".{e}") })
+            .collect(),
+        _ => [".com", ".exe", ".bat", ".cmd"].map(String::from).to_vec(),
+    };
+    let is_file = |p: &Path| std::fs::metadata(p).is_ok_and(|m| !m.is_dir());
+    // `findExecutable` for a name without an extension
+    let find = |f: PathBuf| -> Option<PathBuf> {
+        if exts.is_empty() {
+            return is_file(&f).then_some(f);
+        }
+        exts.iter()
+            .map(|e| {
+                let mut s = f.clone().into_os_string();
+                s.push(e);
+                PathBuf::from(s)
+            })
+            .find(|c| is_file(c))
+    };
+    let same_file = |a: &Path, b: &Path| match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    let mut dot =
+        if std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_none() { find(PathBuf::from(file)) } else { None };
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        if dir.as_os_str().is_empty() {
+            continue; // as PowerShell does
+        }
+        let Some(f) = find(dir.join(file)) else { continue };
+        if let Some(d) = &dot
+            && !same_file(d, &f)
+        {
+            return Err(err_dot(file));
+        }
+        if !f.is_absolute() {
+            dot.get_or_insert(f);
+            continue;
+        }
+        return Ok(f);
+    }
+    match dot {
+        Some(_) => Err(err_dot(file)),
+        None => Err(exec_error(file, "executable file not found in %PATH%")),
+    }
 }
 
 /// `Output` of a command made by `exec.CommandContext` with a deadline: runs the command with its standard output and
@@ -136,9 +249,42 @@ mod tests {
 
     #[test]
     fn read_command_args() {
-        let cmd = git_read_command("/repo", ["ls-files", "-z"]);
+        let Ok(cmd) = git_read_command("/repo", ["ls-files", "-z"]) else { return };
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert_eq!(args, ["--no-optional-locks", "-c", "core.quotepath=false", "-C", "/repo", "ls-files", "-z"]);
+    }
+
+    /// v2's `exec.Command` does not run a git found through a relative directory of PATH (`exec.ErrDot`).
+    #[cfg(unix)]
+    #[test]
+    fn look_path_refuses_relative_path_entries() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("jactionlint-git-lookpath-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        let d = d.canonicalize().unwrap();
+        let exe = d.join("bin/git");
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        // The directory relative to the current one: "../../tmp/.../bin"
+        let up = cwd.components().count() - 1;
+        let rel = Path::new(&"../".repeat(up)).join(d.join("bin").strip_prefix("/").unwrap());
+        let abs = d.join("bin");
+        let path = |dirs: &[&Path]| std::env::join_paths(dirs).unwrap();
+        assert_eq!(look_path_in("git", &path(&[&abs])).unwrap(), exe);
+        // Also when an absolute directory later in PATH has the file
+        let e = look_path_in("git", &path(&[&rel, &abs])).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert_eq!(e.to_string(), "exec: \"git\": cannot run executable found relative to current directory");
+        let e = look_path_in("git", &path(&[&d])).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.to_string()),
+            (io::ErrorKind::NotFound, "exec: \"git\": executable file not found in $PATH".to_string())
+        );
+        // A directory named git is not the executable
+        assert!(look_path_in("bin", &path(&[&d])).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-//! The tests of rule_shell_syntax_test.go. The tests with a fake shellcheck wait for step 9, which ports shellcheck.
+//! The tests of rule_shell_syntax_test.go.
 
 use std::sync::Arc;
 
@@ -197,6 +197,8 @@ fn not_reported() {
 fn factory_rules(cfg: Option<Config>) -> usize {
     let mut env = RuleEnv::new("test.yaml", b"", ".");
     env.config = cfg.map(Arc::new);
+    // The factory of shellcheck runs first and could not create its rule
+    env.skipped.insert("shellcheck".to_string());
     (FACTORY.new)(&mut env).len()
 }
 
@@ -216,12 +218,32 @@ fn is_off_in_the_correctness_profile() {
     assert_eq!(factory_rules(None), 1);
 }
 
-/// shellcheck is not ported, so it never runs and the rule runs whatever the configuration says of shellcheck.
+/// Whether the rules for the file have shell-syntax, with the command of shellcheck and the configuration.
+fn has_shell_syntax(shellcheck: &str, cfg: Option<Config>) -> bool {
+    let mut env = RuleEnv::new("test.yaml", b"", ".");
+    env.external.shellcheck = shellcheck.to_string();
+    env.config = cfg.map(Arc::new);
+    let rules = new_builtin_rules(&mut env);
+    rules.iter().any(|(f, _)| f.name == "shell-syntax")
+}
+
 #[test]
 fn runs_without_shellcheck() {
-    let mut env = RuleEnv::new("test.yaml", b"", ".");
-    let rules = new_builtin_rules(&mut env);
-    assert!(rules.iter().any(|(f, _)| f.name == "shell-syntax"));
+    assert!(has_shell_syntax("", None), "turned off with an empty command");
+    assert!(has_shell_syntax("/nonexistent/dir/shellcheck", None), "command not found");
+}
+
+/// shellcheck reports its SC1xxx syntax errors itself, so the built-in parser stays silent when it runs.
+#[cfg(unix)]
+#[test]
+fn is_silent_when_shellcheck_runs() {
+    let Ok(sh) = crate::external::look_path("sh") else { return };
+    assert!(!has_shell_syntax(&sh, None), "shellcheck ran, so there must be no second finding");
+    // The shellcheck rule is off in the configuration: its findings would be dropped
+    let mut c = Config::default();
+    c.rules
+        .insert("shellcheck".to_string(), jactionlint_config::RuleConfig::with_level(jactionlint_core::Severity::Off));
+    assert!(has_shell_syntax(&sh, Some(c)));
 }
 
 #[test]

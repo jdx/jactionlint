@@ -7,6 +7,7 @@ mod config;
 pub mod construct;
 pub mod glob;
 pub mod gojson;
+pub mod golookpath;
 pub mod gopath;
 pub mod goregex;
 pub mod ignores;
