@@ -923,7 +923,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   `.jactionlint/run/<id>/jobs` of the checkout, which the steps can write; `--keep` names both directories. v2 makes them in the checkout and uses them by name, so
   a step could replace `RUNNER_TEMP` with a link to the user's home: the runner wrote the script of the next step
   there, and the sandbox of that step, which resolves the links of the paths it grants, let it read and write the
-  home.
+  home. On macOS the Seatbelt profile also denies `file-write-unlink` on each directory it lets a step write: a
+  `subpath` rule holds the directory itself, so a step could remove or rename `RUNNER_TEMP` and put the link in its
+  place, while Landlock on Linux grants only what is beneath it. v2's profile has the same `subpath` rules.
 - A cache saved with `path: .` or `path: ~` restores. Its first entry is the workspace or the home itself, which v2
   checks through its parent, outside them, so the restore failed the step.
 - The restore of the cache shim keeps the links that stay inside the workspace or the home when that directory is

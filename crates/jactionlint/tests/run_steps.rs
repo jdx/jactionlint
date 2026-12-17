@@ -151,7 +151,7 @@ fn in_place_step_cannot_replace_runner_temp() {
     r.set_workflow(&format!(
         concat!(
             "on: push\njobs:\n  j:\n    runs-on: self-hosted\n    steps:\n",
-            "      - run: rm -rf \"$RUNNER_TEMP\" && ln -s '{}' \"$RUNNER_TEMP\" || true\n        shell: bash\n",
+            "      - run: mv \"$RUNNER_TEMP\" moved || rm -rf \"$RUNNER_TEMP\" || true; ln -s '{}' \"$RUNNER_TEMP\" || true\n        shell: bash\n",
             "      - run: echo pwned > \"$RUNNER_TEMP/x\" || true; echo second-ran\n        shell: bash\n",
         ),
         outside.display()
