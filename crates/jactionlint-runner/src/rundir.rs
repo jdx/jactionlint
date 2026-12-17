@@ -2,7 +2,9 @@
 //! directories and the files the steps use to talk to the runner.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -241,27 +243,33 @@ impl RunDir {
 /// APFS) and copied otherwise; they are never hard-linked, because a step that writes to a link would change the
 /// original.
 pub fn copy_workspace(src: &str, dst: &str) -> Result<(), String> {
+    let (src, dst) = (Path::new(src), Path::new(dst));
     for rel in list_workspace_files(src)? {
-        if let Err(e) = copy_entry(&join2(src, &rel), &join2(dst, &rel))
+        if let Err(e) = copy_entry(&src.join(&rel), &dst.join(&rel))
             && e.kind() != io::ErrorKind::NotFound
         {
             return Err(e.to_string());
         }
     }
-    let git = join2(src, ".git");
+    let git = src.join(".git");
     if let Ok(st) = std::fs::metadata(&git)
         && st.is_dir()
     {
-        return copy_tree(&git, &join2(dst, ".git")).map_err(|e| e.to_string());
+        return copy_tree(&git, &dst.join(".git")).map_err(|e| e.to_string());
     }
     // A .git file (a linked work tree or a submodule) points outside the repository; the copy is a plain directory.
     Ok(())
 }
 
-fn list_workspace_files(src: &str) -> Result<Vec<String>, String> {
-    if std::fs::symlink_metadata(join2(src, ".git")).is_ok() {
+/// The files to copy, relative to src. They are names of the file system, which on Unix need not be UTF-8, so they
+/// are kept as bytes, from `git ls-files -z` and from the walk alike, as v2 keeps them: a name made text would no
+/// longer name the file, which would then be missing from the copy.
+fn list_workspace_files(src: &Path) -> Result<Vec<OsString>, String> {
+    if std::fs::symlink_metadata(src.join(".git")).is_ok() {
         let out = std::process::Command::new("git")
-            .args(["-C", src, "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+            .arg("-C")
+            .arg(src)
+            .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output();
@@ -270,46 +278,58 @@ fn list_workspace_files(src: &str) -> Result<Vec<String>, String> {
         {
             let mut seen = std::collections::HashSet::new();
             let mut files = Vec::new();
-            for f in String::from_utf8_lossy(&out.stdout).split('\0') {
-                if f.is_empty() || f == ".jactionlint" || f.starts_with(".jactionlint/") || !seen.insert(f.to_string())
-                {
+            for f in out.stdout.split(|b| *b == 0) {
+                if f.is_empty() || f == b".jactionlint" || f.starts_with(b".jactionlint/") || !seen.insert(f) {
                     continue;
                 }
-                files.push(f.to_string());
+                files.push(os_from_bytes(f));
             }
             return Ok(files);
         }
     }
     let mut files = Vec::new();
-    walk_files(src, "", &mut files).map_err(|e| e.to_string())?;
+    walk_files(src, &mut files).map_err(|e| e.to_string())?;
     Ok(files)
+}
+
+/// A path that git printed: its bytes on Unix; git for Windows prints UTF-8.
+fn os_from_bytes(b: &[u8]) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b).to_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        OsString::from(String::from_utf8_lossy(b).into_owned())
+    }
 }
 
 /// The files under the directory in lexical order, without .jactionlint and .git (`filepath.WalkDir`). The
 /// directories still to read are a work list and not calls, so a tree deeper than the stack does not abort the runner.
-fn walk_files(root: &str, rel: &str, out: &mut Vec<String>) -> Result<(), WalkError> {
+fn walk_files(root: &Path, out: &mut Vec<OsString>) -> Result<(), WalkError> {
     // a directory to read (true) or a file to list, the next one last
-    let mut todo: Vec<(String, bool)> = vec![(rel.to_string(), true)];
+    let mut todo: Vec<(PathBuf, bool)> = vec![(PathBuf::new(), true)];
     while let Some((rel, is_dir)) = todo.pop() {
         if !is_dir {
-            out.push(rel);
+            out.push(rel.into_os_string());
             continue;
         }
-        let d = if rel.is_empty() { root.to_string() } else { join2(root, &rel) };
-        let rd = std::fs::read_dir(&d).map_err(|e| WalkError(path_error("open", &d, &e)))?;
-        let mut ents: Vec<(String, std::fs::FileType)> = Vec::new();
+        let d = if rel.as_os_str().is_empty() { root.to_path_buf() } else { root.join(&rel) };
+        let shown = d.to_string_lossy();
+        let rd = std::fs::read_dir(&d).map_err(|e| WalkError(path_error("open", &shown, &e)))?;
+        let mut ents: Vec<(OsString, std::fs::FileType)> = Vec::new();
         for e in rd {
-            let e = e.map_err(|e| WalkError(path_error("readdirent", &d, &e)))?;
-            let ft = e.file_type().map_err(|e| WalkError(path_error("lstat", &d, &e)))?;
-            ents.push((e.file_name().to_string_lossy().into_owned(), ft));
+            let e = e.map_err(|e| WalkError(path_error("readdirent", &shown, &e)))?;
+            let ft = e.file_type().map_err(|e| WalkError(path_error("lstat", &shown, &e)))?;
+            ents.push((e.file_name(), ft));
         }
         ents.sort_by(|a, b| a.0.cmp(&b.0));
         for (name, ft) in ents.into_iter().rev() {
-            let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            if r == ".jactionlint" || r == ".git" {
+            if rel.as_os_str().is_empty() && (name == ".jactionlint" || name == ".git") {
                 continue;
             }
-            todo.push((r, ft.is_dir()));
+            todo.push((rel.join(name), ft.is_dir()));
         }
     }
     Ok(())
@@ -325,10 +345,10 @@ impl std::fmt::Display for WalkError {
 }
 
 /// `copyTree`. The paths still to copy are a work list and not calls, so a tree deeper than the stack does not abort
-/// the runner.
-fn copy_tree(src: &str, dst: &str) -> io::Result<()> {
+/// the runner. The names are those of the file system, not made text.
+fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     // the next pair to copy is the last
-    let mut todo = vec![(src.to_string(), dst.to_string())];
+    let mut todo = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((src, dst)) = todo.pop() {
         let st = std::fs::symlink_metadata(&src)?;
         if !st.is_dir() {
@@ -336,20 +356,19 @@ fn copy_tree(src: &str, dst: &str) -> io::Result<()> {
             continue;
         }
         crate::util::create_dir_all(&dst)?;
-        let mut names: Vec<String> = std::fs::read_dir(&src)?
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
+        let mut names: Vec<OsString> = std::fs::read_dir(&src)?.filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
         names.sort();
-        todo.extend(names.iter().rev().map(|n| (join2(&src, n), join2(&dst, n))));
+        todo.extend(names.iter().rev().map(|n| (src.join(n), dst.join(n))));
     }
     Ok(())
 }
 
 /// `copyEntry`: copies a file, a symlink (as a link) or skips anything else (sockets, devices).
-pub(crate) fn copy_entry(src: &str, dst: &str) -> io::Result<()> {
+pub(crate) fn copy_entry(src: &Path, dst: &Path) -> io::Result<()> {
     let st = std::fs::symlink_metadata(src)?;
-    crate::util::create_dir_all(dir(dst))?;
+    if let Some(parent) = dst.parent() {
+        crate::util::create_dir_all(parent)?;
+    }
     let ft = st.file_type();
     if ft.is_symlink() {
         let target = std::fs::read_link(src)?;
@@ -385,14 +404,15 @@ pub(crate) fn copy_entry(src: &str, dst: &str) -> io::Result<()> {
             o.mode(mode);
         }
         let mut out = o.open(dst)?;
-        std::io::copy(&mut input, &mut out).map_err(|e| io::Error::new(e.kind(), format!("copy {src}: {e}")))?;
+        std::io::copy(&mut input, &mut out)
+            .map_err(|e| io::Error::new(e.kind(), format!("copy {}: {e}", src.to_string_lossy())))?;
     }
     Ok(())
 }
 
 /// `cloneFile`: makes dst a copy-on-write clone of src (FICLONE), which btrfs, xfs and others support.
 #[cfg(target_os = "linux")]
-fn clone_file(src: &str, dst: &str) -> io::Result<()> {
+fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     // _IOW(0x94, 9, int)
@@ -414,9 +434,11 @@ fn clone_file(src: &str, dst: &str) -> io::Result<()> {
 
 /// `cloneFile`: makes dst a copy-on-write clone of src (clonefile on APFS).
 #[cfg(target_os = "macos")]
-fn clone_file(src: &str, dst: &str) -> io::Result<()> {
-    let s = std::ffi::CString::new(src).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let d = std::ffi::CString::new(dst).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+fn clone_file(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let s = c(src).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let d = c(dst).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     // SAFETY: two NUL-terminated paths
     if unsafe { libc::clonefile(s.as_ptr(), d.as_ptr(), 0) } != 0 {
         return Err(io::Error::last_os_error());
@@ -426,7 +448,7 @@ fn clone_file(src: &str, dst: &str) -> io::Result<()> {
 
 /// `cloneFile`: this OS has no clones.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn clone_file(_src: &str, _dst: &str) -> io::Result<()> {
+fn clone_file(_src: &Path, _dst: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
@@ -517,6 +539,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir(&dst));
     }
 
+    /// A name that is not UTF-8 is legal on Linux: a tracked file, an untracked one and an entry of .git with such a
+    /// name are copied under the same bytes, as v2 copies them, and so are the files of a directory without git. Two
+    /// names with the same text once made UTF-8 stay two files.
+    // Linux only: APFS on macOS refuses a name that is not UTF-8 (EILSEQ).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copy_workspace_keeps_names_that_are_not_utf8() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        if Command::new("git").arg("--version").output().is_err() {
+            eprintln!("skipped: git is needed");
+            return;
+        }
+        let t = crate::fetch::tests::TempDir::new();
+        let (src, dst) = (t.0.join("src"), t.0.join("dst"));
+        let path = |d: &Path, rel: &[u8]| d.join(OsStr::from_bytes(rel));
+        std::fs::create_dir_all(path(&src, b"d\xff")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&src)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        let tracked: [(&[u8], &str); 3] =
+            [(b"caf\xe9.txt", "one"), (b"caf\xe8.txt", "two"), (b"d\xff/caf\xe9.txt", "three")];
+        for (f, body) in tracked {
+            std::fs::write(path(&src, f), body).unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+        std::fs::write(path(&src, b"new\xfe.txt"), "untracked").unwrap();
+        std::fs::write(path(&src, b".git/extra\xfd"), "in .git").unwrap();
+        let s = |p: &Path| p.to_str().unwrap().to_string();
+        copy_workspace(&s(&src), &s(&dst)).unwrap();
+        for (f, body) in tracked.into_iter().chain([(&b"new\xfe.txt"[..], "untracked"), (b".git/extra\xfd", "in .git")])
+        {
+            let got = std::fs::read_to_string(path(&dst, f));
+            assert_eq!(got.ok().as_deref(), Some(body), "{}", f.escape_ascii());
+        }
+
+        // without git: the walk of the directory
+        std::fs::remove_dir_all(src.join(".git")).unwrap();
+        let plain = t.0.join("plain");
+        copy_workspace(&s(&src), &s(&plain)).unwrap();
+        for (f, body) in tracked.into_iter().chain([(&b"new\xfe.txt"[..], "untracked")]) {
+            let got = std::fs::read_to_string(path(&plain, f));
+            assert_eq!(got.ok().as_deref(), Some(body), "{}", f.escape_ascii());
+        }
+    }
+
     /// `TestCopyWorkspacePlain`.
     #[test]
     fn copy_workspace_plain() {
@@ -576,9 +653,9 @@ mod tests {
         deep_tree(&t.0.join("src"), DEEP);
         let src = join2(&root, "src");
         let mut files = Vec::new();
-        let r = on_small_stack(|| walk_files(&src, "", &mut files));
+        let r = on_small_stack(|| walk_files(Path::new(&src), &mut files));
         assert!(r.is_err_and(|e| e.0.contains("too long")), "the walk past the longest path");
-        let r = on_small_stack(|| copy_tree(&src, &join2(&root, "dst")));
+        let r = on_small_stack(|| copy_tree(Path::new(&src), Path::new(&join2(&root, "dst"))));
         assert!(r.is_err(), "the copy past the longest path");
         assert!(std::fs::metadata(join2(&root, "dst/d/d/d/d")).unwrap().is_dir());
     }
