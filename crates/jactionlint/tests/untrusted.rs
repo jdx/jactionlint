@@ -666,3 +666,28 @@ fn the_default_working_directory() {
     assert_eq!(artifact(""), [""; 0]);
     assert_eq!(artifact("    defaults:\n      run:\n        working-directory: payload\n"), ["12:15"]);
 }
+
+/// An action that runs what is in the workspace runs the code of a checkout in a subdirectory when an input of it
+/// names that directory (`context: ./pr` of docker/build-push-action). v2 counts such an action only for a checkout
+/// at the root (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn a_workspace_action_on_the_directory_of_a_checkout() {
+    let lint = |with: &str| {
+        found(
+            "untrusted-checkout",
+            &format!(
+                "on: pull_request_target\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n          path: pr\n      - uses: docker/build-push-action@v6\n        with:\n{with}"
+            ),
+        )
+        .len()
+    };
+    assert_eq!(lint("          context: ./pr\n"), 1);
+    assert_eq!(lint("          context: pr/app\n"), 1);
+    assert_eq!(lint("          context: ${{ github.workspace }}/pr\n"), 1);
+    assert_eq!(lint("          context: .\n          file: pr/Dockerfile\n"), 1);
+    // another directory, the root, or the remote context
+    assert_eq!(lint("          context: ./base\n"), 0);
+    assert_eq!(lint("          context: .\n"), 0);
+    assert_eq!(lint("          context: base/../pr2\n"), 0);
+    assert_eq!(lint("          push: false\n"), 0);
+}

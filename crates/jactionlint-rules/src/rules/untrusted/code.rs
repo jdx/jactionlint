@@ -8,7 +8,7 @@ use jactionlint_workflow::ast::{Defaults, Exec, Job, Step, Str};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
 
-use super::workspace_actions::workspace_action_runs;
+use super::workspace_actions::{workspace_action_dirs, workspace_action_runs};
 use crate::support::run_context::analyze_run;
 
 /// `nonExecutingCommands`: commands that read, move, print or fetch files without running them.
@@ -1154,7 +1154,8 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize, default_wd: &str) -> Op
                 return Some(format!("the local action {}", uses.value));
             }
             if u.kind == UsesKind::Action && workspace_action_runs(e, &u) {
-                if !dir.is_empty() {
+                // the action runs on the root of the workspace, or on the directories its inputs name
+                if !dir.is_empty() && !workspace_action_dirs(e, &u).iter().any(|d| under_dir(d, dir)) {
                     return None;
                 }
                 return Some(u.canonical_name());

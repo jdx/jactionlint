@@ -209,6 +209,64 @@ pub fn workspace_action_runs(e: &ExecAction, u: &UsesRef) -> bool {
     false
 }
 
+/// The inputs that name the directory of the workspace an action runs on, for the actions of [`WORKSPACE_ACTIONS`]
+/// that have one. The others run on the root of the workspace.
+const DIR_INPUTS: &[(&str, &[&str])] = &[
+    ("docker/build-push-action", &["context", "file"]),
+    ("golangci/golangci-lint-action", &["working-directory"]),
+    ("github/codeql-action/autobuild", &["working-directory"]),
+    ("cypress-io/github-action", &["working-directory"]),
+    ("goreleaser/goreleaser-action", &["workdir"]),
+    ("magefile/mage-action", &["workdir"]),
+    ("gradle/gradle-build-action", &["build-root-directory"]),
+    ("pyo3/maturin-action", &["working-directory"]),
+    ("pypa/cibuildwheel", &["package-dir"]),
+    ("dflook/terraform-plan", &["path"]),
+    ("dflook/terraform-apply", &["path"]),
+    ("dflook/tofu-plan", &["path"]),
+    ("dflook/tofu-apply", &["path"]),
+];
+
+/// The directories of the workspace, relative to its root, that the step of an action of [`WORKSPACE_ACTIONS`] runs
+/// what it finds in, as its inputs name them (`context: ./pr` of docker/build-push-action, or its `file:
+/// pr/Dockerfile`, which is the directory of the file). A value with an expression, an absolute path or one out of
+/// the workspace names none. v2 does not read them.
+pub fn workspace_action_dirs(e: &ExecAction, u: &UsesRef) -> Vec<String> {
+    let name = go_to_lower(&u.canonical_name());
+    let Some((_, inputs)) = DIR_INPUTS.iter().find(|(n, _)| *n == name) else { return Vec::new() };
+    let mut out = Vec::new();
+    for input in *inputs {
+        let Some(v) = action_input(e, input) else { continue };
+        let mut v = v.trim_matches(go_space).replace('\\', "/");
+        if let Some(m) = RE_WORKSPACE_PREFIX.find(&v) {
+            v = format!(".{}", &v[m.end()..]);
+        }
+        if let Some(rest) = v.strip_prefix("cwd://") {
+            v = rest.to_string();
+        }
+        if v.contains("${{") || v.starts_with(['/', '~', '$']) || v.contains("://") {
+            continue;
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        let mut out_of = false;
+        for p in v.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => out_of |= parts.pop().is_none(),
+                _ => parts.push(p),
+            }
+        }
+        if out_of {
+            continue;
+        }
+        if *input == "file" {
+            parts.pop(); // the directory of the Dockerfile
+        }
+        out.push(parts.join("/"));
+    }
+    out
+}
+
 static RE_WORKSPACE_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^\$\{\{[\t\n\f\r ]*github\.workspace[\t\n\f\r ]*\}\}").unwrap());
 

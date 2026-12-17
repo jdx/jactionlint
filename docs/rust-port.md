@@ -169,6 +169,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `working-directory` runs in the one of `defaults.run` of its job, or else of the workflow: `make` under `defaults:
   run: working-directory: pr` runs the code of a checkout in `pr/`, and so does a `git checkout` there put the code.
   v2 reads the `working-directory` of the step only, so it missed the code that such a step runs.
+- **An action that runs the directory of a checkout.** For `untrusted-checkout`, an action that runs what is in the
+  workspace (a build, a linter, an installer) runs the code of a checkout in a subdirectory when the input that says
+  where it works names that directory: `context` or `file` of docker/build-push-action (`context: ./pr`),
+  `working-directory`, `workdir`, `path`, `package-dir` or `build-root-directory` of the others that have one. v2
+  counts such an action only after a checkout at the root of the workspace, so it missed `context: ./pr`.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the
