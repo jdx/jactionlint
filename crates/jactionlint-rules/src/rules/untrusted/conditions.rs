@@ -142,13 +142,13 @@ pub fn association_restricts(exprs: &[ExprNode]) -> bool {
 }
 
 /// `isAssociation`: the expression reads the association of the author of a comment, an issue or a pull request.
-fn is_association(n: &ExprNode) -> bool {
+pub fn is_association(n: &ExprNode) -> bool {
     let (chain, _, ok) = chain_of(n);
     ok && chain.len() == 4 && chain[3] == "author_association"
 }
 
 /// `associationHolds`: the expression, when its value is `value`, is only possible for a trusted association.
-fn association_holds(n: &ExprNode, value: bool) -> bool {
+pub fn association_holds(n: &ExprNode, value: bool) -> bool {
     match n {
         ExprNode::NotOp { operand, .. } => association_holds(operand, !value),
         ExprNode::LogicalOp { kind, left, right } => {

@@ -365,6 +365,116 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   export (`type=docker`, `type=local`, `type=tar`, `type=image` without `push=true`, a path) is not a publish. v2
   only looked at `push`, so `concurrency-limits` advised `cancel-in-progress: true` for a workflow that pushes an
   image through `outputs` and `concurrency-cancels-release` did not report the release that setting cancels.
+- **A check of a value in JavaScript must come before the call.** For `command-injection` in `actions/github-script`, a
+  test of the value with an anchored regular expression (`/^[a-z0-9-]+$/.test(x)`, `x.match(/^...$/)`) holds back only
+  the calls that run only when it passes: the calls after an `if` whose statement leaves when it fails
+  (`if (!re.test(x)) throw ...`, or a block with `return` or `process.exit(...)` at its top, also when `||` joins other
+  terms to it, or through a constant that holds its result: `const ok = re.test(x); if (!ok) return`), the statement of
+  an `if` whose condition needs it (`if (re.test(x) && y) {...}`), the right of `re.test(x) && ...`, and the calls after
+  `re.test(x) || process.exit(1)`. Such a check holds back only the rest of the block it is in (the script, a function
+  body, the block of a `try`), so one in a function that is not called, in an `if` or a loop that may be skipped, in a
+  `case` of a `switch`, or one whose `throw` a `try` catches, does not count for a call after that block. A test that is
+  a statement of its own, one in a comment, one whose result a constant holds that nothing checks, or one whose failure
+  only warns does not count. v2 took any such test anywhere in the script, so a check after the call, or one whose
+  result was thrown away or not acted on, hid the call. The pattern must also allow only harmless characters, as a
+  validating pattern of bash must: every alternative at its top is anchored at both ends, and its classes, read with the
+  escapes of JavaScript (`\d`, `\w`, `\-`), allow no character outside letters, digits and `_-./:+@,=`, so `/^[0-z]+$/`
+  (which allows `;`), `/^.+$/` and `/^a|b$/` do not count. Nor does a pattern with the flag `m`, whose `^` and `$` match
+  at each line, or `v`. v2 took any pattern that started with `^` and ended with `$`.
+- **Variables of the environment in pwsh and cmd.** For `github-env`, a line of `pwsh`, `powershell` or `cmd` that
+  writes `$env:NAME`, `${env:NAME}` or `%NAME%` to `$GITHUB_ENV` or `$GITHUB_PATH` is judged by the `env:` value of
+  the variable, so one that holds an outsider's input (`${{ github.event.comment.body }}`) is reported whatever the
+  trigger, as for bash. A variable the script sets or checks with a pattern before the write, or one in single quotes
+  or escaped, stays a value that is not a literal. v2 took every variable of these shells for a value that is not a
+  literal, which only `pull_request_target` and `workflow_run` report.
+- **errexit at a bare test.** For the rules that follow a value through a bash script (`github-env`,
+  `command-injection`, `argument-injection`, `output-clobbering`), a bare test such as `[[ "$V" =~ ^[a-z]+$ ]]`
+  stops the script only when errexit is on where it runs: the last `set` before it that names the option decides
+  (`set +xe` and `set -x +e` turn it off, as do `set +e` and `set +o errexit`; one in a branch only turns it off),
+  and the default of the shell when there is none. v2 took the default of the shell when it was on and missed
+  combined flags such as `set +xe`, so the test still validated the value.
+- **A range in a set of characters allows what lies between its ends.** For the rules that follow a value
+  through a bash script, a set that cuts a value down (`tr -cd SET`, `sed 's/[^SET]//g'`, `${v//[^SET]/}`) or a
+  bracket of a validating pattern (`[[ "$v" =~ ^[SET]+$ ]]`) is safe only when every character its ranges allow is
+  harmless, so `0-z` (which allows `;`, `<` and `` ` ``) or `+-=` does not make the value safe. v2 checked only the
+  characters that spell the set, so such a range hid the injection.
+- **The replacement of a set that cuts a value down.** For the same rules, `sed 's/[^SET]/REPL/g'`, `tr -c SET
+  REPL` and `${v//[^SET]/REPL}` make a value safe only when the replacement is as harmless as the kept characters:
+  `sed 's/[^a-z]/;/g'` keeps every `;` of a comment for `eval`, `tr -c 'a-z' '.'` writes dots to `$GITHUB_PATH`,
+  and `sed 's/[^a-z]/=/g'` leaves a second line `NAME=value` in `$GITHUB_ENV`. Deleting the rest, or replacing it
+  with `-`, stays safe. v2 checked the replacement for a newline (and sed's for `&`) only.
+- **The whole script of sed.** For the same rules, a sed script that cuts a value down to a set is judged as a
+  whole, with all its `-e` and `--expression` parts in order: after `s/[^SET]/REPL/g` (on every line, with no number
+  before `g`) only `d`, `p`, `q` and substitutions or `y` that write characters of the set may follow, and before it
+  nothing may print the line. `sed 's/[^a-z]/-/g;s/x/;/g'` turns a comment `truexid` into `true;id` for `eval`, and
+  so do `-e 's/[^a-z]/-/g' -e 's/x/;/g'`, `N`, `1s/[^a-z]//g` and a script read with `-f`. v2 trusted the script when
+  any part of it was such a whitelist, and read only the first `-e` part.
+- **A sed script that takes the newlines out.** For the same rules, sed removes the newlines of a value only when it
+  sees all of them, with `-z` or after `:a;N;$!ba` (also as `-e` parts), and the rest of the script replaces every one
+  of them (`s/\n/ /g`, or `\s` or `[[:space:]]` for `\n`) with nothing after it that writes one back and a replacement
+  that does not copy the match. `sed -z 's/\n/&/g'` writes every newline back, as does `\0`. `sed -z 's/\n/ /'` replaces
+  only the first, `s/\n/ /2g` all but the first, `sed 'N;s/\n/ /'` joins pairs of lines, and `s/\r\n//g` leaves a
+  newline that has no return before it. v2 trusted a script when any of its parts held such a substitution and the
+  script had `-z` or an `N` anywhere, and refused `s/[[:space:]]\+/ /g`.
+- **A parameter expansion that takes the newlines out.** For the same rules, `${v//PATTERN/}` removes the newlines of a
+  value only when the pattern matches each of them on its own: `$'\n'`, or a bracket expression that holds it
+  (`[$'\n\r']`, `[[:space:]]`). `${v//$'\r'/}` removes only the returns, `${v//$'\r\n'/}` leaves a newline that has no
+  return before it, and `${v/$'\n'/}` replaces only the first. v2 trusted any pattern that held `$'\n'`, `$'\r'`,
+  `[[:space:]]` or `[[:cntrl:]]`, and refused `[$'\n\r']`.
+- **The anchors of a validating pattern with alternatives.** For the same rules, `^` and `$` bind to the alternatives
+  at the top of a pattern, so `[[ "$v" =~ ^abc|xyz$ ]]` lets `abc;id` through. Such a pattern validates the value
+  only when every alternative is anchored at both ends (`^abc$|^xyz$`) or the alternatives are in one anchored group
+  (`^(abc|xyz)$`). v2 took the first `^` and the last `$` for the anchors of the whole pattern, and refused
+  `^abc$|^xyz$`.
+- **A stage after the one that cuts a value down for a shell.** For `command-injection`, a `sed` or `tr` after the stage
+  that cuts a value down to a set keeps it safe only when it writes nothing outside the set: `tr -cd a-z | sed
+  's/x/;/g'` and `tr -cd a-z | tr x ';'` turn a comment `truexid` into `true;id`, whether the result goes to `eval` or
+  is piped into `bash`. v2 let such a stage write any character but a newline, and did not look at a `sed` or `tr`
+  between the cut and a shell at all.
+- **sed cuts down each line, not the newlines between them.** For `command-injection`, `sed 's/[^SET]//g'` makes a value
+  safe only with `-z` (`--null-data`), which reads the whole input as one line: without it each line is cut down but the
+  newlines stay, and a newline ends a command, so a comment of `ok` and `id` on two lines runs `id` in `eval "echo $V"`.
+  `tr -cd SET` and `${v//[^SET]/}` remove the newlines with the rest. v2 trusted the sed of each line.
+- **A gate of `output-clobbering` must keep the user out.** A step is skipped only when its `if:` or the job's lets
+  through only trusted users: a trusted `author_association`, an actor or a login compared with a constant (with
+  `==`, or found in a `fromJSON` array), a label, or a pull request from the repository itself, following the
+  polarity of the expression (`!=`, `!` and a side of `||` that does not hold let everyone through). In the script,
+  only the writes after a check that leaves unless the permission, the association or the login of the user is a
+  trusted value (`[[ "$PERM" == admin ]] || exit 1`, an `if` or a `case` that exits) are skipped. v2 skipped the
+  whole step when a condition named such a field at all (`github.actor != 'dependabot[bot]'`) or the script named
+  the permission API, even when it only printed the permission.
+- **A direct read next to a substitution that makes the same variable safe.** For the rules that follow a value
+  through a bash script, a word that reads a variable itself and also through a substitution that makes it safe
+  (`eval "echo $BODY $(printf '%q' "$BODY")"`, `$(echo "$BODY" | tr -cd 'a-z')`) is judged by the direct read. v2
+  took the variables of the substitution away from those the word reads by name, so the direct read went unreported.
+- **An expression next to a nested substitution that makes it safe.** For `github-env` and `output-clobbering`, a `${{
+  }}` expression inside a substitution that makes it safe is set aside once, by its place in the script. In `"X=${{ x
+  }}$(echo "$(echo '${{ x }}')" | tr -d '\n')"` the words of both the outer and the inner `echo` hold the nested one,
+  and v2, which set expressions aside by their text, once for each word, also set aside the one read directly, so the
+  write went unreported.
+- **A one-line input written as a whole line of `$GITHUB_OUTPUT`.** For `output-clobbering`, a title, a branch
+  name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
+  "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output
+  `approved`. v2 dropped every input that cannot hold a line break, even there.
+- **A delimiter closed by the command that opened it.** For `output-clobbering`, a `printf` (or `echo -e`) that
+  writes the opener of a multi-line record, its value and the closer (`printf 'x<<%s\n%s\n%s\n' "$d" "$BODY"
+  "$d"`) closes the record, so a later record with an outsider's value is reported, as are the records the same
+  command writes after the closer. v2 kept the record open after such a command, so with a random delimiter it
+  reported nothing written after it.
+- **A stage that writes the newlines back.** For `output-clobbering`, a stage of a pipeline that removes the newlines of
+  a record (`tr -d '\n'`, `head -n 1`) keeps it from adding records only when every stage after it keeps them out, as
+  for the rules that follow a value into a shell or `$GITHUB_ENV`: `echo "body=$BODY" | tr -d '\n' | sed 's/X/\n/g'`
+  turns a comment `helloXapproved=true` into a record that sets `approved`. Only `head`, `tail`, `sort`, `uniq`, `wc`,
+  `rev`, `tee`, `cut` and a `tr` or a plain `s/old/new/` of `sed` that cannot write a newline keep them out; another
+  command that passes its input on (`cat`, `awk`, `jq`, ...) after the cut makes the record count again. v2 stopped
+  following the value at the first stage that removes the newlines.
+- **A mask that may not run.** For the pedantic finding of `unredacted-secrets`, `echo "::add-mask::$KEY"` in a branch
+  of `if` or `case`, a loop, a function or after `&&` makes `$KEY` safe only for the commands after it in the same
+  branch: `if false; then echo "::add-mask::$KEY"; fi; echo "$KEY"` prints the value in clear text. v2 took every mask
+  for one that ran, wherever it was.
+- **A quoted `shell` key in the options of `child_process`.** For `command-injection` in `actions/github-script`,
+  `{ "shell": true }` and `{ 'shell': '/bin/bash' }` turn on the shell of `spawn`, `execFile` and their sync forms,
+  as the bare key does. v2 read only the bare key, so a quoted one hid the call.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
@@ -741,7 +851,7 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 | expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `jactionlint_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12; offline they are absent, as in v2 without `JACTIONLINT_ONLINE`); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
 | actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12) |
 | scripts (6,738) | `rust/s06-rules-scripts` | `rule_pipeline_without_pipefail`(`_status`), `rule_shell_syntax`, `rule_shell_name`, `rule_multiline_plain_run`, `rule_macos_gnu_flags`, `rule_environment_file_redirect`, `rule_deprecated_commands`, `rule_insecure_commands`, `rule_run_policy`, `rule_gh_without_token`, `rule_insecure_url_scheme`, `rule_insecure_ssh_keyscan`, `rule_unverified_download`, `rule_download_util`, `rule_unlocked_install`(`_cooldown`, `_scripts`), `rule_unpinned_tools`, `rule_adhoc_packages` | `macos_script_aware.go`, `repo_files.go` | the fix of environment-file-redirect (11) |
-| taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go` | nothing |
+| taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go`, `command_injection_javascript.go` | nothing |
 | untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). Waits: the lookup of the environment gates (12: offline there are none, so an environment is a gate, as in v2 without `JACTIONLINT_ONLINE`; the fixtures `err/environment_gate_*_online` stay gaps until then); `LocalActionsCache.siblings` (below) |
 | triggers (5,363) | `rust/s06-rules-triggers` | `rule_concurrency_cancels_prs`, `rule_concurrency_cancels_release`, `rule_concurrency_deadlock`, `rule_concurrency_limits`, `rule_release_commands`, `rule_gate_job_skipped_on_failure`, `rule_unused_job_output`, `rule_unused_needs`, `rule_unused_workflow_input`, `rule_unused_workflow_secret`, `rule_duplicate_triggers`, `rule_event_name_never_received`, `rule_cache_poisoning`(`_credentials`), `rule_checkout_static_credentials`, `rule_github_app`, `rule_bot_conditions`, `rule_unsound_contains`, `rule_unsound_prefix_match` | the scenarios of `cache_gate.go` (the evaluator is `support::gate`); the `calleeGroups` of `Workflow` (a TODO in `ast.rs`) | the fix of concurrency-limits (`srcDoc`, 11) |
 | workflow (6,488) | `rust/s06-rules-workflow` | `rule_matrix`, `rule_credentials`, `rule_events`, `rule_parallel_steps`, `rule_id`, `rule_glob`, `rule_timeout_check`, `rule_runner_label`(`_concat`), `rule_self_hosted_runner`, `rule_deprecated_runner_label`, `rule_mutable_runner_label`, `rule_ubuntu_slim_limits`, `rule_paths_filter`, `rule_branch_filter`, `rule_anonymous_definition`, `rule_continue_on_error`, `rule_invisible_characters`, `rule_job_needs`, `rule_if_cond`, `rule_unreachable_required_check`; `rule_env_var` is done | **done**, see [The workflow family](#the-workflow-family). `glob.go` (`rules::glob_pattern`), `required_checks.go` (`rules::required_checks`); `checkSourceRules` and `finishRequiredChecksRun` of the linter | `LocalActionsCache` for ubuntu-slim-limits (below); the fixes of anonymous-definition and timeout-check (11) |
@@ -870,6 +980,17 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   which the Go tests lint, with `--select` of the ported IDs, in the pedantic and the default profiles: identical but
   for that fix and its reasons, and for 3 files whose differences are the parser's (a byte order mark, and the limit
   of aliases above).
+- **taint: done.** Every rule of the row is ported with its Go unit tests: github-env, command-injection,
+  argument-injection, output-clobbering, unredacted-secrets and use-trusted-publishing. The flow they share
+  (rule_github_env_flow.go, rule_github_env_sanitize.go, rule_run_exprs.go, script_taint.go) is in `rules/taint`, the
+  scanner of `github-script` code (command_injection_javascript.go) in `rules/command_injection/javascript.rs`. No rule
+  of the family has a fix or an online check, so nothing waits. use-trusted-publishing reads the `name` of a
+  package.json with serde as `json.Unmarshal` reads it into its struct. Compared with v2 by the end-to-end script
+  (898 runs: the projects of testdata, a repository of testdata/err and testdata/examples with the default and the
+  pedantic profile, single files and the command line, with `--select` of the six IDs): identical but for 9 runs whose
+  differences are not the family's (the Tera templates, the rules of other families that `--format` or no `--select`
+  run, the order of two "could not read" errors and `-v`). The six rules also report the same as v2 on the 1,503
+  workflows of testdata/realworld and on testdata/err, examples, ok, policy and fix, in both profiles.
 
 **For a family:**
 

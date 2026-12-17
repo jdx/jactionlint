@@ -121,7 +121,11 @@ impl<'f> Builder<'_, 'f> {
             a.cond = is_in(a.loc.offset);
         }
         for c in &mut self.s.commands {
-            c.cond = is_in(c.loc.offset);
+            // the constructs nest, so the one that ends first is the innermost
+            let end =
+                conds.iter().filter(|&&(from, to)| c.loc.offset >= from && c.loc.offset < to).map(|&(_, to)| to).min();
+            c.cond = end.is_some();
+            c.cond_end = end.unwrap_or(0);
         }
         self.guards(f);
         self.totals(f);

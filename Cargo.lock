@@ -207,6 +207,8 @@ dependencies = [
  "jactionlint-workflow",
  "jactionlint-yaml",
  "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

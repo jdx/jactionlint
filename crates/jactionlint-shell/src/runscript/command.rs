@@ -70,6 +70,10 @@ pub struct Command {
     /// script: it is in a branch of `if` or `case`, a loop, the right operand of `&&` or `||`, a function, a
     /// subshell, a substitution, a pipeline or a background job.
     pub cond: bool,
+    /// The end offset of the innermost of the constructs that make the command `cond` (the branch, loop body, operand
+    /// and so on it is in): a command after it no longer shares its fate. 0 when the command is not `cond`. Not in
+    /// v2.
+    pub cond_end: usize,
     /// True for declaration builtins: export, declare, local, readonly, typeset. Their assignments are in `assigns`.
     pub decl: bool,
 
