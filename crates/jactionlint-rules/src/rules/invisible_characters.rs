@@ -578,8 +578,12 @@ const KEY_EXCERPT: usize = 40;
 /// The key quoted for a message, or its first [`KEY_EXCERPT`] characters and "..." for a longer one: each finding in a key or
 /// its value names the key, so 10,000 findings in a 30 KB key quoted it whole in about 1 GB of messages. The range of the
 /// finding locates the character.
+///
+/// Only the bytes of the first `KEY_EXCERPT + 1` characters are decoded, so that each finding does not read the whole
+/// key: a character, or an invalid sequence that becomes one U+FFFD, is at most 4 bytes, and decoding is the same for
+/// the characters before a cut.
 fn quote_key(k: &[u8]) -> String {
-    let k = String::from_utf8_lossy(k);
+    let k = String::from_utf8_lossy(&k[..k.len().min((KEY_EXCERPT + 1) * 4)]);
     match k.char_indices().nth(KEY_EXCERPT) {
         Some((i, _)) => format!("{}...", go_quote(&k[..i])),
         None => go_quote(&k),
@@ -1011,6 +1015,44 @@ mod tests {
         }
         let errs = check("on: push\nname: a\u{200b}b\n");
         assert!(errs[0].message.contains("in the value of \"name\":"), "{}", errs[0].message);
+    }
+
+    #[test]
+    fn key_excerpt_is_the_one_of_the_whole_key() {
+        let whole = |k: &[u8]| {
+            let k = String::from_utf8_lossy(k);
+            match k.char_indices().nth(KEY_EXCERPT) {
+                Some((i, _)) => format!("{}...", go_quote(&k[..i])),
+                None => go_quote(&k),
+            }
+        };
+        for unit in [&b"a"[..], "\u{1f600}".as_bytes(), "\u{200b}".as_bytes(), b"\xff", b"\xf0\x9f\x98", b"\xe2\x80"] {
+            for n in [0, 1, 39, 40, 41, 42, 100] {
+                for tail in [&b""[..], b"\xf0\x9f", "\u{1f600}".as_bytes()] {
+                    let k = [unit.repeat(n).as_slice(), tail].concat();
+                    assert_eq!(quote_key(&k), whole(&k), "{k:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_findings_in_a_long_key() {
+        // Each finding in a key or its value decoded the whole key to quote 40 characters of it: 20,000 findings in
+        // or after a 2 MB key took 10 seconds each
+        let long = "k".repeat(2_000_000);
+        let marks = "a\u{200b}".repeat(20000);
+        for src in [format!("on: push\n\"{long}{marks}\": x\n"), format!("on: push\n{long}: {marks}\n")] {
+            let start = std::time::Instant::now();
+            let errs = check(&src);
+            assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+            assert_eq!(errs.len(), 20000);
+            assert!(
+                errs.iter().all(|e| e.message.contains("\"kkkk") && e.message.contains("\"...:")),
+                "{}",
+                errs[0].message
+            );
+        }
     }
 
     #[test]
