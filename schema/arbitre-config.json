@@ -221,6 +221,7 @@
               "self-repository",
               "shell-syntax",
               "shellcheck",
+              "skipped-required-check",
               "stale-action-refs",
               "superfluous-actions",
               "template-injection",
@@ -463,6 +464,7 @@
                   "self-repository",
                   "shell-syntax",
                   "shellcheck",
+                  "skipped-required-check",
                   "stale-action-refs",
                   "superfluous-actions",
                   "template-injection",
@@ -632,6 +634,7 @@
                     "self-repository",
                     "shell-syntax",
                     "shellcheck",
+                    "skipped-required-check",
                     "stale-action-refs",
                     "superfluous-actions",
                     "template-injection",
@@ -3722,6 +3725,28 @@
         },
         "shellcheck": {
           "description": "shellcheck reported an issue in a shell script. Group: correctness. Profile: correctness. Default level: error. https://arbitre.jdx.dev/rules#shellcheck",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/level"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "level": {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/severity"
+                    }
+                  ],
+                  "description": "The level of the rule: error, warn, info or off."
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "skipped-required-check": {
+          "description": "The job that reports a check listed in required-checks is skipped by its if: for an event the check is required for, and a skipped job passes branch protection. Group: policy. Profile: pedantic. Default level: warn. https://arbitre.jdx.dev/rules#skipped-required-check",
           "oneOf": [
             {
               "$ref": "#/definitions/level"

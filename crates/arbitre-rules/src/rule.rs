@@ -443,6 +443,7 @@ static PORTED: &[&RuleFactory] = &[
     &crate::rules::unpinnable_action::FACTORY,
     &crate::rules::unpinned_images::FACTORY,
     &crate::rules::unpinned_tools::FACTORY,
+    &crate::rules::skipped_required_check::FACTORY,
     &crate::rules::unreachable_required_check::FACTORY,
     &crate::rules::unredacted_secrets::FACTORY,
     &crate::rules::unsound_contains::FACTORY,

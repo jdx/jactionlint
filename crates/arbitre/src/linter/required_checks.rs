@@ -77,7 +77,11 @@ impl Linter {
         project: &Arc<Project>,
         rel: &str,
         w: Option<&Workflow>,
+        declarations: bool,
     ) {
+        if !declarations {
+            return; // only skipped-required-check runs: the declarations are not analysed, and no baseline entry is replaced
+        }
         let mut run = self.required_checks.lock().unwrap();
         let rc = run.cfgs.entry((Arc::as_ptr(cfg) as usize, project.root_dir().to_string())).or_insert_with(|| {
             RequiredChecksConfig { cfg: cfg.clone(), project: project.clone(), linted: BTreeMap::new() }

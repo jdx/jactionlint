@@ -1237,7 +1237,8 @@ impl Linter {
             }
             if let (false, Some(p), Some(c)) = (is_action, project, &cfg)
                 && !c.required_checks.is_empty()
-                && c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID)
+                && (c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID)
+                    || c.rule_enabled(arbitre_rules::rules::skipped_required_check::ID))
             {
                 env.check_workflows = Some(self.check_workflows_of(p));
                 env.check_rel = arbitre_rules::rules::unreachable_required_check::check_workflow_rel(
@@ -1245,7 +1246,13 @@ impl Linter {
                     &self.abs_file_path(path),
                 )
                 .unwrap_or_default();
-                self.track_required_checks(c, p, &env.check_rel, Some(w));
+                self.track_required_checks(
+                    c,
+                    p,
+                    &env.check_rel,
+                    Some(w),
+                    c.rule_enabled(arbitre_rules::rules::unreachable_required_check::ID),
+                );
             }
             let created = new_builtin_rules(&mut env);
             // The scripts which were counted are in the totals also when the visit fails (a command of shellcheck
@@ -1593,6 +1600,10 @@ fn workflow_dir_error(dir: &str, e: &std::io::Error) -> String {
 fn drop_unreachable(errs: &mut Vec<Error>, idx: &ScopeIndex) {
     errs.retain(|e| {
         let Some(info) = lookup_rule(&e.id) else { return true };
+        // skipped-required-check is about a job that never runs for an event, so its finding sits in a dead job
+        if e.id == "skipped-required-check" {
+            return true;
+        }
         !(info.group != RuleGroup::Correctness && e.line > 0 && idx.unreachable_at(e.line))
     });
 }

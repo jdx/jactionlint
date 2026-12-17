@@ -117,6 +117,7 @@ self-hosted-runner pedantic security info
 self-repository pedantic security info
 shell-syntax default correctness error
 shellcheck correctness correctness error
+skipped-required-check pedantic policy warn
 stale-action-refs online security info
 superfluous-actions default security error
 template-injection correctness security error

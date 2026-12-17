@@ -1208,6 +1208,122 @@ pub fn analyze_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
     v
 }
 
+// --- job conditions ------------------------------------------------------------------------
+
+/// The value of a job condition for a workflow run that an event starts: `Yes` or `No` only when the condition has
+/// that value whatever else it reads. It understands the booleans, `!`, `&&`, `||` and the comparison of
+/// `github.event_name` with a string (GitHub compares strings without regard to case).
+fn eval_for_event(n: &arbitre_expr::ExprNode, event: &str) -> Reach {
+    use arbitre_expr::{CompareOpKind, ExprNode, LogicalOpKind};
+    let tri = |b: bool| if b { Reach::Yes } else { Reach::No };
+    let is_event_name = |n: &ExprNode| {
+        matches!(n, ExprNode::ObjectDeref { receiver, property }
+            if property == "event_name" && matches!(receiver.as_ref(), ExprNode::Variable { name, .. } if name == "github"))
+    };
+    match n {
+        ExprNode::Bool { value, .. } => tri(*value),
+        ExprNode::NotOp { operand, .. } => match eval_for_event(operand, event) {
+            Reach::Yes => Reach::No,
+            Reach::No => Reach::Yes,
+            Reach::Unknown => Reach::Unknown,
+        },
+        ExprNode::LogicalOp { kind, left, right } => {
+            let (l, r) = (eval_for_event(left, event), eval_for_event(right, event));
+            match kind {
+                LogicalOpKind::And if l == Reach::No || r == Reach::No => Reach::No,
+                LogicalOpKind::And if l == Reach::Yes && r == Reach::Yes => Reach::Yes,
+                LogicalOpKind::Or if l == Reach::Yes || r == Reach::Yes => Reach::Yes,
+                LogicalOpKind::Or if l == Reach::No && r == Reach::No => Reach::No,
+                _ => Reach::Unknown,
+            }
+        }
+        ExprNode::CompareOp { kind, left, right } if kind.is_equality_op() => {
+            let lit = match (left.as_ref(), right.as_ref()) {
+                (l, ExprNode::String { value, .. }) if is_event_name(l) => value,
+                (ExprNode::String { value, .. }, r) if is_event_name(r) => value,
+                _ => return Reach::Unknown,
+            };
+            tri(go_equal_fold(lit, event) == (*kind == CompareOpKind::Eq))
+        }
+        _ => Reach::Unknown,
+    }
+}
+
+/// The jobs of the paths that report the check for sure which GitHub skips for an event by their `if:`, so that the
+/// check does not run its steps although it is required for the event. A skipped job counts as passing for branch
+/// protection. Only an event the workflow is subscribed to counts (the other is `unreachable-required-check`), and
+/// only when no other path reports the check.
+pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, declared: &str) -> Vec<CheckProblem> {
+    let res = resolve_check(ws, &rc.name);
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let branches: Vec<String> = if rc.branches.is_empty() { vec![String::new()] } else { rc.branches.clone() };
+    for event in events_of(rc) {
+        let activities: &[&'static str] = if event == "pull_request" || event == "pull_request_target" {
+            &["opened", "synchronize", "reopened"]
+        } else {
+            &[""]
+        };
+        // The jobs of the workflows subscribed to the event, with the position of the `if:` that skips them, if any
+        let mut subscribed: Vec<(&CheckSource<'_>, Option<(&CheckJob<'_>, Pos)>)> = Vec::new();
+        for s in &res.sources {
+            if event_hook(s.w, &event).is_none() {
+                continue;
+            }
+            // An expanding caller that never runs for the event means the expanded name is not reported by this source
+            let caller_skipped = s.chain.iter().filter(|cj| cj.expands).any(|cj| {
+                cj.job
+                    .if_
+                    .as_ref()
+                    .and_then(parse_whole_expr)
+                    .is_some_and(|(node, _, _)| eval_for_event(&node, &event) == Reach::No)
+            });
+            if caller_skipped {
+                continue;
+            }
+            let skip = s.chain.iter().filter(|cj| !cj.expands).find_map(|cj| {
+                let c = cj.job.if_.as_ref()?;
+                let (node, _, _) = parse_whole_expr(c)?;
+                (eval_for_event(&node, &event) == Reach::No).then_some((cj, c.pos))
+            });
+            subscribed.push((s, skip));
+        }
+        for branch in &branches {
+            // Each activity that GitHub sends is a change of its own: a job that runs for another one is no coverage
+            for &activity in activities {
+                let sc = CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
+                let start_of = |root: &str, w: &Workflow| starts(root, w, &sc).0;
+                // A job that runs reports the check for the change when its workflow starts for it; a job that may
+                // report the name counts as one that runs
+                let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && start_of(s.root, s.w) != Reach::No)
+                    || res.maybe.iter().any(|m| start_of(m.root, m.w) != Reach::No);
+                if runs {
+                    continue;
+                }
+                for (s, skip) in &subscribed {
+                    let Some((cj, pos)) = skip else { continue };
+                    // Blame a job only for a change its workflow starts for: removing its condition fixes nothing else
+                    if start_of(s.root, s.w) == Reach::No {
+                        continue;
+                    }
+                    if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {
+                        out.push(CheckProblem {
+                            file: cj.file.to_string(),
+                            pos: *pos,
+                            msg: format!(
+                                "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
+                                go_quote(&rc.name),
+                                go_quote(&event)
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `matchesEveryPath`: an entry of `paths` matches every file.
 fn matches_every_path(pat: &str) -> bool {
     pat == "**" || pat == "**/*" || pat == "**/**"

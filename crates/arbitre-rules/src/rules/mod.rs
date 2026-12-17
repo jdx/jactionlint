@@ -95,6 +95,7 @@ pub mod self_repository;
 pub mod shell_name;
 pub mod shell_syntax;
 pub mod shellcheck;
+pub mod skipped_required_check;
 pub mod stale_action_refs;
 pub mod superfluous_actions;
 pub mod taint;
