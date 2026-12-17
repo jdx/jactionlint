@@ -87,6 +87,8 @@ jobs:
 
 /// File names that are not UTF-8 (legal on Unix) go through an upload and a download with their bytes, as in v2,
 /// and two such names with the same text stay two files.
+// Linux only: APFS on macOS refuses a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn artifact_names_that_are_not_utf8() {
     let wf = r#"on: push

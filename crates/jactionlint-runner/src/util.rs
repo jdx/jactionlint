@@ -788,7 +788,8 @@ mod tests {
 
     /// A directory that cannot be read to its end is an error, not a shorter listing: here the descriptor of the
     /// stream is made a regular file before the first read, so `readdir` fails (ENOTDIR on Linux).
-    #[cfg(unix)]
+    // Linux only: on macOS the stream keeps reading the directory after the dup2, so readdir does not fail.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_read_error_is_not_the_end_of_the_directory() {
         use std::os::fd::AsRawFd;

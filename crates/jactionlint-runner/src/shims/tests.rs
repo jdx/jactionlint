@@ -376,7 +376,8 @@ fn upload_does_not_follow_a_link_planted_after_the_check() {
 /// A file name that is not UTF-8 is legal on Unix. An upload keeps its bytes, whether a directory, a wildcard or `**`
 /// matches it, and does not take it for another name with the same text; a download writes it back with the same
 /// bytes. v2 does the same, its strings being bytes.
-#[cfg(unix)]
+// Linux only: APFS on macOS refuses a name that is not UTF-8 (EILSEQ).
+#[cfg(target_os = "linux")]
 #[test]
 fn names_that_are_not_utf8_round_trip() {
     use std::ffi::{OsStr, OsString};
