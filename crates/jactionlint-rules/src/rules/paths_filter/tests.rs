@@ -269,3 +269,25 @@ fn opaque_submodule_paths_use_slashes() {
     assert_eq!(opaque_submodules(dir.to_str().unwrap(), &seen), ["vendor/lib"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn git_listing_has_a_deadline() {
+    // A git that does not answer is one that cannot say: v2 gives it 30 seconds, then walks the tree
+    let dir = temp_dir();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git").arg("-C").arg(&dir).args(args).status().is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "."]);
+    write_files(&dir, &[("a.txt", "a")]);
+    git(&["add", "a.txt"]);
+    // git ls-files asks the fsmonitor hook which files changed, and this one does not answer
+    git(&["config", "core.fsmonitor", "sleep 20; false"]);
+    let start = Instant::now();
+    let listing = git_listed_paths_until(dir.to_str().unwrap(), 100, start + Duration::from_millis(500));
+    let elapsed = start.elapsed();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(matches!(listing, GitListing::Unavailable), "the listing is not unavailable");
+    assert!(elapsed < Duration::from_secs(10), "returned at the deadline: {elapsed:?}");
+}

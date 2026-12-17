@@ -143,7 +143,6 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
     as a valid name but computed in UTC; past the last transition of a zone file, a daylight-saving rule (the
     `TZ`-style string at the end of the file) is not evaluated and the last offset is used; `TZ=` with no space
     after the name, on which v2 panics, takes the rest of the spec as the name.
-  - unmatched-paths-filter runs `git ls-files` without the 30 second timeout of v2, as `git_read_command` does.
   - glob reports the first NUL character of a pattern, "error while scanning glob pattern", and not the others. v2
     reports each one, with the whole pattern quoted in every message: 10,000 escaped NULs (`"\0"`, 20 KB of YAML)
     made 400 MB of messages.

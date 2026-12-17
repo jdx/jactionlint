@@ -17,7 +17,7 @@ use jactionlint_config::gopath;
 use jactionlint_config::goregex::{GoRegexp, quote_meta};
 use jactionlint_core::gofmt::{go_quote, go_to_lower};
 use jactionlint_workflow::ast::{Event, Workflow, go_space};
-use jactionlint_workflow::git::git_read_command;
+use jactionlint_workflow::git::{git_read_command, output_until};
 use jactionlint_workflow::graph::REPOSITORY_MARKERS;
 
 use crate::pass::{Pass, VisitResult};
@@ -278,13 +278,23 @@ enum GitListing {
     Unusable,
 }
 
+/// The time `git ls-files` has to list the files of a repository, as in v2. A git that does not answer by then (a
+/// stuck fsmonitor hook, a slow file system) is one that cannot say, and the tree is walked instead.
+const GIT_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// `gitListedPaths`: the files that git knows in the working tree of the root: the tracked ones, and the untracked
 /// ones that are not ignored. A submodule is one path, its gitlink.
 fn git_listed_paths(root: &str, max: usize) -> GitListing {
+    git_listed_paths_until(root, max, Instant::now() + GIT_LIST_TIMEOUT)
+}
+
+/// [`git_listed_paths`] with git killed at the deadline.
+fn git_listed_paths_until(root: &str, max: usize, deadline: Instant) -> GitListing {
     if std::fs::metadata(gopath::join(&[root, ".git"])).is_err() {
         return GitListing::Unavailable;
     }
-    let out = match git_read_command(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).output() {
+    let mut cmd = git_read_command(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+    let out = match output_until(&mut cmd, deadline) {
         Ok(o) if o.status.success() => o.stdout,
         _ => return GitListing::Unavailable,
     };
