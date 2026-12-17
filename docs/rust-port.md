@@ -370,6 +370,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `x.match(/^...$/)`) holds back only the calls after it, and only when the script uses its result: a test that is
   a statement of its own does not count. v2 took any such test anywhere in the script, so a check after the call,
   or one whose result was thrown away, hid the call.
+- **Variables of the environment in pwsh and cmd.** For `github-env`, a line of `pwsh`, `powershell` or `cmd` that
+  writes `$env:NAME`, `${env:NAME}` or `%NAME%` to `$GITHUB_ENV` or `$GITHUB_PATH` is judged by the `env:` value of
+  the variable, so one that holds an outsider's input (`${{ github.event.comment.body }}`) is reported whatever the
+  trigger, as for bash. A variable the script sets or checks with a pattern, or one in single quotes or escaped,
+  stays a value that is not a literal. v2 took every variable of these shells for a value that is not a literal,
+  which only `pull_request_target` and `workflow_run` report.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and

@@ -781,3 +781,42 @@ fn github_env_minted_token() {
     let src = "on:\n  workflow_run:\n    workflows: [CI]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n      - run: echo \"GH_TOKEN=${{ steps.app.outputs.token }}\" >> \"$GITHUB_ENV\"\n      - id: other\n        run: echo \"x=1\" >> \"$GITHUB_OUTPUT\"\n      - run: echo \"X=${{ steps.other.outputs.x }}\" >> \"$GITHUB_ENV\"\n";
     assert_eq!(count_github_env(src), 1, "only the output of the step that is not a token");
 }
+
+/// A line of pwsh or cmd that writes a variable of the environment holding an outsider's input is reported whatever
+/// the trigger, like a script of bash. A variable that the script sets or checks, or a reference that is not
+/// expanded, stays unknown, which only pull_request_target and workflow_run report.
+#[test]
+fn github_env_windows_env_vars() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: windows-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n          REPO: ${{ github.repository }}\n";
+    let tests: &[(&str, &str, &str, usize)] = &[
+        ("pwsh redirection", "pwsh", "\"X=$env:BODY\" >> $env:GITHUB_ENV", 1),
+        ("pwsh braces", "pwsh", "Add-Content -Path $env:GITHUB_ENV -Value \"X=${env:BODY}\"", 1),
+        ("the default shell", "", "\"X=$env:BODY\" | Out-File -FilePath $env:GITHUB_ENV -Append", 1),
+        ("cmd", "cmd", "echo X=%BODY%>>%GITHUB_ENV%", 1),
+        ("pwsh path", "pwsh", "\"$env:BODY\" >> $env:GITHUB_PATH", 1),
+        ("pwsh trusted value", "pwsh", "\"X=$env:REPO\" >> $env:GITHUB_ENV", 0),
+        ("pwsh single quotes", "pwsh", "'X=$env:BODY' >> $env:GITHUB_ENV", 0),
+        ("pwsh escaped", "pwsh", "\"X=`$env:BODY\" >> $env:GITHUB_ENV", 0),
+        ("pwsh set before", "pwsh", "$env:BODY = 'x'\n\"X=$env:BODY\" >> $env:GITHUB_ENV", 0),
+        (
+            "pwsh checked before",
+            "pwsh",
+            "if ($env:BODY -notmatch '^[a-z]+$') { exit 1 }\n\"X=$env:BODY\" >> $env:GITHUB_ENV",
+            0,
+        ),
+        ("pwsh compared", "pwsh", "if ($env:BODY -eq 'yes') { \"X=1\" >> $env:GITHUB_ENV }", 0),
+        ("cmd escaped percent", "cmd", "echo X=%%BODY%%>>%GITHUB_ENV%", 0),
+        ("cmd set before", "cmd", "set BODY=x\necho X=%BODY%>>%GITHUB_ENV%", 0),
+        ("cmd compared", "cmd", "if \"%BODY%\"==\"yes\" echo X=1>>%GITHUB_ENV%", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, shell, script, want) in tests {
+        let shell = if shell.is_empty() { String::new() } else { format!("        shell: {shell}\n") };
+        let src = format!("{HEAD}{shell}        run: |\n{}", indent(script));
+        let got = count_github_env(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

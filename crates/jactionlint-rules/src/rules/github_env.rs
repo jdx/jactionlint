@@ -139,7 +139,7 @@ fn check_lines(base: &mut RuleBase, f: &mut Flow<'_>, run: &ExecRun) {
         }
         let (m0, g) = (m.get(0).unwrap(), m.get(1).unwrap());
         let dest = format!("$GITHUB_{}", g.as_str().to_ascii_uppercase());
-        let d = judge_line(f, &format!("{}{}", &line[..m0.start()], &line[m0.end()..]));
+        let d = judge_line(f, &shell, &r.value, &format!("{}{}", &line[..m0.start()], &line[m0.end()..]));
         let mut start = origin.map(i + 1, m0.start() + 1);
         let mut end = origin.map(i + 1, m0.end() + 1);
         if let Some((l, c)) = r.value_at(off + m0.start()) {
@@ -153,17 +153,115 @@ fn check_lines(base: &mut RuleBase, f: &mut Flow<'_>, run: &ExecRun) {
 }
 
 /// `judgeLine`: judges what a line of pwsh or cmd writes: the line is a literal when it has no variable, no
-/// subexpression and no expression apart from the file it writes to.
-fn judge_line(f: &mut Flow<'_>, rest: &str) -> Data {
+/// subexpression and no expression apart from the file it writes to. A variable of the environment (`$env:NAME`,
+/// `%NAME%`) whose value in the workflow is an outsider's input makes the line untrusted, unless the script sets or
+/// checks the variable; any other variable leaves it unknown.
+fn judge_line(f: &mut Flow<'_>, shell: &str, script: &str, rest: &str) -> Data {
     let mut d = f.judge_expr_list(&exprs_in(rest), 0);
     if d.is_untrusted() {
         return d;
+    }
+    let refs = if shell == "cmd" { cmd_env_refs(rest) } else { pwsh_env_refs(rest) };
+    for name in refs {
+        if !env_var_changed(shell, script, &name) {
+            let ed = f.judge_initial(&name, 0);
+            if ed.is_untrusted() {
+                return ed;
+            }
+        }
     }
     let stripped = RE_EXPRESSION_SPAN.replace_all(rest, "");
     if stripped.contains(['$', '%', '`', '(']) {
         d = d.worse(Data::of(DataKind::Unknown));
     }
     d
+}
+
+/// A comparison right after a variable: the line tests the value and does not write it.
+static RE_PWSH_COMPARISON: GoRe = GoRe::new(|| {
+    go_regex(r"(?i)^\s*-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin)\b")
+});
+
+/// The names of the variables of the environment that a line of pwsh expands: `$env:NAME` or `${env:NAME}` outside
+/// single quotes and not escaped with a backtick, and not compared with something.
+fn pwsh_env_refs(line: &str) -> Vec<String> {
+    let b = line.as_bytes();
+    let (mut single, mut double) = (false, false);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b'`' if !single => i += 1,
+            b'$' if !single => {
+                let braced = b.get(i + 1) == Some(&b'{');
+                let at = i + 1 + braced as usize;
+                if line.get(at..at + 4).is_some_and(|p| p.eq_ignore_ascii_case("env:")) {
+                    let start = at + 4;
+                    let mut end = start;
+                    while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                        end += 1;
+                    }
+                    let closed = !braced || b.get(end) == Some(&b'}');
+                    let after = end + braced as usize;
+                    if end > start && closed && !RE_PWSH_COMPARISON.is_match(&line[after..]) {
+                        out.push(line[start..end].to_string());
+                    }
+                    i = after;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The names of the variables that a line of cmd expands with `%NAME%`, not compared with something (`==`). `%%` is a
+/// percent sign in a batch file.
+fn cmd_env_refs(line: &str) -> Vec<String> {
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        if b.get(i + 1) == Some(&b'%') {
+            i += 2;
+            continue;
+        }
+        let start = i + 1;
+        let mut end = start;
+        while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+            end += 1;
+        }
+        if end > start && b.get(end) == Some(&b'%') {
+            if !line[end + 1..].trim_start_matches('"').trim_start().starts_with("==") {
+                out.push(line[start..end].to_string());
+            }
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The script sets the variable of the environment, or checks it with a pattern, so the value it writes may not be
+/// the one of the workflow.
+fn env_var_changed(shell: &str, script: &str, name: &str) -> bool {
+    let re = if shell == "cmd" {
+        format!(r#"(?i)\bset\s+(?:/[ap]\s+)?"?{name}\s*=|%{name}%.*\bfindstr\b|\bfindstr\b.*%{name}%"#)
+    } else {
+        format!(
+            r"(?i)\$\{{?env:{name}\}}?\s*[-+*/]?=|\b(?:set|new|remove|clear)-item\b.*\benv:{name}\b|env:{name}\b.*(?:match|replace)|(?:match|replace).*env:{name}\b"
+        )
+    };
+    go_regex(&re).is_match(script)
 }
 
 impl Pass for RuleGitHubEnv {
