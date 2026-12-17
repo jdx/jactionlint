@@ -7,7 +7,7 @@
         "driver": {
           "name": "GitHub Actions lint",
           "version": "(devel)",
-          "informationUri": "https://github.com/jdx/jactionlint",
+          "informationUri": "https://github.com/jdx/arbitre",
           "rules": [
             {
               "id": "action",
@@ -17,12 +17,12 @@
               },
               "properties": {
                 "description": "Checks for popular actions released on GitHub, local actions, and action calls at \"uses:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for popular actions released on GitHub, local actions, and action calls at \"uses:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "action-input-dependencies",
@@ -32,12 +32,12 @@
               },
               "properties": {
                 "description": "Checks inputs of well-known actions which only work together",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks inputs of well-known actions which only work together"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "artipacked",
@@ -47,12 +47,12 @@
               },
               "properties": {
                 "description": "Checks that actions/checkout does not persist the GITHUB_TOKEN credential in the git config",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that actions/checkout does not persist the GITHUB_TOKEN credential in the git config"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "bot-conditions",
@@ -62,12 +62,12 @@
               },
               "properties": {
                 "description": "Checks for conditions which trust a bot account by github.actor",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for conditions which trust a bot account by github.actor"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "cache-poisoning",
@@ -77,12 +77,12 @@
               },
               "properties": {
                 "description": "Checks for caches restored in release workflows and caches written by privileged triggers",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for caches restored in release workflows and caches written by privileged triggers"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "concurrency-cancels-prs",
@@ -92,12 +92,12 @@
               },
               "properties": {
                 "description": "Checks that a concurrency group which cancels runs has a value that differs between pull requests",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that a concurrency group which cancels runs has a value that differs between pull requests"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "concurrency-cancels-release",
@@ -107,12 +107,12 @@
               },
               "properties": {
                 "description": "Checks that cancel-in-progress does not cancel a release or a deployment which is running",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that cancel-in-progress does not cancel a release or a deployment which is running"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "concurrency-deadlock",
@@ -122,12 +122,12 @@
               },
               "properties": {
                 "description": "Checks for a concurrency group which a workflow and the reusable workflow it calls share",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for a concurrency group which a workflow and the reusable workflow it calls share"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "continue-on-error",
@@ -137,12 +137,12 @@
               },
               "properties": {
                 "description": "Checks for jobs whose failure does not fail the workflow",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for jobs whose failure does not fail the workflow"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "credentials",
@@ -152,12 +152,12 @@
               },
               "properties": {
                 "description": "Checks for credentials in \"services:\" configuration",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for credentials in \"services:\" configuration"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "deprecated-commands",
@@ -167,12 +167,12 @@
               },
               "properties": {
                 "description": "Checks for deprecated \"set-output\", \"save-state\", \"set-env\", and \"add-path\" commands at \"run:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for deprecated \"set-output\", \"save-state\", \"set-env\", and \"add-path\" commands at \"run:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "deprecated-node-runtime",
@@ -182,12 +182,12 @@
               },
               "properties": {
                 "description": "Checks for Node.js runtimes which GitHub Actions removed: runs.using of an action, the popular actions at majors that declare one and the variables that chose the runtime",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for Node.js runtimes which GitHub Actions removed: runs.using of an action, the popular actions at majors that declare one and the variables that chose the runtime"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "duplicate-triggers",
@@ -197,12 +197,12 @@
               },
               "properties": {
                 "description": "Checks that push and pull_request do not both run the workflow for the same commit",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that push and pull_request do not both run the workflow for the same commit"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "env-var",
@@ -212,12 +212,12 @@
               },
               "properties": {
                 "description": "Checks for environment variables configuration at \"env:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for environment variables configuration at \"env:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "environment-file-redirect",
@@ -227,12 +227,12 @@
               },
               "properties": {
                 "description": "Checks for writes to GITHUB_OUTPUT and the other environment files that lose the data at \"run:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for writes to GITHUB_OUTPUT and the other environment files that lose the data at \"run:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "event-name-never-received",
@@ -242,12 +242,12 @@
               },
               "properties": {
                 "description": "Checks for \"github.event_name\" compared with an event that the workflow never receives",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for \"github.event_name\" compared with an event that the workflow never receives"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "events",
@@ -257,12 +257,12 @@
               },
               "properties": {
                 "description": "Checks for workflow trigger events at \"on:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for workflow trigger events at \"on:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "excessive-permissions",
@@ -272,12 +272,12 @@
               },
               "properties": {
                 "description": "Checks for write permissions of the GITHUB_TOKEN which are broader than needed: \"write-all\" and write scopes at the workflow level",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for write permissions of the GITHUB_TOKEN which are broader than needed: \"write-all\" and write scopes at the workflow level"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "expression",
@@ -287,12 +287,12 @@
               },
               "properties": {
                 "description": "Syntax and semantics checks for expressions embedded with ${{ }} syntax",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Syntax and semantics checks for expressions embedded with ${{ }} syntax"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "fail-fast-action-inputs",
@@ -302,12 +302,12 @@
               },
               "properties": {
                 "description": "Checks that actions which pass by default when nothing was produced or found are told to fail",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that actions which pass by default when nothing was produced or found are told to fail"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "gate-job-skipped-on-failure",
@@ -317,12 +317,12 @@
               },
               "properties": {
                 "description": "Checks that a job which reads the result of the jobs it needs runs when they fail",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that a job which reads the result of the jobs it needs runs when they fail"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "gh-without-token",
@@ -332,12 +332,12 @@
               },
               "properties": {
                 "description": "Checks for the gh command at \"run:\" without GH_TOKEN or GITHUB_TOKEN",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for the gh command at \"run:\" without GH_TOKEN or GITHUB_TOKEN"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "github-app",
@@ -347,12 +347,12 @@
               },
               "properties": {
                 "description": "Checks the use of actions/create-github-app-token for tokens which live longer or can do more than needed",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks the use of actions/create-github-app-token for tokens which live longer or can do more than needed"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "github-script-syntax",
@@ -362,12 +362,12 @@
               },
               "properties": {
                 "description": "Checks the JavaScript of the script of actions/github-script for syntax errors with node --check",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks the JavaScript of the script of actions/github-script for syntax errors with node --check"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "glob",
@@ -377,12 +377,12 @@
               },
               "properties": {
                 "description": "Checks for glob syntax used in branch names, tags, and paths",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for glob syntax used in branch names, tags, and paths"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "id",
@@ -392,12 +392,12 @@
               },
               "properties": {
                 "description": "Checks for duplication and naming convention of job/step IDs",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for duplication and naming convention of job/step IDs"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "if-cond",
@@ -407,12 +407,12 @@
               },
               "properties": {
                 "description": "Checks for if: conditions which are always true/false",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for if: conditions which are always true/false"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "insufficient-permissions",
@@ -422,12 +422,12 @@
               },
               "properties": {
                 "description": "Checks that the explicit permissions of a job grant what its actions and commands need from the GITHUB_TOKEN",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that the explicit permissions of a job grant what its actions and commands need from the GITHUB_TOKEN"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "job-needs",
@@ -437,12 +437,12 @@
               },
               "properties": {
                 "description": "Checks for job IDs in \"needs:\". Undefined IDs and cyclic dependencies are checked",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for job IDs in \"needs:\". Undefined IDs and cyclic dependencies are checked"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "local-action-checkout",
@@ -452,12 +452,12 @@
               },
               "properties": {
                 "description": "Checks that a local action is not used before checking out the repository (opt-in)",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that a local action is not used before checking out the repository (opt-in)"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "macos-gnu-flags",
@@ -467,12 +467,12 @@
               },
               "properties": {
                 "description": "Checks for GNU-only options of commands at \"run:\" in jobs that run on macOS",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for GNU-only options of commands at \"run:\" in jobs that run on macOS"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "malformed-expression-delimiters",
@@ -482,12 +482,12 @@
               },
               "properties": {
                 "description": "Checks for expressions written with the wrong delimiters, like \"${ github.ref }\" or \"{{ github.sha }}\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for expressions written with the wrong delimiters, like \"${ github.ref }\" or \"{{ github.sha }}\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "matrix",
@@ -497,12 +497,12 @@
               },
               "properties": {
                 "description": "Checks for matrix combinations in \"matrix:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for matrix combinations in \"matrix:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "misfeature",
@@ -512,12 +512,12 @@
               },
               "properties": {
                 "description": "Checks for usages of GitHub Actions features which are considered misfeatures",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for usages of GitHub Actions features which are considered misfeatures"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "multiline-plain-run",
@@ -527,12 +527,12 @@
               },
               "properties": {
                 "description": "Checks for \"run:\" written over several lines without \"|\", which YAML folds into one line",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for \"run:\" written over several lines without \"|\", which YAML folds into one line"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "mutable-runner-label",
@@ -542,12 +542,12 @@
               },
               "properties": {
                 "description": "Checks for runner labels that GitHub moves to newer images",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for runner labels that GitHub moves to newer images"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "obfuscation",
@@ -557,12 +557,12 @@
               },
               "properties": {
                 "description": "Checks for obfuscated paths at \"uses:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for obfuscated paths at \"uses:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "parallel-steps",
@@ -572,12 +572,12 @@
               },
               "properties": {
                 "description": "Checks \"wait\"/\"cancel\" references to background steps and steps forbidden inside a \"parallel\" group",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks \"wait\"/\"cancel\" references to background steps and steps forbidden inside a \"parallel\" group"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "permissions",
@@ -587,12 +587,12 @@
               },
               "properties": {
                 "description": "Checks for permissions configuration in \"permissions:\". Permission names and permission scopes are checked",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for permissions configuration in \"permissions:\". Permission names and permission scopes are checked"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "pipeline-without-pipefail",
@@ -602,12 +602,12 @@
               },
               "properties": {
                 "description": "Checks that failures of commands in pipelines in \"run:\" are not hidden by a shell without pipefail",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that failures of commands in pipelines in \"run:\" are not hidden by a shell without pipefail"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "require-permissions",
@@ -617,12 +617,12 @@
               },
               "properties": {
                 "description": "Checks that \"permissions:\" is explicitly set at workflow-level or job-level. This rule is opt-in and enabled by \"require-permissions\" in the config",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that \"permissions:\" is explicitly set at workflow-level or job-level. This rule is opt-in and enabled by \"require-permissions\" in the config"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "run-policy",
@@ -632,12 +632,12 @@
               },
               "properties": {
                 "description": "Checks opt-in policies for scripts in \"run:\" (\"require-shell\" and \"max-run-lines\" in the config)",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks opt-in policies for scripts in \"run:\" (\"require-shell\" and \"max-run-lines\" in the config)"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "runner-label",
@@ -647,12 +647,12 @@
               },
               "properties": {
                 "description": "Checks for GitHub-hosted and preset self-hosted runner labels in \"runs-on:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for GitHub-hosted and preset self-hosted runner labels in \"runs-on:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "self-repository",
@@ -662,12 +662,12 @@
               },
               "properties": {
                 "description": "Checks that actions and reusable workflows of the same repository are referenced as \"$/path\" instead of \"./path\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that actions and reusable workflows of the same repository are referenced as \"$/path\" instead of \"./path\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "shell-name",
@@ -677,12 +677,12 @@
               },
               "properties": {
                 "description": "Checks for shell names used for scripts in \"run:\"",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for shell names used for scripts in \"run:\""
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "syntax-check",
@@ -692,12 +692,12 @@
               },
               "properties": {
                 "description": "Checks for GitHub Actions workflow syntax",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for GitHub Actions workflow syntax"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "timeout-check",
@@ -707,12 +707,12 @@
               },
               "properties": {
                 "description": "Checks that timeout-minutes is set at jobs and does not exceed the configured maximum (opt-in by config)",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that timeout-minutes is set at jobs and does not exceed the configured maximum (opt-in by config)"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "ubuntu-slim-limits",
@@ -722,12 +722,12 @@
               },
               "properties": {
                 "description": "Checks for jobs on ubuntu-slim runners that use what the single-CPU runner does not support",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for jobs on ubuntu-slim runners that use what the single-CPU runner does not support"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "undocumented-permissions",
@@ -737,12 +737,12 @@
               },
               "properties": {
                 "description": "Checks that a permission scope above \"read\" has a comment explaining why it is needed",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that a permission scope above \"read\" has a comment explaining why it is needed"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "unpinned-images",
@@ -752,12 +752,12 @@
               },
               "properties": {
                 "description": "Checks that the container images of \"container:\" and \"services:\" are pinned by a digest",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that the container images of \"container:\" and \"services:\" are pinned by a digest"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "untrusted-artifact",
@@ -767,12 +767,12 @@
               },
               "properties": {
                 "description": "Checks that artifacts of the triggering run are validated before they are used",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that artifacts of the triggering run are validated before they are used"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "untrusted-checkout",
@@ -782,12 +782,12 @@
               },
               "properties": {
                 "description": "Checks that privileged workflows do not run the code of a pull request",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that privileged workflows do not run the code of a pull request"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "unused-job-output",
@@ -797,12 +797,12 @@
               },
               "properties": {
                 "description": "Checks that every output of a job is read by another job or by a workflow_call output",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that every output of a job is read by another job or by a workflow_call output"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "unused-needs",
@@ -812,12 +812,12 @@
               },
               "properties": {
                 "description": "Checks for needs entries that are neither read nor needed for the order of jobs",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for needs entries that are neither read nor needed for the order of jobs"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "unused-workflow-input",
@@ -827,12 +827,12 @@
               },
               "properties": {
                 "description": "Checks that every input of workflow_dispatch and workflow_call is used",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that every input of workflow_dispatch and workflow_call is used"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "unused-workflow-secret",
@@ -842,12 +842,12 @@
               },
               "properties": {
                 "description": "Checks that every secret of workflow_call is used",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks that every secret of workflow_call is used"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "workflow-call",
@@ -857,12 +857,12 @@
               },
               "properties": {
                 "description": "Checks for reusable workflow calls. Inputs and outputs of called reusable workflow are checked",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks for reusable workflow calls. Inputs and outputs of called reusable workflow are checked"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             },
             {
               "id": "workflow-run",
@@ -872,12 +872,12 @@
               },
               "properties": {
                 "description": "Checks workflow names at \"workflows:\" of \"workflow_run\" event exist in the repository",
-                "queryURI": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+                "queryURI": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
               },
               "fullDescription": {
                 "text": "Checks workflow names at \"workflows:\" of \"workflow_run\" event exist in the repository"
               },
-              "helpUri": "https://github.com/jdx/jactionlint/blob/main/docs/checks.md"
+              "helpUri": "https://github.com/jdx/arbitre/blob/main/docs/checks.md"
             }
           ]
         }

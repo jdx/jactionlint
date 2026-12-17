@@ -1,13 +1,13 @@
 # Configuration
 
-Choose a profile, set rule levels and options, describe your runners and accept findings in `.github/jactionlint.yaml`. This page shows where jactionlint reads the config file and what every key does. jactionlint works without one.
+Choose a profile, set rule levels and options, describe your runners and accept findings in `.github/arbitre.yaml`. This page shows where arbitre reads the config file and what every key does. arbitre works without one.
 
 ## Configuration file
 
-A config file is a YAML file at `.github/jactionlint.yaml`. Every key is optional, an empty file is valid and an unknown key is rejected. This example chooses a profile, changes the level and an option of some rules, declares runner labels and variables, silences a rule in some files and accepts one finding:
+A config file is a YAML file at `.github/arbitre.yaml`. Every key is optional, an empty file is valid and an unknown key is rejected. This example chooses a profile, changes the level and an option of some rules, declares runner labels and variables, silences a rule in some files and accepts one finding:
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-config.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
 profile: default
 
 rules:
@@ -45,41 +45,43 @@ The first line is a comment that gives editors the [JSON Schema](#json-schema) o
 | Describe your runners, variables and secrets, or a Forgejo or Gitea platform | `self-hosted-runner`, `config-variables`, `config-secrets`, `platform` | [Key reference](#key-reference) |
 | Turn on the checks that query the GitHub API | `online`, `online-options` | [Online options](#online-options) |
 | Accept the current findings and fix them step by step | `baseline` | [Baseline and fixes](#baseline-and-fixes) |
-| Share settings between repositories | `extends`, or a user-global file | [Extending config files](#extending-config-files), [Where jactionlint reads the config file](#where-jactionlint-reads-the-config-file) |
+| Share settings between repositories | `extends`, or a user-global file | [Extending config files](#extending-config-files), [Where arbitre reads the config file](#where-arbitre-reads-the-config-file) |
 | Replace old keys | `--migrate-config` | [Deprecated keys](#deprecated-keys) |
 
 ### Generate the initial configuration
 
-`jactionlint --init-config` writes `.github/jactionlint.yaml` in the repository that holds the current directory and prints the path of the new file:
+`arbitre --init-config` writes `.github/arbitre.yaml` in the repository that holds the current directory and prints the path of the new file:
 
 ```sh
-jactionlint --init-config
+arbitre --init-config
 ```
 
-The file starts with the schema comment, explains the main keys in comments and sets nothing except empty `self-hosted-runner.labels`, `config-variables: null`, `config-secrets: null` and empty `paths` and `rules`. The command does not overwrite a file: when a config file under any name of the [repository config file](#where-jactionlint-reads-the-config-file) exists in `.github`, it prints `config file already exists at "<path>"` and exits with status 3.
+The file starts with the schema comment, explains the main keys in comments and sets nothing except empty `self-hosted-runner.labels`, `config-variables: null`, `config-secrets: null` and empty `paths` and `rules`. The command does not overwrite a file: when a config file under any name of the [repository config file](#where-arbitre-reads-the-config-file) exists in `.github`, it prints `config file already exists at "<path>"` and exits with status 3.
 
-The command needs a [project](#where-jactionlint-reads-the-config-file): a repository that has `.github/workflows`, `.github/actions` or an `action.yml` at its root. It also needs a `.github` directory and does not create one, so a project whose only marker is a root `action.yml` needs `.github` first. Without a project or without `.github`, the command exits with status 3.
+The command needs a [project](#where-arbitre-reads-the-config-file): a repository that has `.github/workflows`, `.github/actions` or an `action.yml` at its root. It also needs a `.github` directory and does not create one, so a project whose only marker is a root `action.yml` needs `.github` first. Without a project or without `.github`, the command exits with status 3.
 
-To rewrite a file that uses [deprecated keys](#deprecated-keys), run `jactionlint --migrate-config`.
+To rewrite a file that uses [deprecated keys](#deprecated-keys), run `arbitre --migrate-config`.
 
 <a id="configuration-file-location-and-priority"></a>
-## Where jactionlint reads the config file
+## Where arbitre reads the config file
 
-jactionlint uses one config file per project and never merges these files. It uses the first of these that exists, even when that file is broken: a parse error, or a missing file in its `extends`, stops the run with exit status 3 and jactionlint does not try the next one:
+arbitre uses one config file per project and never merges these files. It uses the first of these that exists, even when that file is broken: a parse error, or a missing file in its `extends`, stops the run with exit status 3 and arbitre does not try the next one:
 
 1. The file of `--config-file` (`-c`). It replaces both files below, and its `extends` entries still apply.
-2. The repository config file: the first that exists of `.github/jactionlint.yaml`, `.github/jactionlint.yml`, `.github/actionlint.yaml` and `.github/actionlint.yml`.
-3. The user-global config file: the first that exists of `jactionlint/jactionlint.yaml`, `jactionlint/jactionlint.yml`, `actionlint/actionlint.yaml` and `actionlint/actionlint.yml` in your user config directory.
+2. The repository config file: the first that exists of `.github/arbitre.yaml`, `.github/arbitre.yml`, `.github/jactionlint.yaml`, `.github/jactionlint.yml`, `.github/actionlint.yaml` and `.github/actionlint.yml`.
+3. The user-global config file: the first that exists of `arbitre/arbitre.yaml`, `arbitre/arbitre.yml`, `jactionlint/jactionlint.yaml`, `jactionlint/jactionlint.yml`, `actionlint/actionlint.yaml` and `actionlint/actionlint.yml` in your user config directory.
 
-The user config directory is `$XDG_CONFIG_HOME` when that variable holds an absolute path. Otherwise it is `$HOME/.config`, on every platform (`%USERPROFILE%\.config` on Windows), so the usual user-global config file is `$HOME/.config/jactionlint/jactionlint.yaml`. A relative `$XDG_CONFIG_HOME` is ignored, as the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires.
+The user config directory is `$XDG_CONFIG_HOME` when that variable holds an absolute path. Otherwise it is `$HOME/.config`, on every platform (`%USERPROFILE%\.config` on Windows), so the usual user-global config file is `$HOME/.config/arbitre/arbitre.yaml`. A relative `$XDG_CONFIG_HOME` is ignored, as the [XDG Base Directory specification](https://specifications.freedesktop.org/basedir-spec/latest/) requires.
 
 The project of a linted file is the nearest parent directory that is a repository (it has `.git` or `.jj`) and has `.github/workflows`, `.github/actions` or an `action.yml` or `action.yaml` at its root. A monorepo has one config file at its root. A nested repository or submodule with its own workflows uses its own config file.
 
-The user-global file applies to a project that has no repository config file, and to input that jactionlint reads from stdin, which belongs to a project only when `--stdin-filename` names an existing file in it. Use the user-global file for personal or organization defaults that many repositories share, or for a CI base image that needs a config without a file in every checkout. A repository config file always wins over the user-global file. To build on a shared file instead of replacing it, list it in [`extends`](#extending-config-files).
+The user-global file applies to a project that has no repository config file, and to input that arbitre reads from stdin, which belongs to a project only when `--stdin-filename` names an existing file in it. Use the user-global file for personal or organization defaults that many repositories share, or for a CI base image that needs a config without a file in every checkout. A repository config file always wins over the user-global file. To build on a shared file instead of replacing it, list it in [`extends`](#extending-config-files).
 
 `--profile` applies on top of whichever file is used.
 
-The names `actionlint.yaml` and `actionlint.yml` are the ones that actionlint reads, so an existing actionlint config keeps working. A file with such a name that sets no `profile` runs under the `default` profile, which has more rules than actionlint, and jactionlint prints a `note:` line that says so. [A config file written for actionlint](./actionlint.md#a-config-file-written-for-actionlint) explains the differences.
+The names `jactionlint.yaml` and `jactionlint.yml` are the ones of arbitre before v3, when it was called jactionlint. They are deprecated and v4 will stop reading them: arbitre reads such a file when no `arbitre` file exists and prints a warning that asks to rename it, and when both exist it reads the `arbitre` file and warns that the old one is ignored. [jactionlint is now arbitre](./v3-migration.md#jactionlint-is-now-arbitre) lists the other new names.
+
+The names `actionlint.yaml` and `actionlint.yml` are the ones that actionlint reads, so an existing actionlint config keeps working. A file with such a name that sets no `profile` runs under the `default` profile, which has more rules than actionlint, and arbitre prints a `note:` line that says so. [A config file written for actionlint](./actionlint.md#a-config-file-written-for-actionlint) explains the differences.
 
 ## Profiles
 
@@ -87,7 +89,7 @@ A profile is a named set of [rules](./rules.md) that run together. `profile` sel
 
 | Profile | Enables |
 | --- | --- |
-| `correctness` | What actionlint checks (syntax, expressions, actions, `workflow_call`, permissions, credentials, events, globs, runner labels, shell names, IDs, `needs`, matrix, `if:`, shellcheck, pyflakes) and the bug detectors of jactionlint, such as `unsound-ternary`, `workflow-run-names`, `local-action-checkout`, `action-syntax` and `dependabot-syntax`. |
+| `correctness` | What actionlint checks (syntax, expressions, actions, `workflow_call`, permissions, credentials, events, globs, runner labels, shell names, IDs, `needs`, matrix, `if:`, shellcheck, pyflakes) and the bug detectors of arbitre, such as `unsound-ternary`, `workflow-run-names`, `local-action-checkout`, `action-syntax` and `dependabot-syntax`. |
 | `default` | `correctness` plus the security and policy rules that are worth failing a build on, for example for pinned actions and images, permissions, timeouts, concurrency, dangerous triggers, artifact and cache poisoning, unverified downloads and trusted publishing. |
 | `pedantic` | `default` plus the noisy and opinionated rules, such as `require-shell`, `max-run-lines`, `anonymous-definition`, `self-hosted-runner` and `unused-needs`, and the noisier findings of the rules that have the option `pedantic`. |
 
@@ -96,7 +98,7 @@ The `correctness` profile has almost no security or policy rules. These are the 
 - `template-injection` (untrusted input in scripts, in `container:` options and in the prompts of AI agent actions) and `hardcoded-container-credentials`, which actionlint checks too.
 - `expired-ignore` and `unused-baseline-entry`, which check your ignores and your baseline.
 
-The profile of each rule is in the Profile column of [the rules page](./rules.md), in `jactionlint --list-rules` and in `jactionlint --explain RULE`. [Choose a profile](./usage.md#choose-a-profile) covers the first run on a repository, and the [policy for jactionlint's features](https://github.com/jdx/jactionlint/blob/main/CONTRIBUTING.md#policy-for-jactionlints-features) says how a rule gets into a profile.
+The profile of each rule is in the Profile column of [the rules page](./rules.md), in `arbitre --list-rules` and in `arbitre --explain RULE`. [Choose a profile](./usage.md#choose-a-profile) covers the first run on a repository, and the [policy for arbitre's features](https://github.com/jdx/arbitre/blob/main/CONTRIBUTING.md#policy-for-arbitres-features) says how a rule gets into a profile.
 
 These cases sit outside the plain rule sets of the profiles:
 
@@ -104,7 +106,7 @@ These cases sit outside the plain rule sets of the profiles:
 - The online rules do not follow a profile either. They run at their own level when the [online checks](./online.md#online-checks) are on.
 - The option `pedantic` turns the noisier findings of a rule on or off. Unset, it is true under the `pedantic` profile and false otherwise, so `rules: {template-injection: {pedantic: true}}` reports the noisier findings of that rule under the `default` profile, and `pedantic: false` turns them off under the `pedantic` profile. [The rules page](./rules.md#rules) shows the option in the rules that have it.
 
-`profile: strict` and `profile: all` in a config file are read as `pedantic` with a deprecation warning, and `--migrate-config` rewrites them (see [Deprecated keys](#deprecated-keys)). The command-line option does not accept them: `jactionlint --profile strict` exits with status 2.
+`profile: strict` and `profile: all` in a config file are read as `pedantic` with a deprecation warning, and `--migrate-config` rewrites them (see [Deprecated keys](#deprecated-keys)). The command-line option does not accept them: `arbitre --profile strict` exits with status 2.
 
 <a id="rules"></a>
 ## Rule levels and options
@@ -113,8 +115,8 @@ These cases sit outside the plain rule sets of the profiles:
 
 | Value | Effect |
 | --- | --- |
-| `error` | jactionlint prints the finding and exits with status 1. |
-| `warn` | jactionlint prints the finding with a `warning:` prefix. The exit status does not change unless you pass `--strict-exit`. `warning` is accepted as a spelling of `warn`. |
+| `error` | arbitre prints the finding and exits with status 1. |
+| `warn` | arbitre prints the finding with a `warning:` prefix. The exit status does not change unless you pass `--strict-exit`. `warning` is accepted as a spelling of `warn`. |
 | `info` | The same as `warn`, with an `info:` prefix. |
 | `off` or `false` | The rule does not run. |
 | `true` | The rule runs at its default level. |
@@ -138,7 +140,7 @@ rules:
       my-org/*: any
 ```
 
-[The rules page](./rules.md#rules) lists the options of each rule with their types and defaults, and `jactionlint --explain RULE` prints them under `Options (in "rules")`. An option has one of these types:
+[The rules page](./rules.md#rules) lists the options of each rule with their types and defaults, and `arbitre --explain RULE` prints them under `Options (in "rules")`. An option has one of these types:
 
 - `int`: a non-negative integer.
 - `number`: a non-negative number. Decimals are accepted.
@@ -146,12 +148,12 @@ rules:
 - `strings`: a list of strings.
 - `string-map`: a mapping from strings to strings.
 
-jactionlint rejects an option that a rule does not have, and an unknown rule ID. The message suggests the closest valid name when there is one (see [When the config file is rejected](#when-the-config-file-is-rejected)).
+arbitre rejects an option that a rule does not have, and an unknown rule ID. The message suggests the closest valid name when there is one (see [When the config file is rejected](#when-the-config-file-is-rejected)).
 
 <a id="ignoring-errors-by-rule-id"></a>
 ## Ignore findings in some files
 
-`paths` maps a glob to the findings that jactionlint ignores in the files the glob matches. The glob is matched to the path relative to the repository root, with `/` as the separator, and it supports `**` and braces such as `*.{yml,yaml}` ([doublestar](https://github.com/bmatcuk/doublestar) syntax). The only key of an entry is `ignore`, a list of patterns:
+`paths` maps a glob to the findings that arbitre ignores in the files the glob matches. The glob is matched to the path relative to the repository root, with `/` as the separator, and it supports `**` and braces such as `*.{yml,yaml}` ([doublestar](https://github.com/bmatcuk/doublestar) syntax). The only key of an entry is `ignore`, a list of patterns:
 
 ```yaml
 paths:
@@ -161,7 +163,7 @@ paths:
       - 'shellcheck reported issue in this script: SC2086:.+'
 ```
 
-A pattern is a rule ID or a regular expression on the message of the finding: [Write a pattern](./ignore.md#write-a-pattern) describes the syntax, and [Ignore findings](./ignore.md#ignore-some-errors) helps you choose between `paths`, ignore comments and the other ways to ignore a finding. `--ignore` takes the same patterns for every file of one run. jactionlint rejects an invalid glob or regular expression, and `paths` cannot change the level of a rule for some files.
+A pattern is a rule ID or a regular expression on the message of the finding: [Write a pattern](./ignore.md#write-a-pattern) describes the syntax, and [Ignore findings](./ignore.md#ignore-some-errors) helps you choose between `paths`, ignore comments and the other ways to ignore a finding. `--ignore` takes the same patterns for every file of one run. arbitre rejects an invalid glob or regular expression, and `paths` cannot change the level of a rule for some files.
 
 ## Durable ignores
 
@@ -180,7 +182,7 @@ ignores:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `rule` | string or list of strings | Required. A [rule ID](./rules.md) or a list of them. jactionlint rejects an unknown ID. |
+| `rule` | string or list of strings | Required. A [rule ID](./rules.md) or a list of them. arbitre rejects an unknown ID. |
 | `file` | glob | Matches the path relative to the project root, and the path as printed. `**` crosses directories, and the separator is always `/`. |
 | `job` | string | The ID of the job (its key under `jobs`), without regard to case. Matches findings anywhere in the job, including its steps. |
 | `step` | string | The `id` or the `name` of the step, compared as written. Matches findings anywhere in the step. |
@@ -201,7 +203,7 @@ An entry needs at least one of `file`, `uses`, `job` and `step`. To turn a rule 
 
 ### Which job and step a finding belongs to
 
-jactionlint finds the job and the step whose YAML block contains the line of the finding, the same blocks that an [ignore comment](./ignore.md#ignore-some-errors) covers:
+arbitre finds the job and the step whose YAML block contains the line of the finding, the same blocks that an [ignore comment](./ignore.md#ignore-some-errors) covers:
 
 - A finding on the `uses:` line of a step belongs to that step and its job.
 - A finding on the `jobs.<id>` line or on the `runs-on` of a job belongs to the job and to no step.
@@ -240,17 +242,17 @@ Every top-level key of the config file is in this table with its type, its defau
 | `platform` | `github`, `forgejo` or `gitea` | `github` | none | The system that runs the workflows. See [Platform](#platform). |
 | `generated-files` | `report`, `skip-policy` or `skip` | `skip-policy` | none | What to do with files that a tool wrote. See [Generated files](#generated-files). |
 | `shellcheck` | mapping | none | `--shellcheck-rcfile`, for `rcfile` | How shellcheck runs. See [Options for shellcheck](#options-for-shellcheck). |
-| `online` | boolean | `false` | `--online`, `--no-online`, `JACTIONLINT_ONLINE` | Turns on the online checks. See [Online options](#online-options). |
+| `online` | boolean | `false` | `--online`, `--no-online`, `ARBITRE_ONLINE` | Turns on the online checks. See [Online options](#online-options). |
 | `online-options` | mapping | see the table | `--online=MODE` and the `--online-*` options | Tunes the online checks. See [Online options](#online-options). |
 | `baseline` | `auto`, a boolean or a path | none | `--baseline`, `--no-baseline` | Hides the findings recorded in a baseline file. See [Baseline and fixes](#baseline-and-fixes). |
 | `fix` | mapping | none | `--fix-rules`, for `rules` | Limits the fixes. See [Baseline and fixes](#baseline-and-fixes). |
-| `update` | mapping | none | `--min-age`, `--freeze`, `--include-tag`, `--exclude-tag` | Sets the defaults of `jactionlint update`. See [Update](#update). |
+| `update` | mapping | none | `--min-age`, `--freeze`, `--include-tag`, `--exclude-tag` | Sets the defaults of `arbitre update`. See [Update](#update). |
 
 [Command line](./cli.md#command-line-options) describes each option. When a setting has a command-line option, the option wins over the config file.
 
 ### Runners
 
-`self-hosted-runner` tells jactionlint which labels your runners have, so that `runs-on` does not report them as unknown.
+`self-hosted-runner` tells arbitre which labels your runners have, so that `runs-on` does not report them as unknown.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -260,7 +262,7 @@ Every top-level key of the config file is in this table with its type, its defau
 
 With `strict-labels: true`, the built-in labels are reported unless you list them too. These are the GitHub-hosted runner labels such as `ubuntu-latest` and the preset self-hosted labels such as `self-hosted`, `linux` and `x64`. Use it when every job must run on your own runners, or when your runners (for example the runner sets of Actions Runner Controller) do not carry the `self-hosted` label. The checks for conflicting labels still apply to listed built-in labels.
 
-The labels of a hosted-runner service are not GitHub labels, so without `providers` each of them would be an unknown label. When the key is unset, jactionlint accepts the labels of all providers in the table. A list accepts only the providers in it, and an empty list accepts none. Names are case-insensitive.
+The labels of a hosted-runner service are not GitHub labels, so without `providers` each of them would be an unknown label. When the key is unset, arbitre accepts the labels of all providers in the table. A list accepts only the providers in it, and an empty list accepts none. Names are case-insensitive.
 
 A service that is not in the table goes in `labels`. `providers` has no effect when `strict-labels` is true.
 
@@ -275,11 +277,11 @@ A service that is not in the table goes in `labels`. `providers` has no effect w
 
 ### Variables and secrets
 
-`config-variables` and `config-secrets` list the names that exist in your repository or organization, so that jactionlint can report a name that does not.
+`config-variables` and `config-secrets` list the names that exist in your repository or organization, so that arbitre can report a name that does not.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `config-variables` | list of strings, or `null` | `null` | With a list, jactionlint checks the `vars` context against it and reports a name that is not listed. An empty list allows no variable. `null`, or no key, turns the check off. See [GitHub's documentation of variables](https://docs.github.com/en/actions/learn-github-actions/variables). |
+| `config-variables` | list of strings, or `null` | `null` | With a list, arbitre checks the `vars` context against it and reports a name that is not listed. An empty list allows no variable. `null`, or no key, turns the check off. See [GitHub's documentation of variables](https://docs.github.com/en/actions/learn-github-actions/variables). |
 | `config-secrets` | list of strings, or `null` | `null` | The same for the `secrets` context. `GITHUB_TOKEN` is always allowed. The check applies only when the workflow does not declare its secrets itself (for example `secrets:` under `on.workflow_call`), because declared secrets are checked against their declaration. See [GitHub's documentation of secrets](https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions). |
 
 Both checks report the rule `undefined-property`, which also reports other undefined properties of contexts. To switch the two checks off, remove the keys or set them to `null`.
@@ -304,7 +306,7 @@ Local actions and Docker images never match. Only workflow files are checked. Th
 
 ### Required checks
 
-`required-checks` lists the checks that branch protection or a ruleset of the repository requires, and the changes they are required for. GitHub waits forever for a required check that no job reports, for example when a `paths` filter keeps the workflow from starting. The rule [`unreachable-required-check`](./checks.md#check-unreachable-required-check) reports such a check. It runs, in every profile, when the list is not empty. The list is local: jactionlint does not read the settings of the repository from GitHub, so keep it in step with them.
+`required-checks` lists the checks that branch protection or a ruleset of the repository requires, and the changes they are required for. GitHub waits forever for a required check that no job reports, for example when a `paths` filter keeps the workflow from starting. The rule [`unreachable-required-check`](./checks.md#check-unreachable-required-check) reports such a check. It runs, in every profile, when the list is not empty. The list is local: arbitre does not read the settings of the repository from GitHub, so keep it in step with them.
 
 ```yaml
 required-checks:
@@ -324,19 +326,19 @@ A name that no job reports is reported at its line in the config file. A filter 
 
 ### Permissions
 
-`assume-default-permissions` tells the check for reusable workflow calls which token permissions to assume for a caller that has no `permissions:` block at the workflow level and none on the calling job. The permissions of such a caller come from the repository setting (Settings, Actions, General, Workflow permissions), which jactionlint cannot read from a workflow file.
+`assume-default-permissions` tells the check for reusable workflow calls which token permissions to assume for a caller that has no `permissions:` block at the workflow level and none on the calling job. The permissions of such a caller come from the repository setting (Settings, Actions, General, Workflow permissions), which arbitre cannot read from a workflow file.
 
 | Value | Effect |
 | --- | --- |
-| unset | jactionlint gives the caller the benefit of the doubt and assumes the permissive default, like `permissive`. |
-| `restricted` | Assumes GitHub's restricted default token (`contents: read` and `packages: read`, every other scope `none`). jactionlint reports every other scope that the called workflow needs. |
+| unset | arbitre gives the caller the benefit of the doubt and assumes the permissive default, like `permissive`. |
+| `restricted` | Assumes GitHub's restricted default token (`contents: read` and `packages: read`, every other scope `none`). arbitre reports every other scope that the called workflow needs. |
 | `permissive` | Assumes the permissive default (write on every scope, `id-token` included, which GitHub grants to a called job when the repository default is permissive). |
 
 The key affects only callers that have no `permissions:` block anywhere. When a caller declares any block, even `permissions: {}`, the check runs against that block, because GitHub treats a scope that an explicit block omits as `none`. The rule is `workflow-call-permissions`; see [Reusable workflows](./checks.md#check-reusable-workflows).
 
 ### Platform
 
-`platform` names the system that runs the workflows: `github` (the default), `forgejo` or `gitea`. jactionlint treats `forgejo` and `gitea` alike. On both, a step can run an action from any host by the URL of its repository, as in `uses: https://code.forgejo.org/actions/checkout@v4` ([actionlint#698](https://github.com/rhysd/actionlint/issues/698)). On GitHub that is a malformed `uses:` and stays a finding, so the switch is off unless you set it. With `forgejo` or `gitea`, jactionlint treats such a value like this:
+`platform` names the system that runs the workflows: `github` (the default), `forgejo` or `gitea`. arbitre treats `forgejo` and `gitea` alike. On both, a step can run an action from any host by the URL of its repository, as in `uses: https://code.forgejo.org/actions/checkout@v4` ([actionlint#698](https://github.com/rhysd/actionlint/issues/698)). On GitHub that is a malformed `uses:` and stays a finding, so the switch is off unless you set it. With `forgejo` or `gitea`, arbitre treats such a value like this:
 
 - It checks the form `https://{host}/{owner}/{repo}[/{path}]@{ref}`. A value without a host, an owner, a repository or a ref is reported as `invalid-uses`.
 - It applies the pinning policy of [`unpinned-uses`](./rules.md#unpinned-uses) to `{owner}/{repo}`, whatever the host is.
@@ -347,7 +349,7 @@ A reusable workflow call (`jobs.<id>.uses`) is not covered.
 
 ### Generated files
 
-`generated-files` tells jactionlint what to do with a workflow file whose first comment says that a tool wrote it, such as `# This file was automatically generated by gh-aw. DO NOT EDIT.`, `# generated by praktika` or `# Generated by projen`. The author of such a file fixes the generator, not the file.
+`generated-files` tells arbitre what to do with a workflow file whose first comment says that a tool wrote it, such as `# This file was automatically generated by gh-aw. DO NOT EDIT.`, `# generated by praktika` or `# Generated by projen`. The author of such a file fixes the generator, not the file.
 
 | Value | Effect |
 | --- | --- |
@@ -360,18 +362,18 @@ Only the comment block at the top of the file counts, within its first 40 lines.
 <a id="shellcheck"></a>
 ### Options for shellcheck
 
-`shellcheck` tunes how jactionlint runs shellcheck for the scripts of `run:` steps ([shellcheck integration](./checks.md#check-shellcheck-integ)). By default jactionlint passes `--norc`, so a `.shellcheckrc` in the working directory cannot change the results. Use the keys when you want an rc file or more arguments in every run, for example where you cannot set `SHELLCHECK_OPTS`, which shellcheck still reads (pre-commit.ci is one such place). The option `--shellcheck-rcfile` overrides `rcfile`.
+`shellcheck` tunes how arbitre runs shellcheck for the scripts of `run:` steps ([shellcheck integration](./checks.md#check-shellcheck-integ)). By default arbitre passes `--norc`, so a `.shellcheckrc` in the working directory cannot change the results. Use the keys when you want an rc file or more arguments in every run, for example where you cannot set `SHELLCHECK_OPTS`, which shellcheck still reads (pre-commit.ci is one such place). The option `--shellcheck-rcfile` overrides `rcfile`.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `shellcheck.rcfile` | path | none | A shellcheckrc file to read instead of `--norc`. A relative path is resolved from the repository root, and the file must exist, or the run exits with status 3. A repository config file can name only a file inside the repository. The user-global file and `--config-file` can name any file. The settings of the rc file (`disable=SC2086`, `enable=...`, `source-path=...`) apply. |
 | `shellcheck.args` | list of strings | empty | More arguments for shellcheck, such as `--exclude=SC2129`, `--severity=warning` or `-eSC2129`. Write one option per item and attach its value with `=`: an item is never a file name. |
 | `shellcheck.enable` | list of strings | empty | Optional checks of shellcheck to turn on, like `--enable=NAME,NAME`. `all` turns on every optional check. A name is lowercase letters, digits and dashes. |
-| `shellcheck.reenable` | list of strings | empty | Codes that jactionlint [disables by default](./checks.md#check-shellcheck-integ) to report again: `SC1091`, `SC2043`, `SC2050`, `SC2153`, `SC2154`, `SC2157` or `SC2194`. Each is removed from the built-in `-e` list and every other check keeps running. Do not use `--include` in `args` for this: shellcheck then reports only the codes it names. Any other code is an error. |
+| `shellcheck.reenable` | list of strings | empty | Codes that arbitre [disables by default](./checks.md#check-shellcheck-integ) to report again: `SC1091`, `SC2043`, `SC2050`, `SC2153`, `SC2154`, `SC2157` or `SC2194`. Each is removed from the built-in `-e` list and every other check keeps running. Do not use `--include` in `args` for this: shellcheck then reports only the codes it names. Any other code is an error. |
 
-jactionlint sets the output format, the shell of each script, `-x` and the script itself. So `args` rejects `--format`, `--color`, `--shell`, `--norc`, `--rcfile`, `--version` and `--wiki-link-count`, and the short forms `-f`, `-C`, `-s`, `-V` and `-W`.
+arbitre sets the output format, the shell of each script, `-x` and the script itself. So `args` rejects `--format`, `--color`, `--shell`, `--norc`, `--rcfile`, `--version` and `--wiki-link-count`, and the short forms `-f`, `-C`, `-s`, `-V` and `-W`.
 
-By default jactionlint passes `-e SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043`, the codes that give false findings in workflow scripts: a file that exists only in CI, a variable that `env:` defines, and the placeholder that replaces `${{ }}`. An `--exclude` in `args` adds to them. Each code in `reenable` is left out of that list, and when all seven are listed jactionlint passes no `-e`. An `--include` in `args` makes shellcheck report only the codes it names, so use `reenable`, not `--include`, to get a built-in code back.
+By default arbitre passes `-e SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043`, the codes that give false findings in workflow scripts: a file that exists only in CI, a variable that `env:` defines, and the placeholder that replaces `${{ }}`. An `--exclude` in `args` adds to them. Each code in `reenable` is left out of that list, and when all seven are listed arbitre passes no `-e`. An `--include` in `args` makes shellcheck report only the codes it names, so use `reenable`, not `--include`, to get a built-in code back.
 
 ```yaml
 shellcheck:
@@ -383,21 +385,21 @@ shellcheck:
 
 `online` turns on the [online checks](./online.md#online-checks), which query the GitHub API, for the files that the config file applies to. The default is `false`: nothing uses the network. `online-options` tunes them, and every sub-key is optional. The keys apply to the whole run and come from the configuration of the first file for which the online checks run.
 
-A setting has this priority: a command-line option, then the environment variable `JACTIONLINT_ONLINE` (`1`, a mode or `0`: see [the accepted values](./cli.md#variables-that-jactionlint-reads)), then the config file. `--no-online` and `JACTIONLINT_ONLINE=0` turn the checks off whatever the file says. A `mode` of `cache`, `strict` or `cache,strict` also turns the online checks on, unless the file says `online: false` explicitly: an explicit `false` wins over the mode.
+A setting has this priority: a command-line option, then the environment variable `ARBITRE_ONLINE` (`1`, a mode or `0`: see [the accepted values](./cli.md#variables-that-arbitre-reads)), then the config file. `--no-online` and `ARBITRE_ONLINE=0` turn the checks off whatever the file says. A `mode` of `cache`, `strict` or `cache,strict` also turns the online checks on, unless the file says `online: false` explicitly: an explicit `false` wins over the mode.
 
 | Key | Type | Default | Command-line equivalent | Effect |
 | --- | --- | --- | --- | --- |
 | `online-options.mode` | `cache`, `strict` or `cache,strict` | none (plain online mode) | `--online=MODE` | `cache` never uses the network and answers from the cache. `strict` makes a skipped lookup exit with status 3. A config file accepts exactly these three spellings, while `--online` also accepts other orders. |
-| `online-options.api-url` | URL | `$GITHUB_API_URL`, else derived from `$GITHUB_SERVER_URL` or `$GH_HOST`, else `https://api.github.com` | `--online-api-url` | The REST API of a GitHub Enterprise Server, such as `https://ghe.example.com/api/v3`. The URL must not contain credentials. jactionlint sends no token to a host that the config file of a repository names here. It sends one to a host that the environment, `--online-api-url`, the user-global file or `--config-file` names. |
+| `online-options.api-url` | URL | `$GITHUB_API_URL`, else derived from `$GITHUB_SERVER_URL` or `$GH_HOST`, else `https://api.github.com` | `--online-api-url` | The REST API of a GitHub Enterprise Server, such as `https://ghe.example.com/api/v3`. The URL must not contain credentials. arbitre sends no token to a host that the config file of a repository names here. It sends one to a host that the environment, `--online-api-url`, the user-global file or `--config-file` names. |
 | `online-options.token-env` | name | none | `--online-token-env` | The environment variable that holds the token. It is read before `GITHUB_TOKEN` and `GH_TOKEN`. |
 | `online-options.token-file` | path | none | `--online-token-file` | The file that holds the token. It is read after `token-env`. |
 | `online-options.github-com-fallback` | boolean | `false` | `--online-github-com-fallback` | On a GitHub Enterprise Server, also asks `api.github.com` about the repositories that the Server does not have. The names of those repositories are sent to github.com: list internal ones in `deny`. |
-| `online-options.github-com-token-env` | name | `GITHUB_COM_TOKEN` | `--online-github-com-token-env` | The environment variable that holds the token for `api.github.com` in the fallback. jactionlint reads the variable that you name first, then `github-com-token-file`, then `GITHUB_COM_TOKEN`. |
+| `online-options.github-com-token-env` | name | `GITHUB_COM_TOKEN` | `--online-github-com-token-env` | The environment variable that holds the token for `api.github.com` in the fallback. arbitre reads the variable that you name first, then `github-com-token-file`, then `GITHUB_COM_TOKEN`. |
 | `online-options.github-com-token-file` | path | none | `--online-github-com-token-file` | The file that holds the token for `api.github.com` in the fallback. It is read after `github-com-token-env`. |
 | `online-options.allow` | list of `owner/repo` patterns | empty (all repositories) | `--online-allow` | The repositories that may be looked up. `*` is a wildcard within a part (`mycorp/*`, `*/setup-*`), and case does not matter. |
 | `online-options.deny` | list of `owner/repo` patterns | empty | `--online-deny` | The repositories that may not be looked up, such as internal actions that GitHub cannot answer for. `deny` wins over `allow`. |
 | `online-options.cache-ttl` | duration | `1h` | `--online-cache-ttl` | How long a cached answer is used without asking GitHub again. `0s` revalidates every answer. |
-| `online-options.max-rate-limit-wait` | duration | `30s` | `--online-max-wait` | The longest jactionlint waits for a rate limit to reset. `0s` never waits. |
+| `online-options.max-rate-limit-wait` | duration | `30s` | `--online-max-wait` | The longest arbitre waits for a rate limit to reset. `0s` never waits. |
 | `online-options.retries` | integer from 0 to 10 | `2` | none | How often a request is repeated after a server error or a secondary rate limit. |
 | `online-options.concurrency` | integer from 0 to 32 | `6` | none | How many requests are in flight at most. `0` selects the default. |
 | `online-options.gh-cli` | boolean | `true` | none | Asks `gh auth token` for a token when no variable or file has one. |
@@ -415,12 +417,12 @@ online-options:
 
 | Key | Type | Default | Command-line equivalent | Effect |
 | --- | --- | --- | --- | --- |
-| `baseline` | `auto`, a boolean or a path | none (no baseline) | `--baseline[=FILE]`, `--no-baseline` | Hides the findings recorded in a [baseline file](./baseline.md#baseline), so that a repository adopts the checks step by step. `auto` or `true` applies `.github/jactionlint-baseline.json` when that file exists. `false`, or no key, applies no baseline. Any other value is the path of the baseline file relative to the repository root, and the file must exist, or the run exits with status 3. `jactionlint --baseline-write` writes the file. |
-| `fix.rules` | list of rule IDs | empty (every fix) | `--fix-rules` | `--fix` and `--diff` apply only the fixes of these rules. jactionlint rejects an unknown ID. See [Fix findings automatically](./fix.md#fix-errors-automatically). |
+| `baseline` | `auto`, a boolean or a path | none (no baseline) | `--baseline[=FILE]`, `--no-baseline` | Hides the findings recorded in a [baseline file](./baseline.md#baseline), so that a repository adopts the checks step by step. `auto` or `true` applies `.github/arbitre-baseline.json` when that file exists. `false`, or no key, applies no baseline. Any other value is the path of the baseline file relative to the repository root, and the file must exist, or the run exits with status 3. `arbitre --baseline-write` writes the file. |
+| `fix.rules` | list of rule IDs | empty (every fix) | `--fix-rules` | `--fix` and `--diff` apply only the fixes of these rules. arbitre rejects an unknown ID. See [Fix findings automatically](./fix.md#fix-errors-automatically). |
 
 ### Update
 
-The `update` mapping sets the defaults of [`jactionlint update`](./update.md). The command-line options win over it.
+The `update` mapping sets the defaults of [`arbitre update`](./update.md). The command-line options win over it.
 
 | Key | Type | Default | Command-line equivalent | Effect |
 | --- | --- | --- | --- | --- |
@@ -437,8 +439,8 @@ The `update` mapping sets the defaults of [`jactionlint update`](./update.md). T
 
 ```yaml
 extends:
-  - ../shared/jactionlint.yaml
-  - /etc/jactionlint/org.yaml
+  - ../shared/arbitre.yaml
+  - /etc/arbitre/org.yaml
 profile: pedantic
 rules:
   require-shell: off
@@ -446,8 +448,8 @@ rules:
 
 - A relative path is resolved from the directory of the file that lists it, not from the working directory. An absolute path is accepted.
 - Later files win over earlier ones, and the file itself wins over all of them. A key that a later file does not write keeps the value of the earlier files.
-- A listed file can extend other files, up to ten levels deep. jactionlint rejects a cycle and a deeper chain.
-- A listed file that does not exist stops the run with exit status 3, whichever config file lists it: the file of `--config-file`, the repository config file or the user-global file. The message names the config file and the listed file. jactionlint does not skip the config file that lists it, and it does not fall back to the next file of [the lookup order](#where-jactionlint-reads-the-config-file) or to the defaults. Only a config file that does not exist itself counts as "no config file here".
+- A listed file can extend other files, up to ten levels deep. arbitre rejects a cycle and a deeper chain.
+- A listed file that does not exist stops the run with exit status 3, whichever config file lists it: the file of `--config-file`, the repository config file or the user-global file. The message names the config file and the listed file. arbitre does not skip the config file that lists it, and it does not fall back to the next file of [the lookup order](#where-arbitre-reads-the-config-file) or to the defaults. Only a config file that does not exist itself counts as "no config file here".
 
 The keys merge as follows when more than one file writes them:
 
@@ -462,10 +464,10 @@ The keys merge as follows when more than one file writes them:
 
 ## Deprecated keys
 
-The keys in the table below, which the first config files used, and the profile names `strict` and `all` are replaced by `profile` and `rules`. They still work: jactionlint translates them and prints one deprecation warning on stderr for each deprecated key. With `--format sarif`, the warnings are in `toolConfigurationNotifications` of the log, and stderr stays empty. The messages show the path of the config file as you gave it to `--config-file`, and the absolute path of a file that jactionlint finds on its own. For example, `jactionlint --config-file .github/jactionlint.yaml` prints this warning for `require-commit-hash`:
+The keys in the table below, which the first config files used, and the profile names `strict` and `all` are replaced by `profile` and `rules`. They still work: arbitre translates them and prints one deprecation warning on stderr for each deprecated key. With `--format sarif`, the warnings are in `toolConfigurationNotifications` of the log, and stderr stays empty. The messages show the path of the config file as you gave it to `--config-file`, and the absolute path of a file that arbitre finds on its own. For example, `arbitre --config-file .github/arbitre.yaml` prints this warning for `require-commit-hash`:
 
 ```
-warning: config file ".github/jactionlint.yaml": "require-commit-hash" is deprecated and will be removed in a future version. use "rules: {unpinned-uses: error}" instead. run "jactionlint --migrate-config" to rewrite the file
+warning: config file ".github/arbitre.yaml": "require-commit-hash" is deprecated and will be removed in a future version. use "rules: {unpinned-uses: error}" instead. run "arbitre --migrate-config" to rewrite the file
 ```
 
 | Deprecated key | Replacement |
@@ -485,9 +487,9 @@ warning: config file ".github/jactionlint.yaml": "require-commit-hash" is deprec
 
 Setting a boolean key to `false`, or `max-run-lines: 0`, turns the rule off. That is how an old file disables `local-action-checkout`, `unsound-ternary` and `workflow-run-names`, which the `correctness` profile enables. A rule that you write in `rules` wins over the deprecated key.
 
-`jactionlint --migrate-config` rewrites the deprecated keys of the repository config file, or of the file of `--config-file`, in place. It keeps the comments and the other keys, removes blank lines and adds the new rules to `rules`, which it creates at the position of the first deprecated key when the file has none. A rule with options is written as a one-line mapping, and a rule that is already in `rules` keeps its entry.
+`arbitre --migrate-config` rewrites the deprecated keys of the repository config file, or of the file of `--config-file`, in place. It keeps the comments and the other keys, removes blank lines and adds the new rules to `rules`, which it creates at the position of the first deprecated key when the file has none. A rule with options is written as a one-line mapping, and a rule that is already in `rules` keeps its entry.
 
-The command prints what it did and exits with status 0. It does not rewrite the files that `extends` lists: run it with `--config-file` on each of them. Without a config file it exits with status 3. The example passes the file with `--config-file`, and a file that jactionlint finds on its own is shown with its absolute path in the message. Before:
+The command prints what it did and exits with status 0. It does not rewrite the files that `extends` lists: run it with `--config-file` on each of them. Without a config file it exits with status 3. The example passes the file with `--config-file`, and a file that arbitre finds on its own is shown with its absolute path in the message. Before:
 
 ```yaml
 profile: strict   # the old name of pedantic
@@ -505,13 +507,13 @@ timeout-minutes:
 Run the command:
 
 ```sh
-jactionlint --migrate-config --config-file .github/jactionlint.yaml
+arbitre --migrate-config --config-file .github/arbitre.yaml
 ```
 
 It prints:
 
 ```
-Config file ".github/jactionlint.yaml" was migrated. Replaced the deprecated keys with "rules": require-commit-hash, max-run-lines, timeout-minutes, profile
+Config file ".github/arbitre.yaml" was migrated. Replaced the deprecated keys with "rules": require-commit-hash, max-run-lines, timeout-minutes, profile
 ```
 
 After:
@@ -529,7 +531,7 @@ rules:
 A second run changes nothing and prints:
 
 ```
-Config file ".github/jactionlint.yaml" has no deprecated key. Nothing was changed
+Config file ".github/arbitre.yaml" has no deprecated key. Nothing was changed
 ```
 
 Rule IDs that were merged into another rule are retired, and [the rules page](./rules.md#retired-rule-ids) lists them. `rules`, `ignores` and `fix.rules` refuse a retired ID with a message that names the new place. `--ignore`, `paths` and ignore comments still accept it with a deprecation warning, and the ignore covers only the findings that the old rule reported.
@@ -541,23 +543,23 @@ The config file has a [JSON Schema](https://json-schema.org/) (draft-07), genera
 - In the file, add the comment that `--init-config` writes at the top. Editors that use [yaml-language-server](https://github.com/redhat-developer/yaml-language-server) (VS Code with the YAML extension, Neovim, Helix and others) then complete and check the keys, the rule IDs and the options of each rule:
 
   ```yaml
-  # yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-config.json
+  # yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
   ```
 
-- Print the schema of the installed version, which always matches the rules of that binary: `jactionlint --print-config-schema > jactionlint-config.json`.
-- In CI, validate the file with any JSON Schema validator, for example `check-jsonschema --schemafile jactionlint-config.json .github/jactionlint.yaml`.
+- Print the schema of the installed version, which always matches the rules of that binary: `arbitre --print-config-schema > arbitre-config.json`.
+- In CI, validate the file with any JSON Schema validator, for example `check-jsonschema --schemafile arbitre-config.json .github/arbitre.yaml`.
 
-The committed copy is [`schema/jactionlint-config.json`](https://github.com/jdx/jactionlint/blob/main/schema/jactionlint-config.json). The parser of jactionlint is the authority: where the schema and the parser differ, the parser is right, and the difference is a bug of the schema. The findings of `--format json` have a schema too: see [JSON schema of the output](./output.md#json-schema-of-the-output).
+The committed copy is [`schema/arbitre-config.json`](https://github.com/jdx/arbitre/blob/main/schema/arbitre-config.json). The parser of arbitre is the authority: where the schema and the parser differ, the parser is right, and the difference is a bug of the schema. The findings of `--format json` have a schema too: see [JSON schema of the output](./output.md#json-schema-of-the-output).
 
 ## When the config file is rejected
 
-jactionlint checks the whole config file before it lints anything. A file that cannot be read or parsed stops the run with [exit status 3](./cli.md#exit-status), and nothing is linted. Deprecation warnings do not stop the run. Parsing is strict at every level: an unknown key is rejected in the top-level mapping, in `self-hosted-runner`, `online-options`, `shellcheck`, `fix`, `paths`, `ignores`, `required-actions`, `required-checks` and in the options of a rule. A message about the content of the file starts with `could not parse config file` and the path of the file, and ends with the cause. The causes read like these:
+arbitre checks the whole config file before it lints anything. A file that cannot be read or parsed stops the run with [exit status 3](./cli.md#exit-status), and nothing is linted. Deprecation warnings do not stop the run. Parsing is strict at every level: an unknown key is rejected in the top-level mapping, in `self-hosted-runner`, `online-options`, `shellcheck`, `fix`, `paths`, `ignores`, `required-actions`, `required-checks` and in the options of a rule. A message about the content of the file starts with `could not parse config file` and the path of the file, and ends with the cause. The causes read like these:
 
 | Cause | The message ends with |
 | --- | --- |
 | A misspelled key | `unknown key "self-hosted-runnr" in the configuration at line 1, column 1. did you mean "self-hosted-runner"?` |
 | An option that the rule does not have | `unknown key "max" in the options of rule "unpinned-uses" at line 3, column 5. available keys are "actions-lock", "level", "policies", "short-pin-comment"` |
-| An unknown rule ID | `unknown rule ID "unpinned-use" in "rules" at line 2, column 3. did you mean "unpinned-uses"? see https://jactionlint.jdx.dev/rules for all rule IDs` |
+| An unknown rule ID | `unknown rule ID "unpinned-use" in "rules" at line 2, column 3. did you mean "unpinned-uses"? see https://arbitre.jdx.dev/rules for all rule IDs` |
 | A level that does not exist | `yaml: construct errors: line 2: invalid severity "fatal". available values are "off", "info", "warn" and "error" at line 2, column 20` |
 | A value of the wrong type | `invalid value 1.5 for option "max" of rule "max-run-lines" in "rules": it must be a non-negative integer` |
 | A value outside the allowed set | `invalid value "bitbucket" for "platform". available values are "github", "forgejo" and "gitea"` |

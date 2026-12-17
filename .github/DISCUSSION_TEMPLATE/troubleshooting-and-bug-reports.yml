@@ -3,7 +3,7 @@ body:
     id: goal
     attributes:
       label: What were you trying to do when you hit this?
-      description: "Bug reports are only for problems you ran into while using jactionlint. Reports found by reading the source or by having an agent search the code will be closed."
+      description: "Bug reports are only for problems you ran into while using arbitre. Reports found by reading the source or by having an agent search the code will be closed."
     validations:
       required: true
   - type: textarea
@@ -24,4 +24,4 @@ body:
     id: version
     attributes:
       label: Version
-      description: "`jactionlint --version`"
+      description: "`arbitre --version`"

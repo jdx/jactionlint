@@ -26,7 +26,7 @@ export default {
     // adds a history entry, so cancelling the navigation to the old location and going to the new one keeps the old
     // location out of the history: Back leaves the redirect instead of landing on it and being sent forward again.
     router.onBeforeRouteChange = (to) => {
-      const url = new URL(to, "https://jactionlint.jdx.dev");
+      const url = new URL(to, "https://arbitre.jdx.dev");
       const target = redirectFor(url.pathname, url.hash);
       if (!target) return;
       void router.go(target);
@@ -40,7 +40,7 @@ export default {
     onMounted(() => {
       const addStarCount = () => {
         if (!starsData.stars) return false;
-        const links = document.querySelectorAll('.VPSocialLinks a[href*="github.com/jdx/jactionlint"]');
+        const links = document.querySelectorAll('.VPSocialLinks a[href*="github.com/jdx/arbitre"]');
         links.forEach((link) => {
           if (link.querySelector(".star-count")) return;
           const badge = document.createElement("span");

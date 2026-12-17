@@ -1,7 +1,7 @@
 min_version = "2026.9.7"
 
 [tools]
-# jactionlint builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup locally and from the runner
+# arbitre builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup locally and from the runner
 # in CI, as in the other Rust projects of the maintainer.
 mr-boxington = { version = "latest", minimum_release_age = "0s" }
 hk = "latest"
@@ -16,11 +16,11 @@ command = "mbx"
 env = { MBX_CARGO_SHIM_MODE = "1" }
 
 [tasks.build]
-description = "Build the jactionlint executable (target/release/jactionlint)"
-run = "cargo build --release --locked -p jactionlint"
+description = "Build the arbitre executable (target/release/arbitre)"
+run = "cargo build --release --locked -p arbitre"
 
 [tasks.generate]
-description = "Regenerate the data tables of crates/jactionlint-data and crates/jactionlint-expr (fetches data from GitHub) and docs/rules.md"
+description = "Regenerate the data tables of crates/arbitre-data and crates/arbitre-expr (fetches data from GitHub) and docs/rules.md"
 run = ["cargo xtask generate", "cargo xtask rules-doc"]
 
 [tasks."schema-pin"]
@@ -36,11 +36,11 @@ description = "Fail when docs/rules.md is outdated"
 run = "cargo xtask rules-doc --check"
 
 [tasks.cli-doc]
-description = "Regenerate the usage spec jactionlint.usage.kdl and docs/cli-reference.md from the declaration of the command line (run after changing an option)"
+description = "Regenerate the usage spec arbitre.usage.kdl and docs/cli-reference.md from the declaration of the command line (run after changing an option)"
 run = "cargo xtask cli-doc"
 
 [tasks."cli-doc:check"]
-description = "Fail when jactionlint.usage.kdl or docs/cli-reference.md is outdated"
+description = "Fail when arbitre.usage.kdl or docs/cli-reference.md is outdated"
 run = "cargo xtask cli-doc --check"
 
 [tasks.schema]
@@ -57,13 +57,13 @@ run = "cargo xtask check-checks -fix -quiet ./docs/checks.md"
 
 [tasks."rule-ids"]
 description = "Record newly registered rule IDs in testdata/rule_ids.d/<name>.txt. Usage: mise run rule-ids <name>"
-env = { JACTIONLINT_UPDATE_RULE_IDS = "{{arg(name=\"name\")}}" }
-run = "cargo test -p jactionlint --test repo_guards rule_ids_are_stable"
+env = { ARBITRE_UPDATE_RULE_IDS = "{{arg(name=\"name\")}}" }
+run = "cargo test -p arbitre --test repo_guards rule_ids_are_stable"
 
 [tasks.profiles]
 description = "Record the group, level and profile of every rule in testdata/profiles.txt (run after changing them)"
-env = { JACTIONLINT_UPDATE_PROFILES = "1" }
-run = "cargo test -p jactionlint --test repo_guards rule_profiles_snapshot"
+env = { ARBITRE_UPDATE_PROFILES = "1" }
+run = "cargo test -p arbitre --test repo_guards rule_profiles_snapshot"
 
 [tasks.test]
 description = "Run all tests"
@@ -98,33 +98,33 @@ description = "Run all checks and fix what can be fixed"
 run = "hk fix --all"
 
 [tasks.man]
-description = "Generate the man page man/jactionlint.1 with ronn"
+description = "Generate the man page man/arbitre.1 with ronn"
 tools = { ruby = "3.3" }
 run = "bash ./scripts/build-man.bash"
 
 [tasks.matcher]
-description = "Generate .github/jactionlint-matcher.json"
-run = "bash ./scripts/upstream/run-node.sh node ./scripts/generate-jactionlint-matcher/main.mjs .github/jactionlint-matcher.json"
-run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/generate-jactionlint-matcher/main.mjs .github/jactionlint-matcher.json"
+description = "Generate .github/arbitre-matcher.json"
+run = "bash ./scripts/upstream/run-node.sh node ./scripts/generate-arbitre-matcher/main.mjs .github/arbitre-matcher.json"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/generate-arbitre-matcher/main.mjs .github/arbitre-matcher.json"
 
 [tasks."matcher:fixtures"]
-description = "Update the test data of generate-jactionlint-matcher after the default error format changes"
+description = "Update the test data of generate-arbitre-matcher after the default error format changes"
 depends = ["build"]
 run = [
-  "./target/release/jactionlint --color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/escape.txt || true",
-  "./target/release/jactionlint --no-color ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/no_escape.txt || true",
-  "./target/release/jactionlint --format json ./testdata/err/one_error.yaml > ./scripts/generate-jactionlint-matcher/test/want.json || true",
+  "./target/release/arbitre --color ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/escape.txt || true",
+  "./target/release/arbitre --no-color ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/no_escape.txt || true",
+  "./target/release/arbitre --format json ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/want.json || true",
 ]
 
 [tasks.clean]
 description = "Remove build outputs"
 run = [
-  "rm -f ./man/jactionlint.1 ./man/jactionlint.1.html",
+  "rm -f ./man/arbitre.1 ./man/arbitre.1.html",
   "rm -rf ./target ./docs/public/playground ./docs/.vitepress/dist ./docs/.vitepress/cache",
 ]
 
 [tasks."docs:wasm"]
-description = "Build the playground WebAssembly from crates/jactionlint-wasm (docs/public/playground/jactionlint_wasm_bg.wasm and its wasm-bindgen glue)"
+description = "Build the playground WebAssembly from crates/arbitre-wasm (docs/public/playground/arbitre_wasm_bg.wasm and its wasm-bindgen glue)"
 # The command must have the version of the wasm-bindgen crate in Cargo.lock
 tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.130" }
 run = "bash ./scripts/build-wasm.bash"

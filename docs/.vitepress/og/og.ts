@@ -169,7 +169,7 @@ export function cardSvg(releases: Release[], measure = textWidth): string {
   out.push(logo);
 
   out.push(
-    `<text x="${left - 4}" y="${baseline}" ${SG} font-size="96" font-weight="700" letter-spacing="-3" fill="#ecfdf5">jactionlint <tspan fill="#34d399">${current.label}</tspan></text>`,
+    `<text x="${left - 4}" y="${baseline}" ${SG} font-size="96" font-weight="700" letter-spacing="-3" fill="#ecfdf5">arbitre <tspan fill="#34d399">${current.label}</tspan></text>`,
     `<text x="${left}" y="${baseline + 62}" ${SG} font-size="40" font-weight="500" fill="#6ee7b7">${tagline}</text>`,
   );
 
@@ -211,7 +211,7 @@ export function cardSvg(releases: Release[], measure = textWidth): string {
   });
 
   out.push(
-    `<text x="90" y="580" ${JB} font-size="26" font-weight="500" fill="#7c8f8a">jactionlint.jdx.dev</text>`,
+    `<text x="90" y="580" ${JB} font-size="26" font-weight="500" fill="#7c8f8a">arbitre.jdx.dev</text>`,
   );
 
   // The legend, right-aligned: a swatch, 8px, the name, 22px to the next one.

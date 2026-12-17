@@ -2,22 +2,22 @@
 
 # Rules
 
-Every finding of jactionlint carries the ID of the rule that reports it, such as `unpinned-uses`. This page lists every rule with its group, default level, profile, fix and options. The IDs of released versions are never renamed or reused, so you can rely on them in [the configuration](./config.md), in [ignore comments](./ignore.md#ignore-some-errors) and in CI annotations.
+Every finding of arbitre carries the ID of the rule that reports it, such as `unpinned-uses`. This page lists every rule with its group, default level, profile, fix and options. The IDs of released versions are never renamed or reused, so you can rely on them in [the configuration](./config.md), in [ignore comments](./ignore.md#ignore-some-errors) and in CI annotations.
 
-To find the ID of a finding, look at the end of its line in the text format, at the `id` field of `--format json` or at the `ruleId` of `--format sarif`. `jactionlint --explain ID` prints what a rule does and the section of the [checks](./checks.md) page that describes it.
+To find the ID of a finding, look at the end of its line in the text format, at the `id` field of `--format json` or at the `ruleId` of `--format sarif`. `arbitre --explain ID` prints what a rule does and the section of the [checks](./checks.md) page that describes it.
 
 Each rule has:
 
 - a **group**: `correctness` (mistakes that make a workflow fail or misbehave), `security` (insecure constructs), `policy` (good practices that are not mistakes by themselves) or `style`.
-- a **default level**: `error`, `warn` or `info`. Only errors make jactionlint exit with status 1, unless you pass `--strict-exit`.
-- a **profile**: the first [profile](./config.md#profiles) that enables the rule. Each profile includes the rules of the one before it: `correctness` (what actionlint checks and the bug detectors of jactionlint), `default` (adds the security and policy rules, and applies when you configure nothing) and `pedantic` (adds the noisy and opinionated rules). A rule marked "only when configured" runs only when the configuration turns it on. A rule marked "only with `--online`" belongs to the [online checks](./online.md) and runs with that option whatever the profile is. The profile comes from the `profile` key of the configuration or from `--profile`.
-- a **fix**: whether `jactionlint --fix` can repair its findings. `--fix` applies the safe fixes and `--fix=unsafe` the others, see [Fix findings automatically](./fix.md).
+- a **default level**: `error`, `warn` or `info`. Only errors make arbitre exit with status 1, unless you pass `--strict-exit`.
+- a **profile**: the first [profile](./config.md#profiles) that enables the rule. Each profile includes the rules of the one before it: `correctness` (what actionlint checks and the bug detectors of arbitre), `default` (adds the security and policy rules, and applies when you configure nothing) and `pedantic` (adds the noisy and opinionated rules). A rule marked "only when configured" runs only when the configuration turns it on. A rule marked "only with `--online`" belongs to the [online checks](./online.md) and runs with that option whatever the profile is. The profile comes from the `profile` key of the configuration or from `--profile`.
+- a **fix**: whether `arbitre --fix` can repair its findings. `--fix` applies the safe fixes and `--fix=unsafe` the others, see [Fix findings automatically](./fix.md).
 - a **pedantic option**: a few rules report their noisier findings too when the option `pedantic` is true. It is true under the `pedantic` profile and false otherwise, and `rules: {<id>: {pedantic: true}}` turns it on for one rule.
 
 The rules of the security, policy and style groups skip a job or a step whose `if:` is the literal `false`, because it never runs. The rules of the correctness group still look at it: a mistake in it breaks the file whether it runs or not.
 
 ```yaml
-# .github/jactionlint.yaml
+# .github/arbitre.yaml
 profile: pedantic
 rules:
   unpinned-uses: warn # lower the level
@@ -1748,7 +1748,7 @@ The file is not valid YAML.
 
 ## Retired rule IDs
 
-These IDs existed while 2.0 was in development, before the first release, and were merged into the rule that reports their findings now. `--ignore`, the `ignore` lists of `paths` and the `# jactionlint ignore=` comments still accept them: such an ignore matches only the findings that had the old ID, and jactionlint warns that the ID is deprecated. `rules`, `ignores`, `fix.rules` and `--fix-rules` do not accept them.
+These IDs existed while 2.0 was in development, before the first release, and were merged into the rule that reports their findings now. `--ignore`, the `ignore` lists of `paths` and the `# arbitre ignore=` comments still accept them: such an ignore matches only the findings that had the old ID, and arbitre warns that the ID is deprecated. `rules`, `ignores`, `fix.rules` and `--fix-rules` do not accept them.
 
 | Retired ID | Rule | Findings are on with |
 | --- | --- | --- |

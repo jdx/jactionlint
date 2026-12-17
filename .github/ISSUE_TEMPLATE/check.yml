@@ -1,5 +1,5 @@
 name: Propose a check
-description: "A construct jactionlint should report."
+description: "A construct arbitre should report."
 body:
   - type: textarea
     id: construct

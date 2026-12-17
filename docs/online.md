@@ -1,12 +1,12 @@
 # Online checks
 
-Turn on the online checks that ask GitHub about your actions, and learn what they send, what they cost and what happens when GitHub does not answer. They are off by default: without them jactionlint never uses the network. The page also covers `--suggest-timeouts`, a report of how long your jobs really took.
+Turn on the online checks that ask GitHub about your actions, and learn what they send, what they cost and what happens when GitHub does not answer. They are off by default: without them arbitre never uses the network. The page also covers `--suggest-timeouts`, a report of how long your jobs really took.
 
 ## Quick start
 
 The steps below show the online checks on one workflow. A token is optional but raises the rate limit.
 
-1. Give jactionlint a token. Without one GitHub allows 60 requests an hour. jactionlint reads `GITHUB_TOKEN` or `GH_TOKEN` and, when `gh` is installed, asks `gh auth token`, so this step is only needed when neither is available. The command below needs `gh`; without it, set `GITHUB_TOKEN` or `GH_TOKEN` to a token that you created yourself.
+1. Give arbitre a token. Without one GitHub allows 60 requests an hour. arbitre reads `GITHUB_TOKEN` or `GH_TOKEN` and, when `gh` is installed, asks `gh auth token`, so this step is only needed when neither is available. The command below needs `gh`; without it, set `GITHUB_TOKEN` or `GH_TOKEN` to a token that you created yourself.
 
    ```sh
    export GITHUB_TOKEN=$(gh auth token)
@@ -35,7 +35,7 @@ The steps below show the online checks on one workflow. A token is optional but 
 3. Run the checks.
 
    ```sh
-   jactionlint --online
+   arbitre --online
    ```
 
    The default profile gives this output:
@@ -51,7 +51,7 @@ The steps below show the online checks on one workflow. A token is optional but 
 
 4. Check what the run did. `--verbose` prints which source supplied the token (`verbose: online: using the token from $GITHUB_TOKEN for api.github.com`, never the token itself) and one line for every skipped lookup. `--online-report=FILE` writes a summary of the run, see [Prove that the checks ran](#prove-that-the-checks-ran).
 
-To keep the checks on, set `online: true` in the [config file](./config.md#online-options) or `JACTIONLINT_ONLINE=1` in your CI job, as [the next section](#turn-on-the-online-checks) explains.
+To keep the checks on, set `online: true` in the [config file](./config.md#online-options) or `ARBITRE_ONLINE=1` in your CI job, as [the next section](#turn-on-the-online-checks) explains.
 
 ## Turn on the online checks
 
@@ -60,15 +60,15 @@ The command line, the environment, the config file and the action turn the check
 | Where | Turn on | Turn off |
 | --- | --- | --- |
 | Command line | `--online`, `--online=MODE` | `--no-online` |
-| Environment | `JACTIONLINT_ONLINE=1`, `true`, `on` or a mode | `JACTIONLINT_ONLINE=0`, `false`, `off` or `no` |
+| Environment | `ARBITRE_ONLINE=1`, `true`, `on` or a mode | `ARBITRE_ONLINE=0`, `false`, `off` or `no` |
 | Config file | `online: true`, or a `mode` under `online-options` | `online: false` |
 | [The action](./ci.md#the-action) | the input `online: true`, or a mode | the input `online: false` |
 
 The rules of precedence:
 
 - `--online` and `--no-online` exit with status 2 when you give both.
-- `JACTIONLINT_ONLINE` is read only when neither flag is given. An empty variable counts as unset, the values are case-insensitive, and any other value exits with status 2.
-- `--no-online` and `JACTIONLINT_ONLINE=0` turn the checks off even when the config file turns them on.
+- `ARBITRE_ONLINE` is read only when neither flag is given. An empty variable counts as unset, the values are case-insensitive, and any other value exits with status 2.
+- `--no-online` and `ARBITRE_ONLINE=0` turn the checks off even when the config file turns them on.
 - A `mode` under `online-options` turns the checks on by itself. An explicit `online: false` in the same file wins over it, and `--online` still turns them on.
 - A bare `--online` replaces the `mode` of the config file with the plain online mode. `--online=MODE` replaces it with `MODE`.
 
@@ -81,24 +81,24 @@ A mode says how the run uses the network and what it does with a lookup that cou
 | `cache` | Never. Answers come from the disk cache whatever their age. | One warning for the lookups that have no cached answer. The exit status does not change. |
 | `cache,strict` | Never | Exit status 3 |
 
-Write `--online=cache,strict` (or `--online=strict,cache`) to combine the two modes. A comma, a `+` or a space separates the words. The same words work in `JACTIONLINT_ONLINE` and in the `online` input of the action. `online-options.mode` takes exactly `cache`, `strict` or `cache,strict`, in this spelling.
+Write `--online=cache,strict` (or `--online=strict,cache`) to combine the two modes. A comma, a `+` or a space separates the words. The same words work in `ARBITRE_ONLINE` and in the `online` input of the action. `online-options.mode` takes exactly `cache`, `strict` or `cache,strict`, in this spelling.
 
 To use the checks in CI only, set the variable in the CI job: a hook on a laptop does not have it, so it stays offline. The runner does not export the job token by itself, so hand it over:
 
 ```yaml
-- run: jactionlint
+- run: arbitre
   env:
-    JACTIONLINT_ONLINE: 1
+    ARBITRE_ONLINE: 1
     GITHUB_TOKEN: ${{ github.token }}
 ```
 
-In the action, use the `online` input and not a `JACTIONLINT_ONLINE` variable on the job: the action passes the input as `--online`, `--no-online` or `--online=MODE` and hands over its `token` input itself. [Online checks in the action](./ci.md#online-checks-in-the-action) has the details.
+In the action, use the `online` input and not a `ARBITRE_ONLINE` variable on the job: the action passes the input as `--online`, `--no-online` or `--online=MODE` and hands over its `token` input itself. [Online checks in the action](./ci.md#online-checks-in-the-action) has the details.
 
 To run the online checks from a Git hook, see [Add the online checks](./hooks.md#add-the-online-checks).
 
 ## What the online rules check
 
-The online rules run only with the online checks, whatever the profile: they belong to no profile, and `--profile correctness --online` runs them too. Each rule has its own default level, and `rules` sets another level or `off` as for any rule. `jactionlint --list-rules` is the list of these rules: it shows `online` in the `PROFILE` column, and `--list-rules --format json` marks them with `"online": true`. The [rules page](./rules.md) shows `only with --online` in the Profile column. `action-release-cooldown` is also opt-in: it runs only when `rules` has an entry for it.
+The online rules run only with the online checks, whatever the profile: they belong to no profile, and `--profile correctness --online` runs them too. Each rule has its own default level, and `rules` sets another level or `off` as for any rule. `arbitre --list-rules` is the list of these rules: it shows `online` in the `PROFILE` column, and `--list-rules --format json` marks them with `"online": true`. The [rules page](./rules.md) shows `only with --online` in the Profile column. `action-release-cooldown` is also opt-in: it runs only when `rules` has an entry for it.
 
 | Rule | Default level | Reports | Asks GitHub for |
 | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ jobs:
 ```
 
 ```sh
-jactionlint --online --diff
+arbitre --online --diff
 ```
 
 ```
@@ -177,7 +177,7 @@ Would fix 1 problem(s) in 1 file(s)
 
 Replace `--diff` with `--fix` to write the change. Plain `--fix` applies it, because the fix is safe: the step runs the commit that the tag names now. The fix is offered only when the ref is the name of a tag (annotated tags are followed to the commit) and no branch has the same name. A branch, an unknown tag, an abbreviated SHA, a Docker image, or a line whose comment does not name the ref is left to you. So is an action in a workflow that the [Actions lock file](./checks.md#check-actions-lock) lists, because a SHA is another pin than the one of the lock file.
 
-The comment names the most specific version tag that points to the commit (`# v4.2.2`, not `# v4`), because the moving tag `v4` points somewhere else after the next release. The tag chosen is always a refinement of the one written: `v4` can become `v4.2.2`, never `v5.0.0`. A tag that is not a version (`release`), and a commit with two versions of the same specificity (`v2.0.1` and `v2.0.2`), are named as written. A comment that is already there is not rewritten, and the tag is not refined when the repository has more tags than jactionlint read.
+The comment names the most specific version tag that points to the commit (`# v4.2.2`, not `# v4`), because the moving tag `v4` points somewhere else after the next release. The tag chosen is always a refinement of the one written: `v4` can become `v4.2.2`, never `v5.0.0`. A tag that is not a version (`release`), and a commit with two versions of the same specificity (`v2.0.1` and `v2.0.2`), are named as written. A comment that is already there is not rewritten, and the tag is not refined when the repository has more tags than arbitre read.
 
 To keep the tag as written (`# v4`), set `short-pin-comment`:
 
@@ -190,13 +190,13 @@ rules:
 `ref-version-mismatch` has an unsafe fix that rewrites the version in the comment to the tag of the pinned commit. Plain `--fix` leaves it, because a mismatch can also mean that the SHA is the wrong part, see [the check](./checks.md#check-ref-version-mismatch). Apply it after you have read the findings:
 
 ```sh
-jactionlint --online --fix=unsafe
+arbitre --online --fix=unsafe
 ```
 
 `missing-version-comment` is the other half: it reports a pin to a commit that has no comment that names its version, which Dependabot and Renovate read and a reviewer needs. The rule belongs to the `pedantic` profile and needs no network. With `--online`, its fix adds the comment, the most specific version tag that points to the commit. The fix is safe, because it only adds a comment. Without `--online`, the finding says `no fix (online-required)`. This example uses the workflow above with the tag replaced by the commit of `v4.2.2` and no comment, and selects the rule:
 
 ```sh
-jactionlint --online --select missing-version-comment --diff
+arbitre --online --select missing-version-comment --diff
 ```
 
 ```
@@ -237,7 +237,7 @@ jobs:
 Plain `--online --diff` reports the finding and changes nothing. The fix is unsafe, so it needs `--fix=unsafe`: a tag moves, and the digest pins the image that the tag names on the day you run it. The digest in the diff below is the one that `postgres:16` had when this example was run: your run prints the current one.
 
 ```sh
-jactionlint --online --diff --fix=unsafe
+arbitre --online --diff --fix=unsafe
 ```
 
 ```
@@ -261,16 +261,16 @@ Docker Hub and ghcr.io are asked. Another registry is not: the finding then has 
 <a id="timeouts-from-the-history-of-the-runs"></a>
 ## Suggest timeouts from the history of the runs
 
-`jactionlint --suggest-timeouts` reports how long the jobs of your workflows took in their latest successful runs, so that you have data for a `timeout-minutes` and for the `default-minutes` that the fix of `missing-timeout` needs. jactionlint never chooses that number: the report writes no file, and no rule or fix uses it.
+`arbitre --suggest-timeouts` reports how long the jobs of your workflows took in their latest successful runs, so that you have data for a `timeout-minutes` and for the `default-minutes` that the fix of `missing-timeout` needs. arbitre never chooses that number: the report writes no file, and no rule or fix uses it.
 
-The report is made of what GitHub says about your runs, so the option turns the online checks on by itself and refuses `--no-online`. The repository is `GITHUB_REPOSITORY`, or else the `origin` remote of the clone on github.com, and the workflow files must have been pushed: a file that GitHub does not know has no runs. This example reads the five latest runs of one workflow of the jactionlint repository. The numbers are those of the day it ran, so yours differ:
+The report is made of what GitHub says about your runs, so the option turns the online checks on by itself and refuses `--no-online`. The repository is `GITHUB_REPOSITORY`, or else the `origin` remote of the clone on github.com, and the workflow files must have been pushed: a file that GitHub does not know has no runs. This example reads the five latest runs of one workflow of the arbitre repository. The numbers are those of the day it ran, so yours differ:
 
 ```sh
-jactionlint --suggest-timeouts --timeout-history-runs 5 .github/workflows/ci.yaml
+arbitre --suggest-timeouts --timeout-history-runs 5 .github/workflows/ci.yaml
 ```
 
 ```
-Durations of the jobs of jdx/jactionlint: the latest 5 successful runs of each workflow, from the start of a job on a runner to its end.
+Durations of the jobs of jdx/arbitre: the latest 5 successful runs of each workflow, from the start of a job on a runner to its end.
 A suggestion is the longest duration on record times 2, rounded up to whole minutes, and needs at least 3 samples.
 
 .github/workflows/ci.yaml (5 runs, 2026-10-14 to 2026-10-14)
@@ -283,7 +283,7 @@ A suggestion is the longest duration on record times 2, rounded up to whole minu
 The largest suggestion is 26 minutes: a single default-minutes of the rule missing-timeout has to be at least this long not to cancel the slowest job on record.
 Read this before using a number: it is what happened in the runs on record, not a bound on the next one. A job can be slower on a busy runner, with a cold cache, or after a change that
 the runs on record predate. Runs that failed or were cancelled are left out, a matrix is one job whose legs share the timeout, and a job is matched to the file by its name, so a job that
-was renamed is not. jactionlint writes none of these numbers: set timeout-minutes by hand, or default-minutes of missing-timeout, after you have looked at them.
+was renamed is not. arbitre writes none of these numbers: set timeout-minutes by hand, or default-minutes of missing-timeout, after you have looked at them.
 ```
 
 Each row is a job of the file with its `timeout-minutes` today. `samples` counts the successful executions that were measured (every leg of a matrix counts), and `min`, `median` and `max` are minutes from the start of the job on a runner to its end: the wait for a runner is not in them.
@@ -302,7 +302,7 @@ Each row is a job of the file with its `timeout-minutes` today. `samples` counts
 `--format json` prints the same data as one document, and any format other than `text` and `json` exits with status 2. This command prints one line for each job of the workflow above:
 
 ```sh
-jactionlint --suggest-timeouts --timeout-history-runs 5 --format json .github/workflows/ci.yaml | jq -c '.workflows[0].jobs[] | {id, kind, samples, max_minutes, suggested_minutes}'
+arbitre --suggest-timeouts --timeout-history-runs 5 --format json .github/workflows/ci.yaml | jq -c '.workflows[0].jobs[] | {id, kind, samples, max_minutes, suggested_minutes}'
 ```
 
 ```
@@ -321,11 +321,11 @@ jactionlint --suggest-timeouts --timeout-history-runs 5 --format json .github/wo
 
 ## Token and privacy
 
-The online checks send the names of what your workflows use to a few hosts, and a token to one of them. This section lists the hosts, the order in which jactionlint looks for a token and the cases in which it refuses to send one.
+The online checks send the names of what your workflows use to a few hosts, and a token to one of them. This section lists the hosts, the order in which arbitre looks for a token and the cases in which it refuses to send one.
 
 ### Hosts and data
 
-A request names a repository, a ref, a commit or a file path of something that one of your workflows uses: an action, a reusable workflow, an image or an environment. jactionlint sends no workflow content. The request for the advisories names none of your actions: it asks for the list of the whole actions ecosystem. `--suggest-timeouts` names your repository, the file names of your workflows and the IDs of their runs. Every request is a `GET` or `HEAD`, except the GraphQL query that `impostor-commit` uses to compare branches. The requests to GitHub carry the user agent `jactionlint/` and the version.
+A request names a repository, a ref, a commit or a file path of something that one of your workflows uses: an action, a reusable workflow, an image or an environment. arbitre sends no workflow content. The request for the advisories names none of your actions: it asks for the list of the whole actions ecosystem. `--suggest-timeouts` names your repository, the file names of your workflows and the IDs of their runs. Every request is a `GET` or `HEAD`, except the GraphQL query that `impostor-commit` uses to compare branches. The requests to GitHub carry the user agent `arbitre/` and the version.
 
 | Host | Asked for | Token |
 | --- | --- | --- |
@@ -338,35 +338,35 @@ With `--online=cache` no host is asked.
 
 ### Find the token
 
-jactionlint uses the first of these:
+arbitre uses the first of these:
 
 1. The variable named by `--online-token-env`.
 2. The file named by `--online-token-file`. It may hold at most 4096 bytes and must hold exactly one token.
 3. `GITHUB_TOKEN`, then `GH_TOKEN`. For a GitHub Enterprise Server, `GITHUB_ENTERPRISE_TOKEN` and `GH_ENTERPRISE_TOKEN` come first.
-4. The output of `gh auth token --hostname HOST`, when `gh` is installed. jactionlint gives it five seconds. Set `gh-cli: false` under [`online-options`](./config.md#online-options) to never run it.
+4. The output of `gh auth token --hostname HOST`, when `gh` is installed. arbitre gives it five seconds. Set `gh-cli: false` under [`online-options`](./config.md#online-options) to never run it.
 
-Without a token the requests are unauthenticated, which works but is limited to 60 an hour, and jactionlint says so once. In the Docker image `gh` is not installed: pass the token with `-e GITHUB_TOKEN`, see [Docker](./ci.md#docker).
+Without a token the requests are unauthenticated, which works but is limited to 60 an hour, and arbitre says so once. In the Docker image `gh` is not installed: pass the token with `-e GITHUB_TOKEN`, see [Docker](./ci.md#docker).
 
 A token that GitHub rejects (401) is dropped with a warning, and the run goes on without it. A token that cannot read a repository (403) is tried again without it for that repository.
 
 ### Where the token goes
 
-The token goes to the API host only, over https. Plain http is accepted only for `localhost` or a loopback address such as `127.0.0.1`. For any other http host jactionlint prints a notice and sends no token. A redirect of a request that carries the token to another host is refused. The token is replaced by `[redacted]` in `--debug` output, warnings and errors, even when a server echoes it.
+The token goes to the API host only, over https. Plain http is accepted only for `localhost` or a loopback address such as `127.0.0.1`. For any other http host arbitre prints a notice and sends no token. A redirect of a request that carries the token to another host is refused. The token is replaced by `[redacted]` in `--debug` output, warnings and errors, even when a server echoes it.
 
 The one exception is ghcr.io, the registry of github.com. It gets the token for `api.github.com` only after it refused an anonymous request for an image, and never the token of a Server.
 
 ### A repository cannot choose the host
 
-A pull request could otherwise make jactionlint send your token to any server, so a host named by the `online-options.api-url` of the `.github/jactionlint.yaml` of a repository gets no token. jactionlint prints a warning and checks without one. To use such a host, name it yourself: with `--online-api-url`, in your user-global config file, or in a config file that you pass with `--config-file`. The environment variable `GITHUB_API_URL` does not replace the `api-url` of a repository config file, only `--online-api-url` does.
+A pull request could otherwise make arbitre send your token to any server, so a host named by the `online-options.api-url` of the `.github/arbitre.yaml` of a repository gets no token. arbitre prints a warning and checks without one. To use such a host, name it yourself: with `--online-api-url`, in your user-global config file, or in a config file that you pass with `--config-file`. The environment variable `GITHUB_API_URL` does not replace the `api-url` of a repository config file, only `--online-api-url` does.
 
 ## When GitHub does not answer
 
-A lookup that fails is skipped. The checks that needed it report nothing for that action, every other lookup goes on, and the exit status does not change. jactionlint counts each skipped lookup and prints one warning for each kind of failure. `--verbose` lists every skipped lookup.
+A lookup that fails is skipped. The checks that needed it report nothing for that action, every other lookup goes on, and the exit status does not change. arbitre counts each skipped lookup and prints one warning for each kind of failure. `--verbose` lists every skipped lookup.
 
 | Kind | Cause | What to do |
 | --- | --- | --- |
 | `not found` | GitHub answers 404: the repository is private, deleted or not visible to the token | Put private actions under `--online-deny`, or use a token that can read them. |
-| `forbidden` | A 403 that is not a rate limit: the token cannot read the repository. jactionlint tries once without the token. | Use a token with access, or deny the repository. |
+| `forbidden` | A 403 that is not a rate limit: the token cannot read the repository. arbitre tries once without the token. | Use a token with access, or deny the repository. |
 | `unauthorized` | A 401 that remains after the token was dropped | Fix the token, or unset it to check public repositories only. |
 | `rate limit` | The quota is used up and resets later than `--online-max-wait` | Set a token, or wait for the reset time that the warning names. |
 | `server error`, `timeout` | A 5xx answer, or no answer within 20 seconds, after the retries | Run again later. |
@@ -374,7 +374,7 @@ A lookup that fails is skipped. The checks that needed it report nothing for tha
 | `not cached` | `--online=cache` found nothing in the cache | Run once with `--online` to fill the cache. |
 | `other` | Any other status | `--verbose` shows it. |
 
-jactionlint stops asking when asking again cannot work, and counts the rest of the lookups as skipped without a request. This happens after:
+arbitre stops asking when asking again cannot work, and counts the rest of the lookups as skipped without a request. This happens after:
 
 - a rate limit, until it resets (cached answers are still used);
 - a 401 that remains without the token;
@@ -387,10 +387,10 @@ The warnings go to stderr as lines that start with `warning:`. With `--format sa
 
 ### Fail when a lookup is skipped
 
-`--online=strict` turns a skipped lookup into exit status 3, for a pipeline where a check that could not run must not pass silently. The status 3 replaces a status 1 when the run has both findings and skipped lookups. With no token and nothing listening on the API URL, the workflow of the quick start gives this on stderr. The command removes the token variables from the environment: the first line appears only when jactionlint finds no token.
+`--online=strict` turns a skipped lookup into exit status 3, for a pipeline where a check that could not run must not pass silently. The status 3 replaces a status 1 when the run has both findings and skipped lookups. With no token and nothing listening on the API URL, the workflow of the quick start gives this on stderr. The command removes the token variables from the environment: the first line appears only when arbitre finds no token.
 
 ```sh
-env -u GITHUB_TOKEN -u GH_TOKEN jactionlint --online=strict --online-api-url=http://127.0.0.1:9
+env -u GITHUB_TOKEN -u GH_TOKEN arbitre --online=strict --online-api-url=http://127.0.0.1:9
 ```
 
 ```
@@ -412,7 +412,7 @@ A token reads only what its owner can read. An action in a private repository th
 A run without findings could mean "checked, nothing found" or "not checked". The coverage of the run tells them apart. `--format json` is a bare array and `jsonl` has one finding a line, so neither has a place for run-level data: `--online-report=FILE` writes the coverage to a file for any `--format`. With `--format sarif` the log carries the same object in `runs[0].properties.onlineCoverage`, which is absent when the online checks were off. The coverage is evidence about the run, not a trust guarantee: a resolved ref or a timestamp does not prove that a tag was never repointed.
 
 ```sh
-jactionlint --online --online-report=report.json
+arbitre --online --online-report=report.json
 ```
 
 With a cold cache, the quick-start workflow writes this report:
@@ -445,7 +445,7 @@ With a cold cache, the quick-start workflow writes this report:
 A run with the checks off writes this:
 
 ```sh
-jactionlint --online-report=report.json
+arbitre --online-report=report.json
 ```
 
 ```json
@@ -474,12 +474,12 @@ The fields of the report, and of `onlineCoverage` (which has no `version`):
 | `answers.oldestFetched` | The oldest time (RFC 3339, UTC) at which a cached answer that was used was received. It is absent when no cached answer was used. |
 | `answers.cacheTtlSeconds` | How long a cached answer is used without asking again, rounded up to whole seconds. It is absent in the cache mode and with a TTL of 0. |
 
-`oldestFetched` is the clock of the machine that runs jactionlint, at the moment it last received the answer from GitHub or confirmed it with a `304`. It is not a date from GitHub and says nothing about when a tag or branch last changed. `answers` is absent when a Go program supplies its own GitHub client that does not track answers: that means unknown, not fresh. `--online=strict` is unchanged by cached or stale answers: it fails on skipped lookups only.
+`oldestFetched` is the clock of the machine that runs arbitre, at the moment it last received the answer from GitHub or confirmed it with a `304`. It is not a date from GitHub and says nothing about when a tag or branch last changed. `answers` is absent when a Go program supplies its own GitHub client that does not track answers: that means unknown, not fresh. `--online=strict` is unchanged by cached or stale answers: it fails on skipped lookups only.
 
 To fail a CI job when the checks did not complete, test the report with `jq`:
 
 ```sh
-jactionlint --online --online-report=report.json
+arbitre --online --online-report=report.json
 jq -e '.status == "complete"' report.json
 ```
 
@@ -487,16 +487,16 @@ jq -e '.status == "complete"' report.json
 
 ## Cache and limits
 
-jactionlint keeps the answers of GitHub on disk, so a second run and a parallel run ask GitHub for less. This section covers where the cache is, how long an answer lives, why keeping it between CI runs helps little, and the limits of rate and size.
+arbitre keeps the answers of GitHub on disk, so a second run and a parallel run ask GitHub for less. This section covers where the cache is, how long an answer lives, why keeping it between CI runs helps little, and the limits of rate and size.
 
 ### The cache
 
-- **Location.** `$XDG_CACHE_HOME/jactionlint` when `XDG_CACHE_HOME` is an absolute path, else `~/.cache/jactionlint`, also on macOS and Windows. A relative `XDG_CACHE_HOME` is ignored. No option chooses another directory.
+- **Location.** `$XDG_CACHE_HOME/arbitre` when `XDG_CACHE_HOME` is an absolute path, else `~/.cache/arbitre`, also on macOS and Windows. A relative `XDG_CACHE_HOME` is ignored. No option chooses another directory.
 - **Size.** At most 32 MiB. When the directory grows past that, the oldest files are removed down to three quarters of the limit. An answer larger than 4 MiB is used and not kept.
-- **Sharing.** Parallel processes (hk runs one jactionlint per batch of files) share the directory safely. Answers are keyed by API host and token.
-- **Time to live.** An answer is used for an hour (`--online-cache-ttl`, `cache-ttl`). After that jactionlint asks again with the ETag of the answer. When nothing changed, GitHub answers `304`, which costs no rate limit for a request with a token. `--online-cache-ttl=0` revalidates every answer.
+- **Sharing.** Parallel processes (hk runs one arbitre per batch of files) share the directory safely. Answers are keyed by API host and token.
+- **Time to live.** An answer is used for an hour (`--online-cache-ttl`, `cache-ttl`). After that arbitre asks again with the ETag of the answer. When nothing changed, GitHub answers `304`, which costs no rate limit for a request with a token. `--online-cache-ttl=0` revalidates every answer.
 - **Immutable answers.** The `action.yml` of an action, or a reusable workflow, pinned to a full commit SHA never changes, so it is used from the cache whatever its age. One pinned to a tag or a branch follows the TTL.
-- **Tokens.** An answer fetched without a token is public, so it also serves a run with one (except a "not found", since a token may see more). An answer fetched with a token serves only that token, whether the repository is public or not: jactionlint cannot tell whether a repository was public at the moment GitHub gave the answer, so it never shares one with another token or with a run without a token. The `GITHUB_TOKEN` of a CI job changes every run, so a restored cache serves such a job only what was fetched without a token. jactionlint 2 shared the answers of a token with every other token while the repository was known to be public; jactionlint 3 does not, and does not serve the copies that version 2 left in the cache.
+- **Tokens.** An answer fetched without a token is public, so it also serves a run with one (except a "not found", since a token may see more). An answer fetched with a token serves only that token, whether the repository is public or not: arbitre cannot tell whether a repository was public at the moment GitHub gave the answer, so it never shares one with another token or with a run without a token. The `GITHUB_TOKEN` of a CI job changes every run, so a restored cache serves such a job only what was fetched without a token. jactionlint v2 shared the answers of a token with every other token while the repository was known to be public; arbitre does not.
 
 ### Use the cache offline
 
@@ -504,11 +504,11 @@ jactionlint keeps the answers of GitHub on disk, so a second run and a parallel 
 
 ### Cache the answers in CI
 
-Keeping the cache between CI runs gives a job little. The action hands jactionlint the job's `GITHUB_TOKEN`, which is new in every run, and an answer fetched with a token serves only that token (see **Tokens** above), so the next run can use only the answers that were fetched without a token. Within one job, the cache still serves a second run of jactionlint. jactionlint 2 shared the answers of a token while the repository was known to be public, which is why its documentation suggested restoring the cache with `actions/cache`; with jactionlint 3 that step can be dropped.
+Keeping the cache between CI runs gives a job little. The action hands arbitre the job's `GITHUB_TOKEN`, which is new in every run, and an answer fetched with a token serves only that token (see **Tokens** above), so the next run can use only the answers that were fetched without a token. Within one job, the cache still serves a second run of arbitre. jactionlint v2 shared the answers of a token while the repository was known to be public, which is why its documentation suggested restoring the cache with `actions/cache`; with arbitre that step can be dropped.
 
 ### Rate limits and retries
 
-jactionlint reads `X-RateLimit-*` and `Retry-After`. A limit that resets within 30 seconds (`--online-max-wait`) is waited for. A limit that resets later skips the remaining lookups with a message that names the reset time, and answers in the cache are still used, expired ones too.
+arbitre reads `X-RateLimit-*` and `Retry-After`. A limit that resets within 30 seconds (`--online-max-wait`) is waited for. A limit that resets later skips the remaining lookups with a message that names the reset time, and answers in the cache are still used, expired ones too.
 
 Server errors (500, 502, 503, 504), a secondary rate limit and a request that timed out once are repeated with exponential backoff and jitter, starting at half a second and capped at eight. The number of repeats is `retries` (default 2).
 
@@ -519,7 +519,7 @@ Every repository, tag and commit is asked for once per run however often it appe
 - An action that is not in the built-in data set costs one request for its metadata for each distinct action, path and ref, and two when its file is `action.yaml` instead of `action.yml`.
 - A reusable workflow of another repository costs one request for each distinct workflow, path and ref.
 - With the `pedantic` option, `unpinnable-action` costs one request for every action pinned to a commit, and one for each commit-pinned action that the composite steps of those actions use. It reads two levels.
-- `known-vulnerable-actions` reads the advisories of the whole actions ecosystem with one list request per run (up to 5 pages of 100) and picks the ones of your actions itself, so its cost does not grow with the number of actions. The list is live data, kept in the cache like every answer, and nothing of it is built into the binary. When the list cannot be read or has more than 5 pages, jactionlint asks about each action instead, and `--verbose` says so.
+- `known-vulnerable-actions` reads the advisories of the whole actions ecosystem with one list request per run (up to 5 pages of 100) and picks the ones of your actions itself, so its cost does not grow with the number of actions. The list is live data, kept in the cache like every answer, and nothing of it is built into the binary. When the list cannot be read or has more than 5 pages, arbitre asks about each action instead, and `--verbose` says so.
 
 An answer in the cache costs no request. Without a token GitHub allows 60 requests an hour, so set one when a repository uses many actions.
 
@@ -543,7 +543,7 @@ An answer in the cache costs no request. Without a token GitHub allows 60 reques
 
 ## GitHub Enterprise Server
 
-Point jactionlint at your Server with the API URL, and use the github.com fallback when your Server runs actions that GitHub Connect syncs from github.com. In a job on a Server, GitHub sets `GITHUB_API_URL`, so no setting is needed there.
+Point arbitre at your Server with the API URL, and use the github.com fallback when your Server runs actions that GitHub Connect syncs from github.com. In a job on a Server, GitHub sets `GITHUB_API_URL`, so no setting is needed there.
 
 ### The API URL
 
@@ -573,7 +573,7 @@ online-options:
 
 How the fallback treats tokens and failures:
 
-- **Tokens.** The token for `api.github.com` is the first of the variable of `--online-github-com-token-env`, the file of `--online-github-com-token-file`, `$GITHUB_COM_TOKEN` and `gh auth token --hostname github.com`. jactionlint runs `gh` without `GH_TOKEN` and `GITHUB_TOKEN` for it, because `gh` would print them. The token of the Server is never sent to github.com, and the token for github.com is never sent to the Server. Without a token the requests to github.com are unauthenticated (60 an hour), and a notice says so.
+- **Tokens.** The token for `api.github.com` is the first of the variable of `--online-github-com-token-env`, the file of `--online-github-com-token-file`, `$GITHUB_COM_TOKEN` and `gh auth token --hostname github.com`. arbitre runs `gh` without `GH_TOKEN` and `GITHUB_TOKEN` for it, because `gh` would print them. The token of the Server is never sent to github.com, and the token for github.com is never sent to the Server. Without a token the requests to github.com are unauthenticated (60 an hour), and a notice says so.
 - **Registries.** Without the fallback, a Server gives ghcr.io no token. With the fallback on, the token that ghcr.io may receive is the one for github.com.
 - **Advisories.** `known-vulnerable-actions` gets its advisories from github.com, where the database of advisories for actions is.
 - **Failures.** A failure of github.com is counted and warned about like any other, but does not stop the lookups on the Server. After three timeouts or server errors in a row, a rate limit or a rejected token, github.com is not asked again in the run. The warning of a rate limit of github.com names `GITHUB_COM_TOKEN`.
@@ -590,7 +590,7 @@ Every online option has a key in the config file, except `--online-report`, `--s
 ## Next steps
 
 - [Online options in the config file](./config.md#online-options)
-- [Run jactionlint in CI with the action](./ci.md#the-action)
+- [Run arbitre in CI with the action](./ci.md#the-action)
 - [Fix findings automatically](./fix.md#fix-errors-automatically)
 - [Exit status](./cli.md#exit-status)
 - [Output formats and SARIF](./output.md#format-error-messages)

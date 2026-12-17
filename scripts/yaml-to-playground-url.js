@@ -16,4 +16,4 @@ const lines = stdin.split('\n').filter(l => !re.test(l)); // remove comment line
 const src = lines.join('\n');
 // The playground reads zlib streams, which is what pako.deflate generates too
 const b64 = zlib.deflateSync(Buffer.from(src, 'utf8')).toString('base64');
-console.log(`https://jactionlint.jdx.dev#${b64}`);
+console.log(`https://arbitre.jdx.dev#${b64}`);

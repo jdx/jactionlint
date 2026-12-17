@@ -38,7 +38,7 @@ pub fn rust_strs<S: AsRef<str>>(ss: &[S]) -> String {
 
 /// The HTTP client of the generators.
 pub fn client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder().user_agent("jactionlint-xtask").build().expect("the HTTP client can be built")
+    reqwest::blocking::Client::builder().user_agent("arbitre-xtask").build().expect("the HTTP client can be built")
 }
 
 /// Fetches a document. A status which is not 2xx is an error, as in the Go generators.

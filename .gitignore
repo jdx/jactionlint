@@ -2,10 +2,10 @@
 /.linttimestamp
 /.bumptimestamp
 /env.sh
-/.github/jactionlint.yaml
-/.github/jactionlint.yml
-/man/jactionlint.1
-/man/jactionlint.1.html
+/.github/arbitre.yaml
+/.github/arbitre.yml
+/man/arbitre.1
+/man/arbitre.1.html
 /docs/public/playground
 /.idea
 /docs/node_modules

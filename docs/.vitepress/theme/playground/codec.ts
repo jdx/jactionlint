@@ -1,5 +1,5 @@
 // Permalink encoding of the playground. Existing links (docs/checks.md has many) look like
-// https://jactionlint.jdx.dev/#<base64 of deflate(utf-8 source)>, so this must stay
+// https://arbitre.jdx.dev/#<base64 of deflate(utf-8 source)>, so this must stay
 // compatible with the original playground.
 import { deflate, inflate } from "pako";
 

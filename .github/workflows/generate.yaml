@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   generate:
-    if: ${{ github.repository == 'jdx/jactionlint' }}
+    if: ${{ github.repository == 'jdx/arbitre' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

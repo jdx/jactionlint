@@ -139,15 +139,15 @@ fn golden_path() -> std::path::PathBuf {
     util::repo_root().join("scripts/generate-event-payloads/testdata/payload_data.rs")
 }
 
-/// With `JACTIONLINT_UPDATE_GOLDEN=1` the test writes the golden file.
+/// With `ARBITRE_UPDATE_GOLDEN=1` the test writes the golden file.
 #[test]
 fn generate_golden() {
     let got = generate(&test_inputs(), &TEST_CONFIG).unwrap();
-    if std::env::var_os("JACTIONLINT_UPDATE_GOLDEN").is_some() {
+    if std::env::var_os("ARBITRE_UPDATE_GOLDEN").is_some() {
         std::fs::write(golden_path(), &got).unwrap();
     }
     let want = std::fs::read_to_string(golden_path()).unwrap().replace("\r\n", "\n");
-    assert_eq!(got, want, "the output differs from {} (run with JACTIONLINT_UPDATE_GOLDEN=1)", golden_path().display());
+    assert_eq!(got, want, "the output differs from {} (run with ARBITRE_UPDATE_GOLDEN=1)", golden_path().display());
 }
 
 #[test]

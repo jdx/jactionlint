@@ -1,22 +1,22 @@
 # Coming from actionlint
 
-Switch a repository from actionlint to jactionlint: keep the checks of actionlint with the `correctness` profile, rename the options and read the differences.
+Switch a repository from actionlint to arbitre: keep the checks of actionlint with the `correctness` profile, rename the options and read the differences.
 
-jactionlint is a fork of [actionlint](https://github.com/rhysd/actionlint). It reads the same workflow files and the same configuration file. Its `correctness` profile covers the checks of actionlint and adds rules for more mistakes, and its `default` profile adds security and policy rules that you can adopt after the switch.
+arbitre is a fork of [actionlint](https://github.com/rhysd/actionlint). It reads the same workflow files and the same configuration file. Its `correctness` profile covers the checks of actionlint and adds rules for more mistakes, and its `default` profile adds security and policy rules that you can adopt after the switch.
 
 ## Switch in five steps
 
-1. Install jactionlint. A package named `actionlint` installs the original project, so [choose an installation method](./install.md#choose-a-method) of this fork.
-2. Select the `correctness` profile in `.github/jactionlint.yaml` or with `--profile correctness`, as [Get the behavior of actionlint](#get-the-behavior-of-actionlint) shows.
+1. Install arbitre. A package named `actionlint` installs the original project, so [choose an installation method](./install.md#choose-a-method) of this fork.
+2. Select the `correctness` profile in `.github/arbitre.yaml` or with `--profile correctness`, as [Get the behavior of actionlint](#get-the-behavior-of-actionlint) shows.
 3. [Rename the options](#rename-the-options) in your scripts, CI steps and hooks. actionlint accepts the two-dash spellings too, so you can rename before you replace the binary.
-4. Keep the [config file written for actionlint](#a-config-file-written-for-actionlint) or move it to `.github/jactionlint.yaml`.
+4. Keep the [config file written for actionlint](#a-config-file-written-for-actionlint) or move it to `.github/arbitre.yaml`.
 5. Check what depends on the output: the [ignore patterns](#turn-rules-off-on-top-of-it), the templates and the label at the end of a finding ([the rule behind a finding](#find-the-rule-behind-a-finding)).
 
-When the switch works, read [where jactionlint differs](#where-jactionlint-differs) and [adopt more checks](#adopt-more-checks).
+When the switch works, read [where arbitre differs](#where-arbitre-differs) and [adopt more checks](#adopt-more-checks).
 
 ## Get the behavior of actionlint
 
-Select the `correctness` [profile](./config.md#profiles) to get the checks of actionlint without the security and policy rules that `default` adds. Write it in `.github/jactionlint.yaml`:
+Select the `correctness` [profile](./config.md#profiles) to get the checks of actionlint without the security and policy rules that `default` adds. Write it in `.github/arbitre.yaml`:
 
 ```yaml
 profile: correctness
@@ -25,12 +25,12 @@ profile: correctness
 Or pass it on the command line, which wins over the file:
 
 ```sh
-jactionlint --profile correctness
+arbitre --profile correctness
 ```
 
-Without a profile jactionlint applies `default`, which also has rules such as `unpinned-uses`, `missing-permissions`, `missing-timeout` and `concurrency-limits`. A repository that never asked for them sees new findings until it selects a profile.
+Without a profile arbitre applies `default`, which also has rules such as `unpinned-uses`, `missing-permissions`, `missing-timeout` and `concurrency-limits`. A repository that never asked for them sees new findings until it selects a profile.
 
-The `correctness` profile is not an exact copy of actionlint. It has rules for mistakes that actionlint does not check, and it accepts some constructs that actionlint rejects. [Where jactionlint differs](#where-jactionlint-differs) lists both.
+The `correctness` profile is not an exact copy of actionlint. It has rules for mistakes that actionlint does not check, and it accepts some constructs that actionlint rejects. [Where arbitre differs](#where-arbitre-differs) lists both.
 
 ### Turn rules off on top of it
 
@@ -49,16 +49,16 @@ Every rule of the `correctness` profile that actionlint has reports at the level
 Ignore single findings in one of three ways:
 
 - `--ignore PATTERN`, and `ignore` under `paths` in the config file, take a regular expression that matches the message, as in actionlint, or a rule ID.
-- A `# jactionlint ignore=RULE` comment ignores the findings of one line or step. actionlint has no ignore comments.
+- A `# arbitre ignore=RULE` comment ignores the findings of one line or step. actionlint has no ignore comments.
 - An entry of `ignores` in the config file ignores findings by file, job, step or `uses:`, and it can expire. actionlint has no such entries.
 
 [Ignore findings](./ignore.md#ignore-some-errors) has the syntax and the scopes.
 
-jactionlint rewords some messages ([what stays the same](#what-stays-the-same-and-what-is-tested) shows an example). A regular expression written for the old wording can stop matching, so run jactionlint once after the switch and replace the pattern of a finding that reappears by its rule ID.
+arbitre rewords some messages ([what stays the same](#what-stays-the-same-and-what-is-tested) shows an example). A regular expression written for the old wording can stop matching, so run arbitre once after the switch and replace the pattern of a finding that reappears by its rule ID.
 
 ## Rename the options
 
-Every option of actionlint has a two-dash spelling in jactionlint. The table names each option by what it does. The old single-dash spellings are in the [migration table](./v2-migration.md#command-line-options).
+Every option of actionlint has a two-dash spelling in arbitre. The table names each option by what it does. The old single-dash spellings are in the [migration table](./v2-migration.md#command-line-options).
 
 | What it does | Option | Notes |
 | --- | --- | --- |
@@ -70,35 +70,35 @@ Every option of actionlint has a two-dash spelling in jactionlint. The table nam
 | Force or disable color | `--color`, `--no-color` | `--color` takes a value only as `--color=never`, `--color=always` or `--color=auto`. A bare `--color` means always. |
 | Ignore findings | `--ignore PATTERN` (`-i`) | A regular expression on the message, or a rule ID. Repeatable. |
 | Use another config file | `--config-file FILE` (`-c`) | |
-| Write a config file | `--init-config` | Writes `.github/jactionlint.yaml`, where actionlint writes `.github/actionlint.yaml`. Exits with status 3 when the repository has a config file already, also one named for actionlint. |
+| Write a config file | `--init-config` | Writes `.github/arbitre.yaml`, where actionlint writes `.github/actionlint.yaml`. Exits with status 3 when the repository has a config file already, also one named for actionlint. |
 | Name the file read from stdin | `--stdin-filename NAME` | |
 | Choose shellcheck | `--shellcheck CMD` | An empty value turns the integration off. A command that does not exist exits with status 3, where actionlint ignores it. |
 | Choose pyflakes | `--pyflakes CMD` | Same as `--shellcheck`. |
 
-The short options `-V`, `-v`, `-c`, `-f`, `-p` and `-i` exist in jactionlint only. A script that must run with both tools uses the long spellings. [Command line](./cli.md#command-line-options) lists every option of jactionlint, including those that actionlint does not have.
+The short options `-V`, `-v`, `-c`, `-f`, `-p` and `-i` exist in arbitre only. A script that must run with both tools uses the long spellings. [Command line](./cli.md#command-line-options) lists every option of arbitre, including those that actionlint does not have.
 
 ## A config file written for actionlint
 
-jactionlint reads the config file of actionlint. It looks for the name `jactionlint.yaml` first and for `actionlint.yaml` after it, in the repository and in your user config directory. [Where jactionlint reads the config file](./config.md#where-jactionlint-reads-the-config-file) lists the names and their order.
+arbitre reads the config file of actionlint. It looks for the name `arbitre.yaml` first and for `actionlint.yaml` after it, in the repository and in your user config directory. [Where arbitre reads the config file](./config.md#where-arbitre-reads-the-config-file) lists the names and their order.
 
-The keys `self-hosted-runner`, `config-variables` and `paths` carry over with the same meaning. `config-secrets`, `profile`, `rules` and the other keys of jactionlint do not exist in actionlint, which ignores keys that it does not know. A file that both tools read can therefore hold `profile: correctness`.
+The keys `self-hosted-runner`, `config-variables` and `paths` carry over with the same meaning. `config-secrets`, `profile`, `rules` and the other keys of arbitre do not exist in actionlint, which ignores keys that it does not know. A file that both tools read can therefore hold `profile: correctness`.
 
-A file named for actionlint has no `profile`, so the `default` profile applies. jactionlint says so once per run, on stderr and as a notification in the SARIF log:
+A file named for actionlint has no `profile`, so the `default` profile applies. arbitre says so once per run, on stderr and as a notification in the SARIF log:
 
 ```
-note: config file ".github/actionlint.yaml" was read as a jactionlint config. it sets no "profile", so the default profile applies, which has more rules than actionlint. add "profile: correctness" to the file or run with --profile correctness for the checks of actionlint. see https://jactionlint.jdx.dev/actionlint
+note: config file ".github/actionlint.yaml" was read as an arbitre config. it sets no "profile", so the default profile applies, which has more rules than actionlint. add "profile: correctness" to the file or run with --profile correctness for the checks of actionlint. see https://arbitre.jdx.dev/actionlint
 ```
 
-To get the checks of actionlint, add `profile: correctness` to the file or pass `--profile correctness`, which also silences the note. To use the name of jactionlint, rename the file to `.github/jactionlint.yaml`. `--migrate-config` does not add a profile: it reports that the file has no deprecated key.
+To get the checks of actionlint, add `profile: correctness` to the file or pass `--profile correctness`, which also silences the note. To use the name of arbitre, rename the file to `.github/arbitre.yaml`. `--migrate-config` does not add a profile: it reports that the file has no deprecated key.
 
-jactionlint parses the file strictly. A key that it does not know, such as the typo `self-hosted-runnr`, ends the run with exit status 3 and the suggestion `did you mean "self-hosted-runner"?`, where actionlint ignores the key.
+arbitre parses the file strictly. A key that it does not know, such as the typo `self-hosted-runnr`, ends the run with exit status 3 and the suggestion `did you mean "self-hosted-runner"?`, where actionlint ignores the key.
 
 <a id="from-the-checks-of-actionlint-to-rule-ids"></a>
 ## Find the rule behind a finding
 
-A finding of jactionlint ends with the ID of its rule, where actionlint prints its kind. The kind is still on every finding: it is the `kind` field of `--format json` and `{{ f.kind }}` in a template. The table maps each kind of actionlint to the rules that report it, and [Rules](./rules.md) has the group, level and profile of each.
+A finding of arbitre ends with the ID of its rule, where actionlint prints its kind. The kind is still on every finding: it is the `kind` field of `--format json` and `{{ f.kind }}` in a template. The table maps each kind of actionlint to the rules that report it, and [Rules](./rules.md) has the group, level and profile of each.
 
-| Label in actionlint | What it covers | Rules of jactionlint |
+| Label in actionlint | What it covers | Rules of arbitre |
 | --- | --- | --- |
 | `syntax-check` | Structure of the workflow file: unexpected, missing and duplicate keys, empty mappings, YAML anchors and merge keys | [`workflow-syntax`](./rules.md#workflow-syntax), [`duplicate-key`](./rules.md#duplicate-key), [`yaml-syntax`](./rules.md#yaml-syntax), [`merge-key`](./rules.md#merge-key), [`recursive-alias`](./rules.md#recursive-alias), [`unused-anchor`](./rules.md#unused-anchor) |
 | `expression` | Syntax, types, contexts and functions of `${{ }}`, script injection and the types of reusable workflow inputs | [`expression-syntax`](./rules.md#expression-syntax), [`expression-type`](./rules.md#expression-type), [`undefined-property`](./rules.md#undefined-property), [`undefined-function`](./rules.md#undefined-function), [`invalid-function-call`](./rules.md#invalid-function-call), [`context-availability`](./rules.md#context-availability), [`template-injection`](./rules.md#template-injection), [`workflow-input-type`](./rules.md#workflow-input-type) |
@@ -123,21 +123,21 @@ Rules that actionlint does not have carry a kind too, and a few share one of the
 Two commands map a finding to its documentation. The first prints what a rule does, its options and its section of the [checks](./checks.md) page. The second lists every rule with its group, profile, level and summary.
 
 ```sh
-jactionlint --explain duplicate-key
-jactionlint --list-rules
+arbitre --explain duplicate-key
+arbitre --list-rules
 ```
 
 ## What stays the same and what is tested
 
 The table lists what you can rely on besides the findings, checked by running both tools.
 
-| What | Same in jactionlint | Different |
+| What | Same in arbitre | Different |
 | --- | --- | --- |
 | Text format | `file:line:col: message [label]`, followed by an excerpt of the source | The label is the rule ID, where actionlint prints the kind. |
 | Exit status | 0 for no findings, 1 for findings, 2 for an invalid option and 3 for a fatal error | A finding of level `warn` or `info` does not fail the run ([exit status](./cli.md#exit-status)). |
 | Templates | `--format` takes a Go template with the fields `Message`, `Filepath`, `Line`, `Column` and `Kind`, and `{{json .}}` keeps its keys | `--format` takes a [Tera](./output.md#custom-templates) template, with the fields of `--format json` (`message`, `filepath`, `line`, `column`, `kind`) and more, such as the rule ID, the severity and the documentation URL. [Migrating to v3](./v3-migration.md#format-templates-use-tera) rewrites the Go templates in Tera. |
 | Ignore patterns | A regular expression on the message in `--ignore` and in `paths` | Some messages are reworded, and a pattern can be a rule ID. |
-| Config keys | `self-hosted-runner`, `config-variables` and `paths` | jactionlint has more keys, and it rejects keys that it does not know ([config file](#a-config-file-written-for-actionlint)). |
+| Config keys | `self-hosted-runner`, `config-variables` and `paths` | arbitre has more keys, and it rejects keys that it does not know ([config file](#a-config-file-written-for-actionlint)). |
 
 A duplicate job ID shows the label and the wording. For this workflow file, saved as `.github/workflows/x.yaml`:
 
@@ -154,10 +154,10 @@ jobs:
       - run: echo a
 ```
 
-jactionlint prints this finding with the `correctness` profile:
+arbitre prints this finding with the `correctness` profile:
 
 ```sh
-jactionlint --profile correctness
+arbitre --profile correctness
 ```
 
 ```
@@ -176,16 +176,16 @@ actionlint prints the same finding with another label and another wording:
   |   ^~
 ```
 
-`cargo test` runs the `correctness` profile on the workflow files and expected outputs that come from the tests of actionlint, with the config file of a workflow file when it has one. For each line of an expected output, jactionlint must report a finding with the same message, line, column and kind, and findings that the output does not list are not checked, because the profile may report more. The test has two limits. Where jactionlint words a message differently or accepts a construct that actionlint rejects, the expected output of the file was edited, so the test shows that the profile covers the checks of actionlint, not that every message is identical. It calls the linter directly, so the command line, exit statuses, output formats, config discovery and the online checks are not part of it.
+`cargo test` runs the `correctness` profile on the workflow files and expected outputs that come from the tests of actionlint, with the config file of a workflow file when it has one. For each line of an expected output, arbitre must report a finding with the same message, line, column and kind, and findings that the output does not list are not checked, because the profile may report more. The test has two limits. Where arbitre words a message differently or accepts a construct that actionlint rejects, the expected output of the file was edited, so the test shows that the profile covers the checks of actionlint, not that every message is identical. It calls the linter directly, so the command line, exit statuses, output formats, config discovery and the online checks are not part of it.
 
 <a id="what-is-stricter-than-actionlint"></a>
-## Where jactionlint differs
+## Where arbitre differs
 
 The tables compare the `correctness` profile with actionlint on the same workflow file. A later release of actionlint can close a gap. The cases of the second and third table were checked by running both tools.
 
-### Findings that only jactionlint reports
+### Findings that only arbitre reports
 
-actionlint has no check for these rules of the `correctness` profile, so a repository that passed actionlint can have findings from them. Turn one off with `rules: {RULE: off}`. For the step keys that `background-step-not-waited` and `invalid-parallel-step` need, actionlint reports an unexpected key instead ([constructs that only jactionlint accepts](#constructs-that-only-jactionlint-accepts)). A run without operands also checks composite actions and `.github/dependabot.yml`, which actionlint does not check ([what a run checks](./usage.md#what-a-run-checks)). The Actions lock file is checked by a rule of the `default` profile.
+actionlint has no check for these rules of the `correctness` profile, so a repository that passed actionlint can have findings from them. Turn one off with `rules: {RULE: off}`. For the step keys that `background-step-not-waited` and `invalid-parallel-step` need, actionlint reports an unexpected key instead ([constructs that only arbitre accepts](#constructs-that-only-arbitre-accepts)). A run without operands also checks composite actions and `.github/dependabot.yml`, which actionlint does not check ([what a run checks](./usage.md#what-a-run-checks)). The Actions lock file is checked by a rule of the `default` profile.
 
 | Rule | What it finds |
 | --- | --- |
@@ -208,7 +208,7 @@ actionlint has no check for these rules of the `correctness` profile, so a repos
 
 ### Findings that differ
 
-| Case | actionlint | jactionlint | Rule |
+| Case | actionlint | arbitre | Rule |
 | --- | --- | --- | --- |
 | Untrusted input in a place other than a script | Reports scripts only. | Also reports the `options` of a container, the prompt of an AI agent action and, in the `default` profile, free text from outside the workflow such as string inputs and `ref_name` ([the check](./checks.md#check-template-injection-sinks)). | [`template-injection`](./rules.md#template-injection) |
 | A property of `github.event` that no webhook event has, such as `github.event.worflow_run` | Reports nothing, because it does not type this object ([actionlint#39](https://github.com/rhysd/actionlint/issues/39)). | Reports the property with a suggestion, except in a workflow with a trigger whose payload is not known ([the check](./checks.md#check-contextual-github-event)). | [`undefined-property`](./rules.md#undefined-property) |
@@ -220,9 +220,9 @@ actionlint has no check for these rules of the `correctness` profile, so a repos
 | shellcheck or pyflakes is not installed | Says nothing. | Prints a `note:` on stderr and does not change the exit status. An explicit `--shellcheck=CMD` or `--pyflakes=CMD` with a command that does not exist exits with 3. | [`shellcheck`](./rules.md#shellcheck), [`pyflakes`](./rules.md#pyflakes) |
 | Workflow files in a subdirectory of `.github/workflows` | Checks every `.yml` and `.yaml` file below the directory. | Checks the files directly in the directory, because GitHub does not load the others. A file that you pass as an argument is always checked. | none |
 
-### Constructs that only jactionlint accepts
+### Constructs that only arbitre accepts
 
-jactionlint follows the workflow schema of GitHub where it is newer than actionlint, and its built-in data, such as runner labels and the inputs of popular actions, is newer too. jactionlint accepts each construct below. actionlint reports it as the second column says:
+arbitre follows the workflow schema of GitHub where it is newer than actionlint, and its built-in data, such as runner labels and the inputs of popular actions, is newer too. arbitre accepts each construct below. actionlint reports it as the second column says:
 
 | Construct | What actionlint reports | Rule |
 | --- | --- | --- |
@@ -238,15 +238,15 @@ jactionlint follows the workflow schema of GitHub where it is newer than actionl
 
 ### Where shellcheck findings are reported
 
-actionlint reports a shellcheck finding at the `run:` key of the step. jactionlint reports it at the token of the script that has the problem, the `$FOO` of `echo $FOO`, with a region that covers the token. A pull request annotation then sits on the right line and column.
+actionlint reports a shellcheck finding at the `run:` key of the step. arbitre reports it at the token of the script that has the problem, the `$FOO` of `echo $FOO`, with a region that covers the token. A pull request annotation then sits on the right line and column.
 
-This holds for every way to write the script: a literal block (`|`, `|-`, `|+`), a folded block (`>`), and a plain, single-quoted or double-quoted scalar, with escapes, folded lines and a `${{ }}` that spans several lines. The position is the position in the workflow file. The line and column that shellcheck computed for the script stay in the message, as in `SC2086:info:2:6:` for the second line of a script. When jactionlint cannot map the position, for example for a finding at the end of the script, it reports the finding in the column of the `run:` key.
+This holds for every way to write the script: a literal block (`|`, `|-`, `|+`), a folded block (`>`), and a plain, single-quoted or double-quoted scalar, with escapes, folded lines and a `${{ }}` that spans several lines. The position is the position in the workflow file. The line and column that shellcheck computed for the script stay in the message, as in `SC2086:info:2:6:` for the second line of a script. When arbitre cannot map the position, for example for a finding at the end of the script, it reports the finding in the column of the `run:` key.
 
 A tool that keys on the line of a finding sees the difference:
 
-- **An ignore comment keeps working.** A `# jactionlint ignore=shellcheck` comment on the step still covers every line of the script. [Ignore comments](./ignore.md#ignore-comments) has the scopes, including a comment inside the script.
+- **An ignore comment keeps working.** A `# arbitre ignore=shellcheck` comment on the step still covers every line of the script. [Ignore comments](./ignore.md#ignore-comments) has the scopes, including a comment inside the script.
 - **An `--ignore` pattern or an `ignore` under `paths` is not tied to a line.** It matches the message or the rule ID, so the difference does not affect it.
-- **A tool that keeps `file:line` pairs written for actionlint needs the new lines.** Refresh the list once. A [baseline](./baseline.md#baseline) written by jactionlint does not use line numbers.
+- **A tool that keeps `file:line` pairs written for actionlint needs the new lines.** Refresh the list once. A [baseline](./baseline.md#baseline) written by arbitre does not use line numbers.
 
 ## Adopt more checks
 
@@ -268,19 +268,19 @@ The online checks, which ask GitHub about the actions that a workflow uses, are 
 
 The names of the action, the image, the hook and the problem matcher differ from the ones of actionlint. Each task has a page that owns it:
 
-- GitHub Actions: the action `jdx/jactionlint` ([the action](./ci.md#the-action)), mise ([mise](./ci.md#mise)), the Docker image `ghcr.io/jdx/jactionlint` ([Docker](./ci.md#docker)) and the problem matcher file `.github/jactionlint-matcher.json` ([problem matchers](./ci.md#problem-matchers)).
+- GitHub Actions: the action `jdx/arbitre` ([the action](./ci.md#the-action)), mise ([mise](./ci.md#mise)), the Docker image `ghcr.io/jdx/arbitre` ([Docker](./ci.md#docker)) and the problem matcher file `.github/arbitre-matcher.json` ([problem matchers](./ci.md#problem-matchers)).
 - hk: add `--profile correctness` to the `check`, `check_diff` and `fix` commands of the step to keep the findings of actionlint ([hk](./hooks.md#hk)).
-- pre-commit: a repository-local hook that runs `jactionlint` ([pre-commit](./hooks.md#pre-commit)).
-- Editors and other tools: [editors and other tools](./hooks.md#editors-and-other-tools). Tools written for actionlint do not run jactionlint, and some pass the single-dash options of actionlint, which jactionlint rejects ([tools written for actionlint](./hooks.md#tools-written-for-actionlint)).
+- pre-commit: a repository-local hook that runs `arbitre` ([pre-commit](./hooks.md#pre-commit)).
+- Editors and other tools: [editors and other tools](./hooks.md#editors-and-other-tools). Tools written for actionlint do not run arbitre, and some pass the single-dash options of actionlint, which arbitre rejects ([tools written for actionlint](./hooks.md#tools-written-for-actionlint)).
 
 ## Go programs that import actionlint
 
-jactionlint v3 is written in Rust and has no Go library. A Go program that imports `github.com/rhysd/actionlint` can run the `jactionlint` command and read `--format json` instead, or import the library of v2, `github.com/jdx/jactionlint/v2`, which stays at the last release of v2. [Go API](./api.md#go-api) describes both.
+arbitre v3 is written in Rust and has no Go library. A Go program that imports `github.com/rhysd/actionlint` can run the `arbitre` command and read `--format json` instead, or import the library of v2, `github.com/jdx/jactionlint/v2`, which stays at the last release of v2. [Go API](./api.md#go-api) describes both.
 
 ## Next steps
 
 - [Adopt more checks with a baseline](./baseline.md#baseline) without a wall of findings.
-- [Command line reference](./cli.md#command-line-options) for every option of jactionlint.
+- [Command line reference](./cli.md#command-line-options) for every option of arbitre.
 - [Configuration](./config.md) for profiles, rule levels, ignores and the online options.
 - [Checks](./checks.md) for what each rule finds, with examples.
-- [jactionlint and zizmor](./zizmor-parity.md) for the security and policy rules compared with zizmor.
+- [arbitre and zizmor](./zizmor-parity.md) for the security and policy rules compared with zizmor.

@@ -1,5 +1,5 @@
-name: jactionlint
-description: Lint GitHub Actions workflows and Dependabot configuration with jactionlint, as annotations or code scanning alerts
+name: arbitre
+description: Lint GitHub Actions workflows and Dependabot configuration with arbitre, as annotations or code scanning alerts
 
 branding:
   icon: shield
@@ -8,19 +8,19 @@ branding:
 inputs:
   version:
     description: |
-      The version of jactionlint to download, as an exact X.Y.Z version. The default is the release the action itself
-      was published with, so pinning the action pins jactionlint too.
+      The version of arbitre to download, as an exact X.Y.Z version. The default is the release the action itself
+      was published with, so pinning the action pins arbitre too.
     required: false
     default: "2.7.2" # x-release-version
   executable:
     description: |
-      The path of a jactionlint executable to use instead of downloading one, for example one installed with mise or
+      The path of an arbitre executable to use instead of downloading one, for example one installed with mise or
       built by an earlier step. Then "version" is ignored.
     required: false
     default: ""
   files:
     description: |
-      The files to check, separated by whitespace. Without it jactionlint checks the workflow files, the composite
+      The files to check, separated by whitespace. Without it arbitre checks the workflow files, the composite
       actions, the Dependabot configuration and the Actions lock file of the repository.
     required: false
     default: ""
@@ -31,7 +31,7 @@ inputs:
     required: false
     default: ""
   config-file:
-    description: The path of the config file, when it is not .github/jactionlint.yaml.
+    description: The path of the config file, when it is not .github/arbitre.yaml.
     required: false
     default: ""
   min-severity:
@@ -50,8 +50,8 @@ inputs:
     default: ""
   token:
     description: |
-      The GitHub API token for the online checks and to download jactionlint. The action does not give it to
-      jactionlint when online is "false". The download gets it only when the workflow runs on github.com, not on
+      The GitHub API token for the online checks and to download arbitre. The action does not give it to
+      arbitre when online is "false". The download gets it only when the workflow runs on github.com, not on
       GitHub Enterprise Server.
     required: false
     default: ${{ github.token }}
@@ -69,8 +69,8 @@ inputs:
     default: "false"
   fail-on-findings:
     description: |
-      Whether the job fails when jactionlint reports findings and advanced-security is true. The default "false" leaves
-      the findings to code scanning, like CodeQL does, and the job still fails when jactionlint itself fails (exit
+      Whether the job fails when arbitre reports findings and advanced-security is true. The default "false" leaves
+      the findings to code scanning, like CodeQL does, and the job still fails when arbitre itself fails (exit
       status 2 or 3). It has no effect when advanced-security is false.
     required: false
     default: "false"
@@ -85,13 +85,13 @@ inputs:
     required: false
     default: ""
   working-directory:
-    description: The directory to run jactionlint in.
+    description: The directory to run arbitre in.
     required: false
     default: .
 
 outputs:
   executable:
-    description: The path of the jactionlint executable the action used.
+    description: The path of the arbitre executable the action used.
     value: ${{ inputs.executable || steps.install.outputs.executable }}
   sarif-file:
     description: The path of the SARIF file, when advanced-security is true.
@@ -100,52 +100,52 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Install jactionlint
+    - name: Install arbitre
       id: install
       if: ${{ inputs.executable == '' }}
       shell: bash
       run: |
-        dir="${RUNNER_TEMP}/jactionlint"
+        dir="${RUNNER_TEMP}/arbitre"
         mkdir -p "${dir}"
-        bash "${GITHUB_ACTION_PATH}/scripts/download-jactionlint.bash" "${JACTIONLINT_VERSION}" "${dir}"
+        bash "${GITHUB_ACTION_PATH}/scripts/download-arbitre.bash" "${ARBITRE_VERSION}" "${dir}"
       env:
-        JACTIONLINT_VERSION: ${{ inputs.version }}
+        ARBITRE_VERSION: ${{ inputs.version }}
         # Only github.com gets the token: on GitHub Enterprise Server the default token belongs to that server.
-        JACTIONLINT_TOKEN: ${{ github.server_url == 'https://github.com' && inputs.token || '' }}
+        ARBITRE_TOKEN: ${{ github.server_url == 'https://github.com' && inputs.token || '' }}
 
-    - name: Run jactionlint
+    - name: Run arbitre
       id: run
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/scripts/action.bash"
       env:
-        JACTIONLINT_EXECUTABLE: ${{ inputs.executable || steps.install.outputs.executable }}
-        JACTIONLINT_FILES: ${{ inputs.files }}
-        JACTIONLINT_PROFILE: ${{ inputs.profile }}
-        JACTIONLINT_CONFIG_FILE: ${{ inputs.config-file }}
-        JACTIONLINT_MIN_SEVERITY: ${{ inputs.min-severity }}
-        JACTIONLINT_STRICT_EXIT: ${{ inputs.strict-exit }}
-        JACTIONLINT_ONLINE: ${{ inputs.online }}
-        JACTIONLINT_TOKEN: ${{ inputs.token }}
-        JACTIONLINT_ANNOTATIONS: ${{ inputs.annotations }}
-        JACTIONLINT_ADVANCED_SECURITY: ${{ inputs.advanced-security }}
-        JACTIONLINT_COLOR: ${{ inputs.color }}
-        JACTIONLINT_ARGS: ${{ inputs.args }}
-        JACTIONLINT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        ARBITRE_EXECUTABLE: ${{ inputs.executable || steps.install.outputs.executable }}
+        ARBITRE_FILES: ${{ inputs.files }}
+        ARBITRE_PROFILE: ${{ inputs.profile }}
+        ARBITRE_CONFIG_FILE: ${{ inputs.config-file }}
+        ARBITRE_MIN_SEVERITY: ${{ inputs.min-severity }}
+        ARBITRE_STRICT_EXIT: ${{ inputs.strict-exit }}
+        ARBITRE_ONLINE: ${{ inputs.online }}
+        ARBITRE_TOKEN: ${{ inputs.token }}
+        ARBITRE_ANNOTATIONS: ${{ inputs.annotations }}
+        ARBITRE_ADVANCED_SECURITY: ${{ inputs.advanced-security }}
+        ARBITRE_COLOR: ${{ inputs.color }}
+        ARBITRE_ARGS: ${{ inputs.args }}
+        ARBITRE_WORKING_DIRECTORY: ${{ inputs.working-directory }}
 
     # The run step succeeds in SARIF mode so that the findings are uploaded even when there are some. The step after
-    # the upload fails the job with the status of jactionlint.
+    # the upload fails the job with the status of arbitre.
     - name: Upload SARIF file to code scanning
       if: ${{ !cancelled() && inputs.advanced-security == 'true' && steps.run.outputs.sarif-file != '' }}
       uses: github/codeql-action/upload-sarif@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
       with:
         sarif_file: ${{ steps.run.outputs.sarif-file }}
-        category: jactionlint
+        category: arbitre
 
     - name: Fail on findings
       if: ${{ !cancelled() && inputs.advanced-security == 'true' && steps.run.outputs.exit-code != '' && steps.run.outputs.exit-code != '0' && (inputs.fail-on-findings == 'true' || steps.run.outputs.exit-code != '1') }}
       shell: bash
       run: |
-        echo "::error title=jactionlint::jactionlint exited with status ${EXIT_CODE}"
+        echo "::error title=arbitre::arbitre exited with status ${EXIT_CODE}"
         exit "${EXIT_CODE}"
       env:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}

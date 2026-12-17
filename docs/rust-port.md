@@ -1,11 +1,11 @@
 # The Rust port (v3)
 
-jactionlint v3 is a rewrite of the Go implementation in Rust, so that the project uses the same language, crates and
+arbitre v3 is a rewrite of the Go implementation in Rust, so that the project uses the same language, crates and
 tooling as the maintainer's other projects (mise, hk, pitchfork, fnox). This document was the plan of the port and is
 now its record. It is for contributors; users read [Migrating to v3](./v3-migration.md).
 
 **Status: done.** Every part of v2 is ported and matches it: the linter, every rule, the fixes, `update`, the online
-checks and `jactionlint run`. Every gaps list is empty. `rust/s13-switch` made v3 the release (see [The switch to
+checks and `arbitre run`. Every gaps list is empty. `rust/s13-switch` made v3 the release (see [The switch to
 Rust](#the-switch-to-rust)) and deleted the Go code. The Go files that this document names are those of v2; read them
 at the tag `v2.7.2`, the last release from Go. The Go tests that wrote data or dumps for the Rust tests
 (`TestRust*`, with their `JACTIONLINT_UPDATE_RUST_*` variables) went with the Go code: the files they wrote are now
@@ -17,16 +17,16 @@ edited with the Rust code. What was not ported is in [What v3 drops](#what-v3-dr
   `crates/`), beside the Go package, while Go stayed the shipped implementation. A long-lived v3 branch was not
   chosen, because several pull requests a week changed the Go rules, and a branch would have conflicted with every
   one of them.
-- **The Go golden files were the specification, and are now the tests.** `crates/jactionlint/tests/golden.rs` lints
+- **The Go golden files were the specification, and are now the tests.** `crates/arbitre/tests/golden.rs` lints
   every workflow fixture of `testdata/examples` and `testdata/err` with the linter, as `TestLinterLintError` did, and
   compares the findings with the `.out` files. `tests/projects.rs` does the same for `testdata/projects` (and the
   repository tests of `testdata/find_project` and `testdata/config`), and `tests/format_golden.rs` for
   `testdata/format`. The `.out` files were written by v2; since the switch they specify the Rust code, and a change of
-  behavior updates them with `JACTIONLINT_UPDATE_GOLDEN=1`.
-- **The gaps lists were the progress bar.** `crates/jactionlint/tests/golden_gaps.txt` (and `projects_gaps.txt`,
+  behavior updates them with `ARBITRE_UPDATE_GOLDEN=1`.
+- **The gaps lists were the progress bar.** `crates/arbitre/tests/golden_gaps.txt` (and `projects_gaps.txt`,
   `format_golden_gaps.txt`) list the fixtures whose findings differ from the `.out` files. They are empty, and a test
   fails when a fixture differs. They stay, so that a fixture that cannot match yet can be listed with a reason
-  (`UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint` rewrites them).
+  (`UPDATE_GOLDEN_GAPS=1 cargo test -p arbitre` rewrites them).
 - **New behavior landed in Go first while v2 was released.** A change to a Go rule updated its golden files, and the
   Rust test failed until the port followed, so the two implementations could not drift apart unnoticed. Since the
   switch, changes are written in Rust only.
@@ -36,7 +36,7 @@ edited with the Rust code. What was not ported is in [What v3 drops](#what-v3-dr
 
 ## Where the port differs from v2 on purpose
 
-v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of memory or takes minutes (each limit is far above real workflows); bugs that v2 shares, mostly security issues in `jactionlint run` and findings that missed `parallel:` groups, fixed in v3 only; and changes that v3 makes as a major version, such as Tera templates:
+v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of memory or takes minutes (each limit is far above real workflows); bugs that v2 shares, mostly security issues in `arbitre run` and findings that missed `parallel:` groups, fixed in v3 only; and changes that v3 makes as a major version, such as Tera templates:
 
 - **Expression nesting.** An expression nested deeper than 128 levels (parentheses, `!`, arguments, indexes, chains
   of operators or of `.a` and `[0]`) is an `expression-syntax` error. Go's stacks grow, Rust's do not, and GitHub
@@ -79,7 +79,7 @@ v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of
   and when one which Tera parses fails while it runs because of such a tag (`{{ end }}`, where `end` is not
   defined), its error carries the same message and the command exits with status 2. Any other failure of a template
   while it runs exits with status 3, as in v2, even when another tag looks like v2. The unit
-  tests of `jactionlint::format` list the templates of docs/output.md with their Tera versions, which print the same
+  tests of `arbitre::format` list the templates of docs/output.md with their Tera versions, which print the same
   bytes as v2.
 - **Overlapping fixes in SARIF.** v2 leaves out of the log a fix whose edit overlaps the fix of another finding
   (`edit-conflict`), but it misses one when the earlier fix both inserts and replaces at one offset: with a fix of
@@ -190,7 +190,7 @@ v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of
   out. Likewise the run of a repository stops at an action file in the usual places (as git lists them, or the walk
   finds them, by their real names) whose path is not valid UTF-8, with `could not read actions in "<root>": "<path>":
   the path is not valid UTF-8`, where v2 lints the action; the path is shown with U+FFFD in place of the bytes which
-  are not UTF-8, and no file of that changed name is read in its place. An argument of the command which is not valid UTF-8 is a usage error (status 2), `jactionlint: the argument
+  are not UTF-8, and no file of that changed name is read in its place. An argument of the command which is not valid UTF-8 is a usage error (status 2), `arbitre: the argument
   "bad\xFF.yml" is not valid UTF-8 (try --help)`.
 - **`--version`.** The third line says `built with rustc compiler for linux/amd64` (Go's names of the OS and the
   architecture) where v2 names its Go version.
@@ -560,7 +560,7 @@ v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of
   release `v1.2.3` and dropped the finding when that release was immutable, though the tag `v1.2.3'x` can still move.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
-jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
+arbitre-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
 error, message and position of v2: libyaml's rules for tabs, simple keys, flow collections and indentation, how far
 its scanner reads ahead of the parser (two tokens, and on to the `:` of a possible simple key, into the next
 document too), the marks of the comments which move the end of a block, and the reader, which decodes the input in
@@ -591,7 +591,7 @@ On Windows, go-runewidth takes East Asian widths from the code page of the conso
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
 A YAML syntax error in a config file reads `go-yaml load error at L1.C4: <message>` in the port; v2 also names the
 stage and the context of libyaml, and the range from the context mark, as in `go-yaml load error in scanner (while
-scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not keep them. The same goes for an
+scanning a quoted scalar) at L1.C4-L2.C1: <message>`. arbitre-yaml does not keep them. The same goes for an
 `actions.lock` which is not valid YAML (`the lock file is not valid YAML: go-yaml load error at L3.C1: ...`), but
 for the error of the reader (bytes which are not UTF-8), which has no position and reads as in v2.
 
@@ -608,7 +608,7 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 
   | v2 | Why it is not ported yet | Until it is |
   | --- | --- | --- |
-  | `scripts/zizmor-diff` (`mise run zizmor-diff`) | A harness that compares jactionlint with zizmor on a corpus of local clones; the figures of [the measurements](./zizmor-measurements.md) come from it, and no CI job runs it | Its inputs (`mapping.json`, `corpus.txt`, `pedantic.yaml`) stay; run the harness from a v2 checkout with a v3 binary as `--jactionlint` |
+  | `scripts/zizmor-diff` (`mise run zizmor-diff`) | A harness that compares arbitre with zizmor on a corpus of local clones; the figures of [the measurements](./zizmor-measurements.md) come from it, and no CI job runs it | Its inputs (`mapping.json`, `corpus.txt`, `pedantic.yaml`) stay; run the harness from a v2 checkout with a v3 binary as `--arbitre` |
   | `scripts/fix-corpus` | Applies the fixes to a corpus of real workflows and checks that the result is valid and stable; run by hand only | `tests/fix_golden.rs` and the fix tests of every rule; run it from a v2 checkout |
   | `fuzz/` and its corpus | Go native fuzzing of the parsers; to be redone with cargo-fuzz, whose corpus format differs | The differential tests of the parsers (`syntax_differential.rs`, `runscript_differential.rs`) and the 115,000 broken YAML files they were checked on |
   | `mise run cov`, `mise run bench`, `TestScalingBudget` | Go coverage, Go benchmarks and a timing budget of the Go linter | `cargo llvm-cov` and criterion when they are needed |
@@ -618,13 +618,13 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 
 | Go dependency | Rust crate | Status |
 | --- | --- | --- |
-| go.yaml.in/yaml/v4 (`yaml.Node`) | a port of its scanner and parser, with our own node tree, in `jactionlint-yaml` | done: trees, positions and syntax errors match yaml.v4 on testdata and on about 115,000 broken files |
-| spf13/pflag | [usage-rs](https://usage.jdx.dev), derived from the declarations of `jactionlint::cli::options`; it accepts the syntaxes of pflag that users rely on, with its own error messages (a v3 change) | done |
-| strconv, fmt `%q` `%v` | `jactionlint_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
-| encoding/json (for `fromJSON()`) | `jactionlint-expr` (`json.rs`, the behavior of Go 1.27) | done |
-| mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `jactionlint-shell` (`syntax::parse`, `syntax::walk`) | done: trees, positions and errors match mvdan.cc/sh on every `run:` script of `testdata` |
+| go.yaml.in/yaml/v4 (`yaml.Node`) | a port of its scanner and parser, with our own node tree, in `arbitre-yaml` | done: trees, positions and syntax errors match yaml.v4 on testdata and on about 115,000 broken files |
+| spf13/pflag | [usage-rs](https://usage.jdx.dev), derived from the declarations of `arbitre::cli::options`; it accepts the syntaxes of pflag that users rely on, with its own error messages (a v3 change) | done |
+| strconv, fmt `%q` `%v` | `arbitre_core::gofmt` (`go_quote`, `go_atoi`, `go_parse_float`, ...) | done for the parser and expressions |
+| encoding/json (for `fromJSON()`) | `arbitre-expr` (`json.rs`, the behavior of Go 1.27) | done |
+| mvdan.cc/sh/v3 (shell parser) | a port of its `syntax` package in `arbitre-shell` (`syntax::parse`, `syntax::walk`) | done: trees, positions and errors match mvdan.cc/sh on every `run:` script of `testdata` |
 | bmatcuk/doublestar | globset | |
-| fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `jactionlint::format`; when to color follows fatih/color (`--color`, `NO_COLOR`, `TERM=dumb`, a terminal) | done |
+| fatih/color, mattn/go-colorable, go-isatty | the escapes of fatih/color are written by `arbitre::format`; when to color follows fatih/color (`--color`, `NO_COLOR`, `TERM=dumb`, a terminal) | done |
 | mattn/go-runewidth | the widths of go-runewidth as a table (`TestRustRuneWidthTable` writes it), and unicode-segmentation for its grapheme clusters | done |
 | mattn/go-shellwords | shell-words | |
 | robfig/cron | croner, or a port of the few functions used | |
@@ -642,20 +642,20 @@ parsers, and so that the dependency order of the port is the dependency order of
 
 | Crate | Holds | Step |
 | --- | --- | --- |
-| `jactionlint` | the command, the linter and the golden harness | 7 |
-| `jactionlint-core` | findings (`Error`) and Go-compatible formatting | 1 |
-| `jactionlint-yaml` | the YAML node tree | 1 |
-| `jactionlint-workflow` | the syntax tree and parser of workflows | 2 |
-| `jactionlint-expr` | the `${{ }}` expression language | 3 |
-| `jactionlint-config` | configuration, profiles, rule registry, ignores, baseline | 5 |
-| `jactionlint-data` | generated data | 6 |
-| `jactionlint-rules` | the rules | 8 |
-| `jactionlint-shell` | the analysis of `run:` scripts | 9 |
-| `jactionlint-dependabot` | Dependabot configuration and `actions.lock` (the metadata of actions is read by `jactionlint_workflow::parse_action` and `jactionlint_rules::support::action_metadata`) | 10 |
-| `jactionlint-fix` | the helpers of fixes (diff, YAML scalars, `srcDoc`, verify, plan and apply); the passes of `--fix` and `update` need the linter and live in `jactionlint::linter::{fix, update}` | 11 |
-| `jactionlint-github` | online checks and their clients | 12 |
-| `jactionlint-runner` | `jactionlint run` | 13 |
-| `jactionlint-wasm` | the playground in WebAssembly (`publish = false`) | 14 |
+| `arbitre` | the command, the linter and the golden harness | 7 |
+| `arbitre-core` | findings (`Error`) and Go-compatible formatting | 1 |
+| `arbitre-yaml` | the YAML node tree | 1 |
+| `arbitre-workflow` | the syntax tree and parser of workflows | 2 |
+| `arbitre-expr` | the `${{ }}` expression language | 3 |
+| `arbitre-config` | configuration, profiles, rule registry, ignores, baseline | 5 |
+| `arbitre-data` | generated data | 6 |
+| `arbitre-rules` | the rules | 8 |
+| `arbitre-shell` | the analysis of `run:` scripts | 9 |
+| `arbitre-dependabot` | Dependabot configuration and `actions.lock` (the metadata of actions is read by `arbitre_workflow::parse_action` and `arbitre_rules::support::action_metadata`) | 10 |
+| `arbitre-fix` | the helpers of fixes (diff, YAML scalars, `srcDoc`, verify, plan and apply); the passes of `--fix` and `update` need the linter and live in `arbitre::linter::{fix, update}` | 11 |
+| `arbitre-github` | online checks and their clients | 12 |
+| `arbitre-runner` | `arbitre run` | 13 |
+| `arbitre-wasm` | the playground in WebAssembly (`publish = false`) | 14 |
 | `xtask` | the tools of the repository: the generators of the data tables, the rules page, the schemas and `check-checks` (`publish = false`; `cargo xtask help` lists them) | 6, the switch |
 
 Builds go through [mbx](https://github.com/jdx/mr-boxington), the `cargo` wrapper that mise.toml configures, as in
@@ -663,19 +663,19 @@ the other Rust projects of the maintainer. Rust itself comes from rustup.
 
 ## Publishing
 
-Every crate is published to crates.io, because `cargo install jactionlint` needs its dependencies there. Publishing
+Every crate is published to crates.io, because `cargo install arbitre` needs its dependencies there. Publishing
 uses trusted publishing only: `.github/workflows/release-plz.yaml` exchanges the OIDC token of the run for a
 short-lived crates.io token, and each crate has a Trusted Publisher on crates.io naming this repository and that
 file. No registry token is stored anywhere.
 
-Versions come in two tiers (see release-plz.toml). `jactionlint` continues the version of the Go releases: v3 starts
+Versions come in two tiers (see release-plz.toml). `arbitre` continues the version of the Go releases: v3 starts
 at 3.0.0, after the 3.0.0-alpha.N pre-releases of the port. The other crates are internals with no stability promise
 and share one 0.x version.
 
 Releases work as in mr-boxington. On every push to main, release-plz opens or updates a release pull request that
 bumps the versions and writes `crates/*/CHANGELOG.md`; auto-merge-release.yaml merges it. Merging it publishes the
-new versions, tags `jactionlint` as `vX.Y.Z` and the internal crates as `<crate>-vX.Y.Z`, and drafts the GitHub
-release of `jactionlint`, which becomes "Latest". communique rewrites the notes of the draft from the commits since the
+new versions, tags `arbitre` as `vX.Y.Z` and the internal crates as `<crate>-vX.Y.Z`, and drafts the GitHub
+release of `arbitre`, which becomes "Latest". communique rewrites the notes of the draft from the commits since the
 previous `v*` tag, a sponsor section is appended, and release-v3.yaml attaches the binaries, the packslip, the
 wheels and the cask before the workflow publishes it. A communique failure keeps the release-plz notes and does not
 stop the release. [The release of v3](#the-release-of-v3) lists what is built.
@@ -714,18 +714,18 @@ The Go code was about 139,000 lines without tests. The port followed the depende
 | Step | Go files | Go lines | Status |
 | --- | --- | ---: | --- |
 | 1. YAML node tree | (yaml.v4) | | done |
-| 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`jactionlint-workflow`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
-| 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
-| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
-| 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
-| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | done (`jactionlint-data`, with the types and the schema of the facts; `fix_permissions_table.go` came with step 11). The generators are ported to `crates/xtask` and write the same bytes as the Go ones, see [Generated data](#generated-data) |
-| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2 (`--fix`, `--diff` and `update` came with step 11). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
-| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
-| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile`, which needs `--fix` (it lints a file again; `ExternalTools::record` counts the scripts of a path once), came with step 11 |
-| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `jactionlint-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `jactionlint-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` came with step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
-| 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | done, see [Fixes and `update`](#fixes-and-update): the helpers in `jactionlint-fix`, the fix of every rule, `--fix`, `--diff` and `jactionlint update` in `jactionlint` |
-| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
-| 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
+| 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`arbitre-workflow`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
+| 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`arbitre-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
+| 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`arbitre::format`, `arbitre::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
+| 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`arbitre-config`, with the comment index of `comments.go` in `arbitre-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
+| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | done (`arbitre-data`, with the types and the schema of the facts; `fix_permissions_table.go` came with step 11). The generators are ported to `crates/xtask` and write the same bytes as the Go ones, see [Generated data](#generated-data) |
+| 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`arbitre::linter`, `arbitre::cli`, `arbitre::project`; the rule interface in `arbitre-rules`, with `env-var` as the example): every option parses like v2 (`--fix`, `--diff` and `update` came with step 11). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `arbitre_rules::support` (step 8a), since several families use them |
+| 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `arbitre_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
+| 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`arbitre_shell::syntax`), `internal/runscript` done (`arbitre_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`arbitre_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`arbitre::linter::changed_since`; `git_command.go` is `arbitre_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile`, which needs `--fix` (it lints a file again; `ExternalTools::record` counts the scripts of a path once), came with step 11 |
+| 10. Dependabot, action metadata, actions.lock | `dependabot*.go`, `action_*.go`, `actions_lock*.go` | 4,800 | done, see [Dependabot and actions.lock](#dependabot-and-actionslock): `arbitre-dependabot` (the parser, its tree and the lock file), the five Dependabot rules and `actions-lock` in `arbitre-rules`, the checks of the linter; the metadata of actions was ported with the actions family. `dependabot_fix.go` and `actions_lock_fix.go` came with step 11; the drift of the lock file (`actions-lock-drift`) is done with step 12 |
+| 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | done, see [Fixes and `update`](#fixes-and-update): the helpers in `arbitre-fix`, the fix of every rule, `--fix`, `--diff` and `arbitre update` in `arbitre` |
+| 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`arbitre-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `ARBITRE_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
+| 13. `arbitre run` | `internal/runner` | 10,700 | ported in `arbitre-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `arbitre run` and `arbitre cache`, see [`arbitre run`](#arbitre-run) |
 | 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | done: built beside v2 on `rust/s12-release`, and the release since `rust/s13-switch`, see [The release of v3](#the-release-of-v3) and [The switch to Rust](#the-switch-to-rust) |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
@@ -738,38 +738,38 @@ Every step is done and every gaps list is empty, so v3 switched the release to R
 ## The release of v3
 
 Step 14 built what GoReleaser built for v2, from the Rust crates, first for the `jactionlint-v*` pre-releases beside
-v2, and since [the switch](#the-switch-to-rust) for the `v*` releases. A user of v2 gets the same assets under the same
-names:
+v2, and since [the switch](#the-switch-to-rust) for the `v*` releases. A user of v2 gets the same assets, under the name
+arbitre instead of jactionlint:
 
 | v2 (Go) | v3 (Rust) |
 | --- | --- |
-| release.yaml ran GoReleaser on a `v*.*.*` tag: archives for 11 platforms, `jactionlint_VERSION_checksums.txt` | release-v3.yaml, which the `upload-assets` job of release-plz.yaml calls with the tag of `jactionlint` before it publishes the draft, as mr-boxington does. The same 11 archives, by the same names (`jactionlint_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), with the same files (README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md, `docs/*.md`, the man page) and the same checksums file. Linux is static (musl) and built by cross, as FreeBSD is; macOS and Windows build natively, Windows with the C runtime linked in (`+crt-static` in .cargo/config.toml); the macOS binaries are signed and notarized |
+| release.yaml ran GoReleaser on a `v*.*.*` tag: archives for 11 platforms, `jactionlint_VERSION_checksums.txt` | release-v3.yaml, which the `upload-assets` job of release-plz.yaml calls with the tag of `arbitre` before it publishes the draft, as mr-boxington does. The same 11 archives, named after arbitre (`arbitre_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), with the same files (README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md, `docs/*.md`, the man page) and the same checksums file. Linux is static (musl) and built by cross, as FreeBSD is; macOS and Windows build natively, Windows with the C runtime linked in (`+crt-static` in .cargo/config.toml); the macOS binaries are signed and notarized |
 | a packslip of the archives | the same action, with the tag and the commit, which attests the archives |
-| `installedFrom` by `-ldflags -X` | `JACTIONLINT_INSTALLED_FROM` at build time (`option_env!`): "installed by downloading from release page", or "installed from PyPI" for the binary of a wheel, which the build job builds a second time |
+| `installedFrom` by `-ldflags -X` | `ARBITRE_INSTALLED_FROM` at build time (`option_env!`): "installed by downloading from release page", or "installed from PyPI" for the binary of a wheel, which the build job builds a second time |
 | wheels by go-to-wheel, published to PyPI by the `pypi` job of release.yaml | `scripts/binary-to-wheel.py` puts those binaries into wheels of the same layout and platforms (macOS is tagged 10.12 and 11.0, Rust's minimums), the `wheels` job installs one, and the `pypi` job of release-plz.yaml publishes them with trusted publishing, in the environment `pypi`. It never publishes a pre-release |
-| Dockerfile (Go), `ghcr.io/jdx/jactionlint:X.Y.Z` and `:latest` | Dockerfile: the same image (alpine, shellcheck, pyflakes, user guest) with the binary built from the crates, or with `--build-arg BINARY=prebuilt` taken from the context (`linux_amd64/jactionlint`, `linux_arm64/jactionlint`), which the release does. It pushes `X.Y.Z` and `latest`, but `latest` never for a pre-release |
-| the cask Casks/jactionlint.rb, which GoReleaser committed | `scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS` writes the same cask, byte for byte but its first line, and the release commits it to main with `RELEASE_PLZ_TOKEN` |
-| action.yml downloads `jactionlint_VERSION_OS_ARCH` from the tag `vVERSION` (scripts/download-jactionlint.bash) | unchanged: the archives keep those names. The release bumps the `version` default of action.yml, the download script and the pinned examples of the docs in one commit, and checks that the script downloads the new release |
-| the playground: playground/main.go for `GOOS=js`, with `wasm_exec.js` | `crates/jactionlint-wasm` (`publish = false`) for `wasm32-unknown-unknown`, with the glue of wasm-bindgen (`--target web`). `mise run docs:wasm` writes docs/public/playground, which the site loads through the same `window.runActionlint` (docs/.vitepress/theme/playground/wasm.ts). `mise run docs:test` runs docs/tests/wasm.test.ts on it, with every permalink of docs/checks.md |
+| Dockerfile (Go), `ghcr.io/jdx/jactionlint:X.Y.Z` and `:latest` | Dockerfile: the same image (alpine, shellcheck, pyflakes, user guest) with the binary built from the crates, or with `--build-arg BINARY=prebuilt` taken from the context (`linux_amd64/arbitre`, `linux_arm64/arbitre`), which the release does. It pushes `X.Y.Z` and `latest`, but `latest` never for a pre-release |
+| the cask Casks/jactionlint.rb, which GoReleaser committed | `scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS` writes the same cask as Casks/arbitre.rb, but for the name and its first line, and the release commits it to main with `RELEASE_PLZ_TOKEN` |
+| action.yml downloads `jactionlint_VERSION_OS_ARCH` from the tag `vVERSION` (scripts/download-jactionlint.bash) | scripts/download-arbitre.bash downloads `arbitre_VERSION_OS_ARCH`, or `jactionlint_VERSION_OS_ARCH` for a version before 3.0.0. The release bumps the `version` default of action.yml, the download script and the pinned examples of the docs in one commit, and checks that the script downloads the new release |
+| the playground: playground/main.go for `GOOS=js`, with `wasm_exec.js` | `crates/arbitre-wasm` (`publish = false`) for `wasm32-unknown-unknown`, with the glue of wasm-bindgen (`--target web`). `mise run docs:wasm` writes docs/public/playground, which the site loads through the same `window.runActionlint` (docs/.vitepress/theme/playground/wasm.ts). `mise run docs:test` runs docs/tests/wasm.test.ts on it, with every permalink of docs/checks.md |
 | release.yaml commented on the issues and pull requests that a release fixed, and added a sponsor section to the notes | the same jobs, in release-plz.yaml after the release is published |
 
 What the wasm build needed from the crates:
 
-- The `jactionlint` crate has two default features, `run` (`jactionlint run` and `cache`, the runner) and `http`
-  (the HTTP clients of jactionlint-github); the binary requires both. jactionlint-wasm turns them off. Without
+- The `arbitre` crate has two default features, `run` (`arbitre run` and `cache`, the runner) and `http`
+  (the HTTP clients of arbitre-github); the binary requires both. arbitre-wasm turns them off. Without
   `http`, `online: true` in a configuration is the error of v2's wasm build.
 - `std::time::Instant::now` panics on `wasm32-unknown-unknown`, so the linter times its stages with
-  `jactionlint_core::time::Instant`, which is web-time's there and std's everywhere else. `SystemTime::now` is not
+  `arbitre_core::time::Instant`, which is web-time's there and std's everywhere else. `SystemTime::now` is not
   called: the playground always gives the linter `now` (the day of a permalink test, or `Date.now()`).
 - The configuration of the examples, `exampleconfig.yaml` in the crate, was kept equal to
   internal/exampleconfig by `TestRustExampleConfig`. With the Go code gone, the file in the crate is the only copy.
 
-The release builds found two bugs of `jactionlint-runner` outside x86_64: the libc crate has no
+The release builds found two bugs of `arbitre-runner` outside x86_64: the libc crate has no
 `SYS_kexec_file_load` for musl on aarch64, and `libc::syscall` returns 32 bits on 32-bit targets.
 
 To try it without a release:
 
-- `cross build --release --locked -p jactionlint --target <target>` (cross 0.2.5, `mise x
+- `cross build --release --locked -p arbitre --target <target>` (cross 0.2.5, `mise x
   github:cross-rs/cross@0.2.5 --`), with a `--target-dir` per target: the build scripts of one image do not run in
   another;
 - `docker build .`;
@@ -779,21 +779,21 @@ To try it without a release:
 
 The pull request `rust/s13-switch` made v3 the release and deleted the Go code. Its packaging items, all done:
 
-1. **Tags and versions.** release-plz.toml gives `jactionlint` the tags `v{{ version }}` and "Latest", and its
+1. **Tags and versions.** release-plz.toml gives `arbitre` the tags `v{{ version }}` and "Latest", and its
    version is 3.0.0. release-v3.yaml accepts `v` tags, and passes `v` as the tag prefix of `homebrew-cask.bash`. The
-   `jactionlint` package of communique.toml (it was `rust`) compares with the previous `v*` tag.
+   `arbitre` package of communique.toml (it was `rust`) compares with the previous `v*` tag.
 2. **Retire the Go release.** release.yaml, .goreleaser.yaml, release-please.yaml, release-please-config.json and
    its manifest are deleted, and auto-merge-release.yaml merges the release-plz branch. What release.yaml did after
    the release is in release-plz.yaml: the sponsor section of the notes, `comment-release-fixes`, the download check
-   (`scripts/download-jactionlint.bash VERSION`), and the commit that bumps the version of the download script and
+   (`scripts/download-arbitre.bash VERSION`), and the commit that bumps the version of the download script and
    the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the `bump-version` job). The release-please `generate` job became the weekly workflow generate.yaml, which opens a pull
    request.
 3. **action.yml.** Its `version` default and the other lines marked `x-release-version` (docs/.vitepress/version.ts,
    docs/ci.md) are set in the release pull request by the `release-pr` job, as release-please did, so that the
-   tagged commit carries its own version: `uses: jdx/jactionlint@v3.0.0`, or the commit of that tag, downloads 3.0.0.
+   tagged commit carries its own version: `uses: jdx/arbitre@v3.0.0`, or the commit of that tag, downloads 3.0.0.
    `bump-version` sets them again on main in case the release pull request was merged before that step. The download
    script needed no change.
-4. **Homebrew.** The cask that the `package` job writes is committed to Casks/jactionlint.rb on main by the
+4. **Homebrew.** The cask that the `package` job writes is committed to Casks/arbitre.rb on main by the
    `bump-version` job, with `RELEASE_PLZ_TOKEN` (main is protected), once the release is published.
 5. **PyPI.** The `pypi` job of release-plz.yaml publishes the wheels of every release that is not a pre-release,
    with trusted publishing in the environment `pypi`. The condition on the variable `JACTIONLINT_V3_PYPI` is gone.
@@ -806,7 +806,7 @@ The pull request `rust/s13-switch` made v3 the release and deleted the Go code. 
 
 What a maintainer must do by hand, because it is a setting of a service and not a file of the repository:
 
-- **PyPI:** on pypi.org, add a trusted publisher to the project `jactionlint` for the repository `jdx/jactionlint`,
+- **PyPI:** on pypi.org, add a trusted publisher to the project `arbitre` for the repository `jdx/arbitre`,
   the workflow `release-plz.yaml` and the environment `pypi`, and remove the publisher of `release.yaml`, which no
   longer exists. Until then the `pypi` job of the first v3 release fails, and the other assets are not affected.
 - **The environment `pypi`** of the repository, which release.yaml used, is used by release-plz.yaml now: keep it.
@@ -816,18 +816,18 @@ What a maintainer must do by hand, because it is a setting of a service and not 
 
 ## Generated data
 
-The tables of `jactionlint-data` were copies of the Go tables of v2, which `TestRustData` (rust_data_test.go) wrote
+The tables of `arbitre-data` were copies of the Go tables of v2, which `TestRustData` (rust_data_test.go) wrote
 from the Go values and checked. Since the switch they are generated in Rust or edited by hand:
 
-| Table (`crates/jactionlint-data/src`) | Source | Written by |
+| Table (`crates/arbitre-data/src`) | Source | Written by |
 | --- | --- | --- |
 | `popular_actions_data.rs` (the actions, their inputs and outputs, outdated versions, runtimes) | the `action.yml` of each action, fetched from GitHub; the list is `scripts/generate-popular-actions/popular_actions.json` | `cargo xtask popular-actions` |
 | `webhooks_data.rs` | the documentation of GitHub on the events that trigger workflows | `cargo xtask webhook-events` |
 | `availability_data.rs` (the contexts and special functions available at each workflow key) | the "Context availability" table of the GitHub documentation | `cargo xtask availability` |
-| `payload_data.rs` of `jactionlint-expr` (the payload shapes of the events) | the webhook schemas of `octokit/webhooks` and the OpenAPI description of GitHub | `cargo xtask event-payloads` |
+| `payload_data.rs` of `arbitre-expr` (the payload shapes of the events) | the webhook schemas of `octokit/webhooks` and the OpenAPI description of GitHub | `cargo xtask event-payloads` |
 | `runner_labels_data.rs` (the label tables of the runner label rules) | the runner documentation of GitHub and of the providers | hand-edited; it has no "Generated" header |
 | `timezones_data.rs` (the time zone names that `on.schedule` accepts) | the names of Go's bundled tzdata, as v2 accepted them | hand-edited, when the IANA database adds or removes a zone |
-| `facts_schema.json` (the schema of `--export-facts`) | itself | hand-edited; `schema/jactionlint-facts.json` is checked to be the same document, and the types of `facts` to match it |
+| `facts_schema.json` (the schema of `--export-facts`) | itself | hand-edited; `schema/arbitre-facts.json` is checked to be the same document, and the types of `facts` to match it |
 
 `mise run generate` (`cargo xtask generate`) runs the four generators. They are the Go generators of `scripts/`
 written again in Rust, and before the Go code was deleted they were run on the same inputs as the Go ones and wrote
@@ -836,20 +836,20 @@ READMEs in `scripts/generate-*` describe their options.
 
 The tables are sorted static slices, searched by binary search: the crate builds in under a second. The lookups have
 the semantics of the Go maps they replace (exact keys; the caller lower-cases where v2 does), and the label
-functions fold case where v2 does. The payload shapes stay in `jactionlint-expr`, because the type checker is their
-only reader; `special_function_names` of `jactionlint-expr` is compared with the one of `jactionlint-data` by a test,
+functions fold case where v2 does. The payload shapes stay in `arbitre-expr`, because the type checker is their
+only reader; `special_function_names` of `arbitre-expr` is compared with the one of `arbitre-data` by a test,
 so that the type checker does not wait for the data to build.
 
-## `jactionlint run`
+## `arbitre run`
 
 The packages that `internal/runner` is built on are ported ahead of it, because they do not need the linter:
 
 | Go | Rust |
 | --- | --- |
-| `internal/runner/eval` | `jactionlint_expr::eval`: the evaluation of expressions belongs with them. `tests/eval_differential.rs` compares it with v2 on 1,429 expressions and templates (every `${{ }}` of testdata and edge cases of coercion, numbers and JSON), which `TestRustEvalCorpus` (`internal/runner/eval/rust_eval_test.go`) writes with `JACTIONLINT_UPDATE_RUST_EVAL=1` |
-| `internal/runner/cache` | `jactionlint_runner::cache`. `real_actions_cache` runs `@actions/cache` against it when `JACTIONLINT_ACTIONS_CACHE_DIRS` names installs of it, as `TestRealActionsCache` does |
-| `internal/sandbox` | `jactionlint_runner::sandbox`, with `#[cfg]` where Go has build tags. The escape suite is `tests/sandbox_escape`, a test without libtest, because the sandbox starts the test binary again as its helper |
-| `context.Context` | `jactionlint_runner::ctx::Context`, the cancellation that `sandbox::run` takes |
+| `internal/runner/eval` | `arbitre_expr::eval`: the evaluation of expressions belongs with them. `tests/eval_differential.rs` compares it with v2 on 1,429 expressions and templates (every `${{ }}` of testdata and edge cases of coercion, numbers and JSON), which `TestRustEvalCorpus` (`internal/runner/eval/rust_eval_test.go`) writes with `JACTIONLINT_UPDATE_RUST_EVAL=1` |
+| `internal/runner/cache` | `arbitre_runner::cache`. `real_actions_cache` runs `@actions/cache` against it when `ARBITRE_ACTIONS_CACHE_DIRS` names installs of it, as `TestRealActionsCache` does |
+| `internal/sandbox` | `arbitre_runner::sandbox`, with `#[cfg]` where Go has build tags. The escape suite is `tests/sandbox_escape`, a test without libtest, because the sandbox starts the test binary again as its helper |
+| `context.Context` | `arbitre_runner::ctx::Context`, the cancellation that `sandbox::run` takes |
 | `internal/toolcmd` | not ported: only the Go scripts `fix-corpus` and `zizmor-diff` used it, and it went with them |
 
 What the runner will call:
@@ -864,7 +864,7 @@ What the runner will call:
   step and `close()`, `lock_dir`, and `CacheError::Exists`.
 - `sandbox::default_policy(&Options)`, `path_dirs`, `scrub_env`, `DEFAULT_PASS_ENV`, `is_dangerous_env`,
   `available`, `describe`, `run` and `run_unrestricted` with an `Io`, `RunError::Setup`, `Net`, `POLICY_VERSION`.
-- `sandbox::maybe_helper()`, first in `main` of the `jactionlint` binary. Go runs the helper from an `init`
+- `sandbox::maybe_helper()`, first in `main` of the `arbitre` binary. Go runs the helper from an `init`
   function; Rust has none, and without the call the sandbox cannot start on Linux.
 
 Differences from v2, on purpose or unavoidable:
@@ -919,19 +919,19 @@ Differences from v2, on purpose or unavoidable:
   socket with the protocol 0 or `IPPROTO_TCP`. v2 refuses datagram and raw sockets only, so a step could open an
   SCTP, MPTCP or DCCP socket, whose connections Landlock does not restrict, and reach any host past the proxy.
 
-The runner itself, `internal/runner`, is ported module by module into `jactionlint-runner`: `engine` (`engine.go`),
+The runner itself, `internal/runner`, is ported module by module into `arbitre-runner`: `engine` (`engine.go`),
 `job`, `step`, `contexts`, `plan` and `matrix`, `action` (JavaScript and composite actions), `workflowcall`,
 `containers` (`containers.go`, `jobcontainer.go`, `dockeraction.go`), `shims` (the actions that run in-process:
 cache, checkout and the others of `shim*.go`), `fetch`, `node`, `netproxy`, `wfcmd` (`filecmd*.go` and the workflow
 commands), `hashfiles`, `rundir`, `bg`, `dryrun`, `explain`, `list`, `cli` (`cli.go`; its options are
-declared for usage-rs) and `cachecmd`. `jactionlint run` and `jactionlint cache` dispatch from `crates/jactionlint/src/cli/run.rs`,
+declared for usage-rs) and `cachecmd`. `arbitre run` and `arbitre cache` dispatch from `crates/arbitre/src/cli/run.rs`,
 which also lints the workflow before a run, as v2 does. The tests:
 
 - the unit tests of `internal/runner/*_test.go`, next to their modules;
-- `crates/jactionlint/tests/run_*.rs`: the tests that run steps, through the binary, because the sandbox starts it
+- `crates/arbitre/tests/run_*.rs`: the tests that run steps, through the binary, because the sandbox starts it
   again as its helper. `run_golden.rs` is `TestGoldenTranscripts` on `internal/runner/testdata/run`, against v2's
   transcripts. They skip where v2 skips: on Windows and where the sandbox is not available;
-- `crates/jactionlint-runner/tests/containers`, without libtest, which needs Docker or Podman for most of its cases
+- `crates/arbitre-runner/tests/containers`, without libtest, which needs Docker or Podman for most of its cases
   (it uses a fake engine for the others), and `remote_actions.rs`, which needs the network and skips without it.
 
 Differences from v2 in the runner, on purpose or unavoidable:
@@ -953,7 +953,7 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - The `timeout-minutes` of a step that uses a JavaScript action bounds the step as a whole: the check of the version
   of `node`, the `pre` script and the `main` script together. v2 gives `pre` and `main` a timeout each, so the step
   could take twice as long, and checks the version of `node` with no timeout but the job's.
-- The container of a Docker action has a name of its own (`jactionlint-<pid>-<n>-action`) and is removed with
+- The container of a Docker action has a name of its own (`arbitre-<pid>-<n>-action`) and is removed with
   `rm -f` once its step is over, as the job container is when its job is. v2 leaves it unnamed, so when the step
   timed out or the run was cancelled only the `docker run` client was killed, and an action that ignored SIGTERM
   went on running, with the workspace mounted and the network, while the later steps ran.
@@ -1027,10 +1027,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   left out (BuildKit resolves it inside the context, so it does not read the file it leads to either). v2 has the
   client read through it, so the classic builder applied the rules of a file of this machine that a step linked as
   `.dockerignore`.
-- The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
-  `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
+- The run directory is set up from the checkout one name at a time without following a link: a `.arbitre` or
+  `.arbitre/run` that is a link fails the run before any step starts, `.arbitre/.gitignore` is written as a
   new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
-  `.jactionlint/artifacts`. v2 follows these links, so a checkout whose `.jactionlint/.gitignore` was a link had the
+  `.arbitre/artifacts`. v2 follows these links, so a checkout whose `.arbitre/.gitignore` was a link had the
   file it led to overwritten with `*` before any step ran, even with the sandbox.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
@@ -1050,7 +1050,7 @@ Differences from v2 in the runner, on purpose or unavoidable:
   directory of it named like the artifact.
 - With `--in-place` the scratch areas of the jobs (`RUNNER_TEMP`, the step files, the `sudo` shim of a job
   container) are made in a directory of their own under `run` of the state directory, not in
-  `.jactionlint/run/<id>/jobs` of the checkout, which the steps can write; `--keep` names both directories. v2 makes them in the checkout and uses them by name, so
+  `.arbitre/run/<id>/jobs` of the checkout, which the steps can write; `--keep` names both directories. v2 makes them in the checkout and uses them by name, so
   a step could replace `RUNNER_TEMP` with a link to the user's home: the runner wrote the script of the next step
   there, and the sandbox of that step, which resolves the links of the paths it grants, let it read and write the
   home. On macOS the Seatbelt profile also denies `file-write-unlink` on each directory it lets a step write: a
@@ -1068,7 +1068,7 @@ Differences from v2 in the runner, on purpose or unavoidable:
   workflow.
 - `-e NAME` and `--env NAME` without `=VALUE` in the `options:` of a container or service are refused (unless
   `--unsafe-container-options`). v2 passes them through, and the engine then copies `NAME` from the environment of
-  jactionlint, so a workflow could read a token of the user that it was never given.
+  arbitre, so a workflow could read a token of the user that it was never given.
 - The sandbox lets a step read and run from the directories of its PATH only when they are on the PATH of the user
   who started the run too. v2 opens every directory of the step's PATH, which the workflow sets, so `env: PATH:
   /:/usr/bin:/bin` let a step read the whole home of the user. A directory of the user's that a workflow puts on its
@@ -1131,17 +1131,17 @@ The maintainer decided these on 2026-12-14:
 1. **Shell parser (step 9): a port of mvdan.cc/sh.** v2 uses only the `syntax` package of mvdan.cc/sh v3.14.1
    (its lexer, parser and nodes, about 5,900 lines of Go, 58 of its types). The port keeps its positions and parse
    errors, so the shell goldens can match byte for byte, and needs no C code for the wasm playground.
-   Done in `jactionlint_shell::syntax`, under mvdan.cc/sh's BSD-3-Clause license (`LICENSE-mvdan-sh` in the
-   crate). It ports what jactionlint uses: `NewParser(Variant(LangBash))` and `Parse`, the nodes, `Walk` and
+   Done in `arbitre_shell::syntax`, under mvdan.cc/sh's BSD-3-Clause license (`LICENSE-mvdan-sh` in the
+   crate). It ports what arbitre uses: `NewParser(Variant(LangBash))` and `Parse`, the nodes, `Walk` and
    `ParseError`/`LangError`, with mvdan's positions, error texts and order of checks, down to its 1024-byte read
-   buffer, which decides some errors. On purpose, it does not port what jactionlint never calls: the other
+   buffer, which decides some errors. On purpose, it does not port what arbitre never calls: the other
    variants (their syntax is the same `LangError` as in v2), comments (v2 never keeps them), error recovery,
    `StopAt`, the printer and the other entry points. `parse` takes a `&str`, as scripts come from YAML. The tree
    owns its nodes, so a here-document body is attached to its redirect when the parse ends. TestRustShellAST in
-   `rust_shell_ast_test.go` writes mvdan's dump of each script to `crates/jactionlint-shell/tests/data`, and
+   `rust_shell_ast_test.go` writes mvdan's dump of each script to `crates/arbitre-shell/tests/data`, and
    `tests/syntax_differential.rs` compares; how to run the whole corpus is in that test.
 
-   `internal/runscript` is `jactionlint_shell::runscript`: `analyze(script, shell)` returns a `Script` with the
+   `internal/runscript` is `arbitre_shell::runscript`: `analyze(script, shell)` returns a `Script` with the
    commands, pipelines, redirects, assignments, guards, totals and `for` variables of v2, and the same methods
    (`installs`, `publishes`, `shell_string`, `inline_code`, `writes_to`, `shell_pipes`, `position`, ...). Go's
    pointers between them are indices into the lists of the `Script` (`Command::pipeline`, `Redirect::cmd`,
@@ -1149,7 +1149,7 @@ The maintainer decided these on 2026-12-14:
    and the packages, so `Arc::ptr_eq` is Go's `==`. `syntax_error` is `SyntaxError`, and `check_invariants`
    `CheckInvariants`. The Go tests are ported, TestGolden reads `internal/runscript/testdata`, and TestRustRunscript
    in `rust_runscript_test.go` writes a dump of everything runscript finds in each script of the shell corpus to
-   `crates/jactionlint-shell/tests/data/runscript.txt`, which `tests/runscript_differential.rs` compares; how to run
+   `crates/arbitre-shell/tests/data/runscript.txt`, which `tests/runscript_differential.rs` compares; how to run
    the whole corpus is in that test.
 2. **`--format` templates (step 4): Tera 2.** The template language of mise, hk, tak, fnox and pitchfork. A v2
    template (Go `text/template`, which actionlint also takes) does not work in v3: [v3.md](../v3.md) says so, and a
@@ -1158,7 +1158,7 @@ The maintainer decided these on 2026-12-14:
    templates were mostly used for. The values of a template keep the field names of `--format json`, and the
    functions of v2 (`json`, `replace`, `toPascalCase`, `getVersion`, `allRules`, `allKinds`) become Tera filters
    and functions.
-3. **`jactionlint run` (step 13): in v3.0.** The stack ports it with the rest.
+3. **`arbitre run` (step 13): in v3.0.** The stack ports it with the rest.
 4. **Release binaries (step 14): like mr-boxington.** A `release.yml` workflow which `release-plz.yaml` calls to
    build the binaries, packages and container image and attach them to its draft release. GoReleaser goes with
    the Go code.
@@ -1170,25 +1170,25 @@ depend on each other are written in parallel and stacked after.
 
 | Pull request | Branch | Steps |
 | --- | --- | --- |
-| Plan, decisions, rule metadata | `rust/s00-plan` | the decisions above; the rule metadata as data (`jactionlint-config/src/rule_table.rs`, written from v2 by `TestRustRuleTable`), so that formats and configuration need not wait for the rules |
+| Plan, decisions, rule metadata | `rust/s00-plan` | the decisions above; the rule metadata as data (`arbitre-config/src/rule_table.rs`, written from v2 by `TestRustRuleTable`), so that formats and configuration need not wait for the rules |
 | Output formats | `rust/s01-formats` | 4 |
 | Configuration | `rust/s02-config` | 5 |
 | Generated data | `rust/s03-data` | 6 |
 | Shell parser | `rust/s04-shell-parser` | the `syntax` part of 9 |
 | Linter and command line | `rust/s05-linter` | 7 |
-| Shared support of the rules | `rust/s06a-rule-infra` | 8a: `jactionlint_rules::support`, `jactionlint_workflow::uses` and `scalar_map`, the plan of the families |
+| Shared support of the rules | `rust/s06a-rule-infra` | 8a: `arbitre_rules::support`, `arbitre_workflow::uses` and `scalar_map`, the plan of the families |
 | Rules | `rust/s06-rules-*` | 8, one pull request per family, each based on `rust/s06a-rule-infra` |
 | External tools and `--changed-since` | `rust/s07-shell` | the rest of 9 |
 | Dependabot, action metadata, actions.lock | `rust/s08-dependabot` | 10 |
 | Online checks | `rust/s10-online` | 12 |
-| `jactionlint run` | `rust/s11-run` | 13 |
+| `arbitre run` | `rust/s11-run` | 13 |
 | Fixes and `update` | `rust/s09-fix` | 11, last of the ports: the pin fixes need actions.lock (10) and the online lookups (12) |
 | Release, playground, Docker | `rust/s12-release` | 14 |
 | Switch to Rust | `rust/s13-switch` | v3 releases from Rust; the Go code is deleted |
 
 While v2 was released from Go, a change to the Go code landed on main first and the stack was rebased on it.
 `TestRustRuleTable` failed when a Go change added or changed a rule without the Rust table. Since the switch the
-registry in `jactionlint-config/src/rule_table.rs` is edited by hand.
+registry in `arbitre-config/src/rule_table.rs` is edited by hand.
 
 ## Working on the port
 
@@ -1198,7 +1198,7 @@ registry in `jactionlint-config/src/rule_table.rs` is edited by hand.
 - Code ported from v2 kept the messages, the positions and the order of checks of the Go code, and names the Go
   function in a comment where the Rust code is not an obvious translation. Keep those comments: they lead to the Go
   code at `v2.7.2`.
-- Go's `%q` and `%v` formatting appear in many messages. Use the shared helpers of `jactionlint_core::gofmt` instead
+- Go's `%q` and `%v` formatting appear in many messages. Use the shared helpers of `arbitre_core::gofmt` instead
   of `{:?}`, which escapes differently.
 - A change of behavior updates the golden files of `testdata` with the code, in the same pull request.
 
@@ -1210,8 +1210,8 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 
 | Family | Branch | Rule files | Support the family owns | Waits for a later step |
 | --- | --- | --- | --- | --- |
-| expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `jactionlint_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12, done); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
-| actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `jactionlint_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12, done) |
+| expression (6,300) | `rust/s06-rules-expression` | `rule_expression`, `rule_template_injection`, `rule_obfuscation`, `rule_agentic_actions`, `rule_comment_trigger_authorization`, `rule_expression_delimiters` | `template_injection.go`, `injection_sinks.go`, `shell_scan.go`, `agent_actions.go`, `event_payload.go`, `availability_action.go`; the availability tables are in `arbitre_data::availability`, `exprTextOffset` in `support::sites` | the metadata caches (below); the remote lookups of actions and workflows and the environment gates of agentic-actions (12, done); the fixes of template-injection and expression-delimiters (`yamlSiteIndex`, 11) |
+| actions (5,055) | `rust/s06-rules-actions` | `rule_action`, `rule_unpinned_uses`, `rule_action_input_dependencies`, `rule_deprecated_node_runtime`, `rule_forbidden_uses`, `rule_required_actions`, `rule_typosquat_uses`, `rule_local_action_checkout`, `rule_unpinned_images`(`_scripts`), `rule_fail_fast_action_inputs`, `rule_superfluous_actions`, `rule_self_repository`, `rule_missing_version_comment`, `rule_misfeature`, `rule_artipacked` | `action_input_dependencies.go`, `uses_pattern.go` (the rest of `arbitre_config::uses`), `docker_cli.go`, `image_ref.go`, `action_fail_fast.go`; `unpinnedUsesMessage` and `usesPolicyFor`, which the permissions family (`rule_workflow_call`) calls: port them first in a module of their own | `LocalActionsCache` (below); the fixes of artipacked, fail-fast-action-inputs and missing-version-comment (11); the remote metadata of `rule_action` (12, done) |
 | scripts (6,738) | `rust/s06-rules-scripts` | `rule_pipeline_without_pipefail`(`_status`), `rule_shell_syntax`, `rule_shell_name`, `rule_multiline_plain_run`, `rule_macos_gnu_flags`, `rule_environment_file_redirect`, `rule_deprecated_commands`, `rule_insecure_commands`, `rule_run_policy`, `rule_gh_without_token`, `rule_insecure_url_scheme`, `rule_insecure_ssh_keyscan`, `rule_unverified_download`, `rule_download_util`, `rule_unlocked_install`(`_cooldown`, `_scripts`), `rule_unpinned_tools`, `rule_adhoc_packages` | `macos_script_aware.go`, `repo_files.go` | done (see below); the fixes of pipeline-without-pipefail, multiline-plain-run, environment-file-redirect, insecure-commands and unlocked-install (11) |
 | taint (5,262) | `rust/s06-rules-taint` | `rule_github_env`(`_flow`, `_sanitize`), `rule_command_injection`, `rule_argument_injection`, `rule_output_clobbering`, `rule_run_exprs`, `rule_unredacted_secrets`(`_shell`), `rule_use_trusted_publishing`(`_pedantic`) | `script_taint.go`, `command_injection_javascript.go` | nothing |
 | untrusted (5,243) | `rust/s06-rules-untrusted` | `rule_untrusted_checkout`, `rule_untrusted_artifact`, `rule_environment_gate`, `rule_workflow_run`, `rule_dangerous_triggers` | `untrusted_checkout_*.go`, `untrusted_workspace_actions.go`, the rest of `untrusted_helpers.go` (`siblingWorkflows`, which `LocalActionsCache.siblings` returns) | done (`rules::untrusted_checkout`, `untrusted_artifact`, `workflow_run`, `dangerous_triggers`, the shared part in `rules::untrusted`; `rule_environment_gate` is `support::environment_gate`, since agentic-actions uses it too). The lookup of the environment gates is done (12: `EnvironmentGates::new` asks the online session about the repository of `RuleEnv::repository`). Waits: `LocalActionsCache.siblings` (below) |
@@ -1222,7 +1222,7 @@ the same code. The sizes are the Go lines of the rule files and of the support t
 The rules which report nothing without machinery of a later step are ported with it:
 
 - step 9 (`process.go`, the external commands): `rule_shellcheck`, `rule_pyflakes`, `rule_github_script_syntax`.
-  **Done** (`jactionlint_rules::external`, `rules::shellcheck`, `rules::pyflakes`, `rules::github_script_syntax`);
+  **Done** (`arbitre_rules::external`, `rules::shellcheck`, `rules::pyflakes`, `rules::github_script_syntax`);
   `shell-syntax` is silent when shellcheck runs, as in v2.
 - step 10 (done): `rule_actions_lock` and `rule_dependabot_*` (cooldown, execution, local actions, missing actions
   update, registry credentials).
@@ -1296,11 +1296,11 @@ missing-permissions in nearly every project) and, in 5 projects, the kind of `in
 same as v2's in the default profile (22,523 findings, 4,175 of this family) and the pedantic one (24,296 findings,
 5,680 of this family).
 
-**The shared support**, in `jactionlint_rules::support` unless said otherwise, each module naming its Go file:
+**The shared support**, in `arbitre_rules::support` unless said otherwise, each module naming its Go file:
 
-- `jactionlint_workflow::uses` (uses.go): `UsesRef` and its kinds, `canon_local_uses_spec`, `self_repository_problem`,
-  `UsesRef::is_repo_action`. jactionlint-config re-exports it; `uses_pattern.go` stays there for the actions family.
-- `jactionlint_workflow::scalar_map` (scalar_map.go): every `Str` the parser makes has `src`, so `Str::value_at`,
+- `arbitre_workflow::uses` (uses.go): `UsesRef` and its kinds, `canon_local_uses_spec`, `self_repository_problem`,
+  `UsesRef::is_repo_action`. arbitre-config re-exports it; `uses_pattern.go` stays there for the actions family.
+- `arbitre_workflow::scalar_map` (scalar_map.go): every `Str` the parser makes has `src`, so `Str::value_at`,
   `value_byte_at` and `end_pos` give the exact place of a byte of the value. `Workflow::comments` is the
   `CommentIndex` of the file.
 - `exprs` (expr_cache.go, expr_literal.go, expr_scan.go): `placeholders`, `cond_expr`, `template_exprs`,
@@ -1350,7 +1350,7 @@ creates one per repository for a run (`LocalActionsCacheFactory`) and one per fi
 factories in `RuleEnv::local_actions`. `lookup` and `find_metadata` return what `Lookup` and `FindMetadata` do;
 `ActionMetadata` keeps its inputs and outputs in the order of the file, `runs.steps` and `args` as `construct::Any`
 values. `siblings::<T>()` creates the value of the untrusted family once per cache, whatever its type. action.yml is
-decoded with the `construct` emulation of yaml.v4 (now public in jactionlint-config), with v2's messages; a YAML
+decoded with the `construct` emulation of yaml.v4 (now public in arbitre-config), with v2's messages; a YAML
 syntax error in it reads `go-yaml load error at L2.C4: <message>`, without the stage and the context of libyaml,
 as for config files.
 
@@ -1366,7 +1366,7 @@ is decoded with the `construct` emulation, with v2's messages (a YAML syntax err
 action-input-dependencies, the expression rule, ubuntu-slim-limits, and `siblings` for untrusted-checkout,
 untrusted-artifact and workflow-run) and `LocalReusableWorkflowCache` (reusable_workflow.go: the expression rule,
 workflow-call, permissions, secrets-outside-env). Both decode YAML with the `construct` emulation of yaml.v4 in
-jactionlint-config and are created by the linter for each project. The actions family ports `LocalActionsCache`
+arbitre-config and are created by the linter for each project. The actions family ports `LocalActionsCache`
 and the permissions family `LocalReusableWorkflowCache`, each into `RuleEnv` (`localActions`,
 `localReusableWorkflows`) in a first commit of its own; the families that use a cache port the checks which need it
 after that commit lands, and the expression family comes after both.
@@ -1376,7 +1376,7 @@ workflows that a `workflow_run` waits for, the calls of local reusable workflows
 rule, lazily, in `rules::untrusted::siblings`, as v2 does when `LocalActionsCache.siblings` is nil. The findings are
 the same; when the actions family ports `LocalActionsCache`, the rules take the shared reading from `RuleEnv`. The
 Go unit tests of the family need the whole linter (a repository with callers), so they are in
-`crates/jactionlint/tests/untrusted.rs` as data: `untrusted_cases.jsonl` has each lint call of the Go tests with the
+`crates/arbitre/tests/untrusted.rs` as data: `untrusted_cases.jsonl` has each lint call of the Go tests with the
 findings that v2 gave, which the port must give in full, message and position, not only the lines that the Go tests
 check. `TestRustUntrustedCases` (rust_untrusted_cases_test.go) runs those Go tests with hooks in their lint helpers
 and fails when the file is not what they give; `JACTIONLINT_UPDATE_RUST_UNTRUSTED=1 go test -run
@@ -1388,7 +1388,7 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
 - **triggers: done.** Every rule of the row is ported with its Go unit tests, the scenarios of cache_gate.go are in
   `rules/cache_poisoning/gate.rs`, and the helpers of rule_release_commands.go in `rules/release_commands.rs`. The
   call graph keeps the concurrency groups of the workflows (`CallGraph::with_groups`, given
-  `concurrency_deadlock::groups_of_workflow` by the linter, since jactionlint-workflow has no expression parser) and
+  `concurrency_deadlock::groups_of_workflow` by the linter, since arbitre-workflow has no expression parser) and
   the linter sets `Workflow::callee_groups`, v2's `calleeGroups`. The unsafe fixes of concurrency-cancels-release and
   bot-conditions are attached as in v2. The fix of concurrency-limits, which edits the source with the
   `srcDoc` of fix_source.go, is done (step 11). Compared with v2 on the 9,073 workflows
@@ -1412,7 +1412,7 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   and agent_actions.go (`rules/template_injection/`), obfuscation, malformed-expression-delimiters, agentic-actions
   and comment-trigger-authorization. The expression rule types the outputs of local actions and the outputs and
   inputs of local reusable workflows through the two caches of `RuleEnv`. The Go tests which lint whole files are in
-  `crates/jactionlint/tests/expression.rs`. The golden harness reads Go regular expressions with literal braces and
+  `crates/arbitre/tests/expression.rs`. The golden harness reads Go regular expressions with literal braces and
   compares a regular expression without a kind when it matches a finding of a ported rule; `invalid-local-workflow`, which expression and workflow-call both report, is compared since the permissions family
   ported workflow-call. The format goldens print from the port's own linting but the SARIF template, whose rules are the kinds of
   every rule of v2. The fixes of template-injection and of the `${ x }` and `{{ x }}` delimiters are done (step 11); the outputs and inputs of
@@ -1424,12 +1424,12 @@ the rule between `VisitWorkflowPre` and `VisitJobPre`).
   `unpinned-uses`; the others are the fixes and `no_fix` above, the `unpinned-uses` of reusable workflow calls, and
   the known differences of the harness, the templates and the rules which are not ported.
 
-**The online parts of the families** (step 12) are ported on the session of `jactionlint-github`: the environment
+**The online parts of the families** (step 12) are ported on the session of `arbitre-github`: the environment
 gates of untrusted-checkout, untrusted-artifact and agentic-actions (`support::environment_gate`), the inputs of
 remote actions (action), their outputs and the inputs and outputs of remote reusable workflows (expression), the
 calls of remote reusable workflows (workflow-call), and the tags of immutable releases (`linter::immutable`). The
 factories get the debug log of the linter in `RuleEnv::debug` (`RuleEnv::rule_debug`), for what logs before the rule
-has its own. Their Go tests are in `crates/jactionlint/tests/online_families.rs`, with a fake `GitHubClient` in place
+has its own. Their Go tests are in `crates/arbitre/tests/online_families.rs`, with a fake `GitHubClient` in place
 of v2's fake HTTP server; what only the HTTP client does (a 403 asked again without the token, the cache of the answers
 across runs) is left to the tests of the client.
 
@@ -1454,20 +1454,20 @@ family differs from v2 (the gaps lists stayed empty). The modules are named afte
   the linter (`linter::required_checks`) reads the workflows of each repository once (`checkWorkflowsOf`), tracks
   the configurations which declare required checks, and reports the declarations which no job reports at the end of
   the run (`finishRequiredChecksRun`), also when the baseline is written. The Go tests are in
-  `crates/jactionlint/tests/required_checks.rs`.
+  `crates/arbitre/tests/required_checks.rs`.
 - invisible-characters reads the bytes of every file, not the syntax tree: it is a `SourceRule` of `rule.rs`
   (`SOURCE_RULES`, `check_source_rules`), which the linter calls in `finish_check` where v2 calls
   `checkSourceRules`. Its character classes are written from Go's Unicode tables by `TestRustInvisibleTable`
   (rust_invisible_table_test.go) into `rules/invisible_characters/table.rs`.
-- jactionlint-data has the time zones of `time.LoadLocation` (`timezones`, the names of Go's bundled tzdata, which
+- arbitre-data has the time zones of `time.LoadLocation` (`timezones`, the names of Go's bundled tzdata, which
   `TestRustData` wrote until the switch and which are edited by hand since) and `time.Local`, for the cron schedules
   of events.
 - `is_generated_source` moved from the linter to `support::generated`, since unmatched-paths-filter needs it, and
-  `eval_literal_bool` of `jactionlint_config::ignores` is public for required_checks.
+  `eval_literal_bool` of `arbitre_config::ignores` is public for required_checks.
 - unmatched-branch-filter (`rules::branch_filter`, rule_branch_filter.go) came to main after the family was ported. It
   reads the branches of the clone with git, bounded by 30 seconds as in v2, and keeps them for a run as
   unmatched-paths-filter keeps the files. Its Go tests, which lint in real clones of new repositories, are in
-  `crates/jactionlint/tests/branch_filter.rs`. Its online part is done (step 12).
+  `crates/arbitre/tests/branch_filter.rs`. Its online part is done (step 12).
 
 The fixes of anonymous-definition and timeout-check are done (step 11); mutable-runner-label and invisible-characters
 had theirs. ubuntu-slim-limits does not look into local actions until `LocalActionsCache` is
@@ -1484,7 +1484,7 @@ same findings as v2 in 7,140 runs on repositories made from the workflows and co
 
 Step 12 (`rust/s10-online`) ported the online checks:
 
-- **`jactionlint-github`** has every GitHub call of the port:
+- **`arbitre-github`** has every GitHub call of the port:
   - `client.rs`: Go's `GitHubClient` and its optional interfaces, as one trait. Its optional methods default to v2's
     sentinel errors, and `supports(Capability)` replaces the type assertions.
   - `error.rs`: `GhError`, the text of a Go error with the causes along its `%w` chain, for `errors.Is` and `As`.
@@ -1494,7 +1494,7 @@ Step 12 (`rust/s10-online`) ported the online checks:
   - `version.rs`: github_version.go.
   - `names.rs`: github_names.go.
   - `http/`: the HTTP clients of GitHub and the registries (behind the default feature `http`, the only user of
-    reqwest). The rules crate depends on `jactionlint-github` without it, so the playground can build without HTTP.
+    reqwest). The rules crate depends on `arbitre-github` without it, so the playground can build without HTTP.
 - **The rules:** the nine online rules, `support::online` (`RemoteAction` and `RemoteWorkflow`),
   `support::online_uses` (rule_online.go), `support::online_pins`, `support::pin_version` and the online parts of the
   families (above).
@@ -1552,18 +1552,18 @@ fixes, the same stderr apart from step 9's notes, and the same `--online-report`
 
 ## Fixes and `update`
 
-Step 11 (`rust/s09-fix`). `jactionlint-fix` holds what needs no linter: `unified_diff` (fix_diff.go),
+Step 11 (`rust/s09-fix`). `arbitre-fix` holds what needs no linter: `unified_diff` (fix_diff.go),
 `render_yaml_value` and the insertion sites (fix_scalar.go), `SrcDoc` (fix_source.go), `verify_fix` (fix_verify.go,
-on `jactionlint_yaml::load_all_raw`, which keeps aliases as nodes as yaml.v4 does), `plan_fixes`, `apply_fixes` and
-`apply_verified` (fix.go) and the writes which keep a file's mode. `EditSet` moved to `jactionlint_core::error`. The
+on `arbitre_yaml::load_all_raw`, which keeps aliases as nodes as yaml.v4 does), `plan_fixes`, `apply_fixes` and
+`apply_verified` (fix.go) and the writes which keep a file's mode. `EditSet` moved to `arbitre_core::error`. The
 pass loop of `--fix` and `--diff` (`fixOne`, ten passes at most, a state seen before stops it, a refused rule is
-banned) is `jactionlint::linter::fix`; `jactionlint update` is `jactionlint::linter::update` and `cli::update`, on
+banned) is `arbitre::linter::fix`; `arbitre update` is `arbitre::linter::update` and `cli::update`, on
 `OnlineSession`. The fix of each rule sits with the rule (`rules/<rule>/fix.rs` where it is large), the fixes of
 Dependabot in `dependabot::source`, the prunes of actions.lock in `rules/actions_lock/fix.rs`, and the permissions
 table of fix_permissions_table.go in `rules::require_permissions::fix`. The Go tests are ported: `tests/fix.rs`
 (the command, the passes, `TestToolScriptsAreCountedOncePerFile`, the write invariants), `fix_rules.rs` (the goldens of
 testdata/fix), `no_fix.rs` (testdata/nofix), `rule_fixes.rs`, `format_fixes.rs`, `fix_source.rs` and `update.rs`, and
-the unit tests of the helpers in `jactionlint-fix`.
+the unit tests of the helpers in `arbitre-fix`.
 
 Compared with v2, fix output included, each binary run in a fresh copy of the same directory:
 
@@ -1586,9 +1586,9 @@ Compared with v2, fix output included, each binary run in a fresh copy of the sa
 Step 8 ports the rules one family at a time (one pull request per family, `rust/s06-rules-<family>`). A family is a
 set of `rule_*.go` files; each file has one rule implementation (a `RuleFactory` of v2), whose name is the kind of
 its findings and which reports one or more rule IDs. `env-var` (rule_env_var.go, ID `invalid-env-var-name`) is ported
-as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
+as the example: `crates/arbitre-rules/src/rules/env_var.rs`.
 
-**The interface** (`crates/jactionlint-rules/src/pass.rs` and `rule.rs`), as in v2:
+**The interface** (`crates/arbitre-rules/src/pass.rs` and `rule.rs`), as in v2:
 
 - `Pass` (pass.go): `visit_workflow_pre`, `visit_job_pre`, `visit_step`, `visit_job_post`, `visit_workflow_post`,
   each with a default that does nothing and returning `Err(message)` for a fatal error. `Visitor` walks the
@@ -1598,35 +1598,35 @@ as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
   configuration of the file (`Config::rule_option*` reads the options of the rule).
 - `Rule: Pass` adds `base()`, `base_mut()` and `shared_errs()` (the findings which describe a thing many files share,
   `sharedFindings` of v2, which the linter reports once per run).
-- `RuleFactory` (rule_registry.go): `name`, `ids` (each in the registry of `jactionlint_config::registry`, which the
+- `RuleFactory` (rule_registry.go): `name`, `ids` (each in the registry of `arbitre_config::registry`, which the
   rule's metadata already is, from `TestRustRuleTable`), `action` (`ActionScope`: whether the rule runs on
   action.yml files) with `action_except`, and `new: fn(&mut RuleEnv) -> Vec<Box<dyn Rule>>`, which returns no rule
   when the file does not need it.
 - `RuleEnv` (`RuleEnv` of v2): what a factory knows of the file: the path, the source, whether it is an action, the
-  root of the repository, its call graph (`jactionlint_workflow::graph::CallGraph`), the configuration, the working
+  root of the repository, its call graph (`arbitre_workflow::graph::CallGraph`), the configuration, the working
   directory and the time. `skip(id)` says that the rule could not be created (its external command is missing), so
   that its ignores are not reported unused; `observe(pass)` adds a pass that collects facts for other rules.
 
 **Steps to port a rule family:**
 
-1. For each `rule_<name>.go` of the family, write `crates/jactionlint-rules/src/rules/<name>.rs` with the rule (a
+1. For each `rule_<name>.go` of the family, write `crates/arbitre-rules/src/rules/<name>.rs` with the rule (a
    struct with a `RuleBase`, `impl Pass`, `impl Rule`) and its `pub static FACTORY: RuleFactory`, copying the
    name, the IDs and the action scope of the Go factory. Keep the messages, the positions and the order of the
-   checks of v2; use `jactionlint_core::gofmt` (`go_quote`, `quotes`, ...) for `%q` and `%v`. Declare the module in
+   checks of v2; use `arbitre_core::gofmt` (`go_quote`, `quotes`, ...) for `%q` and `%v`. Declare the module in
    `rules/mod.rs`.
 2. Register the factory: add `&crate::rules::<name>::FACTORY` to `PORTED` in `rule.rs`. The linter sorts the
    factories in the order of v2 (`rule_factory_order`), creates the rules for each file, runs them, and drops,
    levels, ignores and baselines their findings by rule ID; nothing else is needed for a rule to run. The test of
    `rule.rs` checks that the IDs are in the registry.
-3. Use the shared support of `jactionlint_rules::support` (see [The families of rules](#the-families-of-rules)) and
+3. Use the shared support of `arbitre_rules::support` (see [The families of rules](#the-families-of-rules)) and
    port the support files the family owns next to its rules (`rules/<family>/` or one module per Go file). Port
    what the rule needs which is not ported yet into the crate below it that owns it (a table into
-   `jactionlint-data`), and the linter parts which v2 keeps in linter.go for the family (`checkSourceRules` for
+   `arbitre-data`), and the linter parts which v2 keeps in linter.go for the family (`checkSourceRules` for
    `invisible-characters`, `finishRequiredChecksRun` for `unreachable-required-check`, the shared findings of
-   reusable workflows): the `TODO(step 8)` comments in `crates/jactionlint/src/linter` mark them.
+   reusable workflows): the `TODO(step 8)` comments in `crates/arbitre/src/linter` mark them.
 4. Port the unit tests of `rule_<name>_test.go` that test the rule alone into a `#[cfg(test)] mod tests` of the
    module.
-5. Run `UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint`. The kind of the rule is now compared in every golden file
+5. Run `UPDATE_GOLDEN_GAPS=1 cargo test -p arbitre`. The kind of the rule is now compared in every golden file
    of testdata/examples, testdata/err, testdata/projects and testdata/format, so its findings must match v2's
    exactly. Fix the port until no fixture is added to a gaps list; commit the gaps lists, which shrink when the
    last rule a fixture needed is ported.
@@ -1635,16 +1635,16 @@ as the example: `crates/jactionlint-rules/src/rules/env_var.rs`.
 
 ### Dependabot and actions.lock
 
-Step 10 (`rust/s08-dependabot`). `jactionlint-dependabot` holds dependabot_ast.go and dependabot_parse.go (`parse`,
+Step 10 (`rust/s08-dependabot`). `arbitre-dependabot` holds dependabot_ast.go and dependabot_parse.go (`parse`,
 with the messages of `dependabot-syntax`; the iterators `parseMapping` and `parseSectionMapping` of the workflow
 parser, whose `Parser` is public for it, are collected into lists) and actions_lock.go (`ActionsLock`). The rules
-are in `jactionlint-rules`: `dependabot` holds the visitor and the factories of dependabot.go, `rules::dependabot_*`
+are in `arbitre-rules`: `dependabot` holds the visitor and the factories of dependabot.go, `rules::dependabot_*`
 the five rules (cooldown, execution, missing-actions-update with rule_dependabot_local_actions.go, and
 hardcoded-registry-credentials), `rules::actions_lock` the rule of the workflows, `lockPins`, and the checks of the
 lock file itself (`check_lock_file`). The linter checks `.github/dependabot.y{a,}ml` and the lock file
 (`linter/dependabot.rs`, with `workflowsRunning` of action_graph.go), and gives the workflow rules the lock file and
 the workflows which run an action (`RuleEnv::actions_lock`, `lock_workflows`). The Go tests are in
-`crates/jactionlint/tests/dependabot.rs` and `actions_lock.rs` and next to the code; the goldens of testdata/actions_lock
+`crates/arbitre/tests/dependabot.rs` and `actions_lock.rs` and next to the code; the goldens of testdata/actions_lock
 (but check_online) and every `dependabot_*` fixture of testdata/ok, err and examples match.
 
 What waits:
@@ -1670,11 +1670,11 @@ the alias above (70 runs) and, without `--select`, the SARIF properties of shell
 ## Comparing with v2
 
 The Go code is gone from main, so build v2 from a tag: `go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.2`
-(it lands in `$(go env GOPATH)/bin`), or `go build -o <scratch>/jal-go ./cmd/jactionlint` in a checkout of the tag.
+(it lands in `$(go env GOPATH)/bin`), or `go build -o <scratch>/jal-go ./cmd/arbitre` in a checkout of the tag.
 Build v3 with `cargo build`, and run both in the same directory with the same arguments, comparing stdout, stderr
 and the exit status. Run them with `XDG_CONFIG_HOME` pointing at an empty directory and without
-`JACTIONLINT_ONLINE`, and mask the version in the SARIF and the facts. During the port, `--select` restricted the
-rules to the ported ones (`jactionlint::ported_rule_ids()`). The directories of `testdata/projects` become
+`ARBITRE_ONLINE`, and mask the version in the SARIF and the facts. During the port, `--select` restricted the
+rules to the ported ones (`arbitre::ported_rule_ids()`). The directories of `testdata/projects` become
 repositories with their `workflows` moved to `.github/workflows`, their config file to `.github/` and a `.git`
 directory. The results below are the record of the port.
 

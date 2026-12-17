@@ -1,8 +1,8 @@
 # generate-popular-actions
 
-`cargo xtask popular-actions` writes [popular_actions_data.rs](../../crates/jactionlint-data/src/popular_actions_data.rs), the data set of the inputs, outputs and runtimes of popular actions, from the registry [popular_actions.json](./popular_actions.json) and the `action.yml` files of the actions on GitHub. It also detects new major releases of the registered actions. Run it when you add a popular action or a release of one.
+`cargo xtask popular-actions` writes [popular_actions_data.rs](../../crates/arbitre-data/src/popular_actions_data.rs), the data set of the inputs, outputs and runtimes of popular actions, from the registry [popular_actions.json](./popular_actions.json) and the `action.yml` files of the actions on GitHub. It also detects new major releases of the registered actions. Run it when you add a popular action or a release of one.
 
-jactionlint reads the data set to check the inputs of popular actions ([Popular action inputs validation](../../docs/checks.md#check-popular-action-inputs)), to report outdated versions ([Outdated popular actions detection](../../docs/checks.md#detect-outdated-popular-actions)) and to find removed Node.js runtimes ([the rule `deprecated-node-runtime`](../../docs/checks.md#check-deprecated-node-runtime)).
+arbitre reads the data set to check the inputs of popular actions ([Popular action inputs validation](../../docs/checks.md#check-popular-action-inputs)), to report outdated versions ([Outdated popular actions detection](../../docs/checks.md#detect-outdated-popular-actions)) and to find removed Node.js runtimes ([the rule `deprecated-node-runtime`](../../docs/checks.md#check-deprecated-node-runtime)).
 
 ## When to run it
 
@@ -43,7 +43,7 @@ FILE is the output file. Without it the tool writes to stdout.
 Generate the Rust table:
 
 ```sh
-cargo xtask popular-actions crates/jactionlint-data/src/popular_actions_data.rs
+cargo xtask popular-actions crates/arbitre-data/src/popular_actions_data.rs
 ```
 
 Detect new releases on GitHub:
@@ -62,7 +62,7 @@ Save the metadata once and regenerate the table from it without the network. Thi
 
 ```sh
 cargo xtask popular-actions -f jsonl /tmp/popular_actions.jsonl
-cargo xtask popular-actions -s /tmp/popular_actions.jsonl crates/jactionlint-data/src/popular_actions_data.rs
+cargo xtask popular-actions -s /tmp/popular_actions.jsonl crates/arbitre-data/src/popular_actions_data.rs
 ```
 
 The JSONL file has a line per version, sorted by spec, in the format of v2.
@@ -97,8 +97,8 @@ A tag that is not a plain major version such as `v7` cannot be advanced automati
 | `tags` | The known release tags. | `["v1", "v2", "v3", "v4"]` | yes |
 | `next` | The next release tag. When it is empty, the tool does not look for a new release. | `"v5"` | no |
 | `path` | The path of the action inside the repository, starting with `/`. | `"/save"` | no |
-| `skip_inputs` | Whether jactionlint skips the check of the inputs of this action. | `true` | no |
-| `skip_outputs` | Whether jactionlint skips the check of the outputs of this action. | `true` | no |
+| `skip_inputs` | Whether arbitre skips the check of the inputs of this action. | `true` | no |
+| `skip_outputs` | Whether arbitre skips the check of the outputs of this action. | `true` | no |
 | `file_ext` | The extension of the metadata file. | `"yaml"` | no, the default is `"yml"` |
 
 Use `skip_inputs` for an action that accepts inputs that its `action.yml` does not list, and `skip_outputs` for an action that sets outputs dynamically. The test `default_popular_actions` checks the file: every entry has a slug, and no slug and path pair appears twice. Every entry has a tag, and a tag is neither empty, duplicated nor equal to `next`. The extension is `yml`, `yaml` or empty.
@@ -117,6 +117,6 @@ To add a popular action, add an entry with its `slug`, its `tags` and its `next`
 
 ## Next steps
 
-- [Popular action inputs validation](../../docs/checks.md#check-popular-action-inputs): what jactionlint does with the data.
+- [Popular action inputs validation](../../docs/checks.md#check-popular-action-inputs): what arbitre does with the data.
 - [Contributing guide](../../CONTRIBUTING.md): the other generated files and the steps to refresh them.
 - [Scripts and generated files](../README.md): the other tools, and what to run after a change.

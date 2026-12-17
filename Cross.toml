@@ -2,8 +2,8 @@
 # in the images of its version (0.2.5, which the workflow installs).
 [build.env]
 passthrough = [
-    # What --version says about how the binary was installed (INSTALLED_FROM in crates/jactionlint/src/cli/mod.rs)
-    "JACTIONLINT_INSTALLED_FROM",
+    # What --version says about how the binary was installed (INSTALLED_FROM in crates/arbitre/src/cli/mod.rs)
+    "ARBITRE_INSTALLED_FROM",
     # The workflow strips the binaries, as GoReleaser does for v2 (-ldflags "-s -w")
     "CARGO_PROFILE_RELEASE_STRIP",
 ]

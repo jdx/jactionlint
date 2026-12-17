@@ -1,5 +1,5 @@
 //! `cargo xtask event-payloads [[OCTOKIT OPENAPI] DSTFILE]`, the port of scripts/generate-event-payloads: writes
-//! `payload_data.rs` of jactionlint-expr, the shape of the payload of each webhook event (the first levels of
+//! `payload_data.rs` of arbitre-expr, the shape of the payload of each webhook event (the first levels of
 //! `github.event`). The sources are the JSON schemas of the webhook payloads of octokit/webhooks and the webhooks of
 //! the OpenAPI description of the REST API of GitHub, both under the MIT licence. A property is known when any of them
 //! has it, so that a property which one source lacks does not make a false report.
@@ -14,8 +14,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::rc::Rc;
 
-use jactionlint_config::gopath;
-use jactionlint_core::gofmt::{go_quote, go_to_lower};
+use arbitre_config::gopath;
+use arbitre_core::gofmt::{go_quote, go_to_lower};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -27,7 +27,7 @@ const SCHEMA_DIR: &str = "payload-schemas/api.github.com";
 const UNIVERSE_KEY: &str = "*";
 
 /// The table in the repository.
-pub const DEFAULT_OUTPUT: &str = "crates/jactionlint-expr/src/payload_data.rs";
+pub const DEFAULT_OUTPUT: &str = "crates/arbitre-expr/src/payload_data.rs";
 
 /// The events of the "on:" section of a workflow and the names of their events in the sources. An event which is not
 /// here is untyped. workflow_call, workflow_dispatch, repository_dispatch and schedule are not here on purpose: their

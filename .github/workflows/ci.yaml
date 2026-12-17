@@ -30,7 +30,7 @@ jobs:
       # mr-boxington action, so the action and the wrapper use one mbx. Rust comes from the runner.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
-      # crates/jactionlint/tests/golden.rs and the other harnesses compare the findings with the golden files of testdata
+      # crates/arbitre/tests/golden.rs and the other harnesses compare the findings with the golden files of testdata
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
       - parallel:
@@ -41,8 +41,8 @@ jobs:
       - name: Dog fooding 🐶
         shell: bash
         run: |
-          echo "::add-matcher::.github/jactionlint-matcher.json"
-          cargo run --quiet --locked --package jactionlint -- --color
+          echo "::add-matcher::.github/arbitre-matcher.json"
+          cargo run --quiet --locked --package arbitre -- --color
   wasm:
     name: Wasm
     runs-on: ubuntu-latest
@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
-      # Builds the playground from crates/jactionlint-wasm, then runs the playground tests against it (the permalinks
+      # Builds the playground from crates/arbitre-wasm, then runs the playground tests against it (the permalinks
       # in docs/checks.md etc.)
       - name: Test playground
         run: mise run docs:test
@@ -89,7 +89,7 @@ jobs:
       - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
       - run: rustup component add clippy rustfmt
       # rustfmt, clippy, shellcheck, the workflows of this repository, and docs/rules.md, schema/*.json, the
-      # examples of docs/checks.md, jactionlint.usage.kdl and docs/cli-reference.md, which cargo xtask writes (hk.pkl)
+      # examples of docs/checks.md, arbitre.usage.kdl and docs/cli-reference.md, which cargo xtask writes (hk.pkl)
       - run: hk check --all
   docker:
     name: Dockerfile

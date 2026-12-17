@@ -4,5 +4,5 @@
 !Cargo.toml
 !Cargo.lock
 !crates/
-!linux_amd64/jactionlint
-!linux_arm64/jactionlint
+!linux_amd64/arbitre
+!linux_arm64/arbitre

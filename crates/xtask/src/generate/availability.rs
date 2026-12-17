@@ -1,5 +1,5 @@
 //! `cargo xtask availability [[SRCFILE] DSTFILE]`, the port of scripts/generate-availability: writes
-//! `availability_data.rs` of jactionlint-data, the contexts and special functions which each workflow key can use,
+//! `availability_data.rs` of arbitre-data, the contexts and special functions which each workflow key can use,
 //! from the table "Context availability" of the contexts reference of github/docs. Without SRCFILE it fetches the
 //! document; without DSTFILE, or with `-`, it writes to stdout.
 
@@ -14,7 +14,7 @@ use super::util;
 const THE_URL: &str = "https://raw.githubusercontent.com/github/docs/refs/heads/main/content/actions/reference/workflows-and-actions/contexts.md";
 
 /// The table in the repository.
-pub const DEFAULT_OUTPUT: &str = "crates/jactionlint-data/src/availability_data.rs";
+pub const DEFAULT_OUTPUT: &str = "crates/arbitre-data/src/availability_data.rs";
 
 /// The rows of the table "Context availability": the cells of each row of its body, as text.
 fn context_availability_table(src: &str) -> Option<Vec<Vec<String>>> {

@@ -27,6 +27,184 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitre"
+version = "3.0.0"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-data",
+ "arbitre-dependabot",
+ "arbitre-fix",
+ "arbitre-github",
+ "arbitre-rules",
+ "arbitre-runner",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "indexmap",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tera",
+ "unicode-segmentation",
+ "usage-rs",
+]
+
+[[package]]
+name = "arbitre-config"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+ "arbitre-expr",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "indexmap",
+ "regex",
+]
+
+[[package]]
+name = "arbitre-core"
+version = "0.0.1"
+dependencies = [
+ "unicode-general-category",
+ "web-time",
+]
+
+[[package]]
+name = "arbitre-data"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "arbitre-dependabot"
+version = "0.0.1"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-data",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "regex",
+]
+
+[[package]]
+name = "arbitre-expr"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+ "arbitre-data",
+ "regex",
+]
+
+[[package]]
+name = "arbitre-fix"
+version = "0.0.1"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "libc",
+ "regex",
+ "sha2",
+]
+
+[[package]]
+name = "arbitre-github"
+version = "0.0.1"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-data",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tiny_http",
+]
+
+[[package]]
+name = "arbitre-rules"
+version = "0.0.1"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-data",
+ "arbitre-dependabot",
+ "arbitre-expr",
+ "arbitre-fix",
+ "arbitre-github",
+ "arbitre-shell",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "indexmap",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "arbitre-runner"
+version = "0.0.1"
+dependencies = [
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-expr",
+ "arbitre-workflow",
+ "arbitre-yaml",
+ "getrandom 0.4.4",
+ "indexmap",
+ "libc",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tiny_http",
+ "usage-rs",
+]
+
+[[package]]
+name = "arbitre-shell"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+ "regex",
+]
+
+[[package]]
+name = "arbitre-wasm"
+version = "0.0.0"
+dependencies = [
+ "arbitre",
+ "arbitre-config",
+ "arbitre-core",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "arbitre-workflow"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+ "arbitre-yaml",
+ "indexmap",
+]
+
+[[package]]
+name = "arbitre-yaml"
+version = "0.0.1"
+dependencies = [
+ "arbitre-core",
+]
+
+[[package]]
 name = "ascii"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -687,184 +865,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "jactionlint"
-version = "3.0.0"
-dependencies = [
- "indexmap",
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-data",
- "jactionlint-dependabot",
- "jactionlint-fix",
- "jactionlint-github",
- "jactionlint-rules",
- "jactionlint-runner",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "regex",
- "serde_json",
- "sha2",
- "tera",
- "unicode-segmentation",
- "usage-rs",
-]
-
-[[package]]
-name = "jactionlint-config"
-version = "0.0.1"
-dependencies = [
- "indexmap",
- "jactionlint-core",
- "jactionlint-expr",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "regex",
-]
-
-[[package]]
-name = "jactionlint-core"
-version = "0.0.1"
-dependencies = [
- "unicode-general-category",
- "web-time",
-]
-
-[[package]]
-name = "jactionlint-data"
-version = "0.0.1"
-dependencies = [
- "jactionlint-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jactionlint-dependabot"
-version = "0.0.1"
-dependencies = [
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-data",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "regex",
-]
-
-[[package]]
-name = "jactionlint-expr"
-version = "0.0.1"
-dependencies = [
- "jactionlint-core",
- "jactionlint-data",
- "regex",
-]
-
-[[package]]
-name = "jactionlint-fix"
-version = "0.0.1"
-dependencies = [
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "libc",
- "regex",
- "sha2",
-]
-
-[[package]]
-name = "jactionlint-github"
-version = "0.0.1"
-dependencies = [
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-data",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "tiny_http",
-]
-
-[[package]]
-name = "jactionlint-rules"
-version = "0.0.1"
-dependencies = [
- "indexmap",
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-data",
- "jactionlint-dependabot",
- "jactionlint-expr",
- "jactionlint-fix",
- "jactionlint-github",
- "jactionlint-shell",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "libc",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "jactionlint-runner"
-version = "0.0.1"
-dependencies = [
- "getrandom 0.4.4",
- "indexmap",
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-expr",
- "jactionlint-workflow",
- "jactionlint-yaml",
- "libc",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tiny_http",
- "usage-rs",
-]
-
-[[package]]
-name = "jactionlint-shell"
-version = "0.0.1"
-dependencies = [
- "jactionlint-core",
- "regex",
-]
-
-[[package]]
-name = "jactionlint-wasm"
-version = "0.0.0"
-dependencies = [
- "jactionlint",
- "jactionlint-config",
- "jactionlint-core",
- "serde",
- "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "jactionlint-workflow"
-version = "0.0.1"
-dependencies = [
- "indexmap",
- "jactionlint-core",
- "jactionlint-yaml",
-]
-
-[[package]]
-name = "jactionlint-yaml"
-version = "0.0.1"
-dependencies = [
- "jactionlint-core",
-]
 
 [[package]]
 name = "jni"
@@ -2233,18 +2233,18 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "arbitre",
+ "arbitre-config",
+ "arbitre-core",
+ "arbitre-data",
+ "arbitre-fix",
+ "arbitre-github",
+ "arbitre-rules",
+ "arbitre-wasm",
+ "arbitre-workflow",
+ "arbitre-yaml",
  "base64",
  "flate2",
- "jactionlint",
- "jactionlint-config",
- "jactionlint-core",
- "jactionlint-data",
- "jactionlint-fix",
- "jactionlint-github",
- "jactionlint-rules",
- "jactionlint-wasm",
- "jactionlint-workflow",
- "jactionlint-yaml",
  "miniz_oxide",
  "pulldown-cmark",
  "regex",

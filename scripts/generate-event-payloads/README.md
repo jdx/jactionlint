@@ -1,6 +1,6 @@
 # generate-event-payloads
 
-`cargo xtask event-payloads` writes [payload_data.rs](../../crates/jactionlint-expr/src/payload_data.rs), which holds the shape of the payload of each webhook event: the properties of `github.event` that a workflow can read. The check [Contextual typing for `github.event` object](../../docs/checks.md#check-contextual-github-event) uses [payload.rs](../../crates/jactionlint-expr/src/payload.rs) to report a property that does not exist.
+`cargo xtask event-payloads` writes [payload_data.rs](../../crates/arbitre-expr/src/payload_data.rs), which holds the shape of the payload of each webhook event: the properties of `github.event` that a workflow can read. The check [Contextual typing for `github.event` object](../../docs/checks.md#check-contextual-github-event) uses [payload.rs](../../crates/arbitre-expr/src/payload.rs) to report a property that does not exist.
 
 The shapes say which properties an object has. They do not say anything about the values: a value is a string, a number, `null` or anything, and nothing more is known about it.
 
@@ -36,13 +36,13 @@ cargo xtask event-payloads [[octokit-schema-dir|octokit.tar.gz openapi.json] dst
 The tool accepts exactly 0, 1 or 3 arguments. A `dstfile` of `-` writes to stdout. The output file is replaced only after the whole generation succeeded, so a failed run never empties it.
 
 ```sh
-cargo xtask event-payloads crates/jactionlint-expr/src/payload_data.rs
+cargo xtask event-payloads crates/arbitre-expr/src/payload_data.rs
 ```
 
 With local sources, `octokit-schema-dir` is `payload-schemas/api.github.com` of a checkout of octokit/webhooks, and `openapi.json` is `descriptions/api.github.com/api.github.com.json` of a checkout of github/rest-api-description:
 
 ```sh
-cargo xtask event-payloads ./webhooks/payload-schemas/api.github.com ./api.github.com.json crates/jactionlint-expr/src/payload_data.rs
+cargo xtask event-payloads ./webhooks/payload-schemas/api.github.com ./api.github.com.json crates/arbitre-expr/src/payload_data.rs
 ```
 
 Print the result to stdout to compare it with the file:
@@ -75,7 +75,7 @@ The entry `*` of `EVENT_PAYLOADS` is the union of the payloads of all the events
 
 ## Tests
 
-`cargo test -p xtask event_payloads` generates the output from small sources written in the tests and compares it with the golden file `testdata/payload_data.rs`. After you change the generator on purpose, `JACTIONLINT_UPDATE_GOLDEN=1 cargo test -p xtask event_payloads` rewrites the golden file. The tests also check that the output is deterministic, that the shapes are reduced as described, that bad input fails, and that a failed run leaves an existing output untouched. The tests need no network.
+`cargo test -p xtask event_payloads` generates the output from small sources written in the tests and compares it with the golden file `testdata/payload_data.rs`. After you change the generator on purpose, `ARBITRE_UPDATE_GOLDEN=1 cargo test -p xtask event_payloads` rewrites the golden file. The tests also check that the output is deterministic, that the shapes are reduced as described, that bad input fails, and that a failed run leaves an existing output untouched. The tests need no network.
 
 ## Next steps
 

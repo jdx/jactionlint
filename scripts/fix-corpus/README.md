@@ -1,7 +1,7 @@
 # fix-corpus
 
 > [!NOTE]
-> **Not ported to Rust yet.** fix-corpus was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Until then, copy the checkouts, run `jactionlint --fix` twice in each, and check that the second run changes nothing and that no rule reports more findings than before. The order in which fixes claim the text is now `fix_rank` in [crates/jactionlint-fix/src/engine.rs](../../crates/jactionlint-fix/src/engine.rs). The rest of this page describes the tool of v2, which a v2 checkout still runs.
+> **Not ported to Rust yet.** fix-corpus was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Until then, copy the checkouts, run `arbitre --fix` twice in each, and check that the second run changes nothing and that no rule reports more findings than before. The order in which fixes claim the text is now `fix_rank` in [crates/arbitre-fix/src/engine.rs](../../crates/arbitre-fix/src/engine.rs). The rest of this page describes the tool of v2, which a v2 checkout still runs. v2 named the linter jactionlint, so the commands, flags and report below keep that name; to fix with arbitre, pass its executable with `-jactionlint`.
 
 fix-corpus checks that `jactionlint --fix` is safe on real workflows. It applies the fixes to a copy of each repository's `.github` directory and reports whether the result is still valid YAML, stable on a second run and free of new findings. The repositories themselves are never modified.
 

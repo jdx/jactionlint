@@ -1,7 +1,7 @@
 # zizmor-diff
 
 > [!NOTE]
-> **Not ported to Rust yet.** zizmor-diff was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Its data stays: [mapping.json](./mapping.json) (which the upstream manager of `scripts/upstream` and [jactionlint and zizmor](../../docs/zizmor-parity.md) read), [corpus.txt](./corpus.txt) and [pedantic.yaml](./pedantic.yaml). Until the port, run zizmor and jactionlint on the same checkouts and compare their findings by hand. The rest of this page describes the tool of v2, which a v2 checkout still runs.
+> **Not ported to Rust yet.** zizmor-diff was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Its data stays: [mapping.json](./mapping.json) (which the upstream manager of `scripts/upstream` and [arbitre and zizmor](../../docs/zizmor-parity.md) read), [corpus.txt](./corpus.txt) and [pedantic.yaml](./pedantic.yaml). Until the port, run zizmor and arbitre on the same checkouts and compare their findings by hand. The rest of this page describes the tool of v2, which a v2 checkout still runs. v2 named the linter jactionlint, so the commands, flags, report and code below keep that name; to compare arbitre, pass its executable with `--jactionlint`.
 
 `zizmor-diff` compares findings from [zizmor](https://docs.zizmor.sh/) and jactionlint across a corpus of repositories. Its report lists matching findings, findings that only one tool reports, and Zizmor audits with no jactionlint rule. Run it when you compare a rule with its Zizmor audit.
 
@@ -87,13 +87,13 @@ The report has these parts:
 
 ## Maintaining mapping.json
 
-`mapping.json` says which jactionlint rules cover which zizmor audit. The comparison above is only as good as this file, so update it whenever a rule starts to cover an audit. This is the entry of `unpinned-uses`:
+`mapping.json` says which arbitre rules cover which zizmor audit. The comparison above is only as good as this file, so update it whenever a rule starts to cover an audit. This is the entry of `unpinned-uses`:
 
 ```json
 "unpinned-uses": {
   "coverage": "partial",
   "notes": "The blanket hash-pin policy and the per-pattern policies (hash-pin, ref-pin, any) for actions, reusable workflows and docker:// images. Supported patterns are *, owner/*, owner/repo and owner/repo/path.",
-  "jactionlint": [{ "rule": "unpinned-uses" }]
+  "arbitre": [{ "rule": "unpinned-uses" }]
 }
 ```
 
@@ -102,11 +102,11 @@ The report has these parts:
 | `zizmor` (top level) | The zizmor version that the mapping was written for. The report prints it next to the version that ran. |
 | `coverage` | `full` or `partial`, and the tool rejects any other value. [The parity page](../../docs/zizmor-parity.md) grades each audit with its own words (`same`, `differs`, `not comparable`). Those say whether the two tools agree on the cases that were compared, and `coverage` says how much of the audit a rule covers, so the two scales need not match. |
 | `notes` | Free text about what differs. The JSON report carries it. |
-| `jactionlint` | A list of at least one match. `rule` is a rule ID, and the optional `message_contains` narrows the match to findings whose message holds that text. |
+| `arbitre` | A list of at least one match. `rule` is a rule ID, and the optional `message_contains` narrows the match to findings whose message holds that text. The tool of v2 reads this list under the key `jactionlint`, as the mapping.json of v2 names it, so it rejects this file given with `--mapping` until the key is renamed back. |
 
 An audit without an entry shows up under "Unmapped zizmor audits" and is never matched.
 
-- Take the rule IDs from `jactionlint --list-rules`. An entry with an ID that is not a rule matches nothing, and nothing warns you.
+- Take the rule IDs from `arbitre --list-rules`. An entry with an ID that is not a rule matches nothing, and nothing warns you.
 - Several audits can map to one rule, and one audit can map to several rules. An audit and its rule can have different names: `unsound-condition` maps to `if-always-true`, and `unsound-ternary` (the falsy ternary idiom `a && b || c`, where `b` can be falsy) to the rule of the same name.
 - Write in `notes` what differs, and update it when a rule changes. The note of `unsound-condition` says that `if-always-true` ignores the trailing newlines of a block scalar, which GitHub trims and zizmor reports.
 - The pinned zizmor version appears in the default of `--zizmor` here and in [fix-corpus](../fix-corpus/README.md), in `mise.toml`, in `mapping.json` and in the sentences of [the parity page](../../docs/zizmor-parity.md) and [the measurements ledger](../../docs/zizmor-measurements.md) that name the compared version. Change all of them together when you pin another version.

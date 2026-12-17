@@ -1,9 +1,9 @@
 # Review and port upstream features
 
 The updater tracks sparse, pinned reference snapshots. Use every upstream's patterns, scans, and tests to find behavior
-jactionlint should cover. A pin identifies the source snapshot; it does not promise API compatibility or runtime
-interoperability. jactionlint is written in Rust, and actionlint is written in Go: porting a behavior of actionlint means
-writing it again in Rust, not copying its code. Review upstream diffs and tests before accepting a pin or claiming that jactionlint covers a behavior.
+arbitre should cover. A pin identifies the source snapshot; it does not promise API compatibility or runtime
+interoperability. arbitre is written in Rust, and actionlint is written in Go: porting a behavior of actionlint means
+writing it again in Rust, not copying its code. Review upstream diffs and tests before accepting a pin or claiming that arbitre covers a behavior.
 
 ## Review a candidate
 
@@ -17,10 +17,10 @@ writing it again in Rust, not copying its code. Review upstream diffs and tests 
    existing rules. These are source-based leads. The historical diagnostics test checks existing behavior only; it does not
    verify candidate changes or claim coverage.
 3. For Zizmor, compare changed audit scans, patterns, tests, and audit IDs with `scripts/zizmor-diff/mapping.json`. Review
-   findings, personas, confidence, fixes, exclusions and relevant tests. Add a mapping entry when jactionlint covers the
+   findings, personas, confidence, fixes, exclusions and relevant tests. Add a mapping entry when arbitre covers the
    behavior, and update `docs/zizmor-parity.md` with measured coverage or a clear reason to defer it.
 4. For ShellCheck and Pyflakes, inspect changed scans, patterns, messages and tests. Use local integration code and fixtures as
-   evidence of current coverage, then identify applicable behavior jactionlint should add or intentionally defer. The goal is
+   evidence of current coverage, then identify applicable behavior arbitre should add or intentionally defer. The goal is
    to cover useful detection behavior, not to mirror upstream APIs or guarantee runtime interoperability.
 5. Classify each behavior change as covered, a feature to consider, an intentional difference or out of scope. Record the
    source and test that establish its behavior; do not infer behavior from filenames or release notes.
@@ -33,11 +33,11 @@ prove coverage: inspect upstream diffs and tests. `passed: true` means only that
 ## Implement a feature
 
 Before coding, check CONTRIBUTING.md's acceptance and false-positive requirements. A rule is a Rust module in
-`crates/jactionlint-rules/src/rules/`, registered in `crates/jactionlint-config/src/rule_table.rs`; CONTRIBUTING.md's "Add a
+`crates/arbitre-rules/src/rules/`, registered in `crates/arbitre-config/src/rule_table.rs`; CONTRIBUTING.md's "Add a
 rule" section walks through the files. Port the behavior and its upstream test cases, not the structure of the Go code: an
 upstream test fixture under `testdata/err/` or `testdata/examples/` becomes a fixture of the Rust tests, and an upstream
 unit test becomes a Rust `#[test]` next to the rule. Reuse a rule ID for the same check; add a
-rule only for a distinct workflow property. Keep intentional differences when jactionlint has better context, safer fixes,
+rule only for a distinct workflow property. Keep intentional differences when arbitre has better context, safer fixes,
 fewer false positives or a different scope.
 
 For a security-sensitive or broad feature, ask a strong-reasoning model to review the implementation, threat model, false
@@ -52,7 +52,7 @@ An implementation PR should include:
 - corpus results and manual false-positive review for real repositories; say what was not measured;
 - updates to `docs/checks.md`, generated `docs/rules.md` (`cargo xtask rules-doc`), and `docs/zizmor-parity.md` and its
   mapping where relevant;
-- focused tests (`cargo test -p jactionlint-rules <name>`), `mise run test`, and `mise run lint`, which runs the generation
+- focused tests (`cargo test -p arbitre-rules <name>`), `mise run test`, and `mise run lint`, which runs the generation
   checks of the touched files.
 
 When asked to implement a feature, finish the work and prepare a PR unless the request is for a plan or local patch. Lead with the user benefit; put source details, tests and limitations in short `<details>` sections. Link the upstream issue or PR when available. Claim support only when tests demonstrate it.

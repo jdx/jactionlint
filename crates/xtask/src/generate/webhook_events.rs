@@ -1,5 +1,5 @@
 //! `cargo xtask webhook-events [[SRCFILE] DSTFILE]`, the port of scripts/generate-webhook-events: writes
-//! `webhooks_data.rs` of jactionlint-data, the webhook events and their activity types, from the page of the events
+//! `webhooks_data.rs` of arbitre-data, the webhook events and their activity types, from the page of the events
 //! that trigger workflows on docs.github.com. Without SRCFILE it fetches the page; without DSTFILE, or with `-`, it
 //! writes to stdout.
 
@@ -15,9 +15,9 @@ const THE_URL: &str =
     "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows";
 
 /// The table in the repository.
-pub const DEFAULT_OUTPUT: &str = "crates/jactionlint-data/src/webhooks_data.rs";
+pub const DEFAULT_OUTPUT: &str = "crates/arbitre-data/src/webhooks_data.rs";
 
-/// Activity types which the documentation does not list but jactionlint must accept (`extraTypes`). They are added
+/// Activity types which the documentation does not list but arbitre must accept (`extraTypes`). They are added
 /// to the types scraped from the documentation, so that regenerating the table does not drop them. An event of this
 /// table which is missing in the documentation is an error, because it means the entry is stale.
 ///

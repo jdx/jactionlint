@@ -4,10 +4,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { hooks, loadLinter, runLint, type LintError, type RustGlue } from "../.vitepress/theme/playground/wasm";
 
 const docsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-/** The build of crates/jactionlint-wasm and its wasm-bindgen glue, written by `mise run docs:wasm`. */
+/** The build of crates/arbitre-wasm and its wasm-bindgen glue, written by `mise run docs:wasm`. */
 export const wasmDir = resolve(docsDir, "public/playground");
-export const wasmGlue = resolve(wasmDir, "jactionlint_wasm.js");
-export const wasmFile = resolve(wasmDir, "jactionlint_wasm_bg.wasm");
+export const wasmGlue = resolve(wasmDir, "arbitre_wasm.js");
+export const wasmFile = resolve(wasmDir, "arbitre_wasm_bg.wasm");
 export const checksMd = resolve(docsDir, "checks.md");
 
 const checkChecksRs = "crates/xtask/src/check_checks.rs";
@@ -23,10 +23,10 @@ export function exampleDay(): string {
   return new Date(days * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** Load the real linter (crates/jactionlint-wasm, built by `mise run docs:wasm`) the way the browser page does. */
+/** Load the real linter (crates/arbitre-wasm, built by `mise run docs:wasm`) the way the browser page does. */
 export async function loadRealLinter(): Promise<(source: string, day?: string) => LintError[]> {
   if (!existsSync(wasmFile) || !existsSync(wasmGlue)) {
-    throw new Error(`${wasmFile} and jactionlint_wasm.js are missing. Build them first: mise run docs:wasm`);
+    throw new Error(`${wasmFile} and arbitre_wasm.js are missing. Build them first: mise run docs:wasm`);
   }
   const glue = (await import(pathToFileURL(wasmGlue).href)) as RustGlue;
   const win: Record<string, unknown> = {};

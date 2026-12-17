@@ -1,5 +1,5 @@
 //! `cargo xtask popular-actions [FLAGS] [FILE]`, the port of scripts/generate-popular-actions: writes
-//! `popular_actions_data.rs` of jactionlint-data, the inputs, outputs and runtimes of popular actions, from the
+//! `popular_actions_data.rs` of arbitre-data, the inputs, outputs and runtimes of popular actions, from the
 //! registry scripts/generate-popular-actions/popular_actions.json and the action.yml files of the actions on GitHub.
 //! With `-d` it detects new major releases of the registered actions instead, and with `-w` it registers them.
 
@@ -9,9 +9,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jactionlint_config::construct::Any;
-use jactionlint_core::gofmt::go_quote;
-use jactionlint_rules::support::action_metadata::{ActionMetadata, decode_action_metadata};
+use arbitre_config::construct::Any;
+use arbitre_core::gofmt::go_quote;
+use arbitre_rules::support::action_metadata::{ActionMetadata, decode_action_metadata};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ use super::util;
 pub const REGISTRY: &str = "scripts/generate-popular-actions/popular_actions.json";
 
 /// The table in the repository.
-pub const DEFAULT_OUTPUT: &str = "crates/jactionlint-data/src/popular_actions_data.rs";
+pub const DEFAULT_OUTPUT: &str = "crates/arbitre-data/src/popular_actions_data.rs";
 
 const RAW_BASE: &str = "https://raw.githubusercontent.com";
 
@@ -41,11 +41,11 @@ pub struct Registry {
     pub tags: Vec<String>,
     pub next: String,
     pub file_ext: String,
-    /// Not to check inputs: some actions allow inputs which are not defined in action.yml. jactionlint can no longer
+    /// Not to check inputs: some actions allow inputs which are not defined in action.yml. arbitre can no longer
     /// check their inputs, but it can still check their outputs. (#16)
     pub skip_inputs: bool,
     /// To allow any outputs: some actions set outputs "dynamically", which may or may not exist and are not listed
-    /// in action.yml. jactionlint falls back to allowing any outputs. (#18)
+    /// in action.yml. arbitre falls back to allowing any outputs. (#18)
     pub skip_outputs: bool,
 }
 
@@ -329,7 +329,7 @@ macro_rules! out {
 const USAGE: &str = "Usage: cargo xtask popular-actions [FLAGS] [FILE]
 
   This tool fetches action.yml files of popular actions and writes the table
-  of jactionlint-data to the given file. When no file path is given in
+  of arbitre-data to the given file. When no file path is given in
   arguments, it writes the table to stdout.
 
   It can fetch data from remote GitHub repositories and from local JSONL file

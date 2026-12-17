@@ -1,0 +1,30 @@
+[package]
+name = "arbitre-github"
+version = "0.0.1"
+description = "Internal crate of arbitre: the online checks and their GitHub and registry clients. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[features]
+# The HTTP client of the GitHub API and of the container registries. Without it (the WebAssembly playground) the
+# online checks need a client of the caller, such as the fixture client.
+default = ["http"]
+http = ["dep:reqwest", "dep:arbitre-data"]
+
+[dependencies]
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+# The local time zone of the reset time of a rate limit
+arbitre-data = { workspace = true, optional = true }
+regex.workspace = true
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true
