@@ -18,7 +18,7 @@ use jactionlint_workflow::ast::{Job, Matrix, RawYamlValue, Str, contains_express
 
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
-use crate::rules::runner_label_concat::concatenated_runner_labels;
+use crate::rules::runner_label_concat::{MatrixLabel, concatenated_matrix_labels};
 use crate::support::helpers::larger_runner_compat;
 use crate::support::matrix::overwritten_include_values;
 
@@ -28,14 +28,18 @@ pub(crate) fn config_or_default(c: Option<&Config>) -> &Config {
     c.unwrap_or(&D)
 }
 
+/// The image of a label of a job, the label, and the key and the value of the matrix the label is made of.
+type RegisteredLabel = (RunnerOsCompat, Str, Option<(String, String)>);
+
 /// `RuleRunnerLabel`: checks the runner labels of `runs-on`. There are two types of runners, GitHub-hosted runners
 /// (https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners) and self-hosted
 /// runners (https://docs.github.com/en/actions/hosting-your-own-runners/using-self-hosted-runners-in-a-workflow).
 pub struct RuleRunnerLabel {
     base: RuleBase,
-    /// The images of the labels checked so far for the job, with the first label of each. v2 keeps them in a map and
-    /// reports a conflict with one of them at random; the port keeps the order of the labels.
-    compats: Option<Vec<(RunnerOsCompat, Str)>>,
+    /// The images of the labels checked so far for the job, with the first label of each, and the key and the value
+    /// of the matrix the label is made of. v2 keeps them in a map and reports a conflict with one of them at random;
+    /// the port keeps the order of the labels.
+    compats: Option<Vec<RegisteredLabel>>,
     /// The labels of the job being checked have "self-hosted". Its other labels are chosen by whoever runs the runner,
     /// so an unknown one is not a mistake.
     self_hosted: bool,
@@ -78,8 +82,8 @@ impl RuleRunnerLabel {
 
     fn check_label_and_conflict(&mut self, l: &Str, m: Option<&Matrix>) {
         if l.contains_expression() {
-            let ss = try_to_get_labels_in_matrix(l, m);
-            let mut cs: Vec<RunnerOsCompat> = ss.iter().map(|s| self.verify_runner_label(s)).collect();
+            let ss = matrix_labels_with_values(l, m);
+            let mut cs: Vec<RunnerOsCompat> = ss.iter().map(|s| self.verify_runner_label(&s.label)).collect();
             self.check_combi_compat(&mut cs, &ss);
             return;
         }
@@ -204,8 +208,15 @@ impl RuleRunnerLabel {
         compat::INVALID
     }
 
-    fn check_conflict(&mut self, comp: RunnerOsCompat, label: &Str) -> bool {
-        let conflict = self.compats.iter().flatten().find(|(c, _)| c & comp == 0).map(|(_, l)| l.clone());
+    /// Reports the first label registered before which conflicts with the label. `from` is the key and the value of
+    /// the matrix which the label is made of: a label made of another value of the same key is in another job.
+    fn check_conflict(&mut self, comp: RunnerOsCompat, label: &Str, from: Option<&(String, String)>) -> bool {
+        let other_job = |f: &Option<(String, String)>| match (f, from) {
+            (Some((k1, v1)), Some((k2, v2))) => k1 == k2 && v1 != v2,
+            _ => false,
+        };
+        let conflict =
+            self.compats.iter().flatten().find(|(c, _, f)| c & comp == 0 && !other_job(f)).map(|(_, l, _)| l.clone());
         if let Some(l) = conflict {
             self.base.report_id(
                 "conflicting-runner-labels",
@@ -222,30 +233,31 @@ impl RuleRunnerLabel {
         true
     }
 
-    fn register(&mut self, comp: RunnerOsCompat, label: &Str) {
+    fn register(&mut self, comp: RunnerOsCompat, label: &Str, from: Option<(String, String)>) {
         let compats = self.compats.get_or_insert_with(Vec::new);
-        if !compats.iter().any(|(c, _)| *c == comp) {
-            compats.push((comp, label.clone()));
+        if !compats.iter().any(|(c, _, f)| *c == comp && *f == from) {
+            compats.push((comp, label.clone(), from));
         }
     }
 
     fn check_compat(&mut self, comp: RunnerOsCompat, label: &Str) {
-        if comp == compat::INVALID || !self.check_conflict(comp, label) {
+        if comp == compat::INVALID || !self.check_conflict(comp, label, None) {
             return;
         }
-        self.register(comp, label);
+        self.register(comp, label, None);
     }
 
-    fn check_combi_compat(&mut self, comps: &mut [RunnerOsCompat], labels: &[Str]) {
+    fn check_combi_compat(&mut self, comps: &mut [RunnerOsCompat], labels: &[MatrixLabel]) {
         for (i, c) in comps.iter_mut().enumerate() {
-            if *c != compat::INVALID && !self.check_conflict(*c, &labels[i]) {
+            let from = (labels[i].key.clone(), labels[i].value.clone());
+            if *c != compat::INVALID && !self.check_conflict(*c, &labels[i].label, Some(&from)) {
                 // Overwrite the compatibility value with INVALID at a conflicting label not to register the label
                 *c = compat::INVALID;
             }
         }
         for (i, c) in comps.iter().enumerate() {
             if *c != compat::INVALID {
-                self.register(*c, &labels[i]);
+                self.register(*c, &labels[i].label, Some((labels[i].key.clone(), labels[i].value.clone())));
             }
         }
     }
@@ -267,11 +279,16 @@ impl RuleRunnerLabel {
 /// `tryToGetLabelsInMatrix`: the labels which the matrix gives to a label with an expression, with the positions of
 /// the values.
 pub(crate) fn try_to_get_labels_in_matrix(label: &Str, m: Option<&Matrix>) -> Vec<Str> {
+    matrix_labels_with_values(label, m).into_iter().map(|l| l.label).collect()
+}
+
+/// [`try_to_get_labels_in_matrix`] with the key and the value of the matrix each label is made of.
+fn matrix_labels_with_values(label: &Str, m: Option<&Matrix>) -> Vec<MatrixLabel> {
     let Some(m) = m else { return Vec::new() };
 
     // Only when the form of "${{...}}", evaluate the expression
     if !label.is_expression_assigned() {
-        return concatenated_runner_labels(label, m);
+        return concatenated_matrix_labels(label, m);
     }
 
     let l = label.value.trim_matches(go_space);
@@ -283,11 +300,16 @@ pub(crate) fn try_to_get_labels_in_matrix(label: &Str, m: Option<&Matrix>) -> Ve
     }
 
     let mut labels = Vec::new();
+    let key = go_to_lower(property);
     let mut add = |v: &RawYamlValue| {
         if let RawYamlValue::String { value, pos, .. } = v
             && !contains_expression(value)
         {
-            labels.push(Str { value: value.clone(), pos: *pos, ..Default::default() });
+            labels.push(MatrixLabel {
+                label: Str { value: value.clone(), pos: *pos, ..Default::default() },
+                key: key.clone(),
+                value: value.clone(),
+            });
         }
     };
     if let Some(row) = m.rows.as_ref().and_then(|r| r.get(property)) {
@@ -833,14 +855,12 @@ mod tests {
                 &[r#"label "ubuntu-latest" conflicts with label"#],
             ),
             (
-                "conflicts with multiple matrixes",
-                &["${{matrix.os}}", "${{matrix.os}}"],
+                // Both labels have the same value in each job, unlike v2 which compares every pair of values
+                "no conflict between the values of one matrix key",
+                &["${{matrix.os}}", "${{matrix.OS}}"],
                 Some(&["windows-latest", "macos-latest"]),
                 None,
-                &[
-                    r#"label "windows-latest" conflicts with label "macos-latest""#,
-                    r#"label "macos-latest" conflicts with label "windows-latest""#,
-                ],
+                &[],
             ),
             (
                 "windows-latest is not 2022",
@@ -1008,6 +1028,35 @@ mod tests {
                 "kept in the job of b",
                 job("ubuntu-${{ matrix.version }}", kept),
                 &[r#"label "ubuntu-wrong" is unknown"#][..],
+            ),
+        ] {
+            let have: Vec<String> = lint_with(&[&FACTORY], None, Some(test_day("2026-10-13")), &src)
+                .into_iter()
+                .map(|e| e.message)
+                .collect();
+            check(what, have, want);
+        }
+    }
+
+    #[test]
+    fn conflicts_within_one_matrix_job() {
+        let job = |runs_on: &str, matrix: &str| {
+            format!(
+                "on: push\njobs:\n  a:\n    runs-on: {runs_on}\n    strategy:\n      matrix:\n{matrix}    steps:\n      - run: echo\n"
+            )
+        };
+        let os = "        os: [windows-latest, macos-latest]\n";
+        for (what, src, want) in [
+            ("one key twice", job("['${{ matrix.os }}', '${{ matrix.OS }}']", os), &[][..]),
+            (
+                "two keys",
+                job("['${{ matrix.os }}', '${{ matrix.other }}']", &format!("{os}        other: [ubuntu-latest]\n")),
+                &[r#"label "ubuntu-latest" conflicts with label "windows-latest""#][..],
+            ),
+            (
+                "two labels of the same value",
+                job("['${{ matrix.os }}-latest', '${{ matrix.os }}-2022']", "        os: [windows]\n"),
+                &[r#"label "windows-2022" conflicts with label "windows-latest""#][..],
             ),
         ] {
             let have: Vec<String> = lint_with(&[&FACTORY], None, Some(test_day("2026-10-13")), &src)

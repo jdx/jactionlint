@@ -11,6 +11,17 @@ use crate::support::matrix::{
     YAML_CORE_NUMBER_RE, YAML_CORE_SPECIAL_NUMBER_RE, overwritten_include_values, surviving_row_values,
 };
 
+/// A label that a matrix value gives to a label of `runs-on` with an expression, with the key of the matrix and the
+/// value it is made of. Two labels made of different values of the same key are never in the same job.
+#[derive(Debug, Clone)]
+pub(crate) struct MatrixLabel {
+    pub label: Str,
+    /// The key of the matrix, in lower case.
+    pub key: String,
+    /// The text of the value of the key.
+    pub value: String,
+}
+
 /// `concatenatedRunnerLabels`: resolves a label of `runs-on` which is text and one matrix value written together, such
 /// as `${{ matrix.os }}-latest` or `ubuntu-${{ matrix.version }}`, into the labels that the jobs of the matrix get
 /// (`linux-latest` for `os: linux`).
@@ -20,7 +31,7 @@ use crate::support::matrix::{
 /// value that is not a string without an expression, or a number that GitHub prints differently from the text of the
 /// file (`20.10` is `20.1`), is skipped. A value of the row is used only when some job certainly has it, after
 /// `exclude`; a value that `include` adds has a job unless later entries replace it in every job it is added to.
-pub(crate) fn concatenated_runner_labels(label: &Str, m: &Matrix) -> Vec<Str> {
+pub(crate) fn concatenated_matrix_labels(label: &Str, m: &Matrix) -> Vec<MatrixLabel> {
     if m.expression.is_some() || !label.value.contains("${{") {
         return Vec::new();
     }
@@ -86,7 +97,11 @@ pub(crate) fn concatenated_runner_labels(label: &Str, m: &Matrix) -> Vec<Str> {
         if !seen.insert(l.clone()) {
             continue;
         }
-        labels.push(Str { value: l, pos: *pos, ..Default::default() });
+        labels.push(MatrixLabel {
+            label: Str { value: l, pos: *pos, ..Default::default() },
+            key: name.clone(),
+            value: value.clone(),
+        });
     }
     labels
 }
@@ -231,9 +246,9 @@ mod tests {
         ];
         for (label, want) in cases {
             let have: Vec<String> =
-                concatenated_runner_labels(&Str { value: label.to_string(), ..Default::default() }, &m)
+                concatenated_matrix_labels(&Str { value: label.to_string(), ..Default::default() }, &m)
                     .into_iter()
-                    .map(|l| l.value)
+                    .map(|l| l.label.value)
                     .collect();
             assert_eq!(have, *want, "{label:?}");
         }

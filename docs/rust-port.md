@@ -134,6 +134,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **The workflow family of rules** (step 8):
   - conflicting-runner-labels names the first of the job's other labels in the file; v2 names one of them at random
     (a Go map).
+  - conflicting-runner-labels does not compare labels made of different values of the same matrix key, which are in
+    different jobs: `runs-on: ['${{ matrix.os }}', '${{ matrix.OS }}']` with `os: [windows-latest, macos-latest]` has
+    no conflict. v2 compares every value of the first label with every value of the second.
   - job-needs looks for cycles from the jobs in the order of the file, so of several cycles it reports the first;
     v2 starts from the jobs in a random order.
   - invisible-characters: on a file that is not valid UTF-8, a key quoted in a message shows the bytes which do not
