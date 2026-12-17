@@ -471,6 +471,18 @@ impl BeneathDir {
         }
     }
 
+    /// `unlinkat` of the name in the directory: a file or a link (not what it leads to), never a directory.
+    pub(crate) fn unlink(&self, name: impl AsRef<OsStr>) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        check_name(&name)?;
+        let c = c_name(name)?;
+        // SAFETY: a valid descriptor and C string; the result is checked
+        if unsafe { libc::unlinkat(self.0.as_raw_fd(), c.as_ptr(), 0) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// `os.Mkdir` of the name in the directory, with the mode 0o755 (less the umask); it must not exist.
     pub(crate) fn make_dir(&self, name: &str) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;

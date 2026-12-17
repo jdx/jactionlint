@@ -991,6 +991,10 @@ Differences from v2 in the runner, on purpose or unavoidable:
   are made. A step in a job container can write to that directory; v2 only refuses a link in the place of the file
   itself, so such a step could have it read files of this machine as its environment or outputs, create the step
   files in a directory of this machine, or hang on a pipe.
+- The directory of a step's files is opened once, by name and without following a link, and the files are removed
+  and created in that handle (`openat` with `O_NOFOLLOW` and `O_EXCL` on Unix). Checking the path and then writing
+  `<dir>/env` by path, as v2 does, follows a link that a step in a job container (a `background: true` one) puts in
+  the place of the directory between the two, so the runner removed and wrote files of a directory of this machine.
 
 ## Decisions
 

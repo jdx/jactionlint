@@ -107,6 +107,56 @@ fn ensure_event_file(p: &str, body: impl FnOnce() -> String) -> Result<(), Strin
     })
 }
 
+/// The names of the files of [`FileSet::writable`] in the directory of a step, in that order.
+const STEP_FILES: [&str; 5] = ["env", "path", "output", "state", "summary.md"];
+
+/// Makes the directory `name` of a step under `files` (the step files of the job) and the empty [`STEP_FILES`] in it.
+/// A step in a job container can write to `files`, which is mounted into the container, and a `background: true`
+/// step can do it while this runs, so on Unix it is all done through directory handles, without following a link:
+/// a link or a file that a step left at `name` is removed, then the directory is opened (and made) by name once, and
+/// the files are removed and created exclusively in that handle. A link put in the place of the directory after that
+/// changes nothing: the files are made in the directory that was opened, never where the link leads, and a link put
+/// back at `name` before the open makes it fail. Checking the path and then writing `files/name/env` by path
+/// followed such a link, so the runner removed and wrote files of this machine. `between` runs once the directory is
+/// open, before the files are made (a test swaps the directory there). Elsewhere steps do not run, and the files are
+/// made by path.
+fn make_step_files(files: &str, name: &str, between: impl FnOnce()) -> Result<(), String> {
+    use crate::util::path_error;
+    let dir = join2(files, name);
+    #[cfg(unix)]
+    {
+        use crate::util::BeneathDir;
+        let root = BeneathDir::open(files, "", false).map_err(|e| path_error("open", files, &e))?;
+        let d = match root.open_beneath(name, true) {
+            Ok(d) => d,
+            // not a directory: a link (removed, not followed) or a file, and the directory is made anew
+            Err(e) => match root.unlink(name) {
+                Ok(()) => root.open_beneath(name, true).map_err(|e| path_error("mkdir", &dir, &e))?,
+                Err(_) => return Err(path_error("mkdir", &dir, &e)),
+            },
+        };
+        between();
+        for f in STEP_FILES {
+            // whatever a step left at the name is removed; a directory is not, and the create then fails
+            let _ = d.unlink(f);
+            d.create_file(f, 0o600, true).map_err(|e| path_error("open", &join2(&dir, f), &e))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+            std::fs::remove_file(&dir).map_err(|e| path_error("remove", &dir, &e))?;
+        }
+        crate::util::mkdir_all(&dir)?;
+        between();
+        for f in STEP_FILES {
+            crate::util::write_new_file(&join2(&dir, f), b"", 0o600)?;
+        }
+        Ok(())
+    }
+}
+
 fn path_list_sep() -> char {
     if cfg!(windows) { ';' } else { ':' }
 }
@@ -114,26 +164,11 @@ fn path_list_sep() -> char {
 impl JobRun {
     /// `newFileSet`.
     pub(crate) fn new_file_set(&self, n: &Label) -> Result<FileSet, String> {
-        let dir = join2(&self.rd.files, &n.0.replace(' ', "-"));
-        // a step in a job container can write to rd.files and may have left a link to a directory of this machine
-        // at the path of a later step's directory: remove it rather than create the files there
-        if std::fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
-            std::fs::remove_file(&dir).map_err(|e| crate::util::path_error("remove", &dir, &e))?;
-        }
-        crate::util::mkdir_all(&dir)?;
-        let f = FileSet {
-            event: join2(&self.rd.files, "event.json"),
-            env: join2(&dir, "env"),
-            path: join2(&dir, "path"),
-            output: join2(&dir, "output"),
-            state: join2(&dir, "state"),
-            summary: join2(&dir, "summary.md"),
-            dir,
-        };
-        // a step in a container can write to this directory, so write the files without following a link it left
-        for p in f.writable() {
-            crate::util::write_new_file(&p, b"", 0o600)?;
-        }
+        let name = n.0.replace(' ', "-");
+        let dir = join2(&self.rd.files, &name);
+        make_step_files(&self.rd.files, &name, || {})?;
+        let [env, path, output, state, summary] = STEP_FILES.map(|f| join2(&dir, f));
+        let f = FileSet { event: join2(&self.rd.files, "event.json"), env, path, output, state, summary, dir };
         ensure_event_file(&f.event, || {
             let ev = match self.env.contexts.get("github") {
                 Some(eval::Value::Object(m)) => m.get("event").cloned().unwrap_or(eval::Value::Null),
@@ -698,7 +733,40 @@ pub(crate) fn minutes(m: f64) -> Duration {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::ensure_event_file;
+    use super::{STEP_FILES, ensure_event_file, make_step_files};
+
+    /// The files of a step are made in the directory that was opened, even when a step in a job container swaps that
+    /// directory for a link to a directory of this machine before they are made: the files there are neither removed
+    /// nor written. A link left at the path beforehand is removed and the directory made in its place.
+    #[test]
+    fn step_files_are_not_made_through_a_link() {
+        let d = crate::fetch::tests::TempDir::new();
+        let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let (files, victim) = (d.0.join("files"), d.0.join("victim"));
+        std::fs::create_dir(&files).unwrap();
+        std::fs::create_dir(&victim).unwrap();
+        std::fs::write(victim.join("env"), "private").unwrap();
+
+        // the directory swapped for a link once the runner has made it
+        let step = files.join("step-1");
+        make_step_files(&s(&files), "step-1", || {
+            std::fs::rename(&step, files.join("moved")).unwrap();
+            std::os::unix::fs::symlink(&victim, &step).unwrap();
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(victim.join("env")).unwrap(), "private");
+        assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 1, "files were made in the victim");
+        for f in STEP_FILES {
+            assert_eq!(std::fs::read(files.join("moved").join(f)).unwrap(), b"", "{f}");
+        }
+
+        // a link left at the path of a later step
+        std::os::unix::fs::symlink(&victim, files.join("step-2")).unwrap();
+        make_step_files(&s(&files), "step-2", || {}).unwrap();
+        assert!(std::fs::symlink_metadata(files.join("step-2")).unwrap().is_dir());
+        assert_eq!(std::fs::read_to_string(victim.join("env")).unwrap(), "private");
+        assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 1);
+    }
 
     /// The event file is written once for the job and kept, but a link that a step in a job container left in its
     /// place is replaced by the file, not followed.
