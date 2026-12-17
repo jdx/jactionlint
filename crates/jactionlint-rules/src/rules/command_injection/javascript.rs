@@ -839,11 +839,55 @@ impl JsScan<'_> {
         false
     }
 
+    /// The statement at i may be skipped: it is the statement of an `if`, an `else` or a loop, or it follows a
+    /// label (`case 'a':`, which a `switch` may jump past).
+    fn nested(&self, i: usize) -> bool {
+        let Some(p) = self.prev_code(i) else { return false };
+        if !self.is_code(p) {
+            return true;
+        }
+        match self.b(p) {
+            b')' => self.open_paren(p).is_none_or(|o| {
+                matches!(self.word_before(self.prev_code(o).map_or(0, |q| q + 1)), "if" | "for" | "while" | "with")
+            }),
+            b':' => true,
+            _ => matches!(self.word_before(p + 1), "else" | "do"),
+        }
+    }
+
+    /// The end of the block that holds the statement at i: the offset after its `}`, or the end of the script at the
+    /// top level. None when that is not known: the block does not close, or the statement is in a `${}` of a template
+    /// literal.
+    fn enclosing_end(&self, i: usize) -> Option<usize> {
+        let (mut depth, mut tpl) = (0, 0);
+        for j in (0..i.min(self.cls.len())).rev() {
+            match (self.cls[j], self.b(j)) {
+                (JS_TPL_CLOSE, _) => tpl += 1,
+                (JS_TPL_OPEN, b'{') if tpl == 0 => return None,
+                (JS_TPL_OPEN, b'{') => tpl -= 1,
+                (JS_CODE, b'}') => depth += 1,
+                // the cases of a switch are not run one after the other
+                (JS_CODE, b'{') if depth == 0 => {
+                    let switch = self.prev_code(j).filter(|&p| self.b(p) == b')').and_then(|p| self.open_paren(p));
+                    if switch.is_some_and(|o| self.word_before(self.prev_code(o).map_or(0, |q| q + 1)) == "switch") {
+                        return None;
+                    }
+                    return self.block_end(j);
+                }
+                (JS_CODE, b'{') => depth -= 1,
+                _ => {}
+            }
+        }
+        Some(self.clean.len())
+    }
+
     /// The part of the script that runs only when the operand from s to e (a test, or a constant that holds its
     /// result) is true: the statement of an `if` whose condition joins it with `&&` (`if (t && u) {...}`), or the
-    /// rest of the script after an `if` whose condition joins `!t` with `||` and whose statement leaves
-    /// (`if (!t) throw ...`); the right of `t && ...` or `!t || ...` in a statement of its own, or the rest of the script
-    /// after `t || process.exit(1)`.
+    /// rest of the block after an `if` whose condition joins `!t` with `||` and whose statement leaves
+    /// (`if (!t) throw ...`); the right of `t && ...` or `!t || ...` in a statement of its own, or the rest of the block
+    /// after `t || process.exit(1)`. Only the rest of the block that holds the check: the check of a function that is
+    /// not called, of an `if` or a loop that is skipped, does not run, `return` leaves only the function and a `try`
+    /// catches the `throw`.
     fn guarded(&self, s: usize, e: usize) -> Option<(usize, usize)> {
         let b = self.clean.as_bytes();
         let mut from = s;
@@ -900,12 +944,13 @@ impl JsScan<'_> {
             }
             let k = self.next_code(rhs)?;
             if self.op_at(after, "||") && !neg && self.clean.as_bytes()[k..].starts_with(b"process.exit(") {
-                return Some((self.stmt_end(k), usize::MAX));
+                return Some((self.stmt_end(k), self.enclosing_end(from)?));
             }
             return None;
         };
         // the condition of an if, of which the operand is one of the terms
-        if self.word_before(self.prev_code(open).map_or(0, |q| q + 1)) != "if" {
+        let kw_end = self.prev_code(open).map_or(0, |q| q + 1);
+        if self.word_before(kw_end) != "if" {
             return None;
         }
         let close = self.match_paren(open);
@@ -941,8 +986,9 @@ impl JsScan<'_> {
         if !neg && !or {
             return Some((body, body_end));
         }
-        if neg && !and && self.exits(body, body_end) {
-            return Some((body_end, usize::MAX));
+        let kw = kw_end - 2;
+        if neg && !and && self.exits(body, body_end) && !self.nested(kw) {
+            return Some((body_end, self.enclosing_end(kw)?));
         }
         None
     }

@@ -872,6 +872,61 @@ fn command_injection_github_script() {
             "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) {\n  const café = ü('é')\n  return\n}\nexecSync('echo ' + process.env.BODY);",
             0,
         ),
+        (
+            "a test in a function that is not called",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nfunction check() {\n  if (!/^[a-z]+$/.test(process.env.BODY)) return;\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test that exits in a function that is not called",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nfunction check() {\n  /^[a-z]+$/.test(process.env.BODY) || process.exit(1);\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test in an if that may be skipped",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (process.env.STRICT) {\n  if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test that is the statement of an if",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (process.env.STRICT)\n  if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test whose throw a try catches",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\ntry {\n  if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\n} catch (e) {\n  core.warning(e.message);\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test in a loop that may not run",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nfor (const n of names) {\n  if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\n}\nexecSync('echo ' + process.env.BODY);",
+            1,
+        ),
+        (
+            "a test in a case of a switch",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nswitch (process.env.MODE) {\n  case 'a':\n    if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\n  case 'b':\n    execSync('echo ' + process.env.BODY);\n}",
+            1,
+        ),
+        (
+            "a test and the call in the same function",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nfunction run() {\n  if (!/^[a-z]+$/.test(process.env.BODY)) return;\n  execSync('echo ' + process.env.BODY);\n}",
+            0,
+        ),
+        (
+            "a test and the call in the same try",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\ntry {\n  if (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\n  execSync('echo ' + process.env.BODY);\n} catch (e) {\n  core.setFailed(e.message);\n}",
+            0,
+        ),
+        (
+            "a test at the top before a call in a block",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nif (!/^[a-z]+$/.test(process.env.BODY)) throw new Error('bad');\nif (process.env.RUN) {\n  execSync('echo ' + process.env.BODY);\n}",
+            0,
+        ),
+        (
+            "a test at the top without semicolons",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nconst b = process.env.BODY\nif (!/^[a-z]+$/.test(b)) throw new Error('bad')\nexecSync('echo ' + b)",
+            0,
+        ),
         ("a regular expression exec", "const m = /a(.*)/.exec(process.env.BODY);", 0),
         ("a regular expression object", "const re = /a/;\nre.exec(process.env.BODY);", 0),
         (

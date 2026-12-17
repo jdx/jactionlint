@@ -370,15 +370,17 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   the calls that run only when it passes: the calls after an `if` whose statement leaves when it fails
   (`if (!re.test(x)) throw ...`, or a block with `return` or `process.exit(...)` at its top, also when `||` joins other
   terms to it, or through a constant that holds its result: `const ok = re.test(x); if (!ok) return`), the statement of
-  an `if` whose condition needs it (`if (re.test(x) && y) {...}`), the right of `re.test(x) && ...`, and the rest of the
-  script after `re.test(x) || process.exit(1)`. A test that is a statement of its own, one in a comment, one whose
-  result a constant holds that nothing checks, or one whose failure only warns does not count. v2 took any such test
-  anywhere in the script, so a check after the call, or one whose result was thrown away or not acted on, hid the call.
-  The pattern must also allow only harmless characters, as a validating pattern of bash must: every alternative at its
-  top is anchored at both ends, and its classes, read with the escapes of JavaScript (`\d`, `\w`, `\-`), allow no
-  character outside letters, digits and `_-./:+@,=`, so `/^[0-z]+$/` (which allows `;`), `/^.+$/` and `/^a|b$/` do not
-  count. Nor does a pattern with the flag `m`, whose `^` and `$` match at each line, or `v`. v2 took any pattern that
-  started with `^` and ended with `$`.
+  an `if` whose condition needs it (`if (re.test(x) && y) {...}`), the right of `re.test(x) && ...`, and the calls after
+  `re.test(x) || process.exit(1)`. Such a check holds back only the rest of the block it is in (the script, a function
+  body, the block of a `try`), so one in a function that is not called, in an `if` or a loop that may be skipped, in a
+  `case` of a `switch`, or one whose `throw` a `try` catches, does not count for a call after that block. A test that is
+  a statement of its own, one in a comment, one whose result a constant holds that nothing checks, or one whose failure
+  only warns does not count. v2 took any such test anywhere in the script, so a check after the call, or one whose
+  result was thrown away or not acted on, hid the call. The pattern must also allow only harmless characters, as a
+  validating pattern of bash must: every alternative at its top is anchored at both ends, and its classes, read with the
+  escapes of JavaScript (`\d`, `\w`, `\-`), allow no character outside letters, digits and `_-./:+@,=`, so `/^[0-z]+$/`
+  (which allows `;`), `/^.+$/` and `/^a|b$/` do not count. Nor does a pattern with the flag `m`, whose `^` and `$` match
+  at each line, or `v`. v2 took any pattern that started with `^` and ended with `$`.
 - **Variables of the environment in pwsh and cmd.** For `github-env`, a line of `pwsh`, `powershell` or `cmd` that
   writes `$env:NAME`, `${env:NAME}` or `%NAME%` to `$GITHUB_ENV` or `$GITHUB_PATH` is judged by the `env:` value of
   the variable, so one that holds an outsider's input (`${{ github.event.comment.body }}`) is reported whatever the
