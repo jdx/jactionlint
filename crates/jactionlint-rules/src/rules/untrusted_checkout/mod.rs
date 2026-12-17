@@ -23,7 +23,7 @@ use jactionlint_workflow::ast::{Exec, ExecAction, Input, Job, Pos, Step, Str, Wo
 use jactionlint_workflow::comments::CommentIndex;
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
-use super::untrusted::code::{normalize_dir, step_runs_code, step_workdir};
+use super::untrusted::code::{default_workdir, normalize_dir, step_runs_code, step_workdir};
 use super::untrusted::conditions::{
     PermissionGateState, condition_is_guard, events_after_condition, flatten_steps_group, go_space, is_permission_gate,
     needed_events, step_runs_after_failure,
@@ -505,6 +505,7 @@ impl<'a> Checker<'a> {
         let mut pending: HashMap<String, Vec<UntrustedCheckout>> = HashMap::new();
         let mut dirs: Vec<String> = Vec::new(); // the keys of pending in the order they were added
         let job_merged = condition_requires_merged(n.if_.as_ref());
+        let default_wd = default_workdir(w.defaults.as_ref(), n);
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().copied().enumerate() {
             gate.pass(s, groups[i]);
@@ -563,7 +564,7 @@ impl<'a> Checker<'a> {
                 if cs.is_empty() {
                     continue;
                 }
-                let Some(how) = step_runs_code(s, dir, 0) else { continue };
+                let Some(how) = step_runs_code(s, dir, 0, &default_wd) else { continue };
                 let mut kept = Vec::new();
                 for mut c in std::mem::take(cs) {
                     if merged && c.immutable() {
@@ -613,7 +614,7 @@ impl<'a> Checker<'a> {
                 {
                     // The same script can run the code it fetched
                     let after = usize::try_from(c.offset + 1).unwrap_or(0);
-                    if let Some(how) = step_runs_code(s, &c.dir, after) {
+                    if let Some(how) = step_runs_code(s, &c.dir, after, &default_wd) {
                         self.report(&c, &how, &GateInfo::default());
                         continue;
                     }
@@ -950,7 +951,7 @@ impl<'a> Checker<'a> {
         }
         let mut ret = Vec::new();
         let earlier = fetches.len();
-        let workdir = step_workdir(s);
+        let workdir = step_workdir(s, &default_workdir(wf.defaults.as_ref(), j));
         for (i, c) in script.commands.iter().enumerate() {
             let off = c.loc.offset;
             let env = if c.name == "git" || c.name == "gh" { taint.names_of(c, off) } else { HashSet::new() };

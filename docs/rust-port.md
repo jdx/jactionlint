@@ -165,6 +165,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   base`, `bash ../pr/run.sh` runs a file of `pr/`. v2 keeps every command after a `cd` that names the directory in
   it, so it reported a command that ran elsewhere after the script had left the directory, and reads a path from the
   root of the workspace only, so it missed `../pr/run.sh` run from `base/`.
+- **The default working directory.** For `untrusted-checkout` and `untrusted-artifact`, a run step without
+  `working-directory` runs in the one of `defaults.run` of its job, or else of the workflow: `make` under `defaults:
+  run: working-directory: pr` runs the code of a checkout in `pr/`, and so does a `git checkout` there put the code.
+  v2 reads the `working-directory` of the step only, so it missed the code that such a step runs.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the

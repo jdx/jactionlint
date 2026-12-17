@@ -4,7 +4,7 @@
 use std::sync::{Arc, LazyLock};
 
 use jactionlint_shell::runscript::{Command, Script, Word, analyze};
-use jactionlint_workflow::ast::{Exec, Step};
+use jactionlint_workflow::ast::{Defaults, Exec, Job, Step, Str};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 use regex::Regex;
 
@@ -1102,12 +1102,24 @@ pub fn command_touches(c: &Command, dir: &str, cwd: &ScriptDir) -> bool {
     c.words.iter().any(|w| word_is_under_from(w, dir, cwd))
 }
 
-/// `stepWorkdir`: the working directory of a run step, normalized.
-pub fn step_workdir(s: &Step) -> String {
+/// `stepWorkdir`: the working directory of a run step, normalized: its `working-directory`, or else `default`, the one
+/// of the job (see [`default_workdir`]). v2 reads the step only.
+pub fn step_workdir(s: &Step, default: &str) -> String {
     match &s.exec {
-        Some(Exec::Run(e)) => e.working_directory.as_ref().map_or_else(String::new, |w| normalize_dir(&w.value)),
+        Some(Exec::Run(e)) => {
+            e.working_directory.as_ref().map_or_else(|| default.to_string(), |w| normalize_dir(&w.value))
+        }
         _ => String::new(),
     }
+}
+
+/// The working directory of the run steps of the job that set none, normalized: `defaults.run.working-directory` of
+/// the job, or else of the workflow.
+pub fn default_workdir(wf: Option<&Defaults>, j: &Job) -> String {
+    fn of(d: Option<&Defaults>) -> Option<&Str> {
+        d?.run.as_ref()?.working_directory.as_ref()
+    }
+    of(j.defaults.as_ref()).or_else(|| of(wf)).map_or_else(String::new, |d| normalize_dir(&d.value))
 }
 
 /// `dir` is the directory itself or below it, `dir` not being the workspace.
@@ -1124,7 +1136,7 @@ pub fn quote_name(c: &Command) -> String {
 /// `stepRunsCode`: the step may run code from the directory ("" is the whole workspace), and how. A run step whose
 /// script cannot be analyzed counts as running code. The commands of the script that start before `after` (an offset
 /// in the script) are ignored.
-pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
+pub fn step_runs_code(s: &Step, dir: &str, after: usize, default_wd: &str) -> Option<String> {
     match &s.exec {
         Some(Exec::Action(e)) => {
             let uses = e.uses.as_ref()?;
@@ -1151,7 +1163,7 @@ pub fn step_runs_code(s: &Step, dir: &str, after: usize) -> Option<String> {
         }
         Some(Exec::Run(e)) => {
             let run = e.run.as_ref()?;
-            let wd = step_workdir(s);
+            let wd = step_workdir(s, default_wd);
             let Some(analyzed) = analyze_run(Some(e)) else {
                 if after > 0 {
                     return None;
@@ -1314,7 +1326,7 @@ mod tests {
         );
         let w = jactionlint_workflow::parse(&src).0.expect("the workflow parses");
         let job = w.jobs.as_ref().unwrap().values().next().unwrap();
-        step_runs_code(&job.steps.as_ref().unwrap()[0], dir, 0)
+        step_runs_code(&job.steps.as_ref().unwrap()[0], dir, 0, &default_workdir(w.defaults.as_ref(), job))
     }
 
     #[test]

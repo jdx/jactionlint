@@ -628,3 +628,41 @@ fn many_assignments_and_git_commands() {
     assert_eq!(found("untrusted-checkout", &src).len(), 1);
     assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
 }
+
+/// A run step without `working-directory` runs in the one of `defaults.run` of the job, or else of the workflow, for
+/// the code it runs and for the checkout it makes. v2 reads the step only (see "v3 differs from v2" in
+/// docs/rust-port.md).
+#[test]
+fn the_default_working_directory() {
+    let checkout = |defaults: &str, job_defaults: &str, steps: &str| {
+        found(
+            "untrusted-checkout",
+            &format!(
+                "on: pull_request_target\n{defaults}jobs:\n  j:\n    runs-on: ubuntu-latest\n{job_defaults}    steps:\n      - uses: actions/checkout@v1\n        with:\n          ref: ${{{{ github.event.pull_request.head.sha }}}}\n          path: pr\n{steps}"
+            ),
+        )
+    };
+    let wf = "defaults:\n  run:\n    working-directory: pr\n";
+    let job = "    defaults:\n      run:\n        working-directory: pr\n";
+    let base = "    defaults:\n      run:\n        working-directory: base\n";
+    let make = "      - run: make\n";
+    assert_eq!(checkout("", "", make), [""; 0]);
+    assert_eq!(checkout(wf, "", make).len(), 1);
+    assert_eq!(checkout("", job, make).len(), 1);
+    // the job overrides the workflow, and the step both
+    assert_eq!(checkout(wf, base, make), [""; 0]);
+    assert_eq!(checkout("", job, "      - run: make\n        working-directory: base\n"), [""; 0]);
+    // a path from the default directory
+    assert_eq!(checkout("", base, "      - run: bash ../pr/run.sh\n").len(), 1);
+
+    let artifact = |job_defaults: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n{job_defaults}    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: payload\n          path: payload\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: bash run.sh\n"
+            ),
+        )
+    };
+    assert_eq!(artifact(""), [""; 0]);
+    assert_eq!(artifact("    defaults:\n      run:\n        working-directory: payload\n"), ["12:15"]);
+}

@@ -4,12 +4,12 @@
 use jactionlint_core::gofmt::{go_equal_fold, go_quote, go_to_lower};
 use jactionlint_expr::{ExprNode, LogicalOpKind, visit_expr_node};
 use jactionlint_shell::runscript::Command;
-use jactionlint_workflow::ast::{Exec, Job, Pos, Step, Str, Workflow, contains_expression};
+use jactionlint_workflow::ast::{Defaults, Exec, Job, Pos, Step, Str, Workflow, contains_expression};
 use jactionlint_workflow::uses::{UsesKind, UsesRef};
 
 use super::untrusted::code::{
-    DirWalk, ScriptDir, command_runs_code, command_touches, find_runs_code_from, inline_runs_code_from, normalize_dir,
-    step_workdir, under_dir, word_is_under_from,
+    DirWalk, ScriptDir, command_runs_code, command_touches, default_workdir, find_runs_code_from,
+    inline_runs_code_from, normalize_dir, step_workdir, under_dir, word_is_under_from,
 };
 use super::untrusted::conditions::{background_done_before, condition_is_guard, flatten_steps_group, go_space};
 use super::untrusted::siblings::SiblingWorkflows;
@@ -32,6 +32,8 @@ pub struct RuleUntrustedArtifact {
     active: bool,
     /// Whether the environment of a job holds it back, with the online checks (see `EnvironmentGates`).
     gates: Option<EnvironmentGates>,
+    /// The `defaults` of the workflow, for the working directory of the run steps (see [`default_workdir`]).
+    wf_defaults: Option<Defaults>,
 }
 
 /// `artifactDownload`: a step that downloads artifacts of another run.
@@ -56,6 +58,7 @@ impl RuleUntrustedArtifact {
             siblings: SiblingWorkflows::new(project_root),
             active: false,
             gates: None,
+            wf_defaults: None,
         }
     }
 }
@@ -63,6 +66,7 @@ impl RuleUntrustedArtifact {
 impl Pass for RuleUntrustedArtifact {
     fn visit_workflow_pre(&mut self, n: &Workflow) -> VisitResult {
         self.active = false;
+        self.wf_defaults = n.defaults.clone();
         if !rule_enabled(self.base.config(), "untrusted-artifact") {
             return Ok(());
         }
@@ -83,6 +87,7 @@ impl Pass for RuleUntrustedArtifact {
         if env_job && self.gates.is_none() {
             return Ok(());
         }
+        let default_wd = default_workdir(self.wf_defaults.as_ref(), n);
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().copied().enumerate() {
             if condition_is_guard(s.if_.as_ref()) {
@@ -133,7 +138,7 @@ impl Pass for RuleUntrustedArtifact {
                 if condition_is_guard(later.if_.as_ref()) {
                     continue; // a step a maintainer has to allow does not use the artifact on its own
                 }
-                let Some(how) = artifact_use(later, &dl) else { continue };
+                let Some(how) = artifact_use(later, &dl, &default_wd) else { continue };
                 let mut gate = String::new();
                 if env_job {
                     let Some(note) = no_gate(self.gates.as_ref(), n) else {
@@ -500,7 +505,7 @@ fn downloads_other_run(c: &Command) -> bool {
 
 /// `artifactUse`: the step runs or extracts something from the artifact, or writes its content to the environment
 /// of later steps, and how.
-fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
+fn artifact_use(s: &Step, dl: &ArtifactDownload, default_wd: &str) -> Option<String> {
     let e = match &s.exec {
         Some(Exec::Action(a)) => {
             // an action below the download directory is code of the artifact
@@ -521,7 +526,7 @@ fn artifact_use(s: &Step, dl: &ArtifactDownload) -> Option<String> {
     let analyzed = analyze_run(Some(e))?;
     let script = &analyzed.script;
     let under = |c: &Command, cwd: &ScriptDir| dl.prefixes.iter().any(|p| command_touches(c, p, cwd));
-    let wd = step_workdir(s);
+    let wd = step_workdir(s, default_wd);
     // find runs what it finds below where it looks, so it need not name the directory, and an inline program names it
     // in the commands it starts
     let runs_from = |c: &Command, cwd: &ScriptDir| {
