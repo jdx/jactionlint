@@ -123,6 +123,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   again after a workflow it does not lint changed (its only job that reports a required check renamed) still saw the old
   jobs. Each run also starts with no declarations of "required-checks": v2 keeps the ones a run which failed (a file it
   could not read) recorded, and the next run reports them, also when it lints another repository.
+- **What `--changed-since` knows.** Each run of a `Linter` asks git again which lines changed, and counts the
+  findings it left out in that run only. v2 asks once for the life of the linter, so a library which lints again
+  after a file was edited hides the findings of the newly changed lines, keeps a git error of the first run, and adds
+  the hidden findings of every run to the count.
 - **The paths of the facts.** `Linter::export_facts` resolves a relative path against the working directory of
   the process, where the file is read; v2 resolves it against the working directory of the linter, so a library
   call which sets another one gets the path of a file it did not read. The command line sets them to the same

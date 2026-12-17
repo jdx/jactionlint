@@ -92,7 +92,13 @@ impl ChangedFilter {
         ChangedFilter { rev: rev.to_string(), scope, inner: Mutex::default() }
     }
 
-    /// `stateFor`: what git says about the repository at the root, asked once.
+    /// The start of a run: what git said, the error and the hidden findings of the previous run are dropped, so that a
+    /// linter used again asks git about the files as they are now.
+    pub(crate) fn begin_run(&self) {
+        *self.inner.lock().unwrap() = FilterState::default();
+    }
+
+    /// `stateFor`: what git says about the repository at the root, asked once in a run.
     fn state_for(&self, root: &str) -> ChangedState {
         let mut s = self.inner.lock().unwrap();
         if let Some(st) = s.states.get(root) {
@@ -559,6 +565,58 @@ diff --git a/b.yaml b/b.yaml
         let l = Linter::new(crate::output::Output::discard(), crate::output::Output::discard(), opts).unwrap();
         let res = l.write_baseline(&[], "").unwrap();
         assert!(res.entries > 0, "{res:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A linter used again asks git again: a line edited after the first run is a changed line in the next one.
+    #[cfg(unix)]
+    #[test]
+    fn a_later_run_sees_new_changes() {
+        let d = std::env::temp_dir().join(format!("jactionlint-changed-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".github/workflows")).unwrap();
+        let root = d.to_string_lossy().into_owned();
+        let wf = d.join(".github/workflows/ci.yml");
+        let clean = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+        std::fs::write(&wf, clean).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&d)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let new_linter = || {
+            let opts = crate::linter::LinterOptions {
+                working_dir: root.clone(),
+                changed_since: "HEAD".to_string(),
+                ..Default::default()
+            };
+            Linter::new(crate::output::Output::discard(), crate::output::Output::discard(), opts).unwrap()
+        };
+        let l = new_linter();
+        let path = wf.to_string_lossy().into_owned();
+        assert!(l.lint_file(&path, None).unwrap().is_empty());
+        let hidden_before = l.changed_info().unwrap().hidden;
+        assert!(hidden_before > 0);
+
+        // A key which is not allowed, added after the first run
+        std::fs::write(&wf, format!("{clean}foo: bar\n")).unwrap();
+        let errs = l.lint_file(&path, None).unwrap();
+        assert!(errs.iter().any(|e| e.line == 7), "the finding on the edited line: {errs:?}");
+        // The counts are those of this run, as a new linter has them
+        let fresh = new_linter();
+        assert_eq!(fresh.lint_file(&path, None).unwrap().len(), errs.len());
+        assert_eq!(l.changed_info().unwrap().hidden, fresh.changed_info().unwrap().hidden);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

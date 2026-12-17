@@ -870,11 +870,14 @@ impl Linter {
     /// The start of a run: the state of the previous run is dropped, also what a run which failed before
     /// `finish_run` (a file it could not read) recorded. The workflows which unreachable-required-check reads for each
     /// repository are read once in the run, so that a linter used again sees the files as they are now, also the ones
-    /// it does not lint.
+    /// it does not lint. `--changed-since` asks git again for the same reason.
     fn begin_run(&self) {
         self.begin_ignore_run();
         self.check_workflows.lock().unwrap().clear();
         *self.required_checks.lock().unwrap() = RequiredChecksRun::default();
+        if let Some(c) = &self.changed {
+            c.begin_run();
+        }
     }
 
     /// `finishRun`: the results which belong to the run and not to a file: the problems of the ignores of the config
