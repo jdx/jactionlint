@@ -216,3 +216,18 @@ fn nul_character_is_an_error_of_the_scanner() {
         }]
     );
 }
+
+#[test]
+fn only_the_first_nul_character_is_reported() {
+    // Each scanner error quotes the whole pattern; one per NUL would grow with the square of the number of NULs.
+    let errs = validate_path_glob("a\0b\0c");
+    assert_eq!(
+        errs,
+        [InvalidGlobPattern {
+            message: "error while scanning glob pattern \"a\\x00b\\x00c\": invalid character NUL".to_string(),
+            column: 1,
+        }]
+    );
+    let errs = validate_ref_glob(&"\0".repeat(10000));
+    assert!(errs.iter().filter(|e| e.message.starts_with("error while scanning")).count() == 1);
+}

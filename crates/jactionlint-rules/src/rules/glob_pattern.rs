@@ -95,6 +95,9 @@ struct GlobValidator {
     errs: Vec<InvalidGlobPattern>,
     scan: Scanner,
     pat: String,
+    /// Whether an error of the scanner was reported. Only the first one is: each message quotes the whole pattern, so
+    /// one per NUL character would grow with the square of the number of NULs.
+    scan_error_reported: bool,
 }
 
 impl GlobValidator {
@@ -105,9 +108,13 @@ impl GlobValidator {
         self.errs.push(InvalidGlobPattern { message: msg, column: c });
     }
 
-    /// Reports the errors of the scanner itself, as the `Error` function of the scanner does in v2.
+    /// Reports the first error of the scanner itself, as the `Error` function of the scanner does in v2.
     fn scan_errors(&mut self, errs: Vec<String>) {
         for m in errs {
+            if self.scan_error_reported {
+                return;
+            }
+            self.scan_error_reported = true;
             let msg = format!("error while scanning glob pattern {}: {m}", go_quote(&self.pat));
             self.error(msg);
         }
@@ -308,7 +315,14 @@ impl GlobValidator {
 
 /// `validateGlob`.
 fn validate_glob(pat: &str, is_ref: bool) -> Vec<InvalidGlobPattern> {
-    let mut v = GlobValidator { is_ref, prec: false, errs: Vec::new(), scan: Scanner::new(pat), pat: pat.to_string() };
+    let mut v = GlobValidator {
+        is_ref,
+        prec: false,
+        errs: Vec::new(),
+        scan: Scanner::new(pat),
+        pat: pat.to_string(),
+        scan_error_reported: false,
+    };
     v.validate();
     v.errs
 }
