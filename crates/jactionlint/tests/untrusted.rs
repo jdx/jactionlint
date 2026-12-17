@@ -810,3 +810,21 @@ fn an_artifact_in_the_root_of_the_workspace() {
     assert_eq!(gh(&format!("gh run download {id} -n pr -D pr")), 0);
     assert_eq!(gh(&format!("gh run download {id} -n pr -n logs")), 0);
 }
+
+/// The text of a check that a command only prints, or that is in a comment, checks nothing: the use of the artifact
+/// after it is reported. v2 takes any match (see "v3 differs from v2" in docs/rust-port.md).
+#[test]
+fn printed_text_is_no_check() {
+    let lint = |check: &str| {
+        found(
+            "untrusted-artifact",
+            &format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: payload\n          path: payload\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: {check}\n      - run: bash payload/run.sh\n"
+            ),
+        )
+        .len()
+    };
+    assert_eq!(lint("echo 'grep -E'"), 1);
+    assert_eq!(lint("echo done # sha256sum -c payload/sums"), 1);
+    assert_eq!(lint("sha256sum -c payload/sums"), 0);
+}

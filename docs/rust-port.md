@@ -187,6 +187,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   into `$GITHUB_ENV` uses it (`bash run.sh`, `npm ci`, a local action, `cat pr_number.txt`), until a checkout at the
   root without `clean: false` cleans the workspace. v2 takes the name of the artifact for its directory, so it missed
   `cat pr_number.txt` after a download of `pr` and reported only `pr/...`.
+- **Printed text is no check.** For `untrusted-artifact`, a step validates the data only where its script makes the
+  check: the text of a check in a comment (`# grep -E ...`) or in the words of `echo`, `printf`, `:` or `true`
+  (`echo 'grep -E'`) is none. v2 takes any match in the text of the script, so such a step hid the use of the
+  artifact after it.
 - **A check of an artifact must run.** For `untrusted-artifact`, a step that validates the data holds back a later use
   only when it runs whenever that use runs (no `if:`, only `success()`, `always()` or `!cancelled()`, or the `if:` of
   the download or of the use: the same expression, string literals included, that reads only what stays the same for the

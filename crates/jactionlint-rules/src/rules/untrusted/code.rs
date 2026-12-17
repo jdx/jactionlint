@@ -1206,9 +1206,59 @@ static VALIDATION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `scriptValidates`: the run script checks or sanitizes data: a regular expression match, a checksum or signature
-/// verification, a numeric comparison or deleting characters.
+/// verification, a numeric comparison or deleting characters (see [`validation_offsets`]).
 pub fn script_validates(s: &Step) -> bool {
-    matches!(&s.exec, Some(Exec::Run(e)) if e.run.as_ref().is_some_and(|r| VALIDATION_RE.is_match(&r.value)))
+    !validation_offsets(s).is_empty()
+}
+
+/// The offsets in the run script of the step where it checks data: the matches of `VALIDATION_RE` that are code,
+/// not in a comment (`# grep -E ...`) and not text that a command only prints (`echo 'grep -E'`). In a script that
+/// cannot be analyzed, every match. Empty for a step that is not a run step. v2 takes every match.
+pub fn validation_offsets(s: &Step) -> Vec<usize> {
+    let Some(Exec::Run(e)) = &s.exec else { return Vec::new() };
+    let Some(run) = &e.run else { return Vec::new() };
+    match analyze_run(Some(e)) {
+        Some(a) => validation_matches(&a.script).into_iter().map(|(start, _)| start).collect(),
+        None => VALIDATION_RE.find_iter(&run.value).map(|m| m.start()).collect(),
+    }
+}
+
+/// The matches of `VALIDATION_RE` in the script that are checks, see [`validation_offsets`].
+fn validation_matches(script: &Script) -> Vec<(usize, usize)> {
+    let src = script.source.as_str();
+    VALIDATION_RE
+        .find_iter(src)
+        .filter(|m| match innermost_command(script, m.start()) {
+            Some(c) => !matches!(c.name.as_str(), "echo" | "printf" | ":" | "true"),
+            None => !in_comment(src, m.start()),
+        })
+        .map(|m| (m.start(), m.end()))
+        .collect()
+}
+
+/// The innermost simple command of the script that the offset is in; `[[ ]]` and `case` are none.
+fn innermost_command(script: &Script, off: usize) -> Option<&Command> {
+    script.commands.iter().filter(|c| c.loc.offset <= off && off < c.loc.end).min_by_key(|c| c.loc.end - c.loc.offset)
+}
+
+/// The offset, which is in no simple command, is in a comment: a `#` that starts a word comes before it on its line,
+/// out of quotes.
+fn in_comment(src: &str, off: usize) -> bool {
+    let start = src[..off].rfind('\n').map_or(0, |k| k + 1);
+    let b = src.as_bytes();
+    let (mut quote, mut i) = (0u8, start);
+    while i < off {
+        match (quote, b[i]) {
+            (0, b'\\') => i += 1,
+            (0, q @ (b'\'' | b'"')) => quote = q,
+            (b'"', b'\\') => i += 1,
+            (q, c) if q != 0 && c == q => quote = 0,
+            (0, b'#') if i == start || b[i - 1].is_ascii_whitespace() || b[i - 1] == b';' => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The run script, which validates data (see [`script_validates`]), may fail when the validation fails, so that the
@@ -1225,25 +1275,19 @@ pub fn validation_failure_stops(s: &Step) -> bool {
         return true;
     }
     let src = script.source.as_str();
-    let mut checks = VALIDATION_RE.find_iter(src).peekable();
-    if checks.peek().is_none() {
+    let checks = validation_matches(script);
+    if checks.is_empty() {
         return true;
     }
-    checks.any(|m| {
-        // the innermost simple command the check is in; `[[ ]]` and `case` are none
-        let c = script
-            .commands
-            .iter()
-            .filter(|c| c.loc.offset <= m.start() && m.start() < c.loc.end)
-            .min_by_key(|c| c.loc.end - c.loc.offset);
-        let tested = match c {
+    checks.iter().any(|&(start, end)| {
+        let tested = match innermost_command(script, start) {
             Some(c) => c.tested && !c.and_only,
             None => {
-                let start = src[..m.start()].rfind('\n').map_or(0, |k| k + 1);
-                let head = src[start..m.start()].trim_start_matches(super::conditions::go_space);
+                let line_start = src[..start].rfind('\n').map_or(0, |k| k + 1);
+                let head = src[line_start..start].trim_start_matches(super::conditions::go_space);
                 ["if", "elif", "while", "until", "!"].iter().any(|k| {
                     head.strip_prefix(k).is_some_and(|r| r.starts_with(super::conditions::go_space) || *k == "!")
-                }) || src[m.end()..logical_line_end(src, m.end())].contains("||")
+                }) || src[end..logical_line_end(src, end)].contains("||")
             }
         };
         !tested
@@ -1515,6 +1559,33 @@ mod tests {
         assert!(!stops("grep -qE '^[0-9]+$' pr/id || exit 0"));
         assert!(!stops("[[ $(cat pr/id) =~ ^[0-9]+$ ]] || echo bad"));
         assert!(!stops("if [[ $(cat pr/id) =~ ^[0-9]+$ ]]; then echo ok; fi"));
+    }
+
+    /// A step for the run script, with a `shell:` when it is not empty, and the shell of `defaults.run`.
+    fn run_step(shell: &str, run: &str) -> Step {
+        let run = run.replace('\n', "\n          ");
+        let shell = if shell.is_empty() { String::new() } else { format!("        shell: {shell}\n") };
+        let src = format!(
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          {run}\n{shell}"
+        );
+        let w = jactionlint_workflow::parse(&src).0.expect("the workflow parses");
+        let job = w.jobs.as_ref().unwrap().values().next().unwrap();
+        job.steps.as_ref().unwrap()[0].clone()
+    }
+
+    #[test]
+    fn text_that_is_no_check() {
+        let validates = |run: &str| script_validates(&run_step("", run));
+        assert!(!validates("echo 'grep -E'"));
+        assert!(!validates("printf '%s\\n' 'use sha256sum -c to check'"));
+        assert!(!validates("# grep -E '^[0-9]+$' pr/id\nbash pr/run.sh"));
+        assert!(!validates("make # then grep -E"));
+        // a check, also after a comment or in a substitution that a command prints
+        assert!(validates("grep -qE '^[0-9]+$' pr/id # the id"));
+        assert!(validates("echo \"$(grep -cE '^[0-9]+$' pr/id)\""));
+        assert!(validates("[[ $ID =~ ^[0-9]+$ ]] # 'quoted # hash'"));
+        assert!(validates("[ \"${#ID}\" -eq 3 ]"));
+        assert!(validates("echo '#' && [[ $ID =~ ^[0-9]+$ ]]"));
     }
 
     #[test]
