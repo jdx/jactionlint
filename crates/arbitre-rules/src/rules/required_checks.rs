@@ -1275,43 +1275,34 @@ pub fn skipped_required_check(ws: &CheckWorkflows<'_>, rc: &RequiredCheck, decla
             subscribed.push((s, skip));
         }
         for branch in &branches {
-            // The workflow starts for the change when it does for one of the activities that GitHub sends
-            let start_of = |root: &str, w: &Workflow| {
-                let mut r = Reach::No;
-                for &activity in activities {
-                    let sc =
-                        CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
-                    match starts(root, w, &sc).0 {
-                        Reach::Yes => return Reach::Yes,
-                        Reach::Unknown => r = Reach::Unknown,
-                        Reach::No => {}
-                    }
-                }
-                r
-            };
-            // A job that runs reports the check for the change when its workflow starts for it; a job that may
-            // report the name counts as one that runs
-            let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && start_of(s.root, s.w) != Reach::No)
-                || res.maybe.iter().any(|m| start_of(m.root, m.w) != Reach::No);
-            if runs {
-                continue;
-            }
-            for (s, skip) in &subscribed {
-                let Some((cj, pos)) = skip else { continue };
-                // Blame a job only for a change its workflow starts for: removing its condition fixes nothing else
-                if start_of(s.root, s.w) == Reach::No {
+            // Each activity that GitHub sends is a change of its own: a job that runs for another one is no coverage
+            for &activity in activities {
+                let sc = CheckScenario { event: event.clone(), activity, branch: branch.clone(), path: String::new() };
+                let start_of = |root: &str, w: &Workflow| starts(root, w, &sc).0;
+                // A job that runs reports the check for the change when its workflow starts for it; a job that may
+                // report the name counts as one that runs
+                let runs = subscribed.iter().any(|(s, skip)| skip.is_none() && start_of(s.root, s.w) != Reach::No)
+                    || res.maybe.iter().any(|m| start_of(m.root, m.w) != Reach::No);
+                if runs {
                     continue;
                 }
-                if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {
-                    out.push(CheckProblem {
-                        file: cj.file.to_string(),
-                        pos: *pos,
-                        msg: format!(
-                            "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
-                            go_quote(&rc.name),
-                            go_quote(&event)
-                        ),
-                    });
+                for (s, skip) in &subscribed {
+                    let Some((cj, pos)) = skip else { continue };
+                    // Blame a job only for a change its workflow starts for: removing its condition fixes nothing else
+                    if start_of(s.root, s.w) == Reach::No {
+                        continue;
+                    }
+                    if seen.insert((cj.file.to_string(), pos.line, pos.col, event.clone())) {
+                        out.push(CheckProblem {
+                            file: cj.file.to_string(),
+                            pos: *pos,
+                            msg: format!(
+                                "required check {} is skipped on {} by its job condition; a skipped job can satisfy branch protection without running validation (declared at {declared})",
+                                go_quote(&rc.name),
+                                go_quote(&event)
+                            ),
+                        });
+                    }
                 }
             }
         }

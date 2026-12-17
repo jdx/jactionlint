@@ -131,3 +131,11 @@ fn a_synchronize_only_workflow_still_starts() {
     let wf = "on:\n  pull_request:\n    types: [synchronize]\njobs:\n  check:\n    name: Check\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
     assert_eq!(lint(cfg, &[("ci.yaml", wf)]).len(), 1);
 }
+
+#[test]
+fn coverage_is_judged_for_each_activity() {
+    let cfg = "profile: pedantic\nrequired-checks:\n  - name: Check\n";
+    let skipped = "on: pull_request\njobs:\n  check:\n    name: Check\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    let sync = "on:\n  pull_request:\n    types: [synchronize]\njobs:\n  check:\n    name: Check\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make test\n";
+    assert_eq!(lint(cfg, &[("a.yaml", skipped), ("b.yaml", sync)]).len(), 1);
+}
