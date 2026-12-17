@@ -306,6 +306,31 @@ fn output_clobbering() {
             1,
         ),
         (
+            "a later record after a printf that opens and closes a random delimiter",
+            "d=$(uuidgen)\n{ printf 'x<<%s\\nfixed\\n%s\\n' \"$d\" \"$d\"; echo \"body=$BODY\"; } >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "a later record after a printf that opens and closes a random delimiter around the value",
+            "d=$(uuidgen)\n{ printf 'x<<%s\\n%s\\n%s\\n' \"$d\" \"$BODY\" \"$d\"; echo \"y=$BODY\"; } >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "an untrusted record after the closer in the printf that opened it",
+            "d=$(uuidgen)\nprintf 'x<<%s\\nfixed\\n%s\\nbody=%s\\n' \"$d\" \"$d\" \"$BODY\" >> \"$GITHUB_OUTPUT\"",
+            1,
+        ),
+        (
+            "a constant record after the closer in the printf that opened it around the value",
+            "d=$(uuidgen)\nprintf 'x<<%s\\n%s\\n%s\\nok=1\\n' \"$d\" \"$BODY\" \"$d\" >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
+            "a printf that opens a random delimiter and does not close it",
+            "d=$(uuidgen)\n{ printf 'x<<%s\\nfixed\\n' \"$d\"; echo \"$BODY\"; } >> \"$GITHUB_OUTPUT\"",
+            0,
+        ),
+        (
             "a printf closer that does not match stays open",
             "d=$(uuidgen)\n{ printf 'body<<%s\\n' \"$d\"; printf '%s\\n' \"$LIT\"; echo \"x=$BODY\"; } >> \"$GITHUB_OUTPUT\"",
             0,

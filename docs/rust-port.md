@@ -396,6 +396,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
   "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output
   `approved`. v2 dropped every input that cannot hold a line break, even there.
+- **A delimiter closed by the command that opened it.** For `output-clobbering`, a `printf` (or `echo -e`) that
+  writes the opener of a multi-line record, its value and the closer (`printf 'x<<%s\n%s\n%s\n' "$d" "$BODY"
+  "$d"`) closes the record, so a later record with an outsider's value is reported, as are the records the same
+  command writes after the closer. v2 kept the record open after such a command, so with a random delimiter it
+  reported nothing written after it.
 - **A quoted `shell` key in the options of `child_process`.** For `command-injection` in `actions/github-script`,
   `{ "shell": true }` and `{ 'shell': '/bin/bash' }` turn on the shell of `spawn`, `execFile` and their sync forms,
   as the bare key does. v2 read only the bare key, so a quoted one hid the call.

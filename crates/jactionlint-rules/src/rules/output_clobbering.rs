@@ -109,6 +109,8 @@ struct OutputChunk<'s> {
     cmd: Option<&'s Command>,
     /// The names of the records of the lines that hold a value.
     names: Vec<String>,
+    /// The printed line of each of the names.
+    name_lines: Vec<usize>,
 }
 
 /// `gated`: the step runs only for people that the workflow trusts: its condition or the condition of the job
@@ -155,8 +157,8 @@ fn chunks_of<'s>(f: &mut Flow<'_>, s: &'s Script, w: &Write<'_>) -> Vec<OutputCh
                 }
             }
         }
-        let names = untrusted_record_names(f, s, p);
-        let mut c = OutputChunk { text, d: Data::default(), d_line: Data::default(), cmd: Some(p), names };
+        let (name_lines, names) = untrusted_record_names(f, s, p).into_iter().unzip();
+        let mut c = OutputChunk { text, d: Data::default(), d_line: Data::default(), cmd: Some(p), names, name_lines };
         if reach_v {
             c.d = judge(f, DEST_OUTPUT, &mut |f| f.judge_command(s, p));
         }
@@ -183,21 +185,47 @@ fn chunks_of<'s>(f: &mut Flow<'_>, s: &'s Script, w: &Write<'_>) -> Vec<OutputCh
             };
             let d = judge(f, DEST_OUTPUT, &mut one);
             let d_line = judge(f, DEST_OUTPUT_LINE, &mut one);
-            out.push(OutputChunk { text: line.to_string(), d, d_line, cmd: None, names: Vec::new() });
+            out.push(OutputChunk {
+                text: line.to_string(),
+                d,
+                d_line,
+                cmd: None,
+                names: Vec::new(),
+                name_lines: Vec::new(),
+            });
         }
     }
     out
 }
 
-/// `recordsAfterCloser`: the command goes on with plain records after the first line, which closed a record: it
+/// `recordsAfterCloser`: the command goes on with plain records after its line `at`, which closed a record: it
 /// prints more lines and none of them starts a record with a delimiter.
-fn records_after_closer(c: Option<&Command>) -> bool {
+fn records_after_closer(c: Option<&Command>, at: usize) -> bool {
     let Some(c) = c else { return false };
     let lines = printed_lines(c);
-    if lines.len() < 2 {
+    if lines.len() < at + 2 {
         return false;
     }
-    lines[1..].iter().all(|l| !RE_RECORD_START.is_match(trim_space(l)))
+    lines[at + 1..].iter().all(|l| !RE_RECORD_START.is_match(trim_space(l)))
+}
+
+/// The printed line, after the first, of the command that writes the opener of a record and closes it again
+/// (`printf 'body<<%s\n%s\n%s\n' "$d" "$BODY" "$d"`): the first line after it that is the delimiter as the shell
+/// expands it.
+fn closer_line(c: Option<&Command>, delim: &str) -> Option<usize> {
+    let c = c?;
+    let lines = printed_lines(c);
+    let mut before = lines.first()?.clone();
+    for (i, l) in lines.iter().enumerate().skip(1) {
+        let t = trim_space(l);
+        before.push('\n');
+        before.push_str(t);
+        // the conversions of the lines before it take the first arguments
+        if printf_delimiter(Some(c), &before, t) == delim {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// `isWholeLine`: the first line of a text has no constant record name in front of it (`name=` or `name<<`).
@@ -302,7 +330,7 @@ fn printed_lines(c: &Command) -> Vec<String> {
 
 /// `untrustedRecordNames`: the names of the records, among the lines that an echo or a printf prints, whose value is
 /// untrusted text that can hold a line break, or untrusted text at all when the line is a whole record.
-fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<String> {
+fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<(usize, String)> {
     if p.name != "echo" && p.name != "printf" {
         return Vec::new();
     }
@@ -316,7 +344,7 @@ fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<Stri
     f.in_loop = p.loop_body || p.in_func;
     let mut conv = 0;
     let mut names = Vec::new();
-    for l in printed_lines(p) {
+    for (i, l) in printed_lines(p).into_iter().enumerate() {
         let mut tainted = false;
         let whole = is_whole_line(&l);
         // a whole line is a record even without a line break
@@ -348,11 +376,11 @@ fn untrusted_record_names(f: &mut Flow<'_>, s: &Script, p: &Command) -> Vec<Stri
         }
         let t = trim_space(&l);
         if let Some(m) = RE_RECORD_START.captures(t) {
-            names.push(m[1].to_string());
+            names.push((i, m[1].to_string()));
         } else if let Some(m) = RE_RECORD_NAME.captures(t) {
-            names.push(m[1].to_string());
+            names.push((i, m[1].to_string()));
         } else {
-            names.push(String::new()); // a whole line: the attacker writes the name too
+            names.push((i, String::new())); // a whole line: the attacker writes the name too
         }
     }
     f.dest = DEST_OUTPUT;
@@ -585,7 +613,7 @@ impl Pass for RuleOutputClobbering {
                         if c.d.is_untrusted()
                             && expr_may_have_newline(&c.d.input)
                             && !c.names.is_empty()
-                            && records_after_closer(c.cmd)
+                            && records_after_closer(c.cmd, 0)
                         {
                             let name = c.names[0].clone();
                             reports.push((w, c, name, String::new(), "record"));
@@ -603,12 +631,31 @@ impl Pass for RuleOutputClobbering {
                     let delim = printf_delimiter(c.cmd, &t, &m[2]);
                     let random = random_text(&f, s, step, delim.trim_matches(['"', '\'']), at, 0);
                     let o = OutputDelimiter { name: m[1].to_string(), text: delim, random };
+                    // the same command can print the value and the closer too: the record is closed after it, as
+                    // after a later command that prints the closer
+                    let closer = closer_line(c.cmd, &o.text);
                     // a printf or an echo that writes the delimiter and the value in one command
                     if c.d.is_untrusted() && c.d.may_have_newline() && !o.random {
                         let (name, text) = (o.name.clone(), o.text.clone());
                         reports.push((w, c, name, text, "delimiter"));
+                    } else if let Some(at) = closer
+                        && c.d.is_untrusted()
+                        && expr_may_have_newline(&c.d.input)
+                        && records_after_closer(c.cmd, at)
+                        && c.name_lines.iter().any(|&l| l > at)
+                    {
+                        // judge the records it goes on with after the closer, not the value inside the record
+                        (c.name_lines, c.names) = c
+                            .name_lines
+                            .iter()
+                            .zip(&c.names)
+                            .filter(|&(&l, _)| l > at)
+                            .map(|(&l, n)| (l, n.clone()))
+                            .unzip();
+                        let name = c.names[0].clone();
+                        reports.push((w, c, name, String::new(), "record"));
                     }
-                    open = Some(o);
+                    open = if closer.is_some() { None } else { Some(o) };
                     continue;
                 }
                 if c.d.is_untrusted() && (whole || c.d.may_have_newline()) {
