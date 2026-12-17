@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: jdx/arbitre@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
+      - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
 ```
 
 The default profile asks for `permissions`, a timeout, a concurrency group and a pin by commit on every action, so the workflow has all four. Pin `jdx/arbitre` the same way, with the release in a comment. A release has only its exact tag, so there is no moving tag such as `v2` to follow. The pin also pins arbitre, because the `version` input defaults to the release that the action was published with.
@@ -385,7 +385,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/arbitre@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
+      - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
         with:
           args: --changed-since=origin/main
 ```

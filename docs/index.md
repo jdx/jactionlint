@@ -174,7 +174,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: jdx/arbitre@a802612e0846e690cda57bfdd3113b53cf4683a2 # v2.7.2
+      - uses: jdx/arbitre@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
 ```
 
 </template>
