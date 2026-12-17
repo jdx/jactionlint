@@ -200,9 +200,13 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   and the use is not one that may run after a failure (`always()`, `failure()` or `cancelled()` in its `if:`, or
   `success()` that is negated, compared or beside `||`, like `!success()`). A check in a `parallel:` group runs beside
   the other steps of the group, so it holds back only the steps after the group, and it is no check of a download in
-  the same group, which it may finish before. A check whose script handles the failure of every check it makes
-  (`sha256sum -c pr/sums || true`, `if grep -qE ... ; then ...; fi`) and has no `exit`, `return` or `false` that fails
-  the step does not stop the job either. A download step that validates (`gh run download
+  the same group, which it may finish before. A check stops the job only when its failure reaches the end of its step: one
+  that is not tested under `set -e` (which GitHub's `bash` and `sh` set, and a shell of the step's own like `bash {0}`
+  or `bash -l {0}` does not, unless it or the script sets it), not in a stage of a pipeline before the last without
+  `pipefail`; one that nothing runs after; one on the left of `&&` when nothing runs after the list (`grep ... &&
+  echo ok`, not `grep ... && :; :`); and one whose failure the script handles (`sha256sum -c pr/sums || true`, `if
+  grep -qE ... ; then ...; fi`) only when the handler leaves with a failure (`|| exit 1`, `if ! ...; then exit 1;
+  fi`), not because an `exit 1` is elsewhere in the script. A download step that validates (`gh run download
   ...` and a check in the same script) is such a check for the steps after it. v2 takes any step that validates for a
   check, and skips a download step that validates, so a skipped check (`if: false`), one beside the use or the
   download, or one that swallows its failure hid the use of the artifact after it.

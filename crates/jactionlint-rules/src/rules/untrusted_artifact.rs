@@ -94,6 +94,7 @@ impl Pass for RuleUntrustedArtifact {
             return Ok(());
         }
         let default_wd = default_workdir(self.wf_defaults.as_ref(), n);
+        let default_shell = default_shell(self.wf_defaults.as_ref(), n);
         let (steps, groups) = flatten_steps_group(n.steps.as_deref().unwrap_or_default());
         for (i, s) in steps.iter().copied().enumerate() {
             if condition_is_guard(s.if_.as_ref()) {
@@ -140,7 +141,7 @@ impl Pass for RuleUntrustedArtifact {
                 if checks.iter().any(|&c| {
                     (groups[c] == 0 || groups[c] != groups[j])
                         && background_done_before(&steps, &groups, c, j)
-                        && check_holds(steps[c], s, later)
+                        && check_holds(steps[c], s, later, default_shell.as_deref())
                 }) {
                     continue;
                 }
@@ -180,11 +181,11 @@ use super::untrusted::code::{script_validates, validation_failure_stops};
 /// [`validation_failure_stops`]); and `used` is skipped after a failure (see [`runs_after_failure`]). The caller also
 /// requires that a check that runs in the background is waited for before `used` (see [`background_done_before`]).
 /// v2 takes any step that validates for a check.
-fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
+fn check_holds(check: &Step, dl: &Step, used: &Step, default_shell: Option<&str>) -> bool {
     if check.continue_on_error.as_ref().is_some_and(|c| c.expression.is_some() || c.value) {
         return false;
     }
-    if !validation_failure_stops(check) {
+    if !validation_failure_stops(check, default_shell) {
         return false;
     }
     if used.if_.as_ref().is_some_and(runs_after_failure) {
@@ -202,6 +203,14 @@ fn check_holds(check: &Step, dl: &Step, used: &Step) -> bool {
         _ => false,
     };
     implicit || [dl, used].iter().any(|s| s.if_.as_ref().is_some_and(|i| same_condition(&c, i)))
+}
+
+/// The shell of `defaults.run` of the job, or else of the workflow, for the run steps without `shell:`.
+fn default_shell(wf: Option<&Defaults>, j: &Job) -> Option<String> {
+    fn of(d: Option<&Defaults>) -> Option<&Str> {
+        d?.run.as_ref()?.shell.as_ref()
+    }
+    of(j.defaults.as_ref()).or_else(|| of(wf)).map(|s| s.value.clone())
 }
 
 /// The expression of a condition that is one expression: written without `${{ }}`, or as one `${{ }}` and nothing

@@ -828,3 +828,29 @@ fn printed_text_is_no_check() {
     assert_eq!(lint("echo done # sha256sum -c payload/sums"), 1);
     assert_eq!(lint("sha256sum -c payload/sums"), 0);
 }
+
+/// A check holds the use back only when its failure reaches the end of its step: not when a shell without `set -e`
+/// goes on after it, when the status of `check && x` is overwritten, or when the `exit 1` of the script is not the
+/// handler of its failure. v2 takes any step that validates for a check (see "v3 differs from v2" in
+/// docs/rust-port.md).
+#[test]
+fn the_failure_of_a_check_must_end_its_step() {
+    let lint = |check: &str, extra: &str| {
+        let check = check.replace('\n', "\n          ");
+        found(
+            "untrusted-artifact",
+            &format!(
+                "on:\n  workflow_run:\n    workflows: [Build]\n    types: [completed]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n        with:\n          name: payload\n          path: payload\n          run-id: ${{{{ github.event.workflow_run.id }}}}\n          github-token: ${{{{ github.token }}}}\n      - run: |\n          {check}\n{extra}      - run: bash payload/run.sh\n"
+            ),
+        )
+        .len()
+    };
+    let check = "grep -Eq '^[0-9]+$' payload/id";
+    assert_eq!(lint(&format!("{check}; echo done"), ""), 0);
+    assert_eq!(lint(&format!("{check}; echo done"), "        shell: bash {0}\n"), 1);
+    assert_eq!(lint(&format!("set -e\n{check}; echo done"), "        shell: bash {0}\n"), 0);
+    assert_eq!(lint(&format!("{check} || true\nexit 0\nexit 1"), ""), 1);
+    assert_eq!(lint(&format!("{check} || exit 1\nexit 0"), ""), 0);
+    assert_eq!(lint(&format!("{check} && :\n:"), ""), 1);
+    assert_eq!(lint(&format!("{check} && :"), ""), 0);
+}
