@@ -556,3 +556,315 @@ fn tar_names_that_are_not_utf8() {
     u.set_name_bytes("w/é".as_bytes().to_vec());
     assert_eq!((u.name.as_str(), u.name_raw.as_deref()), ("w/é", None));
 }
+
+/// A file of `size` bytes whose data is at `datas` (offset and length; the rest is holes): its bytes, and the data
+/// that an archive stores for it.
+pub(crate) fn sparse_file(size: i64, datas: &[(i64, i64)]) -> (Vec<u8>, Vec<u8>) {
+    let mut logical = vec![0u8; size as usize];
+    for &(off, len) in datas {
+        for i in off..off + len {
+            logical[i as usize] = sparse_byte(i);
+        }
+    }
+    (logical, sparse_stored(datas))
+}
+
+fn sparse_byte(i: i64) -> u8 {
+    (i % 251) as u8 | 1
+}
+
+fn sparse_stored(datas: &[(i64, i64)]) -> Vec<u8> {
+    datas.iter().flat_map(|&(off, len)| (off..off + len).map(sparse_byte)).collect()
+}
+
+fn pad(out: &mut Vec<u8>) {
+    out.resize(out.len().div_ceil(BLOCK) * BLOCK, 0);
+}
+
+/// A number of a header field: octal, or base-256 when it does not fit, as GNU tar writes it.
+fn put_numeric(b: &mut [u8], x: i64) {
+    if fits_octal(x, b.len()) {
+        return format_octal(b, x);
+    }
+    b.fill(0);
+    let n = b.len();
+    b[n - 8..].copy_from_slice(&x.to_be_bytes());
+    b[0] |= 0x80;
+}
+
+/// A header block of the old GNU format, which `f` completes, with its checksum.
+fn gnu_block(typeflag: u8, name: &str, size: i64, f: impl FnOnce(&mut [u8; BLOCK])) -> [u8; BLOCK] {
+    let mut b = [0u8; BLOCK];
+    b[..name.len()].copy_from_slice(name.as_bytes());
+    format_octal(&mut b[100..108], 0o644);
+    format_octal(&mut b[108..116], 0);
+    format_octal(&mut b[116..124], 0);
+    format_octal(&mut b[124..136], size);
+    format_octal(&mut b[136..148], 0);
+    b[156] = typeflag;
+    b[257..265].copy_from_slice(b"ustar  \0");
+    f(&mut b);
+    b[148..156].fill(b' ');
+    let sum: i64 = b.iter().map(|&c| c as i64).sum();
+    format_octal(&mut b[148..155], sum);
+    b
+}
+
+/// An old GNU sparse entry (`S`), as GNU tar writes it: four fragments in the header, 21 in each extension block
+/// after it, then the stored data.
+fn gnu_sparse_entry(name: &str, size: i64, datas: &[(i64, i64)], stored: &[u8]) -> Vec<u8> {
+    let put = |b: &mut [u8], at: usize, e: &[(i64, i64)]| {
+        for (i, &(o, l)) in e.iter().enumerate() {
+            format_octal(&mut b[at + i * 24..at + i * 24 + 12], o);
+            format_octal(&mut b[at + i * 24 + 12..at + i * 24 + 24], l);
+        }
+    };
+    let (first, rest) = datas.split_at(datas.len().min(4));
+    let chunks: Vec<&[(i64, i64)]> = rest.chunks(21).collect();
+    let mut out = gnu_block(TYPE_GNU_SPARSE, name, stored.len() as i64, |b| {
+        put(b, 386, first);
+        b[482] = u8::from(!chunks.is_empty());
+        put_numeric(&mut b[483..495], size);
+    })
+    .to_vec();
+    for (i, c) in chunks.iter().enumerate() {
+        let mut e = [0u8; BLOCK];
+        put(&mut e, 0, c);
+        e[504] = u8::from(i + 1 < chunks.len());
+        out.extend(e);
+    }
+    out.extend(stored);
+    pad(&mut out);
+    out
+}
+
+/// A PAX header with `records`, then a regular entry with `data`.
+fn pax_entry(records: &[(&str, &[u8])], name: &str, data: &[u8]) -> Vec<u8> {
+    let rec: Vec<u8> = records.iter().flat_map(|(k, v)| pax_record(k, v)).collect();
+    let mut tw = TarWriter::new(Vec::new());
+    let x =
+        Header { typeflag: TYPE_X_HEADER, name: "PaxHeaders/f".into(), size: rec.len() as i64, ..Default::default() };
+    tw.write_header(&x).unwrap();
+    tw.write_all(&rec).unwrap();
+    let h =
+        Header { typeflag: TYPE_REG, name: name.into(), mode: 0o644, size: data.len() as i64, ..Default::default() };
+    tw.write_header(&h).unwrap();
+    tw.write_all(data).unwrap();
+    let mut out = tw.into_inner();
+    pad(&mut out);
+    out
+}
+
+/// One tar entry named `name` for a sparse file in each format of GNU tar (old GNU, PAX 0.0, 0.1 and 1.0), without
+/// the end of the archive.
+pub(crate) fn sparse_entries(name: &str, size: i64, datas: &[(i64, i64)]) -> Vec<(&'static str, Vec<u8>)> {
+    let stored = sparse_stored(datas);
+    let n = datas.len().to_string();
+    let size_s = size.to_string();
+    let map: Vec<String> = datas.iter().flat_map(|(o, l)| [o.to_string(), l.to_string()]).collect();
+    let mut v00: Vec<(&str, &[u8])> =
+        vec![("GNU.sparse.size", size_s.as_bytes()), ("GNU.sparse.numblocks", n.as_bytes())];
+    for pair in map.chunks(2) {
+        v00.push(("GNU.sparse.offset", pair[0].as_bytes()));
+        v00.push(("GNU.sparse.numbytes", pair[1].as_bytes()));
+    }
+    let joined = map.join(",");
+    let v01: Vec<(&str, &[u8])> = vec![
+        ("GNU.sparse.size", size_s.as_bytes()),
+        ("GNU.sparse.numblocks", n.as_bytes()),
+        ("GNU.sparse.map", joined.as_bytes()),
+        ("GNU.sparse.name", name.as_bytes()),
+    ];
+    let mut data10 = format!("{n}\n{}", map.iter().map(|x| format!("{x}\n")).collect::<String>()).into_bytes();
+    pad(&mut data10);
+    data10.extend(&stored);
+    let v10: Vec<(&str, &[u8])> = vec![
+        ("GNU.sparse.major", b"1"),
+        ("GNU.sparse.minor", b"0"),
+        ("GNU.sparse.name", name.as_bytes()),
+        ("GNU.sparse.realsize", size_s.as_bytes()),
+    ];
+    vec![
+        ("gnu", gnu_sparse_entry(name, size, datas, &stored)),
+        ("pax 0.0", pax_entry(&v00, name, &stored)),
+        ("pax 0.1", pax_entry(&v01, &format!("GNUSparseFile.0/{name}"), &stored)),
+        ("pax 1.0", pax_entry(&v10, &format!("GNUSparseFile.0/{name}"), &data10)),
+    ]
+}
+
+fn read_one(raw: &[u8]) -> io::Result<(Header, Vec<u8>)> {
+    let mut tr = TarReader::new(raw);
+    let h = tr.next()?.expect("an entry");
+    let mut data = Vec::new();
+    tr.read_to_end(&mut data)?;
+    assert!(tr.next()?.is_none());
+    Ok((h, data))
+}
+
+/// Sparse files are read whole, their holes as zeros, in every format of GNU tar, as Go's reader gives them.
+#[test]
+fn tar_sparse_files() {
+    let many: Vec<(i64, i64)> = (0..30).map(|i| (i * 1000 + 7, 1 + i % 5)).collect();
+    let cases: Vec<(i64, Vec<(i64, i64)>)> = vec![
+        (10_000, vec![(0, 3), (5000, 4), (9998, 2)]),
+        (10_000, vec![(512, 1024), (4096, 512), (9000, 1000)]),
+        (10_000, vec![(100, 600)]),               // a hole at the end
+        (10_000, vec![(512, 1024), (10_000, 0)]), // and the empty fragment that GNU tar ends a map with
+        (700, vec![]),                            // only a hole
+        (0, vec![]),                              // empty
+        (31_000, many),                           // two extension blocks in the old GNU format
+        (4096, vec![(0, 4096)]),                  // no hole
+        (9000, vec![(0, 0), (512, 512)]),         // an empty fragment
+    ];
+    let dir = tempdir();
+    for (size, datas) in &cases {
+        let want = sparse_file(*size, datas).0;
+        for (format, mut raw) in sparse_entries("d/sparse", *size, datas) {
+            raw.extend([0u8; 1024]);
+            let (h, data) = read_one(&raw).unwrap_or_else(|e| panic!("{format} {datas:?}: {e}"));
+            if datas.is_empty() && format.starts_with("pax 0.") {
+                // Go knows these formats by a `GNU.sparse.map` that is not empty: the entry is read as stored
+                assert_eq!((h.size, data.len()), (0, 0), "{format}");
+                continue;
+            }
+            assert_eq!((h.name.as_str(), h.size), ("d/sparse", *size), "{format} {datas:?}");
+            assert!(data == want, "{format} {datas:?}: wrong data");
+            // the same through reads of every size
+            let mut tr = TarReader::new(&raw[..]);
+            tr.next().unwrap();
+            let (mut got, mut buf) = (Vec::<u8>::new(), [0u8; 777]);
+            for k in (1..).cycle() {
+                match tr.read(&mut buf[..k % 777 + 1]).unwrap() {
+                    0 => break,
+                    n => got.extend(&buf[..n]),
+                }
+            }
+            assert!(got == want, "{format} {datas:?}: wrong data in small reads");
+            // GNU tar reads the archive the same (and so checks how it is made here). It starts the data of every
+            // fragment on a block and ends the file at the end of the last fragment, which Go does not, so only maps
+            // of whole blocks that reach the size are checked with it.
+            let aligned = datas.iter().rev().skip(1).all(|&(_, l)| l % BLOCK as i64 == 0)
+                && datas.last().is_some_and(|&(o, l)| o + l == *size);
+            let gnu = Command::new("tar").arg("--version").output().is_ok_and(|o| o.stdout.starts_with(b"tar (GNU"));
+            if gnu && aligned {
+                let out = dir.join("x");
+                let _ = std::fs::remove_dir_all(&out);
+                std::fs::create_dir_all(&out).unwrap();
+                let mut child =
+                    Command::new("tar").arg("xf").arg("-").current_dir(&out).stdin(Stdio::piped()).spawn().unwrap();
+                child.stdin.take().unwrap().write_all(&raw).unwrap();
+                assert!(child.wait().unwrap().success(), "{format} {datas:?}");
+                assert!(std::fs::read(out.join("d/sparse")).unwrap() == want, "{format} {datas:?}: GNU tar");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A sparse map that does not hold together, or that would make the reader allocate or write without bound, is an
+/// error, with Go's texts.
+#[test]
+fn tar_sparse_errors() {
+    let end = |mut v: Vec<u8>| {
+        v.extend([0u8; 1024]);
+        v
+    };
+    let err = |raw: &[u8]| read_one(raw).unwrap_err().to_string();
+    // less stored data than the map names, and more
+    let (_, stored) = sparse_file(100, &[(0, 10)]);
+    let short = end(gnu_sparse_entry("f", 100, &[(0, 10)], &stored[..5]));
+    assert_eq!(err(&short), "archive/tar: sparse file references non-existent data");
+    let long = end(gnu_sparse_entry("f", 100, &[(0, 5)], &stored));
+    assert_eq!(err(&long), "archive/tar: sparse file contains unreferenced data");
+    // fragments that overlap, are out of order, or pass the end
+    for datas in [vec![(0, 10), (5, 10)], vec![(50, 1), (10, 1)], vec![(95, 10)], vec![(-1, 2)]] {
+        let raw = end(gnu_sparse_entry("f", 100, &datas, &[]));
+        assert_eq!(err(&raw), "archive/tar: invalid tar header", "{datas:?}");
+    }
+    // a file of 1 TiB in a few blocks (and one just within the limit, which is read)
+    let ok = gnu_sparse_entry("f", MAX_SPARSE_SIZE, &[(0, 1)], b"x");
+    let mut tr = TarReader::new(&ok[..]);
+    assert_eq!(tr.next().unwrap().unwrap().size, MAX_SPARSE_SIZE);
+    let mut first = [9u8; 3];
+    tr.read_exact(&mut first).unwrap();
+    assert_eq!(first, [b'x', 0, 0]);
+    for (format, raw) in sparse_entries("f", 1 << 40, &[(0, 1)]) {
+        assert_eq!(err(&end(raw)), "archive/tar: sparse file too large", "{format}");
+    }
+    // an old GNU map of more than 1 MiB of extension blocks
+    let mut raw = gnu_block(TYPE_GNU_SPARSE, "f", 0, |b| b[482] = 1).to_vec();
+    for _ in 0..2100 {
+        let mut e = [0u8; BLOCK];
+        e[504] = 1;
+        raw.extend(e);
+    }
+    assert_eq!(err(&end(raw)), "archive/tar: sparse map too long");
+    // an extension block that is not there, and a `S` entry that is not of the GNU format
+    let cut = gnu_block(TYPE_GNU_SPARSE, "f", 0, |b| b[482] = 1);
+    assert_eq!(err(&cut), "unexpected EOF");
+    let star = gnu_block(TYPE_GNU_SPARSE, "f", 0, |b| b[257..265].copy_from_slice(b"ustar\x0000"));
+    assert_eq!(err(&end(star.to_vec())), "archive/tar: invalid tar header");
+    // a PAX 1.0 map that claims a huge count, or ends before its numbers
+    let v10: [(&str, &[u8]); 3] =
+        [("GNU.sparse.major", b"1"), ("GNU.sparse.minor", b"0"), ("GNU.sparse.realsize", b"9")];
+    let mut huge = b"100000000\n".to_vec();
+    huge.resize(1 << 21, b'7');
+    assert_eq!(err(&end(pax_entry(&v10, "f", &huge))), "archive/tar: sparse map too long");
+    assert_eq!(err(&end(pax_entry(&v10, "f", b"2\n1\n1\n"))), "unexpected EOF");
+    assert_eq!(err(&end(pax_entry(&v10, "f", &[b'x'; 512]))), "unexpected EOF");
+    let mut bad = b"1\nx\n1\n".to_vec();
+    pad(&mut bad);
+    assert_eq!(err(&end(pax_entry(&v10, "f", &bad))), "archive/tar: invalid tar header");
+    // PAX 0.1 and 0.0 maps that do not match their count or are out of order
+    let v01: [(&str, &[u8]); 2] = [("GNU.sparse.numblocks", b"2"), ("GNU.sparse.map", b"0,1")];
+    assert_eq!(err(&end(pax_entry(&v01, "f", b"x"))), "archive/tar: invalid tar header");
+    let v00: [(&str, &[u8]); 3] =
+        [("GNU.sparse.numblocks", b"1"), ("GNU.sparse.numbytes", b"1"), ("GNU.sparse.offset", b"0")];
+    assert_eq!(err(&end(pax_entry(&v00, "f", b"x"))), "archive/tar: invalid tar header");
+    // an unknown version is not sparse: the entry is read as stored
+    let v: [(&str, &[u8]); 2] = [("GNU.sparse.major", b"2"), ("GNU.sparse.map", b"0,1")];
+    assert_eq!(read_one(&end(pax_entry(&v, "f", b"abc"))).unwrap().1, b"abc");
+}
+
+/// Sparse files that GNU tar writes, with `--sparse` in the GNU format (`S` entries with extension blocks) and in
+/// the PAX formats, read back as the file.
+#[cfg(unix)]
+#[test]
+fn tar_sparse_files_of_gnu_tar() {
+    let Ok(v) = Command::new("tar").arg("--version").output() else {
+        eprintln!("no tar: skipped");
+        return;
+    };
+    if !v.stdout.starts_with(b"tar (GNU") {
+        eprintln!("not GNU tar: skipped");
+        return;
+    }
+    let src = tempdir();
+    let path = src.join("sparse");
+    {
+        use std::io::{Seek, SeekFrom};
+        let mut f = std::fs::File::create(&path).unwrap();
+        for i in 0..30u64 {
+            f.seek(SeekFrom::Start(i * 3 * 4096)).unwrap();
+            f.write_all(&sample(4096 + i as usize)[..4096]).unwrap();
+        }
+        f.set_len(30 * 3 * 4096 + 10_000).unwrap();
+    }
+    let want = std::fs::read(&path).unwrap();
+    let formats: [&[&str]; 4] = [
+        &["--format=gnu"],
+        &["--format=pax"],
+        &["--format=pax", "--sparse-version=0.1"],
+        &["--format=pax", "--sparse-version=0.0"],
+    ];
+    for f in formats {
+        let out = Command::new("tar").args(["--sparse", "-czf", "-"]).args(f).arg("sparse").current_dir(&src).output();
+        let out = out.unwrap();
+        assert!(out.status.success(), "{f:?}");
+        let got = entries(&out.stdout).unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        assert_eq!(got.len(), 1, "{f:?}");
+        assert_eq!((got[0].0.name.as_str(), got[0].0.size), ("sparse", want.len() as i64), "{f:?}");
+        assert!(got[0].1 == want, "{f:?}: wrong data");
+    }
+    let _ = std::fs::remove_dir_all(&src);
+}

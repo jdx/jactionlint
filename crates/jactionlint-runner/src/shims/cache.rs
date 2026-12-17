@@ -21,7 +21,9 @@ use jactionlint_workflow::ast::Step;
 
 use super::{input, join_os, rel_os, resolve_inside_os, walk_dir};
 use crate::action::{PostStep, ResolvedAction};
-use crate::archive::{GzReader, GzWriter, Header, TYPE_DIR, TYPE_REG, TYPE_SYMLINK, TarReader, TarWriter};
+use crate::archive::{
+    GzReader, GzWriter, Header, TYPE_DIR, TYPE_GNU_SPARSE, TYPE_REG, TYPE_SYMLINK, TarReader, TarWriter,
+};
 use crate::cache::{CacheError, Store};
 use crate::engine::{cache_scopes, lock};
 use crate::hashfiles::{glob_match, hex};
@@ -503,11 +505,12 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
             Ok(None) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
-        // Only directories, files and symbolic links are restored. Any other entry is skipped before its name is
-        // checked: a global PAX header (`pax_global_header`, which Go's reader returns as an entry), a hard link or
-        // a device writes nothing, and its name need not be under `w/` or `h/`. v2 checks the name first, and
-        // fails on such an archive.
-        if !matches!(h.typeflag, TYPE_DIR | TYPE_REG | TYPE_SYMLINK) {
+        // Only directories, files (sparse ones too, which the reader gives whole) and symbolic links are restored.
+        // Any other entry is skipped before its name is checked: a global PAX header (`pax_global_header`, which
+        // Go's reader returns as an entry), a hard link or a device writes nothing, and its name need not be under
+        // `w/` or `h/`. v2 checks the name first, and fails on such an archive; it also skips an old GNU sparse file
+        // (`S`), which is restored here.
+        if !matches!(h.typeflag, TYPE_DIR | TYPE_REG | TYPE_GNU_SPARSE | TYPE_SYMLINK) {
             continue;
         }
         let name = entry_name(h.name_bytes(), cfg!(windows));
@@ -598,7 +601,7 @@ pub(super) fn restore_entry(
             };
             crate::util::BeneathDir::open(&real_root, &rd, true).map_err(|e| path_error("mkdir", &target_text, &e))?;
         }
-        TYPE_REG => {
+        TYPE_REG | TYPE_GNU_SPARSE => {
             let d =
                 crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", &real_text, &e))?;
             d.remove(&name);
@@ -640,7 +643,7 @@ pub(super) fn restore_entry(
     let target = &*target.as_ref().to_string_lossy();
     match h.typeflag {
         TYPE_DIR => crate::util::mkdir_all(target)?,
-        TYPE_REG => {
+        TYPE_REG | TYPE_GNU_SPARSE => {
             go_remove(target);
             crate::util::mkdir_all(&dir(target))?;
             let mut out = std::fs::OpenOptions::new()

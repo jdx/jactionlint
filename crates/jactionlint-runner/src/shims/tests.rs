@@ -799,3 +799,28 @@ fn cache_restore_skips_global_headers_and_other_types() {
     assert!(std::fs::metadata(&victim).is_err());
     assert!(std::fs::metadata(&w).unwrap().is_dir());
 }
+
+/// A sparse file restores whole, its holes as zeros, in every format of GNU tar: the old GNU `S` entry, which v2
+/// skipped, and the PAX ones, whose stored data (and map) v2 would have written had its reader not expanded them.
+#[test]
+fn cache_restore_of_sparse_files() {
+    use crate::archive::tests::{sparse_entries, sparse_file};
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let (size, datas) = (31_000, (0..30).map(|i| (i * 1000 + 7, 1 + i % 5)).collect::<Vec<_>>());
+    let want = sparse_file(size, &datas).0;
+    for (format, entry) in sparse_entries("w/sparse", size, &datas) {
+        let _ = std::fs::remove_file(join2(&w, "sparse"));
+        let mut gz = GzWriter::new(Vec::new());
+        gz.write_all(&entry).unwrap();
+        gz.write_all(&[0u8; 1024]).unwrap();
+        let arch = join2(&root, "s.tgz");
+        std::fs::write(&arch, gz.finish().unwrap()).unwrap();
+        extract_cache(&arch, &w, &h).unwrap_or_else(|e| panic!("{format}: {e}"));
+        assert!(std::fs::read(join2(&w, "sparse")).unwrap() == want, "{format}: wrong data");
+        assert!(std::fs::metadata(join2(&w, "GNUSparseFile.0")).is_err(), "{format}");
+    }
+}

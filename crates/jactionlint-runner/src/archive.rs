@@ -4,7 +4,8 @@
 //! The readers behave like Go's where it shows: the same error texts (`gzip: invalid header`, `unexpected EOF`,
 //! `archive/tar: invalid tar header`), gzip members one after the other, the CRC-32 and size of each member checked,
 //! and the tar formats Go reads (V7, USTAR with its prefix, PAX `x` headers for the path, link and size, `g` headers
-//! returned and otherwise ignored, GNU long names `L` and long links `K`, base-256 numbers).
+//! returned and otherwise ignored, GNU long names `L` and long links `K`, base-256 numbers, and sparse files: the old
+//! GNU `S` entries and GNU's PAX formats 0.0, 0.1 and 1.0, read as the whole file with its holes as zeros).
 //!
 //! The gzip writer stores its data in uncompressed DEFLATE blocks: the archives it writes are valid gzip files that
 //! any reader takes, only larger than Go's. The tar writer writes USTAR headers, and PAX records for what USTAR cannot
@@ -729,9 +730,16 @@ pub const TYPE_X_HEADER: u8 = b'x';
 pub const TYPE_X_GLOBAL_HEADER: u8 = b'g';
 pub const TYPE_GNU_LONG_NAME: u8 = b'L';
 pub const TYPE_GNU_LONG_LINK: u8 = b'K';
+/// An old GNU sparse file, which the reader returns with this type and the data of the whole file.
+pub const TYPE_GNU_SPARSE: u8 = b'S';
 
 const BLOCK: usize = 512;
 const MAX_SPECIAL_FILE: u64 = 1 << 20;
+/// `maxSparseFileEntries`: the most fragments a sparse map may have.
+const MAX_SPARSE_ENTRIES: usize = 1 << 20;
+/// The largest size of a sparse file, holes included. Go has no such limit; here it keeps an archive of a few bytes
+/// from having the runner write an unbounded file of zeros.
+const MAX_SPARSE_SIZE: i64 = 1 << 36;
 
 /// `tar.Header`, with the fields the runner uses. `name` and `linkname` are text, with the bytes that are not UTF-8
 /// replaced; such bytes, which a name of the file system on Unix can hold, are kept in `name_raw` and
@@ -798,7 +806,103 @@ pub struct TarReader<R> {
     /// Bytes of the current entry not yet read, and the padding after them.
     left: u64,
     pad: u64,
+    /// The holes of the current entry when it is a sparse file (`sparseFileReader`).
+    sparse: Option<Sparse>,
     err: Option<io::Error>,
+}
+
+/// A fragment of a sparse file: data or a hole (`sparseEntry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fragment {
+    offset: i64,
+    length: i64,
+}
+
+impl Fragment {
+    fn end(self) -> i64 {
+        self.offset + self.length
+    }
+}
+
+/// `sparseFileReader`: the holes of a sparse file, as [`invert_sparse_entries`] gives them, and the position in the
+/// logical file.
+struct Sparse {
+    holes: Vec<Fragment>,
+    /// The hole that is at or after the position; the last one always remains.
+    at: usize,
+    pos: i64,
+}
+
+impl Sparse {
+    fn logical_remaining(&self) -> i64 {
+        self.holes[self.holes.len() - 1].end() - self.pos
+    }
+}
+
+fn err_sparse_too_long() -> io::Error {
+    invalid("archive/tar: sparse map too long")
+}
+
+/// `errMissData`.
+fn err_miss_data() -> io::Error {
+    invalid("archive/tar: sparse file references non-existent data")
+}
+
+/// `errUnrefData`.
+fn err_unref_data() -> io::Error {
+    invalid("archive/tar: sparse file contains unreferenced data")
+}
+
+/// `appendSparseEntry`.
+fn append_sparse_entry(spd: &mut Vec<Fragment>, offset: i64, length: i64) -> io::Result<()> {
+    if spd.len() >= MAX_SPARSE_ENTRIES {
+        return Err(err_sparse_too_long());
+    }
+    spd.push(Fragment { offset, length });
+    Ok(())
+}
+
+/// `validateSparseEntries`: fragments in order, apart and within the size.
+fn validate_sparse_entries(sp: &[Fragment], size: i64) -> bool {
+    if size < 0 {
+        return false;
+    }
+    let mut pre_end = 0;
+    for &cur in sp {
+        if cur.offset < 0 || cur.length < 0 || cur.offset > i64::MAX - cur.length || cur.end() > size {
+            return false;
+        }
+        if pre_end > cur.offset {
+            return false;
+        }
+        pre_end = cur.end();
+    }
+    true
+}
+
+/// `invertSparseEntries`: the holes between validated data fragments, or the reverse. Adjacent fragments are joined,
+/// only the last may be empty, and the last ends at `size`.
+fn invert_sparse_entries(src: &[Fragment], size: i64) -> Vec<Fragment> {
+    let mut dst = Vec::with_capacity(src.len() + 1);
+    let mut pre = Fragment { offset: 0, length: 0 };
+    for &cur in src {
+        if cur.length == 0 {
+            continue;
+        }
+        pre.length = cur.offset - pre.offset;
+        if pre.length > 0 {
+            dst.push(pre);
+        }
+        pre.offset = cur.end();
+    }
+    pre.length = size - pre.offset;
+    dst.push(pre);
+    dst
+}
+
+/// A decimal number of a sparse map, as `strconv.ParseInt(s, 10, 64)` reads it.
+fn parse_sparse_int(b: &[u8]) -> io::Result<i64> {
+    std::str::from_utf8(b).ok().and_then(|s| s.parse().ok()).ok_or_else(err_tar_header)
 }
 
 /// Reads until `buf` is full or the reader ends, and says how much was read (`tryReadFull` without the EOF).
@@ -913,7 +1017,7 @@ fn parse_pax_record(s: &[u8]) -> io::Result<(&[u8], &[u8], &[u8])> {
 
 impl<R: Read> TarReader<R> {
     pub fn new(r: R) -> TarReader<R> {
-        TarReader { r, left: 0, pad: 0, err: None }
+        TarReader { r, left: 0, pad: 0, sparse: None, err: None }
     }
 
     /// `Reader.Next`: the next entry, or `None` at the end of the archive. Not an `Iterator`: the data of the entry
@@ -934,6 +1038,7 @@ impl<R: Read> TarReader<R> {
 
     /// Skips the rest of the current entry and its padding.
     fn skip(&mut self) -> io::Result<bool> {
+        self.sparse = None;
         if self.left > 0 {
             let n = io::copy(&mut (&mut self.r).take(self.left), &mut io::sink())?;
             if n < self.left {
@@ -977,19 +1082,13 @@ impl<R: Read> TarReader<R> {
             if !self.skip()? {
                 return Ok(None);
             }
-            let Some(mut hdr) = self.read_header()? else {
+            let Some((mut hdr, blk)) = self.read_header()? else {
                 return Ok(None);
             };
             match hdr.typeflag {
                 TYPE_X_HEADER | TYPE_X_GLOBAL_HEADER => {
                     let data = self.special(hdr.size)?;
-                    pax.clear();
-                    let mut rest = data.as_slice();
-                    while !rest.is_empty() {
-                        let (k, v, r) = parse_pax_record(rest)?;
-                        pax.insert(String::from_utf8_lossy(k).into_owned(), v.to_vec());
-                        rest = r;
-                    }
+                    pax = parse_pax(&data)?;
                     if hdr.typeflag == TYPE_X_GLOBAL_HEADER {
                         // Go returns the header itself, with every record and the name that its `path` gives (the
                         // error of a record is ignored there); the records apply to no other entry.
@@ -1015,6 +1114,8 @@ impl<R: Read> TarReader<R> {
                     }
                 }
                 _ => {
+                    // the bytes of the name of a PAX sparse file, which the text of the records does not keep
+                    let sparse_name = pax.get("GNU.sparse.name").cloned();
                     merge_pax(&mut hdr, std::mem::take(&mut pax))?;
                     if let Some(n) = long_name.take().filter(|n| !n.is_empty()) {
                         hdr.set_name_bytes(n);
@@ -1031,14 +1132,16 @@ impl<R: Read> TarReader<R> {
                     }
                     self.left = size as u64;
                     self.pad = (BLOCK as u64 - size as u64 % BLOCK as u64) % BLOCK as u64;
+                    self.handle_sparse_file(&mut hdr, &blk, sparse_name)?;
                     return Ok(Some(hdr));
                 }
             }
         }
     }
 
-    /// `Reader.readHeader`: `None` at the end of the archive (two zero blocks, or the end of the input).
-    fn read_header(&mut self) -> io::Result<Option<Header>> {
+    /// `Reader.readHeader`: the header and its block, or `None` at the end of the archive (two zero blocks, or the end
+    /// of the input).
+    fn read_header(&mut self) -> io::Result<Option<(Header, [u8; BLOCK])>> {
         let mut blk = [0u8; BLOCK];
         match read_full(&mut self.r, &mut blk)? {
             0 => return Ok(None),
@@ -1097,8 +1200,244 @@ impl<R: Read> TarReader<R> {
             }
         }
         h.set_name_bytes(name);
-        Ok(Some(h))
+        Ok(Some((h, blk)))
     }
+
+    /// `handleSparseFile`: when the entry is a sparse file, of the old GNU format or one of GNU's PAX formats, its
+    /// size becomes the logical size and its data is read with the holes filled with zeros.
+    fn handle_sparse_file(
+        &mut self,
+        hdr: &mut Header,
+        blk: &[u8; BLOCK],
+        sparse_name: Option<Vec<u8>>,
+    ) -> io::Result<()> {
+        let spd = if hdr.typeflag == TYPE_GNU_SPARSE {
+            Some(self.read_old_gnu_sparse_map(hdr, blk)?)
+        } else {
+            self.read_gnu_sparse_pax_headers(hdr, sparse_name)?
+        };
+        let Some(spd) = spd else { return Ok(()) };
+        if header_only(hdr.typeflag) || !validate_sparse_entries(&spd, hdr.size) {
+            return Err(err_tar_header());
+        }
+        if hdr.size > MAX_SPARSE_SIZE {
+            return Err(invalid("archive/tar: sparse file too large"));
+        }
+        self.sparse = Some(Sparse { holes: invert_sparse_entries(&spd, hdr.size), at: 0, pos: 0 });
+        Ok(())
+    }
+
+    /// `readOldGNUSparseMap`: the map of a `S` entry, in its header and the extension blocks that follow it, which
+    /// the size of the entry does not count. The size becomes the real size of the file.
+    fn read_old_gnu_sparse_map(&mut self, hdr: &mut Header, blk: &[u8; BLOCK]) -> io::Result<Vec<Fragment>> {
+        // STAR has a sparse type with this flag and another layout
+        if !(&blk[257..263] == b"ustar " && &blk[263..265] == b" \0") {
+            return Err(err_tar_header());
+        }
+        hdr.size = parse_numeric(&blk[483..495])?;
+        let mut ext = [0u8; BLOCK];
+        // four entries of 24 bytes in the header, 21 in an extension block, each followed by the "is extended" byte
+        let mut s: &[u8] = &blk[386..386 + 24 * 4 + 1];
+        let mut spd = Vec::with_capacity(4);
+        let mut total = s.len() as u64;
+        while total < MAX_SPECIAL_FILE {
+            let (entries, is_extended) = s.as_chunks::<24>();
+            for e in entries {
+                if e[0] == 0 {
+                    break;
+                }
+                append_sparse_entry(&mut spd, parse_numeric(&e[..12])?, parse_numeric(&e[12..])?)?;
+            }
+            if is_extended[0] == 0 {
+                return Ok(spd);
+            }
+            if read_full(&mut self.r, &mut ext)? < BLOCK {
+                return Err(unexpected_eof());
+            }
+            s = &ext[..24 * 21 + 1];
+            total += s.len() as u64;
+        }
+        Err(err_sparse_too_long())
+    }
+
+    /// `readGNUSparsePAXHeaders`: the map of a PAX sparse file, `None` when the records do not make one. The name and
+    /// the size of the header become those of the file.
+    fn read_gnu_sparse_pax_headers(
+        &mut self,
+        hdr: &mut Header,
+        sparse_name: Option<Vec<u8>>,
+    ) -> io::Result<Option<Vec<Fragment>>> {
+        let rec = |k: &str| hdr.pax_records.get(k).map_or("", String::as_str);
+        let is_1x0 = match (rec("GNU.sparse.major"), rec("GNU.sparse.minor")) {
+            ("0", "0" | "1") => false,
+            ("1", "0") => true,
+            (major, minor) if !major.is_empty() || !minor.is_empty() => return Ok(None), // an unknown version
+            _ if !rec("GNU.sparse.map").is_empty() => false, // 0.0 and 0.1 have no version records
+            _ => return Ok(None),
+        };
+        let size = match rec("GNU.sparse.size") {
+            "" => rec("GNU.sparse.realsize"),
+            s => s,
+        };
+        let size = if size.is_empty() { None } else { Some(parse_sparse_int(size.as_bytes())?) };
+        if let Some(n) = sparse_name.filter(|n| !n.is_empty()) {
+            hdr.set_name_bytes(n);
+        }
+        if let Some(n) = size {
+            hdr.size = n;
+        }
+        if is_1x0 {
+            return self.read_gnu_sparse_map_1x0().map(Some);
+        }
+        read_gnu_sparse_map_0x1(&hdr.pax_records).map(Some)
+    }
+
+    /// `readGNUSparseMap1x0`: the map at the start of the data of a PAX 1.0 sparse file, newline-terminated decimal
+    /// numbers (the count, then offset and length of each fragment) in whole blocks, at most 1 MiB of them.
+    fn read_gnu_sparse_map_1x0(&mut self) -> io::Result<Vec<Fragment>> {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut at = 0;
+        let mut newlines: i64 = 0;
+        let mut blk = [0u8; BLOCK];
+        // reads blocks of the data until it holds `n` newlines, and no block more
+        let mut feed = |this: &mut Self, buf: &mut Vec<u8>, newlines: &mut i64, n: i64| -> io::Result<()> {
+            while *newlines < n {
+                if (buf.len() + BLOCK) as u64 > MAX_SPECIAL_FILE {
+                    return Err(err_sparse_too_long());
+                }
+                if this.read_data_full(&mut blk)? < BLOCK {
+                    return Err(unexpected_eof());
+                }
+                buf.extend_from_slice(&blk);
+                *newlines += blk.iter().filter(|&&c| c == b'\n').count() as i64;
+            }
+            Ok(())
+        };
+        // the next token, when the buffer holds a newline after it
+        let token = |buf: &[u8], at: &mut usize, newlines: &mut i64| -> io::Result<i64> {
+            *newlines -= 1;
+            let end = *at + buf[*at..].iter().position(|&c| c == b'\n').ok_or_else(err_tar_header)?;
+            let tok = &buf[*at..end];
+            *at = end + 1;
+            parse_sparse_int(tok)
+        };
+        feed(self, &mut buf, &mut newlines, 1)?;
+        let n = token(&buf, &mut at, &mut newlines)?;
+        let Some(fields) = n.checked_mul(2).filter(|_| n >= 0) else { return Err(err_tar_header()) };
+        feed(self, &mut buf, &mut newlines, fields)?;
+        let mut spd = Vec::new();
+        for _ in 0..n {
+            let offset = token(&buf, &mut at, &mut newlines);
+            let length = token(&buf, &mut at, &mut newlines);
+            let (Ok(offset), Ok(length)) = (offset, length) else { return Err(err_tar_header()) };
+            append_sparse_entry(&mut spd, offset, length)?;
+        }
+        Ok(spd)
+    }
+
+    /// Reads data of the current entry (not of a sparse view) until `buf` is full or the entry ends.
+    fn read_data_full(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut n = 0;
+        while n < buf.len() {
+            match self.read_data(&mut buf[n..])? {
+                0 => break,
+                k => n += k,
+            }
+        }
+        Ok(n)
+    }
+
+    /// `regFileReader.Read`: the stored data of the current entry; `Ok(0)` at its end, and `unexpected EOF` when the
+    /// input ends before it.
+    fn read_data(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        let want = buf.len().min(self.left.min(usize::MAX as u64) as usize);
+        let n = loop {
+            match self.r.read(&mut buf[..want]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                r => break r?,
+            }
+        };
+        if n == 0 {
+            return Err(unexpected_eof());
+        }
+        self.left -= n as u64;
+        Ok(n)
+    }
+
+    /// `sparseFileReader.Read`: the logical data of a sparse file, its holes as zeros.
+    fn read_sparse(&mut self, sp: &mut Sparse, buf: &mut [u8]) -> io::Result<usize> {
+        let want = (buf.len() as u64).min(sp.logical_remaining() as u64) as usize;
+        let mut n = 0;
+        while n < want {
+            let hole = sp.holes[sp.at];
+            let k = if sp.pos < hole.offset {
+                // a data fragment
+                let k = ((want - n) as u64).min((hole.offset - sp.pos) as u64) as usize;
+                if self.read_data_full(&mut buf[n..n + k])? < k {
+                    return Err(err_miss_data());
+                }
+                k
+            } else {
+                let k = ((want - n) as u64).min((hole.end() - sp.pos) as u64) as usize;
+                buf[n..n + k].fill(0);
+                k
+            };
+            n += k;
+            sp.pos += k as i64;
+            if sp.pos >= hole.end() && sp.at + 1 < sp.holes.len() {
+                sp.at += 1;
+            }
+        }
+        if sp.logical_remaining() == 0 && self.left > 0 {
+            return Err(err_unref_data());
+        }
+        Ok(n)
+    }
+}
+
+/// `readGNUSparseMap0x1`: the map of a PAX 0.1 (or 0.0, made 0.1 by [`parse_pax`]) sparse file, in its records.
+fn read_gnu_sparse_map_0x1(rec: &BTreeMap<String, String>) -> io::Result<Vec<Fragment>> {
+    let n = parse_sparse_int(rec.get("GNU.sparse.numblocks").map_or("", String::as_str).as_bytes())?;
+    let Some(fields) = n.checked_mul(2).filter(|_| n >= 0) else { return Err(err_tar_header()) };
+    let map = rec.get("GNU.sparse.map").map_or("", String::as_str);
+    let parts: Vec<&str> = if map.is_empty() { Vec::new() } else { map.split(',').collect() };
+    if parts.len() as i64 != fields {
+        return Err(err_tar_header());
+    }
+    let mut spd = Vec::with_capacity(parts.len() / 2);
+    for p in parts.as_chunks::<2>().0 {
+        append_sparse_entry(&mut spd, parse_sparse_int(p[0].as_bytes())?, parse_sparse_int(p[1].as_bytes())?)?;
+    }
+    Ok(spd)
+}
+
+/// `parsePAX`: the records of an `x` or `g` header. The `GNU.sparse.offset` and `GNU.sparse.numbytes` pairs of the
+/// PAX 0.0 sparse format, which repeat, are joined into a `GNU.sparse.map` record, as the 0.1 format has it.
+fn parse_pax(data: &[u8]) -> io::Result<BTreeMap<String, Vec<u8>>> {
+    let mut pax = BTreeMap::new();
+    let mut sparse_map: Vec<&[u8]> = Vec::new();
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (k, v, r) = parse_pax_record(rest)?;
+        rest = r;
+        if matches!(k, b"GNU.sparse.offset" | b"GNU.sparse.numbytes") {
+            let want: &[u8] =
+                if sparse_map.len().is_multiple_of(2) { b"GNU.sparse.offset" } else { b"GNU.sparse.numbytes" };
+            if k != want || v.contains(&b',') {
+                return Err(err_tar_header());
+            }
+            sparse_map.push(v);
+        } else {
+            pax.insert(String::from_utf8_lossy(k).into_owned(), v.to_vec());
+        }
+    }
+    if !sparse_map.is_empty() {
+        pax.insert("GNU.sparse.map".to_string(), sparse_map.join(&b","[..]));
+    }
+    Ok(pax)
 }
 
 /// `mergePAX`: the PAX records that replace fields of the header.
@@ -1150,31 +1489,18 @@ impl<R: Read> Read for TarReader<R> {
         if let Some(e) = &self.err {
             return Err(same_error(e));
         }
-        if self.left == 0 || buf.is_empty() {
-            return Ok(0);
-        }
-        let want = buf.len().min(self.left.min(usize::MAX as u64) as usize);
-        let n = loop {
-            match self.r.read(&mut buf[..want]) {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                r => break r,
+        let r = match self.sparse.take() {
+            Some(mut sp) => {
+                let r = self.read_sparse(&mut sp, buf);
+                self.sparse = Some(sp);
+                r
             }
+            None => self.read_data(buf),
         };
-        match n {
-            Ok(0) => {
-                let e = unexpected_eof();
-                self.err = Some(same_error(&e));
-                Err(e)
-            }
-            Ok(n) => {
-                self.left -= n as u64;
-                Ok(n)
-            }
-            Err(e) => {
-                self.err = Some(same_error(&e));
-                Err(e)
-            }
+        if let Err(e) = &r {
+            self.err = Some(same_error(e));
         }
+        r
     }
 }
 
@@ -1387,4 +1713,4 @@ impl<W: Write> Write for TarWriter<W> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
