@@ -631,11 +631,9 @@ impl Engine {
         if !has {
             return;
         }
-        let dst = join(&[&self.cfg.root, ".jactionlint", "artifacts", &crate::util::base(&self.rd().root)]);
-        if crate::util::create_dir_all(crate::util::dir(&dst)).is_err() {
-            return;
-        }
-        if let Err(e) = std::fs::rename(&src, &dst) {
+        let id = crate::util::base(&self.rd().root);
+        let dst = join(&[&self.cfg.root, ".jactionlint", "artifacts", &id]);
+        if let Err(e) = move_artifacts(&self.cfg.root, &id, &src, &dst) {
             self.pr.note(
                 0,
                 &format!(
@@ -705,6 +703,25 @@ pub(crate) fn status_fn(all_ok: bool, any_failed: bool, ctx: Context) -> eval::S
         "cancelled" => ctx.is_done(),
         _ => true,
     })
+}
+
+/// Moves the artifacts of the run `id`, at `src` (`.jactionlint/run/<id>/artifacts` of the checkout `root`), to
+/// `dst` (`.jactionlint/artifacts/<id>`). A step can write the checkout with `--in-place`, and the checkout itself can
+/// hold links: on Unix the directories are opened one name at a time from the checkout without following a link, so
+/// a `.jactionlint` or `artifacts` that is a link fails the move instead of moving the artifacts out of the checkout.
+/// v2 follows them.
+#[cfg(unix)]
+fn move_artifacts(root: &str, id: &str, _src: &str, _dst: &str) -> std::io::Result<()> {
+    let jd = crate::util::BeneathDir::open(root, ".jactionlint", false)?;
+    let into = jd.open_beneath("artifacts", true)?;
+    jd.open_dir("run")?.open_dir(id)?.rename_into("artifacts", &into, id)
+}
+
+/// [`move_artifacts`] by name.
+#[cfg(not(unix))]
+fn move_artifacts(_root: &str, _id: &str, src: &str, dst: &str) -> std::io::Result<()> {
+    crate::util::create_dir_all(crate::util::dir(dst))?;
+    std::fs::rename(src, dst)
 }
 
 fn skip_reason(all_ok: bool, ctx: &Context) -> &'static str {
@@ -786,6 +803,27 @@ pub(crate) mod tests {
             );
             assert!(out.contains("other-ran") && !out.contains("never"), "{args:?}\n{out}");
         }
+    }
+
+    /// The artifacts of a run are moved into `.jactionlint/artifacts` of the checkout, and not through a link there
+    /// to a directory outside it. v2 follows the link.
+    #[cfg(unix)]
+    #[test]
+    fn artifacts_are_not_moved_through_a_link() {
+        let t = crate::fetch::tests::TempDir::new();
+        let (repo, outside) = (t.0.join("repo"), t.0.join("outside"));
+        let src = repo.join(".jactionlint/run/r1/artifacts");
+        std::fs::create_dir_all(src.join("a")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let s = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let dst = repo.join(".jactionlint/artifacts/r1");
+        std::os::unix::fs::symlink(&outside, repo.join(".jactionlint/artifacts")).unwrap();
+        assert!(move_artifacts(&s(&repo), "r1", &s(&src), &s(&dst)).is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "the artifacts were moved out of the checkout");
+        assert!(src.join("a").is_dir());
+        std::fs::remove_file(repo.join(".jactionlint/artifacts")).unwrap();
+        move_artifacts(&s(&repo), "r1", &s(&src), &s(&dst)).unwrap();
+        assert!(dst.join("a").is_dir() && !src.exists());
     }
 
     /// A cell that panics under `--parallel` gives back its permit of max-parallel and its slot, and is a failure:

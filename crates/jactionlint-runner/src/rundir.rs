@@ -114,8 +114,51 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// `os.MkdirTemp(dir, prefix + "*")`.
+#[cfg(not(unix))]
 fn mkdir_temp(d: &str, prefix: &str) -> Result<String, String> {
     crate::fetch::mkdir_temp(std::path::Path::new(d), prefix).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Makes `.jactionlint/run` in the checkout, keeps `.jactionlint` out of git (its own `.gitignore`, so the
+/// repository's ignore files are not touched), and makes the directory of this run in it; its path. The checkout can
+/// hold links there, from the repository or from a step of an earlier run with `--in-place`, and nothing has run in
+/// the sandbox yet: a `.jactionlint` or `run` that is a link or not a directory is refused, and the ignore file is
+/// replaced, not written through a link, so a link cannot make the setup write a file of this machine. On Unix the
+/// names are opened one at a time from the checkout without following a link. v2 follows them, so a checkout whose
+/// `.jactionlint/.gitignore` was a link had the file it led to overwritten with `*`.
+#[cfg(unix)]
+fn make_run_area(repo_root: &str) -> Result<String, String> {
+    let b = join2(repo_root, ".jactionlint");
+    let run = join2(&b, "run");
+    let jd = crate::util::BeneathDir::open(repo_root, ".jactionlint", true).map_err(|e| path_error("mkdir", &b, &e))?;
+    let rd = jd.open_beneath("run", true).map_err(|e| path_error("mkdir", &run, &e))?;
+    let gi = join2(&b, ".gitignore");
+    jd.replace_file(".gitignore", b"*\n", 0o644).map_err(|e| path_error("open", &gi, &e))?;
+    let prefix = timestamp();
+    let name = rd.make_temp_dir(&prefix).map_err(|e| path_error("mkdir", &join2(&run, &format!("{prefix}*")), &e))?;
+    Ok(join2(&run, &name))
+}
+
+/// [`make_run_area`] where there are no directory handles: each directory is checked once made, and the ignore file
+/// is made anew after whatever was at its name is removed ([`crate::util::write_new_file`]).
+#[cfg(not(unix))]
+fn make_run_area(repo_root: &str) -> Result<String, String> {
+    let b = join2(repo_root, ".jactionlint");
+    let run = join2(&b, "run");
+    for d in [&b, &run] {
+        if let Err(e) = std::fs::create_dir(d)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(path_error("mkdir", d, &e));
+        }
+        match std::fs::symlink_metadata(d) {
+            Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
+            Ok(_) => return Err(format!("mkdir {d}: it is a symbolic link or not a directory")),
+            Err(e) => return Err(path_error("lstat", d, &e)),
+        }
+    }
+    crate::util::write_new_file(&join2(&b, ".gitignore"), b"*\n", 0o644)?;
+    mkdir_temp(&run, &timestamp())
 }
 
 fn home_dirs(home: &str) -> [String; 4] {
@@ -131,11 +174,7 @@ impl RunDir {
     /// [`RunDir::new`] with the state directory given.
     fn new_in(repo_root: &str, state: &str) -> Result<RunDir, String> {
         let state = state.to_string();
-        let b = join2(repo_root, ".jactionlint");
-        mkdir_all(&join2(&b, "run"))?;
-        // Keep the area out of git without touching the repository's own ignore files.
-        crate::util::write_file(&join2(&b, ".gitignore"), b"*\n", 0o644)?;
-        let root = mkdir_temp(&join2(&b, "run"), &timestamp())?;
+        let root = make_run_area(repo_root)?;
         let p = crate::platform::host_platform();
         let rd = RunDir {
             home_base: join(&[
@@ -669,6 +708,59 @@ mod tests {
         assert!(std::fs::metadata(&rd.root).is_err(), "run dir not removed");
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// Links that a checkout holds in its `.jactionlint` do not make the setup of a run write outside the checkout:
+    /// a `.jactionlint` or `.jactionlint/run` that is a link to a directory outside is refused, and a
+    /// `.jactionlint/.gitignore` that is a link to a file outside is replaced, not written through. v2 follows them.
+    #[cfg(unix)]
+    #[test]
+    fn new_run_dir_does_not_follow_links() {
+        use std::os::unix::fs::symlink;
+        let state = temp_dir("links-state");
+        let base = temp_dir("links");
+        let (repo, outside) = (join2(&base, "repo"), join2(&base, "outside"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let b = join2(&repo, ".jactionlint");
+        let listing = || {
+            let mut v: Vec<_> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name()).collect();
+            v.sort();
+            v
+        };
+
+        symlink(&outside, &b).unwrap();
+        let err = RunDir::new_in(&repo, &state).unwrap_err();
+        assert!(err.contains("symbolic link or not a directory"), "{err}");
+        assert!(listing().is_empty(), "the setup wrote through .jactionlint: {:?}", listing());
+        std::fs::remove_file(&b).unwrap();
+
+        std::fs::create_dir(&b).unwrap();
+        symlink(&outside, join2(&b, "run")).unwrap();
+        let err = RunDir::new_in(&repo, &state).unwrap_err();
+        assert!(err.contains("symbolic link or not a directory"), "{err}");
+        assert!(listing().is_empty(), "the setup wrote through .jactionlint/run: {:?}", listing());
+        std::fs::remove_file(join2(&b, "run")).unwrap();
+
+        let target = join2(&outside, "keep");
+        std::fs::write(&target, "the user's file\n").unwrap();
+        symlink(&target, join2(&b, ".gitignore")).unwrap();
+        let rd = RunDir::new_in(&repo, &state).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "the user's file\n", "written through the link");
+        let gi = join2(&b, ".gitignore");
+        assert!(std::fs::symlink_metadata(&gi).unwrap().file_type().is_file());
+        assert_eq!(std::fs::read_to_string(&gi).unwrap(), "*\n");
+        assert!(rd.root.starts_with(&join2(&b, "run/")), "{}", rd.root);
+        assert_eq!(listing().len(), 1, "{:?}", listing());
+        // a second run replaces the file again, and leaves no temporary file behind
+        let rd2 = RunDir::new_in(&repo, &state).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, [".gitignore", "run"]);
+        rd.remove();
+        rd2.remove();
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// `TestBaseEnvMiseCeilingPathsSkipsListSeparator`.

@@ -513,6 +513,61 @@ impl BeneathDir {
         Ok(f)
     }
 
+    /// `os.Rename` of `from`, a name in the directory, to `to`, a name in the directory `into`: a link at either is
+    /// renamed or replaced, not followed.
+    pub(crate) fn rename_into(&self, from: &str, into: &BeneathDir, to: &str) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        check_name(from)?;
+        check_name(to)?;
+        let (f, t) = (c_name(from)?, c_name(to)?);
+        // SAFETY: valid descriptors and C strings; the result is checked
+        if unsafe { libc::renameat(self.0.as_raw_fd(), f.as_ptr(), into.0.as_raw_fd(), t.as_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// `os.MkdirTemp` in the directory: makes a new directory named `prefix` and a random suffix, with the mode
+    /// 0o700 (less the umask), and returns its name.
+    pub(crate) fn make_temp_dir(&self, prefix: &str) -> std::io::Result<String> {
+        use std::os::fd::AsRawFd;
+        loop {
+            let name = format!("{prefix}{}", crate::fetch::random_suffix());
+            check_name(&name)?;
+            let c = c_name(&name)?;
+            // SAFETY: a valid descriptor and C string; the result is checked
+            if unsafe { libc::mkdirat(self.0.as_raw_fd(), c.as_ptr(), 0o700) } == 0 {
+                return Ok(name);
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+    }
+
+    /// Writes the file `name` of the directory with `data` as a new file that replaces what was there (a file, a
+    /// link, a named pipe) without following a link or writing through a hard link: the data goes to a new file of a
+    /// random name, which is then renamed over `name`. A directory at `name` is not replaced.
+    pub(crate) fn replace_file(&self, name: &str, data: &[u8], mode: u32) -> std::io::Result<()> {
+        use std::io::Write;
+        check_name(name)?;
+        let tmp = loop {
+            let t = format!("{name}.{}.tmp", crate::fetch::random_suffix());
+            match self.create_file(&t, mode, true) {
+                Ok(f) => break (t, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        };
+        let (t, mut f) = tmp;
+        let r = f.write_all(data).and_then(|()| self.rename(&t, name));
+        if r.is_err() {
+            self.remove(&t);
+        }
+        r
+    }
+
     /// `os.Rename` of `from` to `to`, both names in the directory: a link at either is renamed or replaced, not
     /// followed.
     pub(crate) fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {

@@ -880,6 +880,11 @@ Differences from v2 in the runner, on purpose or unavoidable:
   step could link the `action.yml` of a later local action to a private key of the user, and the decode error
   printed its start. The decode errors of an `action.yml` name the type of the value and not the value, where
   yaml.v4 quotes up to ten characters of it.
+- The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
+  `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
+  new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
+  `.jactionlint/artifacts`. v2 follows these links, so a checkout whose `.jactionlint/.gitignore` was a link had the
+  file it led to overwritten with `*` before any step ran, even with the sandbox.
 - The cache shim reads a file to save without following a link in its path: a file behind a link to a directory
   fails the save. v2 follows such a link, so a step could have it archive a file that the sandbox keeps from the step.
 - The download-artifact shim and the restore of the cache shim write in the workspace one name at a time from the
