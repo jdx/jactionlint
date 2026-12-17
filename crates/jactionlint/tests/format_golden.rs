@@ -11,16 +11,23 @@
 //! - `native_sarif_reproduces_the_fixes_golden`: the findings of fixes.json (safe, unsafe, conflicting and invalid
 //!   fixes, a reason without a fix and a baselined finding) printed in the native `sarif` format give fixes.sarif,
 //!   which `TestRustSARIFFixes` in rust_sarif_fixes_test.go writes with the SARIF printer of v2.
-//! - `lint_and_print`: test.yaml linted by the port and printed. It needs the linter and the rules, so the files
-//!   which differ are listed in tests/format_golden_gaps.txt, like tests/golden_gaps.txt. Run with
-//!   `UPDATE_GOLDEN_GAPS=1` to rewrite the list.
+//! - `ported_findings_print_like_the_goldens`: test.yaml linted by the linter and printed in each format gives what
+//!   the goldens give for the findings of the ported rules. This check must always pass.
+//! - `lint_and_print`: test.yaml linted by the linter and printed must give the golden bytes. It needs every rule of
+//!   the findings of test.yaml, so the files which differ are listed in tests/format_golden_gaps.txt, like
+//!   tests/golden_gaps.txt. Run with `UPDATE_GOLDEN_GAPS=1` to rewrite the list.
 
 use std::path::{Path, PathBuf};
 
-use jactionlint::Error;
+mod common;
+
+use std::sync::Arc;
+
 use jactionlint::diagnostic::{fill_region, source_lines};
 use jactionlint::format::{FileResult, Printer, PrinterOptions, RunInfo};
-use jactionlint_config::registry::lookup_rule;
+use jactionlint::project::Project;
+use jactionlint::{Error, Linter, LinterOptions, Output};
+use jactionlint_config::Config;
 use jactionlint_core::{Fix, NoFix, NoFixCode, Severity, TextEdit};
 use serde_json::Value;
 
@@ -215,37 +222,62 @@ fn native_sarif_reproduces_the_fixes_golden() {
     assert_eq!(print("sarif", &results, &[]), want);
 }
 
-/// What the linter adds to the findings of the parser and the rules: the level and the documentation of the rule,
-/// and the region. Step 7 of docs/rust-port.md ports the linter; then this goes.
-fn finish_like_linter(errs: &mut [Error], src: &[u8]) {
-    let lines = source_lines(src);
-    for e in errs {
-        if let Some(r) = lookup_rule(&e.id) {
-            e.severity = r.default_level;
-            e.doc_url = r.doc_url();
+/// test.yaml linted by the linter, as `TestLinterFormatErrorMessageOK` does, and printed in the format.
+fn lint_and_print_with(format: &str) -> String {
+    let (out, buf) = Output::buffer();
+    let opts = LinterOptions {
+        format: format.to_string(),
+        working_dir: root().to_string_lossy().into_owned(),
+        config: Some(common::without_missing_timeout(Config::default())),
+        ..Default::default()
+    };
+    let l = Linter::new(out, Output::discard(), opts).unwrap();
+    let dir = root().join("testdata/format").to_string_lossy().into_owned();
+    let proj = Arc::new(Project::with_config(&dir, None));
+    l.lint_file(&root().join(INPUT).to_string_lossy(), Some(proj)).unwrap();
+    let out = buf.text();
+    // The path shown is relative to the working directory, with the separator of the platform; the goldens have `/`,
+    // as the Go tests make it on Windows (escaped in JSON, as it is in the text and Markdown formats)
+    if cfg!(windows) {
+        return out.replace(r"testdata\\format\\", "testdata/format/").replace(r"testdata\format\", "testdata/format/");
+    }
+    out
+}
+
+/// The findings of the ported rules: what the goldens have of them is what the linter must print now, in every
+/// format but the SARIF template, whose rules are the kinds of every rule of v2.
+#[test]
+fn ported_findings_print_like_the_goldens() {
+    let src = std::fs::read(root().join(INPUT)).unwrap();
+    let errs: Vec<Error> = golden_findings(&src).into_iter().filter(|e| common::ported_id(&e.id)).collect();
+    let results = [FileResult { file: INPUT.to_string(), path: INPUT.to_string(), errs, src, ..Default::default() }];
+    let mut formats: Vec<String> = cases().into_iter().filter(|c| c.0 != "template-sarif").map(|c| c.2).collect();
+    formats.extend(["text".to_string(), "oneline".to_string(), "sarif".to_string()]);
+    for format in formats {
+        let mut want = print(&format, &results, &[]);
+        let mut have = lint_and_print_with(&format);
+        if format == "sarif" {
+            // The version of the command
+            want = want.replace("\"version\": \"(devel)\"", &format!("\"version\": \"{}\"", jactionlint::VERSION));
+            have = have.lines().filter(|l| !l.contains("\"semanticVersion\"")).map(|l| format!("{l}\n")).collect();
+            want = want.lines().filter(|l| !l.contains("\"semanticVersion\"")).map(|l| format!("{l}\n")).collect();
         }
-        fill_region(e, &lines);
+        assert_eq!(want, have, "{format}");
     }
 }
 
 #[test]
 fn lint_and_print() {
-    let src = std::fs::read(root().join(INPUT)).unwrap();
-    let mut errs = jactionlint::lint_bytes(INPUT, &src);
-    finish_like_linter(&mut errs, &src);
-    let results = [FileResult { file: INPUT.to_string(), path: INPUT.to_string(), errs, src, ..Default::default() }];
     let mut gaps = Vec::new();
     for (name, file, format) in cases() {
         let want = read(&format!("testdata/format/{file}"));
-        let have = print(&format, &results, &golden_kinds());
-        if !same(file, &want, &have) {
+        if !same(file, &want, &lint_and_print_with(&format)) {
             gaps.push(name.to_string());
         }
     }
-    if print("text", &results, &[]) != TEXT {
+    if lint_and_print_with("text") != TEXT {
         gaps.push("text".to_string());
     }
-
     if std::env::var_os("UPDATE_GOLDEN_GAPS").is_some() {
         let mut out = String::from(
             "# The goldens of testdata/format which the port cannot print yet from its own linting (see tests/format_golden.rs).\n",

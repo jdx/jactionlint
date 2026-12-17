@@ -656,13 +656,88 @@ pub struct BaselineInfo {
 
 static LINE_REF_RE: LazyLock<GoRegexp> =
     LazyLock::new(|| GoRegexp::compile(r"(?i)\b(line|lines|column|col)(:\s*|\s+)\d+").expect("valid regexp"));
-static KEY_LINE_RE: LazyLock<GoRegexp> = LazyLock::new(|| {
-    GoRegexp::compile(r#"^(?:"[^"]*"|'[^']*'|[A-Za-z0-9_.\-/ ]+?)\s*:(?:\s|$)"#).expect("valid regexp")
+/// `keyLineRe`, on bytes which may not be UTF-8. Go's `[^"]` matches a byte which is not UTF-8 (as U+FFFD), and its
+/// `\s` is `[\t\n\f\r ]`.
+static KEY_LINE_RE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+    regex::bytes::Regex::new(
+        r#"^(?:"(?-u:[^"])*"|'(?-u:[^'])*'|[A-Za-z0-9_.\-/ ]+?)[\t\n\x0C\r ]*:(?:[\t\n\x0C\r ]|$)"#,
+    )
+    .expect("valid regexp")
 });
 
 /// `strings.Fields` joined with single spaces.
 fn join_fields(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The character at the start of the bytes and its length, as `utf8.DecodeRune`: a byte which is not UTF-8 is U+FFFD
+/// of length 1. The bytes must not be empty.
+fn decode_rune(b: &[u8]) -> (char, usize) {
+    let n = match b[0] {
+        0x00..=0x7f => return (b[0] as char, 1),
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => return ('\u{fffd}', 1),
+    };
+    match b.get(..n).and_then(|s| std::str::from_utf8(s).ok()) {
+        Some(s) => (s.chars().next().unwrap(), n),
+        None => ('\u{fffd}', 1),
+    }
+}
+
+/// `unicode.IsSpace`.
+fn is_go_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{85}' | '\u{a0}')
+        || (c as u32 > 0xff && c.is_whitespace())
+}
+
+/// [`join_fields`] on bytes which may not be UTF-8: they are kept as they are, as Go does with the bytes of a string.
+fn join_fields_bytes(b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b.len());
+    let mut field = false;
+    let mut i = 0;
+    while i < b.len() {
+        let (c, w) = decode_rune(&b[i..]);
+        if is_go_space(c) {
+            field = false;
+        } else {
+            if !field && !out.is_empty() {
+                out.push(b' ');
+            }
+            field = true;
+            out.extend_from_slice(&b[i..i + w]);
+        }
+        i += w;
+    }
+    out
+}
+
+/// `strings.TrimSpace` on bytes which may not be UTF-8.
+fn trim_space(b: &[u8]) -> &[u8] {
+    let mut s = 0;
+    while s < b.len() {
+        let (c, w) = decode_rune(&b[s..]);
+        if !is_go_space(c) {
+            break;
+        }
+        s += w;
+    }
+    let mut e = b.len();
+    while e > s {
+        // The start of the last character
+        let mut j = e - 1;
+        while j > s && (b[j] & 0xc0) == 0x80 && e - j < 4 {
+            j -= 1;
+        }
+        let (c, w) = decode_rune(&b[j..e]);
+        // A byte which is not part of a whole character is U+FFFD, which is not a space
+        if j + w != e || !is_go_space(c) {
+            break;
+        }
+        e = j;
+    }
+    &b[s..e]
 }
 
 /// `normalizeBaselineMessage`: the message without what changes while the finding stays: runs of spaces, the line
@@ -679,11 +754,12 @@ pub fn normalize_baseline_message(msg: &str, root: &str) -> String {
     join_fields(&msg)
 }
 
-/// `hashParts`: the first 16 hex digits of the SHA-256 of the parts, each followed by a NUL byte.
-pub fn hash_parts(parts: &[&str]) -> String {
+/// `hashParts`: the first 16 hex digits of the SHA-256 of the parts, each followed by a NUL byte. The parts are bytes,
+/// which need not be UTF-8: v2 hashes the bytes of the source as they are.
+pub fn hash_parts(parts: &[&[u8]]) -> String {
     let mut h = Sha256::new();
     for p in parts {
-        h.update(p.as_bytes());
+        h.update(p);
         h.update(&[0]);
     }
     let mut hex = String::with_capacity(64);
@@ -694,42 +770,44 @@ pub fn hash_parts(parts: &[&str]) -> String {
     hex
 }
 
-fn line_indent(l: &str) -> usize {
-    l.len() - l.trim_start_matches(' ').len()
+fn line_indent(l: &[u8]) -> usize {
+    l.iter().take_while(|&&b| b == b' ').count()
 }
 
 /// `yamlKeyOfLine`: the key of a `key:` line of a block mapping.
-fn yaml_key_of_line(trimmed: &str) -> Option<String> {
-    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("- ") || trimmed == "-" {
+fn yaml_key_of_line(trimmed: &[u8]) -> Option<Vec<u8>> {
+    if trimmed.is_empty() || trimmed.starts_with(b"#") || trimmed.starts_with(b"- ") || trimmed == b"-" {
         return None;
     }
-    let m = KEY_LINE_RE.regex().find(trimmed)?.as_str();
-    let m = m.trim();
-    let m = m.strip_suffix(':').unwrap_or(m).trim();
-    Some(m.trim_matches(['"', '\'']).to_string())
+    let m = KEY_LINE_RE.find(trimmed)?.as_bytes();
+    let m = trim_space(m);
+    let m = trim_space(m.strip_suffix(b":").unwrap_or(m));
+    let s = m.iter().position(|b| !matches!(b, b'"' | b'\'')).unwrap_or(m.len());
+    let e = m.iter().rposition(|b| !matches!(b, b'"' | b'\'')).map_or(s, |i| i + 1);
+    Some(m[s..e].to_vec())
 }
 
 /// The lines of a source as v2 splits them (`sourceLines`): at `\n`, without a `\r` at the end. An empty source has
-/// no line.
-pub fn source_lines(src: &str) -> Vec<&str> {
+/// no line. The bytes need not be UTF-8.
+pub fn source_lines(src: &[u8]) -> Vec<&[u8]> {
     if src.is_empty() {
         return Vec::new();
     }
-    src.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
+    src.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l)).collect()
 }
 
 /// `baselineScope`: the job (or other top-level section) which contains the 1-based line: the top-level key and the
 /// key just below it, as `jobs/build`. Empty when the structure is not found.
-pub fn baseline_scope(lines: &[&str], line: usize) -> String {
+pub fn baseline_scope(lines: &[&[u8]], line: usize) -> Vec<u8> {
     if line < 1 || line > lines.len() {
-        return String::new();
+        return Vec::new();
     }
     let idx = line - 1;
     let mut top = None;
     for i in (0..=idx).rev() {
         let l = lines[i];
-        let s = l.trim();
-        if s == "---" || s == "..." {
+        let s = trim_space(l);
+        if s == b"---" || s == b"..." {
             break;
         }
         if line_indent(l) != 0 {
@@ -740,13 +818,13 @@ pub fn baseline_scope(lines: &[&str], line: usize) -> String {
             break;
         }
     }
-    let Some(top) = top else { return String::new() };
+    let Some(top) = top else { return Vec::new() };
     let top_key = yaml_key_of_line(lines[top]).unwrap_or_default();
     let mut child_indent = None;
-    let mut child = String::new();
+    let mut child = Vec::new();
     for l in &lines[top + 1..=idx] {
-        let t = l.trim();
-        if t.is_empty() || t.starts_with('#') {
+        let t = trim_space(l);
+        if t.is_empty() || t.starts_with(b"#") {
             continue;
         }
         let ind = line_indent(l);
@@ -760,18 +838,28 @@ pub fn baseline_scope(lines: &[&str], line: usize) -> String {
             child = k;
         }
     }
-    if child.is_empty() { top_key } else { format!("{top_key}/{child}") }
+    scope_of(&top_key, &child)
+}
+
+/// `topKey/child`, or `topKey` without a child.
+fn scope_of(top_key: &[u8], child: &[u8]) -> Vec<u8> {
+    let mut s = top_key.to_vec();
+    if !child.is_empty() {
+        s.push(b'/');
+        s.extend_from_slice(child);
+    }
+    s
 }
 
 /// `baselineScopes`: [`baseline_scope`] of every line in one pass. The scope of the line `i+1` is at the index `i`.
-pub fn baseline_scopes(lines: &[&str]) -> Vec<String> {
-    let mut scopes = vec![String::new(); lines.len()];
-    let (mut top_key, mut child) = (String::new(), String::new());
+pub fn baseline_scopes(lines: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut scopes = vec![Vec::new(); lines.len()];
+    let (mut top_key, mut child) = (Vec::new(), Vec::new());
     let (mut in_top, mut broken) = (false, false);
     let mut child_indent: Option<usize> = None;
     for (i, l) in lines.iter().enumerate() {
-        let s = l.trim();
-        if s == "---" || s == "..." {
+        let s = trim_space(l);
+        if s == b"---" || s == b"..." {
             in_top = false;
             continue;
         }
@@ -789,7 +877,7 @@ pub fn baseline_scopes(lines: &[&str]) -> Vec<String> {
         if !in_top {
             continue;
         }
-        if !s.is_empty() && !s.starts_with('#') && !broken {
+        if !s.is_empty() && !s.starts_with(b"#") && !broken {
             let ind = line_indent(l);
             if ind == 0 {
                 broken = true;
@@ -802,24 +890,27 @@ pub fn baseline_scopes(lines: &[&str]) -> Vec<String> {
                 }
             }
         }
-        scopes[i] = if child.is_empty() { top_key.clone() } else { format!("{top_key}/{child}") };
+        scopes[i] = scope_of(&top_key, &child);
     }
     scopes
 }
 
 /// `computeBaselineInfo`: the identity of each finding of a file, in the order of `errs`, which must be sorted by
 /// position. `file_key` is the path relative to the root of the repository with forward slashes ([`baseline_file_key`]).
-pub fn compute_baseline_info(file_key: &str, root: &str, src: &str, errs: &[Error]) -> Vec<BaselineInfo> {
+/// `src` is the content of the file as it was read: as in v2, the bytes of its lines are hashed as they are, also
+/// when they are not UTF-8 (a UTF-16 file), so that both versions write and match the same fingerprints.
+pub fn compute_baseline_info(file_key: &str, root: &str, src: &[u8], errs: &[Error]) -> Vec<BaselineInfo> {
     let lines = source_lines(src);
     let scopes = baseline_scopes(&lines);
     let mut counts: BTreeMap<String, i64> = BTreeMap::new();
     errs.iter()
         .map(|e| {
             let text =
-                if e.line >= 1 && e.line <= lines.len() { join_fields(lines[e.line - 1]) } else { String::new() };
-            let scope = if e.line >= 1 && e.line <= scopes.len() { scopes[e.line - 1].as_str() } else { "" };
-            let context = hash_parts(&[&e.id, scope, &text]);
-            let fingerprint = hash_parts(&[&e.id, scope, &text, &normalize_baseline_message(&e.message, root)]);
+                if e.line >= 1 && e.line <= lines.len() { join_fields_bytes(lines[e.line - 1]) } else { Vec::new() };
+            let scope: &[u8] = if e.line >= 1 && e.line <= scopes.len() { &scopes[e.line - 1] } else { b"" };
+            let context = hash_parts(&[e.id.as_bytes(), scope, &text]);
+            let msg = normalize_baseline_message(&e.message, root);
+            let fingerprint = hash_parts(&[e.id.as_bytes(), scope, &text, msg.as_bytes()]);
             let count = counts.entry(format!("{}\0{fingerprint}", e.id)).or_insert(0);
             let occurrence = *count;
             *count += 1;
@@ -1322,14 +1413,14 @@ mod tests {
     #[test]
     fn scopes_match_scope() {
         let src = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n\n  # comment\n  test:\n    runs-on: x\n---\nname: x\nfoo\n  bar:\n\"quoted key\": 1\n'k': {a: 1}\nenv:\n  A: 1\n";
-        let lines = source_lines(src);
+        let lines = source_lines(src.as_bytes());
         let scopes = baseline_scopes(&lines);
         for i in 1..=lines.len() {
             assert_eq!(scopes[i - 1], baseline_scope(&lines, i), "line {i}: {:?}", lines[i - 1]);
         }
-        assert_eq!(scopes[5], "jobs/build");
-        assert_eq!(scopes[9], "jobs/test");
-        assert_eq!(scopes[17], "env/A");
+        assert_eq!(scopes[5], b"jobs/build");
+        assert_eq!(scopes[9], b"jobs/test");
+        assert_eq!(scopes[17], b"env/A");
     }
 
     #[test]
@@ -1357,7 +1448,7 @@ mod tests {
             finding("require-shell", 6, "shell is not set"),
             finding("require-shell", 9, "shell is not set"),
         ];
-        let infos = compute_baseline_info(".github/workflows/w.yaml", "/r", src, &errs);
+        let infos = compute_baseline_info(".github/workflows/w.yaml", "/r", src.as_bytes(), &errs);
         assert_eq!(infos[0].fingerprint, infos[1].fingerprint);
         assert_eq!((infos[0].occurrence, infos[1].occurrence, infos[2].occurrence), (0, 1, 0));
         assert_ne!(infos[0].fingerprint, infos[2].fingerprint, "the scope separates the jobs");
@@ -1375,7 +1466,7 @@ mod tests {
             finding("require-shell", 10, "the shell is not set"),
             finding("require-shell", 10, "another"),
         ];
-        let infos2 = compute_baseline_info(".github/workflows/w.yaml", "/r", &src2, &errs2);
+        let infos2 = compute_baseline_info(".github/workflows/w.yaml", "/r", src2.as_bytes(), &errs2);
         st.match_file(".github/workflows/w.yaml", &mut errs2, &infos2);
         st.mark_linted(".github/workflows/w.yaml");
         assert_eq!(errs2.iter().map(|e| e.baselined).collect::<Vec<_>>(), vec![true, true, true, false]);
@@ -1385,7 +1476,7 @@ mod tests {
 
         // a lint which sees fewer findings: the entries it no longer matched are unused
         let mut errs3 = vec![finding("require-shell", 6, "shell is not set")];
-        let infos3 = compute_baseline_info(".github/workflows/w.yaml", "/r", &src2, &errs3);
+        let infos3 = compute_baseline_info(".github/workflows/w.yaml", "/r", src2.as_bytes(), &errs3);
         st.match_file(".github/workflows/w.yaml", &mut errs3, &infos3);
         let unused = st.unused_entries(|_| true);
         assert_eq!(unused.len(), 2);
@@ -1403,13 +1494,35 @@ mod tests {
     fn context_fallback_skips_excluded_rules() {
         let src = "jobs:\n  a:\n    steps:\n      - uses: ./x\n";
         let errs = vec![finding("invalid-local-action", 4, "problem one")];
-        let infos = compute_baseline_info("w.yaml", "", src, &errs);
+        let infos = compute_baseline_info("w.yaml", "", src.as_bytes(), &errs);
         let bl = Baseline::from_findings(errs.iter().zip(infos.iter()));
         let mut st = BaselineState::new("b.json", "", bl, Vec::new());
         let mut errs2 = vec![finding("invalid-local-action", 4, "problem two")];
-        let infos2 = compute_baseline_info("w.yaml", "", src, &errs2);
+        let infos2 = compute_baseline_info("w.yaml", "", src.as_bytes(), &errs2);
         st.match_file("w.yaml", &mut errs2, &infos2);
         assert!(!errs2[0].baselined);
+    }
+
+    /// The bytes of a line which are not UTF-8 are hashed as they are, as in v2: the expected values are what v2's
+    /// computeBaselineInfo returns for these sources.
+    #[test]
+    fn hashes_bytes_which_are_not_utf8() {
+        let src = b"on: push\njobs:\n  \"b\xffuild\":\n    steps:\n      - run: \"caf\xe9\"  \xff\xfe x\n";
+        let lines = source_lines(src);
+        assert_eq!(baseline_scopes(&lines)[4], b"jobs/b\xffuild");
+        let errs = vec![finding("require-shell", 5, "shell is not set")];
+        let infos = compute_baseline_info("w.yaml", "/r", src, &errs);
+        assert_eq!(
+            (infos[0].fingerprint.as_str(), infos[0].context.as_str()),
+            ("6e92fcc03b6dd6d3", "f3ccfc9dc1b1732e")
+        );
+        // A UTF-16 file with a byte order mark
+        let src = b"\xff\xfeo\x00n\x00:\x00 \x00p\x00\n\x00";
+        let infos = compute_baseline_info("w.yaml", "", src, &[finding("r", 1, "m")]);
+        assert_eq!(
+            (infos[0].fingerprint.as_str(), infos[0].context.as_str()),
+            ("184f6c697cc45782", "eabfe9e745c01542")
+        );
     }
 
     #[test]

@@ -1,22 +1,22 @@
-//! Parity with the Go implementation on the golden files of testdata/examples and testdata/err.
+//! Parity with the Go implementation on the golden files of testdata/examples and testdata/err (`TestLinterLintError`).
 //!
-//! The Go test `TestLinterLintError` lints each workflow fixture as `test.yaml` and compares the findings with the
-//! `.out` file next to it. The Rust port does not have every rule yet, so this test compares only the findings of
-//! the kinds that `jactionlint::PORTED_KINDS` lists, on both sides. A fixture whose ported findings differ is a gap.
-//!
-//! crates/jactionlint/tests/golden_gaps.txt lists the known gaps. The test fails when a fixture outside the list differs (a
-//! regression) and when a listed fixture matches (the list is out of date). Run with `UPDATE_GOLDEN_GAPS=1` to
-//! rewrite the list after porting something; the diff of the list shows the progress.
+//! Each workflow fixture is linted by the linter as `test.yaml` in the repository of its directory, with the
+//! configuration of the Go test, and the findings of the ported rules are compared with the `.out` file next to it
+//! (see tests/common/mod.rs for the filter of the rules and the gaps). crates/jactionlint/tests/golden_gaps.txt lists
+//! the fixtures whose compared findings still differ. Run with `UPDATE_GOLDEN_GAPS=1` to rewrite it.
 
-use std::collections::BTreeSet;
+mod common;
+
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use common::{compare, fixture_config, testdata, with_fixture_rules};
+use jactionlint::project::Project;
+use jactionlint::{Linter, LinterOptions, Output};
+use jactionlint_config::Config;
 
 const GAPS_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden_gaps.txt");
-
-/// The testdata directory of the Go implementation, at the root of the repository.
-fn testdata() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
-}
 
 fn fixtures() -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -37,17 +37,9 @@ fn fixtures() -> Vec<PathBuf> {
     v
 }
 
-/// The kind in the brackets at the end of a line of a golden file.
-fn kind_of(line: &str) -> Option<&str> {
-    let l = line.trim_end_matches('/').trim_end_matches('$');
-    // A regular expression escapes the brackets (`\[expression\]/`), so the escaped form must be tried first
-    let l = l.strip_suffix(r"\]").or_else(|| l.strip_suffix(']'))?;
-    let i = l.rfind('[')?;
-    Some(l[i + 1..].trim_start_matches('\\'))
-}
-
 #[test]
 fn kind_of_plain_and_regex_lines() {
+    use common::kind_of;
     assert_eq!(kind_of("test.yaml:1:2: message [syntax-check]"), Some("syntax-check"));
     // From testdata/err/*.out: the kind of a regular expression line is escaped
     assert_eq!(kind_of(r"/test\.yaml:3:5: property .+ \[expression\]/"), Some("expression"));
@@ -56,91 +48,94 @@ fn kind_of_plain_and_regex_lines() {
     assert_eq!(kind_of("no kind here"), None);
 }
 
-fn matches(want: &str, have: &str) -> bool {
-    if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
-        regex::Regex::new(&want[1..want.len() - 1]).unwrap().is_match(have)
-    } else {
-        want == have
-    }
+/// The days since the Unix epoch of a date `YYYY_MM_DD`.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
 }
 
-/// Compares the ported findings of one fixture. Returns a description of the difference.
+/// The file next to the fixture with the extension: the base name may have dots (`macos_10.15`).
+fn sibling(base: &Path, ext: &str) -> PathBuf {
+    PathBuf::from(format!("{}.{ext}", base.display()))
+}
+
+/// The configuration of a fixture, as `TestLinterLintError` chooses it.
+fn config_of(base: &Path, name: &str) -> Config {
+    let mut cfg = fixture_config(&[]);
+    if name.ends_with("_security") {
+        cfg = fixture_config(&["unpinned-uses"]);
+    }
+    if name.ends_with("_require_permissions") {
+        cfg = fixture_config(&["missing-permissions"]);
+    }
+    if name.ends_with("_checkout") {
+        cfg = fixture_config(&["local-action-checkout"]);
+    }
+    // A fixture can have the configuration it needs in a file next to it
+    if let Ok(b) = std::fs::read(sibling(base, "config")) {
+        let c = jactionlint_config::parse_config(&b)
+            .unwrap_or_else(|e| panic!("invalid configuration {}.config: {e}", base.display()));
+        cfg = with_fixture_rules(c);
+    }
+    // The example of a rule which the profile of the tests does not enable runs with the rule on
+    let id = name.strip_suffix("_example").unwrap_or(name).replace('_', "-");
+    if let Some(info) = jactionlint_config::lookup_rule(&id)
+        && !info.online
+        && !cfg.rules.contains_key(&id)
+    {
+        cfg.rules.insert(id, jactionlint_config::RuleConfig::with_level(jactionlint_core::Severity::Error));
+    }
+    cfg
+}
+
+/// Lints one fixture and compares its ported findings.
 fn check(path: &Path) -> Option<String> {
     let src = std::fs::read(path).unwrap();
-    let out = path.with_extension("out");
-    // Like the Go test, a golden file that cannot be read stops the test: reading it as empty would let a fixture
-    // without findings pass without any comparison
-    let expected: Vec<String> = std::fs::read_to_string(&out)
-        .unwrap_or_else(|e| panic!("could not read {}: {e}", out.display()))
-        .lines()
-        .filter(|l| kind_of(l).is_some_and(|k| jactionlint::PORTED_KINDS.contains(&k)))
-        .map(str::to_string)
-        .collect();
-    let mut errs = jactionlint::lint_bytes("test.yaml", &src);
-    errs.sort_by(jactionlint::error::compare);
-    let actual: Vec<String> =
-        errs.iter().filter(|e| jactionlint::PORTED_KINDS.contains(&e.kind.as_str())).map(|e| e.to_string()).collect();
-    if expected.len() == actual.len() && expected.iter().zip(&actual).all(|(w, h)| matches(w, h)) {
-        return None;
+    let base = path.with_extension("");
+    let name = base.file_name().unwrap().to_string_lossy().to_string();
+    let mut opts = LinterOptions {
+        working_dir: common::root().to_string_lossy().into_owned(),
+        config: Some(config_of(&base, &name)),
+        ..Default::default()
+    };
+    // A fixture named ..._asof_YYYY_MM_DD is linted on that day
+    if let Some(i) = name.rfind("_asof_") {
+        let d: Vec<i64> = name[i + 6..].split('_').map(|s| s.parse().unwrap()).collect();
+        let secs = days_from_civil(d[0], d[1], d[2]) * 86400;
+        opts.now = Some(UNIX_EPOCH + Duration::from_secs(secs as u64));
     }
-    Some(format!("  want:\n    {}\n  have:\n    {}", expected.join("\n    "), actual.join("\n    ")))
-}
-
-fn fixture_name(p: &Path) -> String {
-    p.strip_prefix(testdata()).unwrap().with_extension("").to_string_lossy().replace('\\', "/")
+    let l = Linter::new(Output::discard(), Output::discard(), opts).unwrap();
+    let dir = path.parent().unwrap().to_string_lossy().into_owned();
+    let proj = Arc::new(Project::with_config(&dir, None));
+    let errs = l.lint("test.yaml", &src, Some(proj)).unwrap();
+    compare(&sibling(&base, "out"), &errs)
 }
 
 #[test]
 fn golden_parity() {
-    let known: BTreeSet<String> = std::fs::read_to_string(GAPS_FILE)
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_string)
-        .collect();
-
     let all = fixtures();
-    let mut gaps = BTreeSet::new();
-    let mut regressions = Vec::new();
+    let mut diffs = Vec::new();
     for p in &all {
-        let name = fixture_name(p);
-        if let Some(diff) = check(p) {
-            if !known.contains(&name) {
-                regressions.push(format!("{name}:\n{diff}"));
-            }
-            gaps.insert(name);
+        let name = p
+            .strip_prefix(testdata())
+            .unwrap()
+            .to_string_lossy()
+            .trim_end_matches(".yaml")
+            .trim_end_matches(".yml")
+            .replace('\\', "/");
+        if let Some(d) = check(p) {
+            diffs.push((name, d));
         }
     }
-    let fixed: Vec<&String> = known.difference(&gaps).collect();
-
-    if std::env::var_os("UPDATE_GOLDEN_GAPS").is_some() {
-        let mut s = String::from(
-            "# Workflow fixtures whose ported findings differ from the Go golden files. See tests/golden.rs.\n\
-             # Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test --test golden\n",
-        );
-        for g in &gaps {
-            s.push_str(g);
-            s.push('\n');
-        }
-        std::fs::write(GAPS_FILE, s).unwrap();
-        eprintln!("{} of {} fixtures match ({} gaps)", all.len() - gaps.len(), all.len(), gaps.len());
-        return;
-    }
-
-    let mut msg = String::new();
-    if !regressions.is_empty() {
-        msg.push_str(&format!(
-            "{} fixtures differ from the Go golden files:\n{}\n",
-            regressions.len(),
-            regressions.join("\n")
-        ));
-    }
-    if !fixed.is_empty() {
-        msg.push_str(&format!(
-            "{} fixtures in {GAPS_FILE} match now, remove them (UPDATE_GOLDEN_GAPS=1): {fixed:?}\n",
-            fixed.len()
-        ));
-    }
-    assert!(msg.is_empty(), "{msg}");
+    common::check_gaps(
+        GAPS_FILE,
+        "# Workflow fixtures whose findings of the ported rules differ from the Go golden files. See tests/golden.rs.\n\
+         # Regenerate with: UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint --test golden\n",
+        diffs,
+        all.len(),
+    );
 }

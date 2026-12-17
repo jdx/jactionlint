@@ -2,4 +2,16 @@
 //!
 //! It has no stability promise: everything here may change in any release.
 //!
-//! This crate is a stub. It will hold the port of `rule_*.go` (see docs/rust-port.md).
+//! The interface of the rules ([`Pass`], [`Rule`], [`RuleBase`], [`RuleEnv`]) and the registry of their factories
+//! ([`factories`]) are here; the rules themselves are in [`rules`], one module per rule implementation, ported from
+//! `rule_*.go` family by family (docs/rust-port.md, "How to port a rule").
+
+pub mod pass;
+pub mod rule;
+pub mod rules;
+
+pub use pass::{DebugLog, Pass, VisitResult, Visitor};
+pub use rule::{
+    ActionScope, Rule, RuleBase, RuleEnv, RuleFactory, SYNTAX_CHECK_IDS, SYNTAX_CHECK_KIND, factories,
+    new_builtin_rules, ported_kinds, ported_rule_ids,
+};

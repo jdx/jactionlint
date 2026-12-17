@@ -11,4 +11,6 @@ keywords = ["github-actions", "linter"]
 categories = ["development-tools"]
 
 [dependencies]
-
+jactionlint-config.workspace = true
+jactionlint-core.workspace = true
+jactionlint-workflow.workspace = true
