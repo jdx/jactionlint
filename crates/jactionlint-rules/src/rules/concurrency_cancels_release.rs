@@ -166,6 +166,44 @@ fn input_truth(sc: &Scenario, v: &str) -> CondTruth {
     sc.eval(&exprs[0])
 }
 
+/// The `outputs` of docker/build-push-action push the image in the scenario: an export is `type=registry`, or
+/// `type=image` with `push=true`. `push: true` is only the shorthand for `type=registry`. The input takes one export
+/// per line, each a CSV list of `key=value` options, which buildx reads with quotes. An entry without `=` is a path
+/// to export to. An expression in `push=` is evaluated as the `push` input is; one that picks the type is not known,
+/// so it does not count.
+fn outputs_push(sc: &Scenario, outputs: &str) -> bool {
+    outputs.lines().any(|line| {
+        let (mut kind, mut push) = (String::new(), None);
+        for field in csv_fields(line.trim_matches(go_space)) {
+            let Some((k, v)) = field.split_once('=') else { continue };
+            match go_to_lower(k.trim_matches(go_space)).as_str() {
+                "type" => kind = go_to_lower(v.trim_matches(go_space)),
+                "push" => push = Some(input_truth(sc, v)),
+                _ => {}
+            }
+        }
+        match kind.as_str() {
+            "registry" => push != Some(CondTruth::False),
+            "image" => push == Some(CondTruth::True),
+            _ => false,
+        }
+    })
+}
+
+/// Splits a line of CSV on the commas outside double quotes and drops the quotes.
+fn csv_fields(line: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted) = (Vec::new(), String::new(), false);
+    for c in line.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out
+}
+
 /// `scenario.conditionIn`: evaluates the `if:` condition in the scenario. A missing condition is true.
 pub(crate) fn condition_in(sc: &Scenario, c: Option<&Str>) -> CondTruth {
     let Some(c) = c else { return CondTruth::True };
@@ -212,7 +250,9 @@ pub(crate) fn release_signal(j: &Job, sc: &Scenario) -> Option<String> {
                     return Some(format!("job {id} uses {}", go_quote(&canon)));
                 }
                 if name == "docker/build-push-action" {
-                    if action_input(e, "push").is_some_and(|v| input_truth(sc, v) == CondTruth::True) {
+                    if action_input(e, "push").is_some_and(|v| input_truth(sc, v) == CondTruth::True)
+                        || action_input(e, "outputs").is_some_and(|v| outputs_push(sc, v))
+                    {
                         return Some(format!("job {id} pushes a Docker image"));
                     }
                 } else if name == "goreleaser/goreleaser-action" {

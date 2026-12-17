@@ -145,6 +145,16 @@ fn agrees_with_cancels_release() {
             true,
         ),
         (
+            "a Docker image exported to a registry",
+            "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          outputs: type=image,name=ghcr.io/o/app,push=true\n",
+            false,
+        ),
+        (
+            "a Docker image exported locally",
+            "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          outputs: type=docker\n",
+            true,
+        ),
+        (
             "a Docker image that is not pushed",
             "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: false\n",
             true,
