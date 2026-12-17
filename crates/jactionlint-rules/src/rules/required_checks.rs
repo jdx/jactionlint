@@ -121,7 +121,11 @@ fn literal_matrix(m: Option<&Matrix>) -> Option<Vec<HashMap<String, String>>> {
         if row.expression.is_some() || row.values.is_empty() {
             return None;
         }
-        let mut next = Vec::new();
+        // Too large: checked before the combinations are made, which would take seconds for a long row
+        if combos.len().saturating_mul(row.values.len()) > 256 {
+            return None;
+        }
+        let mut next = Vec::with_capacity(combos.len() * row.values.len());
         for c in &combos {
             for v in &row.values {
                 // GitHub prints a value from what it means: an unquoted 1.10 is the number 1.1. A value whose text is not
@@ -134,9 +138,6 @@ fn literal_matrix(m: Option<&Matrix>) -> Option<Vec<HashMap<String, String>>> {
                 n.insert(k.clone(), value.clone());
                 next.push(n);
             }
-        }
-        if next.len() > 256 {
-            return None;
         }
         combos = next;
     }
@@ -1309,5 +1310,36 @@ mod tests {
         // the "}}" in the string does not end the expression
         let re = template_regexp("${{ a && '}}' || 'ci' }} build", false);
         assert!(re.is_match("ci build") && !re.is_match("ci' }} build x"));
+    }
+
+    /// A job whose matrix has the rows, each a list of `n` values.
+    fn matrix_job(rows: &[(&str, usize)]) -> jactionlint_workflow::ast::Workflow {
+        let mut src = String::from("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n");
+        for (k, n) in rows {
+            let vs: Vec<String> = (0..*n).map(|i| format!("v{i}")).collect();
+            src.push_str(&format!("        {k}: [{}]\n", vs.join(", ")));
+        }
+        src.push_str("    steps:\n      - run: echo\n");
+        let (w, errs) = jactionlint_workflow::parse(&src);
+        assert!(errs.is_empty(), "{errs:?}");
+        w.unwrap()
+    }
+
+    fn matrix_of(w: &jactionlint_workflow::ast::Workflow) -> Option<&Matrix> {
+        w.jobs.as_ref().unwrap().values().next().unwrap().strategy.as_ref().unwrap().matrix.as_ref()
+    }
+
+    #[test]
+    fn literal_matrix_limit() {
+        // Exactly 256 combinations are a literal matrix, one more is not
+        let w = matrix_job(&[("a", 16), ("b", 16)]);
+        assert_eq!(literal_matrix(matrix_of(&w)).map(|c| c.len()), Some(256));
+        let w = matrix_job(&[("a", 256), ("b", 2)]);
+        assert!(literal_matrix(matrix_of(&w)).is_none());
+        // The combinations past the limit are not made: 256 values by 100,000 took seconds and gigabytes
+        let w = matrix_job(&[("a", 256), ("b", 100_000)]);
+        let start = std::time::Instant::now();
+        assert!(literal_matrix(matrix_of(&w)).is_none());
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
     }
 }
