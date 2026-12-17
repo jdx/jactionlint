@@ -220,7 +220,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   grep -qE ... ; then ...; fi`) only when the commands that run after one of its outcomes leave with a failure (`||
   exit 1`, `if ! ...; then exit 1; fi`, and `if grep -qE '[^0-9]' id; then exit 1; fi`, as the rule cannot tell which
   outcome of a pattern is the bad data), not because an `exit 1` is elsewhere in the script. A download step that validates (`gh run download
-  ...` and a check in the same script) is such a check for the steps after it. v2 takes any step that validates for a
+  ...` and a check after it in the same script) is such a check for the steps after it; a check before the download
+  looked at what was there before, and is none. v2 takes any step that validates for a
   check, and skips a download step that validates, so a skipped check (`if: false`), one beside the use or the
   download, or one that swallows its failure hid the use of the artifact after it.
 - **Workflows with the same name.** For `untrusted-checkout` and `untrusted-artifact`, a `workflow_run` that waits

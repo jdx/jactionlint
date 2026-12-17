@@ -129,8 +129,10 @@ impl Pass for RuleUntrustedArtifact {
             let fates = fates.get_or_insert_with(|| {
                 steps.iter().map(|s| Checks::of(s, default_shell.as_deref())).collect::<Vec<_>>()
             });
-            // A download step that validates is a check for the steps after it, like a later step that validates
-            let mut checks = if fates[i].starts().next().is_some() { vec![i] } else { Vec::new() };
+            // A download step that validates after the download is a check for the steps after it, like a later step
+            // that validates; a check before the download looked at what was there before
+            let after = dl.end.unwrap_or(0);
+            let mut checks = if fates[i].starts().any(|o| o >= after) { vec![i] } else { Vec::new() };
             // the commands of the download step after the download that no check of it before them holds back
             let mut used = dl.end.and_then(|end| {
                 artifact_use(s, &dl, &default_wd, end, &|off| fates[i].blocks(end, off)).map(|how| (s, how))
@@ -149,7 +151,7 @@ impl Pass for RuleUntrustedArtifact {
                 let held = checks.iter().any(|&c| {
                     (groups[c] == 0 || groups[c] != groups[j])
                         && background_done_before(&steps, &groups, c, j)
-                        && check_holds(steps[c], fates[c].stops_step(0), s, later)
+                        && check_holds(steps[c], fates[c].stops_step(if c == i { after } else { 0 }), s, later)
                 });
                 // a check beside the download in a parallel group runs while the artifact is downloaded, so it may
                 // finish before the artifact is there and cannot vouch for it

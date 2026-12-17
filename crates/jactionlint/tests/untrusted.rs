@@ -892,6 +892,23 @@ fn a_use_in_the_step_of_the_download_or_of_a_check() {
     assert_eq!(same("if grep -Eq '^[0-9]+$' payload/id; then echo ok; fi\nbash payload/run.sh"), ["9:9"]);
     assert_eq!(same("if grep -Eq '[^0-9]' payload/id; then exit 1; fi\nbash payload/run.sh"), [""; 0]);
 
+    // a check of the download step holds back the later steps only when it runs after the download
+    let later = |run: &str| {
+        let run = run.replace('\n', "\n          ");
+        found(
+            "untrusted-artifact",
+            &format!(
+                "{wr}      - run: |\n          {run}\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n      - run: bash payload/run.sh\n"
+            ),
+        )
+        .len()
+    };
+    let dl = format!("gh run download {id} -n build -D payload");
+    assert_eq!(later(&format!("sha256sum -c payload/sums\n{dl}")), 1);
+    assert_eq!(later(&format!("sha256sum -c payload/sums || exit 1\n{dl}\necho done")), 1);
+    assert_eq!(later(&format!("{dl}\nsha256sum -c payload/sums")), 0);
+    assert_eq!(later(&format!("grep -Eq '^[0-9]+$' id\n{dl}\nsha256sum -c payload/sums")), 0);
+
     let check = |run: &str| {
         let run = run.replace('\n', "\n          ");
         found(
