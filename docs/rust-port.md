@@ -143,7 +143,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   looks from follows the `cd`, `pushd` and `popd` before it (`cd base && find . -exec sh {} \;` does not reach `pr/`)
   and `$GITHUB_WORKSPACE` in braces. A move that may not happen keeps the directory before it as a place the later
   commands may run in: one in a branch, a subshell or after `&&`, and one whose failure the script handles (`cd base
-  || true`, `cd base && make`, `if cd base; then`), unless the handler leaves the script (`cd base || exit 1`). After
+  || true`, `cd base && make`, `if cd base; then`), unless the handler leaves the script (`cd base || exit 1`); the
+  handler after `||` runs in the directory before the move (`cd base || find . -exec sh {} \;` reaches `pr/`). Past
+  64 directories that a command may run in, it may run in any directory of the workspace. After
   a `pushd` or `popd` that may not happen, a later `popd` may return to any place the stack may hold. The rule does
   not follow the branches of the script, so a `pushd` and a `popd` in the same branch count as two moves that may not
   happen. An inline `awk` program that starts commands (`system(...)`, `cmd | getline`, `print | cmd`, `|&`) runs

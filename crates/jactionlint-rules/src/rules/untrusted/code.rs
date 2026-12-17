@@ -409,6 +409,10 @@ impl ScriptDir {
         };
         if c.cond {
             self.here.add(&next);
+        } else if handled && failure_handler_follows(s, c) {
+            // `cd base || cmd`: the handler runs when the move failed, in the place before it, and the place it goes
+            // to joins once a command runs whether or not it did
+            self.pending = Some((next, logical_line_end(&s.source, c.loc.end)));
         } else if handled {
             self.pending = Some((std::mem::replace(&mut self.here, next), logical_line_end(&s.source, c.loc.end)));
         } else {
@@ -445,6 +449,13 @@ impl ScriptDir {
         }
         to
     }
+}
+
+/// `||` follows the command: the commands after it run when it failed (`cd base || cmd`, `cd base 2>/dev/null || {
+/// ...; }`).
+fn failure_handler_follows(s: &Script, c: &Command) -> bool {
+    let end = c.redirects.iter().filter_map(|&r| s.redirects.get(r)).map(|r| r.loc.end).fold(c.loc.end, usize::max);
+    s.source.get(end..).is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with("||"))
 }
 
 /// The end of the line of the script that the offset is on, a line that ends with a backslash going on with the next.
@@ -1381,6 +1392,10 @@ mod tests {
         assert!(run("pushd base || true\nfind . -exec sh {} \\;"));
         assert!(run("cd base || true\nfind . -exec sh {} \\; | tee log"));
         assert!(run("cd base || true; find . -exec sh {} \\;"));
+        // the handler of the failure runs in the directory before the move
+        assert!(run("cd base || find . -exec sh {} \\;"));
+        assert!(run("cd base 2>/dev/null || { echo 'no base'; find . -exec sh {} \\; ; }"));
+        assert!(!run("cd pr || find base -exec sh {} \\;"));
         // the commands that run only after the move succeeded, and a handler that leaves the script
         assert!(!run("cd base && find . -exec sh {} \\;"));
         assert!(!run("cd base && find . -exec sh {} \\; | tee log"));
