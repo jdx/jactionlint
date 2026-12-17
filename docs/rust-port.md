@@ -392,6 +392,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `sed 's/[^a-z]/;/g'` keeps every `;` of a comment for `eval`, `tr -c 'a-z' '.'` writes dots to `$GITHUB_PATH`,
   and `sed 's/[^a-z]/=/g'` leaves a second line `NAME=value` in `$GITHUB_ENV`. Deleting the rest, or replacing it
   with `-`, stays safe. v2 checked the replacement for a newline (and sed's for `&`) only.
+- **A direct read next to a substitution that makes the same variable safe.** For the rules that follow a value
+  through a bash script, a word that reads a variable itself and also through a substitution that makes it safe
+  (`eval "echo $BODY $(printf '%q' "$BODY")"`, `$(echo "$BODY" | tr -cd 'a-z')`) is judged by the direct read. v2
+  took the variables of the substitution away from those the word reads by name, so the direct read went unreported.
 - **A one-line input written as a whole line of `$GITHUB_OUTPUT`.** For `output-clobbering`, a title, a branch
   name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
   "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output

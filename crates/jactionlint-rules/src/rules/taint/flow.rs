@@ -383,9 +383,10 @@ impl<'a> Flow<'a> {
                         subs.push(c);
                         continue;
                     }
+                    // `Word::exprs` lists the expressions inside the substitutions too, `Word::vars` only the
+                    // direct reads: those stay, whatever the covered command reads (`$BODY $(printf '%q' "$BODY")`)
                     for a in &s.commands[c].words {
                         exprs = subtract_once(exprs, &a.exprs);
-                        vars = subtract_once(vars, &a.vars);
                     }
                 }
             }

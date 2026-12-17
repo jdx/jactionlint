@@ -130,6 +130,12 @@ fn command_injection_shell() {
         ("cut down with an expansion", "eval \"echo ${BODY//[^a-z0-9]/}\"", 0),
         ("cut down with sed", "V=$(echo \"$BODY\" | sed 's/[^a-zA-Z0-9]/-/g')\nbash -c \"echo $V\"", 0),
         ("quoted with printf %q", "eval \"echo $(printf '%q' \"$BODY\")\"", 0),
+        ("read directly next to a printf %q of the same variable", "eval \"echo $BODY $(printf '%q' \"$BODY\")\"", 1),
+        (
+            "cut down by tr next to a direct read of the same variable",
+            "eval \"echo $BODY $(echo \"$BODY\" | tr -cd 'a-z')\"",
+            1,
+        ),
         ("quoted with @Q", "eval \"echo ${BODY@Q}\"", 0),
         ("counted", "eval \"echo $(echo \"$BODY\" | wc -c)\"", 0),
         ("hashed", "eval \"echo $(echo \"$BODY\" | sha256sum)\"", 0),
