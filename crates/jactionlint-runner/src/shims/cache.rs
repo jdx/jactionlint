@@ -503,6 +503,13 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
             Ok(None) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
+        // Only directories, files and symbolic links are restored. Any other entry is skipped before its name is
+        // checked: a global PAX header (`pax_global_header`, which Go's reader returns as an entry), a hard link or
+        // a device writes nothing, and its name need not be under `w/` or `h/`. v2 checks the name first, and
+        // fails on such an archive.
+        if !matches!(h.typeflag, TYPE_DIR | TYPE_REG | TYPE_SYMLINK) {
+            continue;
+        }
         let name = entry_name(h.name_bytes(), cfg!(windows));
         let (prefix, rest) = match name.iter().position(|&c| c == b'/') {
             Some(i) => (&name[..i], &name[i + 1..]),

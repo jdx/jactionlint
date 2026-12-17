@@ -477,6 +477,34 @@ fn tar_errors_and_ends() {
     assert!(tr.next().unwrap().is_none());
 }
 
+/// Raw `x` or `g` header followed by an entry, as Go's reader sees them: the `path` of a global header names it and
+/// applies to nothing else, and an empty record of an extended header keeps the field of the USTAR header.
+#[test]
+fn tar_pax_records_as_go_applies_them() {
+    let special = |tw: &mut TarWriter<Vec<u8>>, typeflag: u8, records: &[(&str, &[u8])]| {
+        let data: Vec<u8> = records.iter().flat_map(|(k, v)| pax_record(k, v)).collect();
+        let h = Header { typeflag, name: "hdr".into(), size: data.len() as i64, ..Default::default() };
+        tw.write_header(&h).unwrap();
+        tw.write_all(&data).unwrap();
+    };
+    let mut tw = TarWriter::new(Vec::new());
+    special(&mut tw, TYPE_X_GLOBAL_HEADER, &[("path", b"global"), ("comment", b"c")]);
+    tw.write_header(&Header { typeflag: TYPE_REG, name: "a".into(), ..Default::default() }).unwrap();
+    special(&mut tw, TYPE_X_HEADER, &[("path", b""), ("mtime", b""), ("uname", b""), ("comment", b"")]);
+    let b = Header { typeflag: TYPE_REG, name: "b".into(), mtime: 1234, uname: "u".into(), ..Default::default() };
+    tw.write_header(&b).unwrap();
+    let raw = tw.finish().unwrap();
+    let mut tr = TarReader::new(&raw[..]);
+    let g = tr.next().unwrap().unwrap();
+    assert_eq!((g.typeflag, g.name.as_str()), (TYPE_X_GLOBAL_HEADER, "global"));
+    assert_eq!(g.pax_records.get("path").map(String::as_str), Some("global"));
+    assert_eq!(tr.next().unwrap().unwrap().name, "a");
+    let got = tr.next().unwrap().unwrap();
+    assert_eq!((got.name.as_str(), got.mtime, got.uname.as_str()), ("b", 1234, "u"));
+    assert_eq!(got.pax_records.get("comment").map(String::as_str), Some(""));
+    assert!(tr.next().unwrap().is_none());
+}
+
 #[test]
 fn tar_numbers() {
     assert_eq!(parse_numeric(b"0000644\0").unwrap(), 0o644);

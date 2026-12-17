@@ -762,3 +762,40 @@ fn cache_of_native_windows_paths() {
     assert_eq!(std::fs::read_to_string(gopath::join(&[&h2, r".cache\b.txt"])).unwrap(), "b");
     assert!(std::fs::metadata(gopath::join(&[&w2, r"src\skip.txt"])).is_err());
 }
+
+/// An archive with a global PAX header (which `git archive` and `tar --format=pax` write, and Go's reader returns as
+/// an entry named `pax_global_header`) restores: the entries that are not a directory, a file or a link are skipped
+/// before their name is checked, as they write nothing.
+#[test]
+fn cache_restore_skips_global_headers_and_other_types() {
+    use crate::archive::{TYPE_CHAR, TYPE_LINK, TYPE_X_GLOBAL_HEADER};
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    std::fs::create_dir_all(&w).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    let records = b"17 comment=hello\n";
+    let mut tw = TarWriter::new(GzWriter::new(Vec::new()));
+    let g = Header {
+        typeflag: TYPE_X_GLOBAL_HEADER,
+        name: "pax_global_header".into(),
+        size: records.len() as i64,
+        ..Header::default()
+    };
+    tw.write_header(&g).unwrap();
+    tw.write_all(records).unwrap();
+    let victim = join2(&root, "victim");
+    for (typeflag, name) in [(TYPE_LINK, victim.as_str()), (TYPE_CHAR, "dev/null"), (TYPE_LINK, "w")] {
+        let e = Header { typeflag, name: name.into(), linkname: "w/a.txt".into(), ..Header::default() };
+        tw.write_header(&e).unwrap();
+    }
+    let a = Header { typeflag: TYPE_REG, name: "w/a.txt".into(), mode: 0o644, size: 2, ..Header::default() };
+    tw.write_header(&a).unwrap();
+    tw.write_all(b"hi").unwrap();
+    let arch = join2(&root, "g.tgz");
+    std::fs::write(&arch, tw.finish().unwrap().finish().unwrap()).unwrap();
+    extract_cache(&arch, &w, &h).unwrap();
+    assert_eq!(std::fs::read_to_string(join2(&w, "a.txt")).unwrap(), "hi");
+    assert!(std::fs::metadata(&victim).is_err());
+    assert!(std::fs::metadata(&w).unwrap().is_dir());
+}

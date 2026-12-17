@@ -991,8 +991,11 @@ impl<R: Read> TarReader<R> {
                         rest = r;
                     }
                     if hdr.typeflag == TYPE_X_GLOBAL_HEADER {
+                        // Go returns the header itself, with every record and the name that its `path` gives (the
+                        // error of a record is ignored there); the records apply to no other entry.
                         let pax_records =
-                            pax.into_iter().map(|(k, v)| (k, String::from_utf8_lossy(&v).into_owned())).collect();
+                            pax.iter().map(|(k, v)| (k.clone(), String::from_utf8_lossy(v).into_owned())).collect();
+                        let _ = merge_pax(&mut hdr, pax);
                         return Ok(Some(Header {
                             typeflag: hdr.typeflag,
                             name: hdr.name,
@@ -1102,6 +1105,10 @@ impl<R: Read> TarReader<R> {
 fn merge_pax(h: &mut Header, pax: BTreeMap<String, Vec<u8>>) -> io::Result<()> {
     let int = |v: &str| v.parse::<i64>().map_err(|_| err_tar_header());
     for (k, v) in pax {
+        let field = matches!(k.as_str(), "path" | "linkpath" | "uname" | "gname" | "uid" | "gid" | "size" | "mtime");
+        if v.is_empty() && field {
+            continue; // an empty record keeps the value of the USTAR header, as in Go
+        }
         // the path and the link keep their bytes; the other records are text
         match k.as_str() {
             "path" => {
