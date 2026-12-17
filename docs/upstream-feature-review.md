@@ -2,7 +2,8 @@
 
 The updater tracks sparse, pinned reference snapshots. Use every upstream's patterns, scans, and tests to find behavior
 jactionlint should cover. A pin identifies the source snapshot; it does not promise API compatibility or runtime
-interoperability. Review upstream diffs and tests before accepting a pin or claiming that jactionlint covers a behavior.
+interoperability. jactionlint is written in Rust, and actionlint is written in Go: porting a behavior of actionlint means
+writing it again in Rust, not copying its code. Review upstream diffs and tests before accepting a pin or claiming that jactionlint covers a behavior.
 
 ## Review a candidate
 
@@ -31,7 +32,11 @@ prove coverage: inspect upstream diffs and tests. `passed: true` means only that
 
 ## Implement a feature
 
-Before coding, check CONTRIBUTING.md's acceptance and false-positive requirements. Reuse a rule ID for the same check; add a
+Before coding, check CONTRIBUTING.md's acceptance and false-positive requirements. A rule is a Rust module in
+`crates/jactionlint-rules/src/rules/`, registered in `crates/jactionlint-config/src/rule_table.rs`; CONTRIBUTING.md's "Add a
+rule" section walks through the files. Port the behavior and its upstream test cases, not the structure of the Go code: an
+upstream test fixture under `testdata/err/` or `testdata/examples/` becomes a fixture of the Rust tests, and an upstream
+unit test becomes a Rust `#[test]` next to the rule. Reuse a rule ID for the same check; add a
 rule only for a distinct workflow property. Keep intentional differences when jactionlint has better context, safer fixes,
 fewer false positives or a different scope.
 
@@ -45,8 +50,10 @@ An implementation PR should include:
 - the user-visible behavior and its rule ID, profile, severity, configuration and fix policy;
 - positive, negative and boundary fixtures, including cases that distinguish safe from unsafe behavior;
 - corpus results and manual false-positive review for real repositories; say what was not measured;
-- updates to `docs/checks.md`, generated `docs/rules.md`, and `docs/zizmor-parity.md` and its mapping where relevant;
-- focused tests, `mise run test`, and any generation or lint checks required by the touched files.
+- updates to `docs/checks.md`, generated `docs/rules.md` (`cargo xtask rules-doc`), and `docs/zizmor-parity.md` and its
+  mapping where relevant;
+- focused tests (`cargo test -p jactionlint-rules <name>`), `mise run test`, and `mise run lint`, which runs the generation
+  checks of the touched files.
 
 When asked to implement a feature, finish the work and prepare a PR unless the request is for a plan or local patch. Lead with the user benefit; put source details, tests and limitations in short `<details>` sections. Link the upstream issue or PR when available. Claim support only when tests demonstrate it.
 

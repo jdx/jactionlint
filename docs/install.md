@@ -1,6 +1,6 @@
 # Installation
 
-Install jactionlint with mise, Homebrew, pip, a release archive, the download script, a Docker image or `go install`, and check that the installation works. jactionlint is a single executable that needs no other program: shellcheck, pyflakes and node are optional companions.
+Install jactionlint with mise, Homebrew, pip, a release archive, the download script, a Docker image or `cargo install`, and check that the installation works. jactionlint is a single executable that needs no other program: shellcheck, pyflakes and node are optional companions.
 
 > [!NOTE]
 > This site documents the development version (the `main` branch). A release can lack options and rules that these pages describe: `jactionlint --help` lists what the installed version supports, and an option that is newer than your version fails with `unknown option`. To get everything on this site, [build the `main` branch](#build-from-source).
@@ -17,7 +17,7 @@ Each method installs the same program. They differ in how the download is verifi
 | [Release archive](#prebuilt-binaries) | You want a file for any supported platform, installed by hand or by your own tooling. | The checksums file and the attestation, which you check. | Download the new archive. |
 | [Download script](#download-script) | You need a one-command install in a script or on a throwaway CI runner. | Nothing: the script does not verify the archive. | Run the script again. |
 | [Docker image](#docker-image) | You run jactionlint in a container and want shellcheck and pyflakes in it. | The image digest, when you pin it. | `docker pull` |
-| [Go](#build-from-source) | You have Go, or you want the development version. | The Go checksum database. | Run `go install` again. |
+| [Cargo](#build-from-source) | You have Rust, or you want the development version. | crates.io, over HTTPS, and the checksums of `Cargo.lock` with `--locked`. | Run `cargo install` again. |
 
 In GitHub Actions, the `jdx/jactionlint` action installs jactionlint for you. [Run jactionlint in CI](./ci.md#choose-a-method) compares it with mise, Docker and the download script.
 
@@ -194,19 +194,21 @@ A tag can move to another image, and the default profile reports a tag in `docke
 
 ## Build from source
 
-Building needs the Go version that the `go` line of [go.mod](https://github.com/jdx/jactionlint/blob/main/go.mod) names, or a newer one. Since Go 1.21 the `go` command downloads a newer toolchain itself when go.mod asks for one, unless `GOTOOLCHAIN=local` is set.
+jactionlint is written in Rust and published to [crates.io](https://crates.io/crates/jactionlint). Building needs Rust at least as new as the `rust-version` of [Cargo.toml](https://github.com/jdx/jactionlint/blob/main/Cargo.toml); [rustup](https://rustup.rs) installs it.
 
 ```sh
 # The latest release
-go install github.com/jdx/jactionlint/v2/cmd/jactionlint@latest
+cargo install --locked jactionlint
 
 # The development version, the head of the main branch
-go install github.com/jdx/jactionlint/v2/cmd/jactionlint@main
+cargo install --locked --git https://github.com/jdx/jactionlint jactionlint
 ```
 
-`go install` writes the executable to `$GOBIN`, or to `$GOPATH/bin` (`~/go/bin` by default) when `GOBIN` is not set. Put that directory on your `PATH`. Only `@main` has everything that this site documents. The module path ends in `/v2`, as [Migrating to v2](./v2-migration.md#module-path) explains.
+`cargo install` writes the executable to `~/.cargo/bin`, or to the `bin` directory of `$CARGO_HOME`. Put that directory on your `PATH`. Only the head of `main` has everything that this site documents. `--locked` builds with the versions of the dependencies that the release was tested with.
 
-In a clone of the repository, `go build ./cmd/jactionlint` writes the executable to the current directory. [CONTRIBUTING.md](https://github.com/jdx/jactionlint/blob/main/CONTRIBUTING.md) describes the development setup.
+In a clone of the repository, `cargo build --release -p jactionlint` writes the executable to `target/release/jactionlint`. [CONTRIBUTING.md](https://github.com/jdx/jactionlint/blob/main/CONTRIBUTING.md) describes the development setup.
+
+Up to v2, jactionlint was written in Go and installed with `go install github.com/jdx/jactionlint/v2/cmd/jactionlint`. That command still installs the last release of v2, not v3: see [Migrating to v3](./v3-migration.md#installation).
 
 ## Check the installation
 
@@ -216,23 +218,22 @@ Print the version of the installed executable:
 jactionlint --version
 ```
 
-The output has three lines. This is their shape: `<version>`, `<go version>` and `<os>/<arch>` stand for the values of your executable.
+The output has three lines. This is their shape: `<version>` and `<os>/<arch>` stand for the values of your executable.
 
 ```
 <version>
 installed by downloading from release page
-built with <go version> compiler for <os>/<arch>
+built with rustc compiler for <os>/<arch>
 ```
 
-The first line is the version and the third names the Go compiler and the platform of the executable. The second line tells you how the executable was installed, which shows where an unexpected version comes from:
+The first line is the version and the third names the compiler and the platform of the executable, with Go's names of the operating system and the architecture (`linux/amd64`, `darwin/arm64`, `windows/386`) as in v2. The second line tells you how the executable was installed, which shows where an unexpected version comes from:
 
 | Installed with | First line | Second line |
 | --- | --- | --- |
 | mise, Homebrew cask, release archive, download script | The release version without a leading `v` | `installed by downloading from release page` |
 | PyPI wheel (pip, pipx, uv) | The release version without a leading `v` | `installed from PyPI` |
-| Docker image | The release version without a leading `v` | `installed by building from source` |
-| `go install` with `@latest` | The release version with a leading `v` | `installed by building from source` |
-| `go install` with `@main`, or a build in a clone | A pseudo-version of the commit | `installed by building from source` |
+| Docker image | The release version without a leading `v` | `installed by downloading from release page`: the image holds the binary of the release archive |
+| `cargo install`, or a build in a clone | The version of the crate, which on `main` is the last release or the next one | `installed by building from source` |
 
 `jactionlint --help` lists the options of the installed version, and `jactionlint --completion=bash` prints a completion script, which [Shell completion](./usage.md#shell-completion) explains. The Homebrew cask installs the man page, and the release archive contains it.
 

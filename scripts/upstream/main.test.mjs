@@ -458,8 +458,8 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
     'mise.toml': mise,
     'scripts/upstream/main.mjs': await readFile(manager, 'utf8'),
     'scripts/upstream/feature-review.mjs': await readFile(new URL('./feature-review.mjs', import.meta.url), 'utf8'),
-    'rule_if_cond.go': 'package jactionlint\ntype RuleIfCond struct{}\n',
-    'rule_new.go': 'package jactionlint\ntype RuleOld struct{}\n',
+    'crates/jactionlint-rules/src/rules/if_cond.rs': 'pub struct RuleIfCond;\n',
+    'crates/jactionlint-rules/src/rules/new.rs': 'pub(crate) struct RuleOld {}\n',
   }
   for (const [file, contents] of Object.entries(testInputs)) {
     const target = path.join(root, file)
@@ -536,7 +536,7 @@ test('setup pins the requested SHA after a tag moves, keeps the sparse cone, and
   assert.deepEqual(receipt.detection_audit.changed_detection_sources.sort(), ['actionlint.go', 'rule_if_cond.go', 'rule_new.go'].sort())
   assert.deepEqual(receipt.detection_audit.changed_detection_tests, ['rule_if_cond_test.go'])
   assert.deepEqual(receipt.detection_audit.changed_pattern_fixtures, ['testdata/err/sample.yaml'])
-  assert.ok(receipt.detection_audit.likely_local_rules.includes('RuleIfCond (rule_if_cond.go)'))
+  assert.ok(receipt.detection_audit.likely_local_rules.includes('RuleIfCond (crates/jactionlint-rules/src/rules/if_cond.rs)'))
   assert.ok(receipt.detection_audit.unmatched_detection_symbols.includes('RuleNew'))
   assert.ok(!receipt.detection_audit.unmatched_detection_symbols.includes('RuleIfCond'))
   assert.match(receipt.verification_scope, /actionlint detection source, tests, patterns, and fixtures/)
@@ -777,16 +777,16 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
       sparse: '/src/** /test/** /ShellCheck.cabal /LICENSE', tool: 'shellcheck',
       file: 'src/ShellCheck/Analytics.hs', before: 'module Analytics where\n',
       after: 'module Analytics where\nnewFooCheck = SC1234\n',
-      projectInputs: ['rule_shellcheck.go', 'rule_shellcheck_test.go'],
-      adapter: ['rule_shellcheck.go', 'rule_shellcheck_test.go'],
+      projectInputs: ['crates/jactionlint-rules/src/rules/shellcheck.rs', 'crates/jactionlint-rules/src/rules/shellcheck/tests.rs'],
+      adapter: ['crates/jactionlint-rules/src/rules/shellcheck.rs', 'crates/jactionlint-rules/src/rules/shellcheck/tests.rs'],
     },
     {
       name: 'pyflakes', url: 'https://github.com/PyCQA/pyflakes.git',
       sparse: '/pyflakes/** /setup.py /setup.cfg /LICENSE', tool: '"pipx:pyflakes"',
       file: 'pyflakes/messages.py', before: 'class OldIssue(Message):\n    pass\n',
       after: 'class OldIssue(Message):\n    pass\n\nclass NewIssue(Message):\n    pass\n',
-      projectInputs: ['rule_pyflakes.go', 'rule_pyflakes_test.go'],
-      adapter: ['rule_pyflakes.go', 'rule_pyflakes_test.go'],
+      projectInputs: ['crates/jactionlint-rules/src/rules/pyflakes.rs', 'crates/jactionlint-rules/src/rules/pyflakes/tests.rs'],
+      adapter: ['crates/jactionlint-rules/src/rules/pyflakes.rs', 'crates/jactionlint-rules/src/rules/pyflakes/tests.rs'],
     },
   ]
 
@@ -830,7 +830,10 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
     await mkdir(path.join(root, 'scripts/upstream'), { recursive: true })
     await writeFile(path.join(root, 'scripts/upstream/main.mjs'), await readFile(manager, 'utf8'))
     await writeFile(path.join(root, 'scripts/upstream/feature-review.mjs'), await readFile(new URL('./feature-review.mjs', import.meta.url), 'utf8'))
-    for (const file of definition.adapter) await writeFile(path.join(root, file), file.endsWith('_test.go') ? 'package jactionlint\n' : definition.name === 'shellcheck' ? 'package jactionlint\nconst shellRule = "SC1234"\n' : 'package jactionlint\n')
+    for (const file of definition.adapter) {
+      await mkdir(path.dirname(path.join(root, file)), { recursive: true })
+      await writeFile(path.join(root, file), file.endsWith('/tests.rs') ? '#[test]\nfn t() {}\n' : definition.name === 'shellcheck' ? 'const SHELL_RULE: &str = "SC1234";\n' : '// pyflakes\n')
+    }
 
     const archive = Buffer.from(`${definition.name} candidate archive`)
     const server = createServer((request, response) => {
@@ -862,8 +865,8 @@ test('ShellCheck and Pyflakes updates link local adapters and apply their mise p
     const receipt = JSON.parse(plan.stdout).verification
     assert.equal(receipt.checks.at(-1).status, 'review-required')
     assert.equal(receipt.detection_audit.changed_detection_sources[0], definition.file)
-    if (definition.name === 'shellcheck') assert.deepEqual(receipt.detection_audit.local_review_files, ['rule_shellcheck.go', 'rule_shellcheck_test.go'])
-    else assert.deepEqual(receipt.detection_audit.local_review_files, ['rule_pyflakes.go', 'rule_pyflakes_test.go'])
+    if (definition.name === 'shellcheck') assert.deepEqual(receipt.detection_audit.local_review_files, ['crates/jactionlint-rules/src/rules/shellcheck.rs', 'crates/jactionlint-rules/src/rules/shellcheck/tests.rs'])
+    else assert.deepEqual(receipt.detection_audit.local_review_files, ['crates/jactionlint-rules/src/rules/pyflakes.rs', 'crates/jactionlint-rules/src/rules/pyflakes/tests.rs'])
 
     const reviewOnly = await runAsync('update', '--apply-latest')
     assert.equal(reviewOnly.status, 0, reviewOnly.stderr)

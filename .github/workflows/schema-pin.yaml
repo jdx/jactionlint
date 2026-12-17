@@ -1,5 +1,6 @@
 name: Schema pin
-# Bumps the commit of actions/runner whose workflow schemas TestSchemaConformance compares the parser with
+# Bumps the commit of actions/runner whose workflow schemas crates/jactionlint/tests/schema_conformance.rs compares the
+# parser with
 # (testdata/schema/runner). Run this workflow on demand to open a pull request showing the
 # conformance test result against refreshed schemas. See scripts/update-schema-pin.bash.
 on:
@@ -22,10 +23,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: '1.27'
-          check-latest: true
       - name: Pin the head of actions/runner
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,11 +36,12 @@ jobs:
           fi
           git diff --stat
           # The test is allowed to fail: its output is what the pull request is about
-          go test -run TestSchemaConformance -count=1 . 2>&1 | head -n 200 | cut -c1-400 > "$RUNNER_TEMP/test.txt" || true
+          # Rust comes from the runner, without mbx
+          cargo test --locked -p jactionlint --test schema_conformance 2>&1 | head -n 200 | cut -c1-400 > "$RUNNER_TEMP/test.txt" || true
           {
             echo 'This PR moves the pinned commit of actions/runner (testdata/schema/runner) to the latest.'
             echo
-            echo 'TestSchemaConformance compares the parser with the workflow schemas of that commit. If its check fails, GitHub changed its syntax: make the parser follow, or explain the difference in schemaConformanceAllowed with the reason. Output of the test on this commit:'
+            echo 'The test schema_conformance (crates/jactionlint/tests/schema_conformance.rs) compares the parser with the workflow schemas of that commit. If it fails, GitHub changed its syntax: make the parser follow, or explain the difference in its list of allowed differences with the reason. Output of the test on this commit:'
             echo
             echo '```'
             cat "$RUNNER_TEMP/test.txt"
@@ -54,7 +52,7 @@ jobs:
           } > "$RUNNER_TEMP/pr-body.md"
           echo "pr=true" >> "$GITHUB_OUTPUT"
       # A PAT is required: pull requests opened with GITHUB_TOKEN do not trigger the CI workflows, so their
-      # required checks would never run. The same token is used by release-please.yaml.
+      # required checks would never run. The same token is used by release-plz.yaml.
       - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}

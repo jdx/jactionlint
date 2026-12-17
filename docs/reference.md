@@ -37,7 +37,7 @@ Find the GitHub documentation, the specifications and the tools that the checks 
 | [POSIX crontab](https://pubs.opengroup.org/onlinepubs/9699919799/utilities/crontab.html#tag_20_25_07) | The cron syntax of `on.schedule`. |
 | [IANA time zone database](https://www.iana.org/time-zones) | The values of `timezone` in `on.schedule`. |
 | [SARIF](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) | The format of `--format sarif` ([Output formats](./output.md)). |
-| [Go text/template](https://pkg.go.dev/text/template) | The syntax of a template given to `--format`. |
+| [Tera](https://keats.github.io/tera/docs/) | The syntax of a template given to `--format`. |
 
 ## jactionlint
 
@@ -45,7 +45,7 @@ Find the GitHub documentation, the specifications and the tools that the checks 
 | -------- | -------- |
 | [Repository](https://github.com/jdx/jactionlint) | The source, the issues and the pull requests. |
 | [Releases](https://github.com/jdx/jactionlint/releases) | The release archives and their checksums. |
-| [Go API reference](https://pkg.go.dev/github.com/jdx/jactionlint/v2) | The documentation of the Go package ([Go API](./api.md)). |
+| [crates.io](https://crates.io/crates/jactionlint) | The crate of the command, which `cargo install jactionlint` builds. |
 | [Playground](https://jactionlint.jdx.dev/playground) | jactionlint in the browser. |
 | [llms.txt](https://jactionlint.jdx.dev/llms.txt) | An index of these pages for tools that read them, with `llms-full.txt` for the full text. |
 
@@ -53,4 +53,4 @@ Find the GitHub documentation, the specifications and the tools that the checks 
 
 - [Checks](./checks.md) for what each check reports, with the documentation it follows.
 - [Command line](./cli.md#programs-and-network) for the programs that jactionlint runs and the hosts it contacts.
-- [Go API](./api.md) for the reference of the Go package.
+- [Go API](./api.md) for using jactionlint from a program, and the Go library of v2.

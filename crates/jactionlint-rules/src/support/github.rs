@@ -22,14 +22,15 @@ fn slug_of_remote(url: &str) -> Option<String> {
 }
 
 /// `githubRepositoryFromGit`: [`github_repository_of`] for a clone whose .git is a file (a linked work tree, a
-/// submodule), read with git itself. Unlike v2, the command has no timeout (v2 gives it 10 seconds).
+/// submodule), read with git itself. The command has 10 seconds, as in v2.
 fn github_repository_from_git(root: &str) -> String {
     match std::fs::metadata(gopath::join(&[root, ".git"])) {
         Ok(m) if !m.is_dir() => {}
         _ => return String::new(),
     }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let Ok(out) = jactionlint_workflow::git::git_read_command(root, ["config", "--get", "remote.origin.url"])
-        .and_then(|mut c| c.output())
+        .and_then(|mut cmd| jactionlint_workflow::git::output_until(&mut cmd, deadline))
     else {
         return String::new();
     };

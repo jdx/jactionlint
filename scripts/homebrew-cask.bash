@@ -1,13 +1,12 @@
 #!/bin/bash
-# Writes the Homebrew cask of a release (Casks/jactionlint.rb) from its checksums file, for the release of v3 (the
-# Rust port, .github/workflows/release-v3.yaml). The cask is the one that GoReleaser writes for v2 (.goreleaser.yaml),
-# since the archives have the same names: only the first line and the tag of the URLs differ.
+# Writes the Homebrew cask of a release (Casks/jactionlint.rb) from its checksums file (.github/workflows/release-v3.yaml
+# writes it, and release-plz.yaml commits it). The cask is the one that GoReleaser wrote for v2, since the archives
+# have the same names: only the first line differs.
 #
 # USAGE: bash homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS > Casks/jactionlint.rb
 #
 #   VERSION      the version of the release, such as 3.0.0
-#   TAG_PREFIX   what comes before the version in the tag: "v" (v3.0.0) or "jactionlint-v" (the pre-releases of the
-#                port, jactionlint-v3.0.0-alpha.1)
+#   TAG_PREFIX   what comes before the version in the tag: "v" (v3.0.0)
 #   CHECKSUMS    the checksums file of the release, jactionlint_VERSION_checksums.txt
 
 set -e -o pipefail

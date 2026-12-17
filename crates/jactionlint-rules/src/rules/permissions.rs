@@ -14,7 +14,7 @@ pub(crate) const LEVEL_READ: u8 = 1;
 pub(crate) const LEVEL_WRITE: u8 = 2;
 
 /// `allPermissionScopes`: the scopes of the GITHUB_TOKEN with the values each one takes, sorted by name.
-pub(crate) const ALL_PERMISSION_SCOPES: &[(&str, &[&str])] = &[
+pub const ALL_PERMISSION_SCOPES: &[(&str, &[&str])] = &[
     ("actions", &["read", "write", "none"]),
     ("artifact-metadata", &["read", "write", "none"]),
     ("attestations", &["read", "write", "none"]),

@@ -1,8 +1,8 @@
 // What the home page (theme/HomePage.vue) draws from the other pages at build time, so that it cannot go stale:
 //
-//   - the findings of the demo, parsed from the <!-- demo:output --> block of index.md. TestDocsDemoIsCurrent
-//     (docs_demo_test.go) checks that block against what jactionlint prints, and the page marks each finding in
-//     the workflow of the <!-- demo:input --> block;
+//   - the findings of the demo, parsed from the <!-- demo:output --> block of index.md. docs_demo_is_current
+//     (crates/jactionlint/tests/repo_guards.rs) checks that block against what jactionlint prints, and the page
+//     marks each finding in the workflow of the <!-- demo:input --> block;
 //   - the number of rules, read from the table of the generated rules.md.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -44,7 +44,7 @@ function parseRules(md: string): Map<string, RuleRow> {
   return rules;
 }
 
-/** The content of the code fence on the line after "<!-- marker -->", as demoBlock in docs_demo_test.go reads it. */
+/** The content of the code fence on the line after "<!-- marker -->", as demo_block in crates/jactionlint/tests/repo_guards.rs reads it. */
 function demoBlock(md: string, marker: string): string {
   const lines = md.split("\n");
   const at = lines.findIndex((l) => l.trim() === `<!-- ${marker} -->`);

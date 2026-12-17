@@ -206,6 +206,37 @@ mod tests {
         );
     }
 
+    /// `TestEveryRuleCanBeExplained`: every rule is explained, and the section of docs/checks.md of its anchor is in
+    /// the output.
+    #[test]
+    fn every_rule_can_be_explained() {
+        let mut errors = vec![];
+        for r in jactionlint_config::registry::rules() {
+            let out = match explain_rule(r.id) {
+                Ok(s) => s,
+                Err(e) => {
+                    errors.push(format!("{}: {}", r.id, e.message));
+                    continue;
+                }
+            };
+            if r.docs_anchor.is_empty() {
+                continue;
+            }
+            let sec = checks_section(CHECKS_DOC, r.docs_anchor);
+            if sec.is_empty() {
+                errors.push(format!("{}: docs/checks.md has no section <a id={:?}>", r.id, r.docs_anchor));
+                continue;
+            }
+            if sec.starts_with("<a id=\"") {
+                errors.push(format!("{}: the section starts with another anchor", r.id));
+            }
+            if !out.contains(sec.split('\n').next().unwrap()) {
+                errors.push(format!("{}: the section is not in the output", r.id));
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
     #[test]
     fn explain_known_rule() {
         let s = explain_rule("max-run-lines").unwrap();

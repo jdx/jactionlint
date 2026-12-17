@@ -1,0 +1,38 @@
+[package]
+name = "xtask"
+# Never published: the tools of this repository, which write and check its generated files. `cargo xtask` runs it
+# (the alias is in .cargo/config.toml).
+version = "0.0.0"
+publish = false
+description = "The tools of the jactionlint repository: the generators of the data tables and the docs, and their checks"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+jactionlint = { path = "../jactionlint" }
+jactionlint-config.workspace = true
+jactionlint-core.workspace = true
+jactionlint-data.workspace = true
+jactionlint-fix.workspace = true
+jactionlint-github.workspace = true
+jactionlint-rules.workspace = true
+# The configuration of the examples of docs/checks.md, which the playground lints with too
+jactionlint-wasm = { path = "../jactionlint-wasm" }
+jactionlint-workflow.workspace = true
+jactionlint-yaml.workspace = true
+miniz_oxide.workspace = true
+pulldown-cmark.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+
+[dev-dependencies]
+tiny_http.workspace = true

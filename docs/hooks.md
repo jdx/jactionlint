@@ -8,7 +8,7 @@ Run jactionlint from Git hooks with hk or pre-commit, and connect an editor or a
 
 ### Add the step
 
-Add the step to the `hk.pkl` of your repository, below the `amends` line that `hk init` writes, and list it in the hooks that run it. The step needs an hk release that has the command `hk util sarif-diff`: `hk util sarif-diff --help` shows whether yours has it. This is the shape of the `hk.pkl` of the [jactionlint repository](https://github.com/jdx/jactionlint/blob/main/hk.pkl), with the `jactionlint` executable in place of `go run`:
+Add the step to the `hk.pkl` of your repository, below the `amends` line that `hk init` writes, and list it in the hooks that run it. The step needs an hk release that has the command `hk util sarif-diff`: `hk util sarif-diff --help` shows whether yours has it. This is the shape of the `hk.pkl` of the [jactionlint repository](https://github.com/jdx/jactionlint/blob/main/hk.pkl), with the `jactionlint` executable in place of `cargo run --quiet --package jactionlint --`:
 
 ```pkl
 local linters = new Mapping<String, Step> {
@@ -126,9 +126,9 @@ The `pre-commit` and `fix` hooks still run `linters` only. hk runs the batches i
 
 ## pre-commit
 
-The [pre-commit](https://pre-commit.com) hooks published by the jactionlint repository are deprecated. All four hook IDs below still work; this does not deprecate jactionlint itself or require you to stop using pre-commit. Existing configs pinned to an older tag or commit keep using the hooks at that revision.
-
-For new setups, use the [hk integration](#hk), or keep pre-commit and replace the jactionlint repository entry in your `.pre-commit-config.yaml` with a [repository-local hook](https://pre-commit.com/#repository-local-hooks):
+<a id="existing-published-hooks"></a>
+<a id="choose-a-hook"></a>
+The jactionlint repository publishes no [pre-commit](https://pre-commit.com) hooks since v3: it has no `.pre-commit-hooks.yaml`, so an entry with `repo: https://github.com/jdx/jactionlint` fails once its `rev` names a v3 release. An entry pinned to a v2 `rev` keeps using the hooks of that revision. Use the [hk integration](#hk), or keep pre-commit with a [repository-local hook](https://pre-commit.com/#repository-local-hooks) that runs a jactionlint you install yourself:
 
 ```yaml
 repos:
@@ -142,66 +142,27 @@ repos:
         files: '^(\.github/workflows/|\.github/dependabot\.ya?ml$|(.*/)?action\.ya?ml$)'
 ```
 
-Install and pin a jactionlint release separately, for example with [mise](./install.md#mise), and ensure it is on `PATH` when Git runs the hook. Keep any existing `args` you use. The local hook does not install a binary, run Docker, or bundle shellcheck; install the [companion tools](./install.md#companion-programs) you need. Use `language: unsupported` with pre-commit 4.4 and later, or `language: system` with older versions. Run `pre-commit run jactionlint --all-files` to check the replacement.
+Install and pin a jactionlint release separately, for example with [mise](./install.md#mise), and ensure it is on `PATH` when Git runs the hook. The local hook does not install a binary, run Docker, or bundle shellcheck; install the [companion tools](./install.md#companion-programs) you need. Use `language: unsupported` with pre-commit 4.4 and later, or `language: system` with older versions. Run `pre-commit run jactionlint --all-files` to check it.
 
-If you switch to hk instead, remove just the jactionlint entry from your pre-commit config if you still use other pre-commit hooks. Only run `pre-commit uninstall` if you are retiring pre-commit entirely in that clone. [Configure hk](#hk) to run jactionlint in its place, and carry over what the published hook did:
+<a id="pass-options"></a>
+pre-commit puts `args` before the file names, so the hook accepts every option of `jactionlint`, such as `args: [--profile=correctness]`. With `args: [--fix]`, the hook applies the safe fixes. pre-commit reports the hook as failed with the message `files were modified by this hook`. Stage the changes and commit again. A finding that has no safe fix fails the hook until you fix it.
 
-- **Action files.** Add the `action.yml` and `action.yaml` entries of the [glob table](#choose-the-files) to the step, as two exact globs, `**/action.yml` and `**/action.yaml`, so that `action.yml` and `action.yaml` files stay linted without matching other names.
-- **Options.** Copy the `args` of the published hook that choose what is reported, such as `--profile=pedantic`, into the `check`, `check_diff` and `fix` commands, because hk does not read them from your pre-commit config. Keep `--fix` out of `check` and `check_diff`: only the `fix` command applies fixes.
-- **Filters.** Translate any `files` or `exclude` pattern that you set on the hook into the `glob` and `exclude` of the hk step, because the hk step does not read them from your pre-commit config.
-- **Stages.** The published hooks set no `stages`, so they ran for every hook type that you installed with `pre-commit install --hook-type`, such as `pre-push`. Add an hk hook for each such stage, with the same step, glob and options.
-- **Git version.** To keep other pre-commit hooks next to hk, you need Git 2.54 or later: on older Git, `hk install` from hk 2.5.0 or later refuses to replace a pre-commit hook script that hk did not write, `hk install --force` would disable those hooks, and earlier hk releases overwrite the script without asking. On older Git, use the repository-local hook above instead.
-
-### Existing published hooks
-
-To recognize a config that uses a published hook, look for the jactionlint repository URL:
-
-```yaml
-repos:
-  - repo: https://github.com/jdx/jactionlint
-    rev: v2.7.2  # x-release-please-version
-    hooks:
-      - id: jactionlint
-```
-
-pre-commit reads the hook definition and any source it builds from the pinned `rev`. Hook IDs and file filters can vary by revision; check `.pre-commit-hooks.yaml` at that revision.
-
-### Choose a hook
-
-The repository provides these hooks. They differ in where the jactionlint executable comes from:
-
-| Hook ID | What runs | What it needs |
-| --- | --- | --- |
-| `jactionlint` | jactionlint built from the source at `rev` with the Go toolchain, in an isolated `GOPATH` that pre-commit manages. | A `shellcheck` on your `PATH`, if you want shell scripts checked. |
-| `jactionlint-shellcheck` | The same, with a shellcheck built from Go ([go-shellcheck](https://github.com/wasilibs/go-shellcheck)) installed next to it. | Nothing else. The scripts are checked without a system shellcheck, and the results match CI. |
-| `jactionlint-docker` | The [Docker image](./install.md#docker-image) of the release that `rev` names. | Docker. The image has no Node.js, so the rule `github-script-syntax` is skipped. |
-| `jactionlint-system` | The `jactionlint` on your `PATH`. | An [installation](./install.md) of jactionlint. |
-
-Without a shellcheck, the `jactionlint` hook does not check the shell scripts and prints a note, as [Companion programs](./install.md#companion-programs) describes.
-
-### Pass options
-
-pre-commit puts `args` before the file names, so a hook accepts every option of `jactionlint`:
-
-```yaml
-    hooks:
-      - id: jactionlint
-        args: [--profile=correctness]
-```
-
-With `args: [--fix]`, the hook applies the safe fixes. pre-commit reports the hook as failed with the message `files were modified by this hook`. Stage the changes and commit again. A finding that has no safe fix fails the hook until you fix it.
-
-### Files that run the hooks
-
-Every hook has the same `files` pattern and the type `yaml`. This is the pattern of `main`, and the pattern of an older `rev` can be narrower. A commit runs the hook for these files:
-
-```
-^(\.github/workflows/|\.github/dependabot\.ya?ml$|(.*/)?action\.ya?ml$)
-```
+<a id="files-that-run-the-hooks"></a>
+The `files` pattern runs the hook for what jactionlint lints:
 
 - Any YAML file below `.github/workflows/`, in any depth. A run on a repository skips the files in subdirectories, because GitHub does not load them, but jactionlint checks every file that it gets as an argument, and pre-commit passes the files as arguments.
 - `.github/dependabot.yml` and `.github/dependabot.yaml`.
 - `action.yml` and `action.yaml` in any directory.
+
+### Move from pre-commit to hk
+
+To switch to hk instead, remove the jactionlint entry from your pre-commit config, and run `pre-commit uninstall` only if you are retiring pre-commit entirely in that clone. [Configure hk](#hk) to run jactionlint in its place, and carry over what the pre-commit hook did:
+
+- **Action files.** Add the `action.yml` and `action.yaml` entries of the [glob table](#choose-the-files) to the step, as two exact globs, `**/action.yml` and `**/action.yaml`, so that `action.yml` and `action.yaml` files stay linted without matching other names.
+- **Options.** Copy the `args` of the hook that choose what is reported, such as `--profile=pedantic`, into the `check`, `check_diff` and `fix` commands, because hk does not read them from your pre-commit config. Keep `--fix` out of `check` and `check_diff`: only the `fix` command applies fixes.
+- **Filters.** Translate any `files` or `exclude` pattern that you set on the hook into the `glob` and `exclude` of the hk step, because the hk step does not read them from your pre-commit config.
+- **Stages.** A hook without `stages` runs for every hook type that you installed with `pre-commit install --hook-type`, such as `pre-push`. Add an hk hook for each such stage, with the same step, glob and options.
+- **Git version.** To keep other pre-commit hooks next to hk, you need Git 2.54 or later: on older Git, `hk install` from hk 2.5.0 or later refuses to replace a pre-commit hook script that hk did not write, `hk install --force` would disable those hooks, and earlier hk releases overwrite the script without asking. On older Git, use the repository-local hook above instead.
 
 <a id="tools-integration"></a>
 <a id="tools-integ"></a>

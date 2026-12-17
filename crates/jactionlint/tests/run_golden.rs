@@ -1,6 +1,7 @@
-//! `TestGoldenTranscripts` of internal/runner/run_test.go: runs the workflows of internal/runner/testdata/run in the
-//! real sandbox and compares what is printed with the transcripts of v2. It runs the binary, because the sandbox
-//! starts it again as its helper, and is skipped where v2 skips it.
+//! `TestGoldenTranscripts` of v2: runs the workflows of tests/data/run in the real sandbox and compares what is
+//! printed with the transcripts next to them, which v2 wrote. It runs the binary, because the sandbox starts it again
+//! as its helper, and is skipped where v2 skipped it. `JACTIONLINT_UPDATE_GOLDEN=1` writes the transcripts again
+//! (review the diff: they were v2's output).
 #![cfg(unix)]
 // `jactionlint run`, through the binary, which needs both features
 #![cfg(all(feature = "run", feature = "http"))]
@@ -15,8 +16,8 @@ use common::run::cannot_run_steps;
 /// `normalize`: removes what differs between machines from a transcript.
 fn normalize(s: &str, repo: &str, home: &str, state: &str) -> String {
     let mut s = s.replace("\r\n", "\n").replace(state, "<STATE>");
-    if let Ok(r) = std::fs::canonicalize(repo) {
-        s = s.replace(&*r.to_string_lossy(), "<REPO>");
+    if std::path::Path::new(repo).exists() {
+        s = s.replace(&*common::canonical(std::path::Path::new(repo)).to_string_lossy(), "<REPO>");
     }
     s = s.replace(repo, "<REPO>").replace(home, "<HOME>");
     let s = regex::Regex::new(r"<STATE>/home/[^/]+/home").unwrap().replace_all(&s, "<FAKEHOME>").into_owned();
@@ -42,7 +43,7 @@ fn golden_transcripts() {
         eprintln!("skipped: {why}");
         return;
     }
-    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../internal/runner/testdata/run");
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/run");
     let mut files: Vec<_> = std::fs::read_dir(&testdata)
         .unwrap()
         .flatten()
@@ -90,6 +91,10 @@ fn golden_transcripts() {
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let got = normalize(&stdout, &dir, &home, &state) + &normalize(&stderr, &dir, &home, &state);
         let _ = std::fs::remove_dir_all(&base);
+        if std::env::var_os("JACTIONLINT_UPDATE_GOLDEN").is_some() && out.status.code() == Some(want_exit) {
+            std::fs::write(file.with_extension("golden"), &got).unwrap();
+            continue;
+        }
         let want = std::fs::read_to_string(file.with_extension("golden")).unwrap().replace("\r\n", "\n");
         if out.status.code() != Some(want_exit) {
             failed.push(format!("{name}: exit {:?}, want {want_exit}\n{got}", out.status.code()));

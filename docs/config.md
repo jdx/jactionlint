@@ -197,7 +197,7 @@ An entry needs at least one of `file`, `uses`, `job` and `step`. To turn a rule 
 
 - A name pattern like the patterns of [`forbidden-uses`](./checks.md#check-forbidden-uses): `actions/checkout` (the root action of the repository), `actions/*` (every action of the owner, including the ones in directories), `owner/repo/*` and `owner/repo/sub`. Names are case-insensitive. Without `@ref`, any ref matches, so the entry keeps working when a tool changes the tag or the SHA. A `@ref` must match the ref of the step, and it accepts `*` wildcards: `actions/checkout@v4` matches only that ref, and `actions/checkout@v*` matches every tag that starts with `v`. Refs are case-sensitive.
 - A glob with `*` for values that are not repository references: `docker://alpine*` and `./.github/actions/*`. A local path can be written `./path` or `$/path`, and the entry matches both spellings.
-- A regular expression between slashes, matched to the whole `uses:` value and not anchored unless you write `^` or `$`: `/^actions\/(checkout|cache)@/`. The syntax is [RE2](https://golang.org/s/re2syntax).
+- A regular expression between slashes, matched to the whole `uses:` value and not anchored unless you write `^` or `$`: `/^actions\/(checkout|cache)@/`. The syntax is the one of RE2, as the Rust [regex](https://docs.rs/regex/latest/regex/#syntax) crate implements it.
 
 ### Which job and step a finding belongs to
 

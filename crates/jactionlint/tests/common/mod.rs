@@ -57,7 +57,20 @@ impl Drop for TempDir {
 
 /// The root of the repository.
 pub fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+/// The real path of an existing file, as a user would write it. On Windows `canonicalize` returns a verbatim path
+/// (`\\?\C:\...`), in which `/` is not a separator and `..` is not resolved; the drive path it names is the same file.
+pub fn canonical(p: &Path) -> PathBuf {
+    let real = p.canonicalize().unwrap();
+    #[cfg(windows)]
+    if let Some(drive) =
+        real.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| s.as_bytes().get(1) == Some(&b':'))
+    {
+        return PathBuf::from(drive);
+    }
+    real
 }
 
 /// The testdata directory of the Go implementation.
@@ -154,7 +167,7 @@ pub fn ported_finding(e: &Error) -> bool {
 
 /// A regular expression of Go for the regex crate: a brace which does not make a repetition (`{.+}`) is a literal in
 /// Go and an error in the regex crate.
-fn go_regex(re: &str) -> String {
+pub fn go_regex(re: &str) -> String {
     let b = re.as_bytes();
     let mut out = String::with_capacity(re.len());
     let mut i = 0;
@@ -194,7 +207,7 @@ fn go_regex(re: &str) -> String {
     out
 }
 
-fn matches(want: &str, have: &str) -> bool {
+pub fn matches(want: &str, have: &str) -> bool {
     if want.len() > 1 && want.starts_with('/') && want.ends_with('/') {
         regex::Regex::new(&go_regex(&want[1..want.len() - 1])).unwrap().is_match(have)
     } else {
@@ -385,7 +398,7 @@ pub fn temp_dir(name: &str) -> PathBuf {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         match b.create(&d) {
-            Ok(()) => return d.canonicalize().unwrap(),
+            Ok(()) => return canonical(&d),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => panic!("{}: {e}", d.display()),
         }

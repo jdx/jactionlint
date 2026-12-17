@@ -8,7 +8,7 @@
 
 [![CI status](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml/badge.svg)](https://github.com/jdx/jactionlint/actions/workflows/ci.yaml)
 [![Latest release](https://img.shields.io/github/v/release/jdx/jactionlint?label=release&color=0f766e)](https://github.com/jdx/jactionlint/releases/latest)
-[![Go reference](https://pkg.go.dev/badge/github.com/jdx/jactionlint/v2.svg)](https://pkg.go.dev/github.com/jdx/jactionlint/v2)
+[![crates.io](https://img.shields.io/crates/v/jactionlint?color=0f766e)](https://crates.io/crates/jactionlint)
 
 [Documentation](https://jactionlint.jdx.dev) · [Playground](https://jactionlint.jdx.dev/playground) · [Rules](https://jactionlint.jdx.dev/rules) · [Changelog](https://github.com/jdx/jactionlint/blob/main/CHANGELOG.md)
 
@@ -44,7 +44,7 @@ Other ways to install it:
 - **Homebrew:** `brew tap jdx/jactionlint https://github.com/jdx/jactionlint`, then `brew install --cask jdx/jactionlint/jactionlint`.
 - **PyPI:** `uvx jactionlint` runs it without installing it, and `pipx install jactionlint` or `uv tool install jactionlint` installs it.
 - **Docker:** the image `ghcr.io/jdx/jactionlint` also holds shellcheck and pyflakes. [Run the image](https://jactionlint.jdx.dev/ci#run-the-image) shows the command.
-- **Go:** `go install github.com/jdx/jactionlint/v2/cmd/jactionlint@latest`.
+- **Cargo:** `cargo install jactionlint` builds it from [crates.io](https://crates.io/crates/jactionlint).
 - **Release archives:** download the archive for your platform from the [releases](https://github.com/jdx/jactionlint/releases) and [verify it](https://jactionlint.jdx.dev/install#verify-the-download).
 
 Packages named `actionlint`, as in Homebrew core, install the original project, not this fork. [Installation](https://jactionlint.jdx.dev/install) covers every method.
@@ -307,7 +307,7 @@ Silence a finding that you accept with a comment such as `# jactionlint ignore=u
 - [Run workflows locally](https://jactionlint.jdx.dev/run): the sandbox, actions, containers, the cache and the differences from GitHub.
 - [Update actions](https://jactionlint.jdx.dev/update): how a release is chosen, pinning and the policy options.
 - [Configuration](https://jactionlint.jdx.dev/config): `.github/jactionlint.yaml`, profiles and rule levels.
-- [Go API](https://jactionlint.jdx.dev/api): use jactionlint from a Go program.
+- [Migrate from v2 to v3](https://jactionlint.jdx.dev/v3-migration): v3 is a rewrite in Rust. What changes when you upgrade, and the `--format` templates in Tera.
 
 The site documents the `main` branch. `jactionlint --help` lists what your installed version supports.
 

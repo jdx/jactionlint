@@ -1,10 +1,13 @@
 # fix-corpus
 
+> [!NOTE]
+> **Not ported to Rust yet.** fix-corpus was a Go program of v2 and went with the Go code when v3 switched to Rust. No CI job or hk step ran it, so nothing broke; a port is planned. Until then, copy the checkouts, run `jactionlint --fix` twice in each, and check that the second run changes nothing and that no rule reports more findings than before. The order in which fixes claim the text is now `fix_rank` in [crates/jactionlint-fix/src/engine.rs](../../crates/jactionlint-fix/src/engine.rs). The rest of this page describes the tool of v2, which a v2 checkout still runs.
+
 fix-corpus checks that `jactionlint --fix` is safe on real workflows. It applies the fixes to a copy of each repository's `.github` directory and reports whether the result is still valid YAML, stable on a second run and free of new findings. The repositories themselves are never modified.
 
 ## When to run it
 
-Run it before you open a pull request that adds or changes a fixer, changes the order in which fixes claim the text (`fixPriority` in [fix.go](../../fix.go)), or changes a rule whose findings have a fix. Synthetic fixtures miss the layouts that real workflows have, and a fixer that breaks a file only on one of them shows up here.
+Run it before you open a pull request that adds or changes a fixer, changes the order in which fixes claim the text (`fixPriority` in `fix.go` of v2), or changes a rule whose findings have a fix. Synthetic fixtures miss the layouts that real workflows have, and a fixer that breaks a file only on one of them shows up here.
 
 No CI job and no hk step runs it, because the corpus is a set of repositories that this repository does not hold.
 

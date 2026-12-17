@@ -2,14 +2,17 @@
 
 check-checks keeps the example outputs and the playground links of [the checks page](../../docs/checks.md) in step with the linter. It lints every example input of the page, rewrites the `Output:` block and the `[Playground]` link below it, and fails when the file differs from the result. This page also specifies the format of a section of the checks page, which the tool parses.
 
+The tool is `check-checks` of `cargo xtask`, in [crates/xtask/src/check_checks.rs](../../crates/xtask/src/check_checks.rs). v2 had it in Go in this directory, which keeps its test data.
+
 ## When to run it
 
 Run it after every change to `docs/checks.md`, and after every change that alters what jactionlint prints for an example: the text of a finding, the behavior of a rule or the example configuration. You rarely start it by hand, because hk runs it in the `checks_doc` step of `hk.pkl`:
 
 | Where | Command |
 | --- | --- |
-| `hk check --all` (`mise run lint`), the `lint` job of [ci.yaml](../../.github/workflows/ci.yaml) and the pre-push hook | `go run ./scripts/check-checks -quiet ./docs/checks.md` |
-| `hk fix --all` (`mise run lint-fix`) | `go run ./scripts/check-checks -fix ./docs/checks.md` |
+| `hk check --all` (`mise run lint`), the `lint` job of [ci.yaml](../../.github/workflows/ci.yaml) and the pre-push hook | `cargo xtask check-checks -quiet ./docs/checks.md` |
+| `hk fix --all` (`mise run lint-fix`) | `cargo xtask check-checks -fix ./docs/checks.md` |
+| `cargo test -p xtask` (`cargo test --workspace`, the Rust job of CI) | the test `checks_page_is_current` |
 
 The step does not run in the pre-commit hook. A failure means one of these:
 
@@ -18,7 +21,7 @@ The step does not run in the pre-commit hook. A failure means one of these:
 
 ## Prerequisites
 
-- Go.
+- Rust (rustup).
 - Linux or macOS. The tool does not support Windows, and the tests that run it are skipped there.
 - `shellcheck` and `pyflakes` on `PATH`. Examples with a `run:` script print their findings. `mise install` installs both.
 - The repository root as the working directory. The tool lints in the project of the working directory and reads `testdata/online/github.json` from its root.
@@ -26,22 +29,22 @@ The step does not run in the pre-commit hook. A failure means one of these:
 ## Usage
 
 ```
-check-checks [-fix] [-quiet] FILE
+cargo xtask check-checks [-fix] [-quiet] FILE
 ```
 
-The tool takes exactly one file.
+The tool takes exactly one file. The flags of check-checks take one dash or two (`-fix`, `--fix`), as the flag package of Go read them in v2.
 
 | Command | What it does |
 | --- | --- |
-| `go run ./scripts/check-checks FILE` | Checks that FILE is up to date. It prints a diff and exits with status 1 when it is not. |
-| `go run ./scripts/check-checks -quiet FILE` | Checks FILE without the trace log, which prints one line per parser step to stderr. |
-| `go run ./scripts/check-checks -fix FILE` | Rewrites FILE in place when it is out of date. Combine with `-quiet` to silence the trace log. |
+| `cargo xtask check-checks FILE` | Checks that FILE is up to date. It prints a diff and exits with status 1 when it is not. |
+| `cargo xtask check-checks -quiet FILE` | Checks FILE without the trace log, which prints one line per parser step to stderr. |
+| `cargo xtask check-checks -fix FILE` | Rewrites FILE in place when it is out of date. Combine with `-quiet` to silence the trace log. |
 
 The exit status is 0 when the file is up to date or was fixed, and 1 for an outdated file, a format error, an unreadable file or wrong arguments. `-h` prints the usage and exits with status 0.
 
 ```sh
-go run ./scripts/check-checks -quiet ./docs/checks.md
-go run ./scripts/check-checks -fix ./docs/checks.md
+cargo xtask check-checks -quiet ./docs/checks.md
+cargo xtask check-checks -fix ./docs/checks.md
 ```
 
 ## The format of a section
@@ -178,7 +181,7 @@ Two comments switch the generation off for one example. Write them as plain line
 
 Without a link line or a skip comment after the output, the section fails with `unexpected state "after output"`.
 
-Skip the link whenever the example runs with a configuration, a marker or files. Never skip the output of the checks page: a skipped output is not verified, goes stale when a message changes, and `TestChecksPageSkipsNoOutput` fails when the page has one. The tool still supports the comment for other documents and for its own tests.
+Skip the link whenever the example runs with a configuration, a marker or files. Never skip the output of the checks page: a skipped output is not verified, goes stale when a message changes, and `checks_page_skips_no_output` fails when the page has one. The tool still supports the comment for other documents and for its own tests.
 
 | The example shows | What to write |
 | --- | --- |
@@ -192,26 +195,28 @@ Skip the link whenever the example runs with a configuration, a marker or files.
 ## How it works
 
 1. The tool parses the page with a small state machine: anchor, heading, example input, output header, output block and link.
-2. For every example input it lints the text with the `jactionlint` package of the working tree, not an installed binary, under the configuration of `internal/exampleconfig` (with the `Example config:` block merged over it) and with these settings:
+2. For every example input it lints the text with the `jactionlint` crate of the working tree, not an installed binary, under [the example configuration](#the-example-configuration) (with the `Example config:` block merged over it) and with these settings:
    - The example runs in a new temporary directory that is a repository: it has `.git`, `.github/workflows` and the `Example file:` blocks, and the tool changes into it. With `# branches:` the directory is a real clone, and `.git` is its git directory. A file of the jactionlint repository is never seen, so a message about a missing file is the same on every machine.
    - The file has the name of its kind (see above), or the path of `# file:`, so findings read `test.yaml:5:14`.
    - The markers `# select:` and `# profile:` set the options `--select` and `--profile`.
    - Color is off.
    - `shellcheck` and `pyflakes` run from `PATH`.
-   - The date is a fixed day (`exampleDay` in `main.go`), so an output does not change when a date-dependent check passes, such as the retirement of a runner label.
+   - The date is a fixed day (`example_day` in `check_checks.rs`, 2026-10-13), so an output does not change when a date-dependent check passes, such as the retirement of a runner label.
    - The root of the temporary repository in a message is replaced by `/path/to/repo`, so an output does not depend on your file system.
-3. It writes the findings into the output block and the permalink into the link line.
+3. It writes the findings into the output block and the permalink into the link line. A link that already opens the example input is kept as it is (see [Playground links](#playground-links)).
 4. It compares the result with the original. `check-checks -fix` writes the file. Without that flag the tool prints a diff and exits with status 1.
 
 ### The example configuration
 
-The configuration of [internal/exampleconfig](../../internal/exampleconfig/exampleconfig.go) is the default profile with the rules `artipacked`, `concurrency-limits`, `dangerous-triggers`, `excessive-permissions`, `missing-permissions`, `missing-timeout`, `obfuscation`, `unpinned-images` and `unpinned-uses` turned off, and with the option `pedantic` of `unpinnable-action` on. An example is a minimal workflow, so it lacks the timeouts, permissions, pinned actions and concurrency group that these rules ask for, and their findings would hide the check the section explains.
+The configuration of [exampleconfig.yaml](../../crates/jactionlint-wasm/src/exampleconfig.yaml), in the crate of the playground, is the default profile with the rules `artipacked`, `concurrency-limits`, `dangerous-triggers`, `excessive-permissions`, `missing-permissions`, `missing-timeout`, `obfuscation`, `unpinned-images` and `unpinned-uses` turned off, and with the option `pedantic` of `unpinnable-action` on. An example is a minimal workflow, so it lacks the timeouts, permissions, pinned actions and concurrency group that these rules ask for, and their findings would hide the check the section explains.
 
-Every other rule of the default and `correctness` profiles is on. An example for one rule must not trigger another one: give a job `runs-on`, pin `uses:` and so on. When a new rule fires on most examples, turn it off in `internal/exampleconfig`. That changes the CLI and the playground together, because the playground lints with the same configuration.
+Every other rule of the default and `correctness` profiles is on. An example for one rule must not trigger another one: give a job `runs-on`, pin `uses:` and so on. When a new rule fires on most examples, turn it off in `exampleconfig.yaml`. That changes the CLI and the playground together, because the playground lints with the same configuration.
 
 ### Playground links
 
 A link is `https://jactionlint.jdx.dev/#` followed by the example input compressed with zlib and encoded in base64. The tool removes every line whose first non-blank character is `#` before it compresses: comments such as `# ERROR: ...` and the `# requires --online` marker. The playground therefore reports other line numbers than the `Output:` block when the example has comments.
+
+The tool keeps a link whose decoded content is the example input without those lines, and writes a link again only when the input changed. v2 compressed with Go's compress/zlib, and the tool compresses with miniz_oxide, whose bytes differ, so keeping the links that are current leaves the page alone. Any zlib stream opens in the playground.
 
 The link goes to the site root on purpose. A script of the home page moves a hash that looks like a permalink to [the playground](https://jactionlint.jdx.dev/playground), and `docs/tests/wasm.test.ts` decodes every link of the page, lints it with the real wasm build as of `exampleDay` and compares the messages with the `Output:` block above it. Run that test with `mise run docs:test`. The playground cannot enable a rule that the example configuration turns off, so a section that shows such a rule skips the link.
 
@@ -220,21 +225,21 @@ The link goes to the site root on purpose. A script of the home page moves a has
 - Write the markers of the section as plain lines. A skip comment inside a code fence is text of the fence, not a marker.
 - The fences are exact: ```` ```yaml ```` around an input and an `Example config:`, and three backticks around an output. Any other info string, such as ```` ```text ````, is not recognized there. An `Example file:` fence may name any language.
 - `Example config:` and `Example file:` go between the input and `Output:`, and a section must not repeat the config in another block: the copy is not checked and goes stale.
-- A skipped playground link is not a reason to skip the output. Only `<!-- Skip update output -->` stops the check, and `TestChecksPageSkipsNoOutput` rejects it on the checks page.
+- A skipped playground link is not a reason to skip the output. Only `<!-- Skip update output -->` stops the check, and `checks_page_skips_no_output` rejects it on the checks page.
 - Do not edit a generated block or a `[Playground]` link by hand. The next run overwrites them.
-- The index at the top of the page is written by hand. The tool leaves everything above the first anchor alone, and `TestChecksIndexListsEverySection` keeps the index complete.
+- The index at the top of the page is written by hand. The tool leaves everything above the first anchor alone, and `checks_index_lists_every_section` keeps the index complete.
 - A change to the message of any rule changes the output of every example that shows it. Review the diff before you commit it.
 - An example input always makes jactionlint report something. To show code that jactionlint accepts, put it in a fence that no `Example input:` line precedes. The tool ignores such a fence.
 
 ## Tests
 
-`go test ./scripts/check-checks` runs the tool over the fixtures in `scripts/check-checks/testdata`: each `ok/*.in` must become the matching `ok/*.out`, and each `err/*.md` must fail. Other tests read the checks page itself:
+`cargo test -p xtask check_checks` runs the tool over the fixtures in `scripts/check-checks/testdata`: each `ok/*.in` must become the matching `ok/*.out` (comparing the content of a new link, not its bytes), each `ok/*.out` must be current, and each `err/*.md` must fail. `checks_page_is_current` checks the checks page. Other tests read the checks page itself:
 
-- `TestEveryRuleCanBeExplained` and `TestRuleRegistryIsWellFormed` require an anchor for the `DocsAnchor` of every rule.
-- `TestActionScopeIsDocumented` requires the section `check-composite-actions` to name every rule ID in backticks.
-- `TestChecksIndexListsEverySection` requires the index above the first anchor of the page to link every section and every subsection that has an anchor of its own. Add the link there when you add a section.
-- `TestChecksPageSkipsNoOutput` (in this directory) fails when the checks page has an `<!-- Skip update output -->` line.
-- `TestActionsLockDocsExample` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
+- `every_rule_can_be_explained` (`crates/jactionlint/src/cli/explain.rs`) and `rule_registry_is_well_formed` (`crates/jactionlint/tests/repo_guards.rs`) require an anchor for the `docs_anchor` of every rule.
+- `action_scope_is_documented` (`repo_guards.rs`) requires the section `check-composite-actions` to name every rule ID in backticks.
+- `checks_index_lists_every_section` (`repo_guards.rs`) requires the index above the first anchor of the page to link every section and every subsection that has an anchor of its own. Add the link there when you add a section.
+- `checks_page_skips_no_output` (in `check_checks/tests.rs`) fails when the checks page has an `<!-- Skip update output -->` line.
+- `docs_example` of `crates/jactionlint/tests/actions_lock.rs` lints the repository of the lock file section, whose example is a whole repository and not an `Example input:`.
 
 ## Next steps
 

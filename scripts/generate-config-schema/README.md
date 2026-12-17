@@ -1,12 +1,12 @@
 # generate-config-schema
 
-generate-config-schema writes the three JSON Schemas of jactionlint into [schema/](../../schema): one for the config file, one for the output of `--format json` and one for the document of `--export-facts`. Run it after you add or change a rule, a rule option or a config key, and commit the result.
+generate-config-schema writes the three JSON Schemas of jactionlint into [schema/](../../schema): one for the config file, one for the output of `--format json` and one for the document of `--export-facts`. It is the tool `schema` of `cargo xtask`, in [crates/xtask/src/schema.rs](../../crates/xtask/src/schema.rs); v2 had it in Go in this directory. Run it after you add or change a rule, a rule option or a config key, and commit the result.
 
 | File | Describes | Built from |
 | --- | --- | --- |
-| `jactionlint-config.json` | The config file `.github/jactionlint.yaml`. | The rule IDs and the options of each rule come from the rule registry of the `jactionlint` package. The other keys are written in [config_schema.go](../../config_schema.go). |
-| `jactionlint-output.json` | The findings of `--format json` and `--format jsonl`. | `OutputSchema` in [config_schema.go](../../config_schema.go). |
-| `jactionlint-facts.json` | The document of `--export-facts`. | `FactsSchema` of the `jactionlint` package. |
+| `jactionlint-config.json` | The config file `.github/jactionlint.yaml`. | The rule IDs and the options of each rule come from the rule registry ([rule_table.rs](../../crates/jactionlint-config/src/rule_table.rs)). The other keys are written in [schema.rs](../../crates/jactionlint-config/src/schema.rs). |
+| `jactionlint-output.json` | The findings of `--format json` and `--format jsonl`. | `output_schema` in [schema.rs](../../crates/jactionlint-config/src/schema.rs). |
+| `jactionlint-facts.json` | The document of `--export-facts`. | [facts_schema.json](../../crates/jactionlint-data/src/facts_schema.json) of `jactionlint-data`, the source of the schema, which the types of the facts are checked against. |
 
 `jactionlint --print-config-schema`, `jactionlint --print-output-schema` and `jactionlint --print-facts-schema` print the same three documents.
 
@@ -22,38 +22,38 @@ Run it whenever the registry or the config keys change, because the rule IDs and
 An outdated file fails in each of these places:
 
 - The hk step `config_schema` of `hk.pkl`. `hk check --all` (`mise run lint`, the `lint` job of CI and the pre-push hook) runs the check, and `hk fix --all` (`mise run lint-fix`) runs the generator.
-- The test `TestSchemasAreUpToDate` in [config_schema_test.go](../../config_schema_test.go), which `go test .` runs.
+- The tests `schemas_are_up_to_date` of `cargo xtask` and `config_schema_matches_v2` and `output_schema_matches_v2` of `jactionlint-config`, which `cargo test --workspace` runs.
 - The task `mise run schema:check`.
 
 ## Prerequisites
 
-Go. The tool uses no network and no other program.
+Rust (rustup). The tool uses no network and no other program.
 
 ## Usage
 
 Run the tool from the repository root, because the default output directory `schema` is relative to the working directory.
 
 ```
-generate-config-schema [-check] [dstdir]
+cargo xtask schema [--check] [dstdir]
 ```
 
 | Argument | Meaning | Default |
 | --- | --- | --- |
-| `-check` | Compares the files with what the registry produces, writes nothing and exits with status 1 for an outdated file. It names the file and the command that fixes it. | off |
+| `--check` | Compares the files with what the registry produces, writes nothing and exits with status 1 for an outdated file. It names the file and the command that fixes it. | off |
 | `dstdir` | The directory that holds the three files. | `schema` |
 
-The flag has one dash only: `--check` is a usage error. A Windows checkout with CRLF line endings is compared as if it had LF.
+`-check` works too. A Windows checkout with CRLF line endings is compared as if it had LF.
 
 ```sh
-go run ./scripts/generate-config-schema
-go run ./scripts/generate-config-schema -check
+cargo xtask schema
+cargo xtask schema --check
 ```
 
 ## How it works
 
-The tool calls `ConfigSchema`, `OutputSchema` and `FactsSchema` of the `jactionlint` package in the working tree and writes the three documents as indented JSON in the JSON Schema draft-07 format. The config schema has an entry for every rule ID with the options of that rule, so editors complete and check them.
+The tool calls `config_schema` and `output_schema` of `jactionlint-config` and takes `FACTS_SCHEMA` of `jactionlint-data`, from the working tree, and writes the three documents as indented JSON in the JSON Schema draft-07 format. The config schema has an entry for every rule ID with the options of that rule, so editors complete and check them.
 
-The published location of the config schema is the constant `ConfigSchemaURL`, the raw URL of the file on the `main` branch. `jactionlint --init-config` writes a `# yaml-language-server: $schema=` comment with that URL at the top of the config file, so editors that read the comment use the schema without any registration. A schema change reaches those editors when it reaches `main`.
+The published location of the config schema is the constant `CONFIG_SCHEMA_URL`, the raw URL of the file on the `main` branch. `jactionlint --init-config` writes a `# yaml-language-server: $schema=` comment with that URL at the top of the config file, so editors that read the comment use the schema without any registration. A schema change reaches those editors when it reaches `main`.
 
 ## Publishing to SchemaStore
 
@@ -65,15 +65,17 @@ This repository does not register the schema in SchemaStore. An entry there give
 
 ## Pitfalls
 
-- Edit the text of the schemas in Go, not in the JSON. The description of a rule comes from its `RuleInfo` (summary, group, profile, default level and documentation URL), the description of a rule option from its `RuleOption`, and the descriptions of the other keys are strings in `config_schema.go`.
+- Edit the text of the schemas in Rust, not in schema/. The description of a rule comes from its `RuleInfo` (summary, group, profile, default level and documentation URL), the description of a rule option from its `RuleOption`, and the descriptions of the other keys are strings in `schema.rs`. The facts schema is edited in `facts_schema.json` itself.
 - A schema change reaches editors when it reaches `main`, because the published URL is the raw file of that branch. Review the diff of `schema/` like code.
 
 ## Tests
 
-The generator has no tests of its own. `TestSchemasAreUpToDate` compares the files in `schema/` with the generated documents, and the other tests in `config_schema_test.go` check the content of the schemas, for example that they know every rule, option and key of the parser:
+`schemas_are_up_to_date` compares the files in `schema/` with the generated documents, and the tests of `schema.rs` in `jactionlint-config` check the content of the schemas, for example that they know every rule, option and key of the parser. The tests of `facts_tests.rs` check that the facts schema names every field of the types:
 
 ```sh
-go test -run 'TestSchemasAreUpToDate|TestConfigSchema' .
+cargo test -p xtask schema
+cargo test -p jactionlint-config schema
+cargo test -p jactionlint-data facts
 ```
 
 ## Next steps

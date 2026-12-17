@@ -1,37 +1,42 @@
 # The Rust port (v3)
 
 jactionlint v3 is a rewrite of the Go implementation in Rust, so that the project uses the same language, crates and
-tooling as the maintainer's other projects (mise, hk, pitchfork, fnox). This document is the plan of the port and
-tracks where it stands. It is for contributors; users keep using the Go releases of v2 until v3 ships.
+tooling as the maintainer's other projects (mise, hk, pitchfork, fnox). This document was the plan of the port and is
+now its record. It is for contributors; users read [Migrating to v3](./v3-migration.md).
+
+**Status: done.** Every part of v2 is ported and matches it: the linter, every rule, the fixes, `update`, the online
+checks and `jactionlint run`. Every gaps list is empty. `rust/s13-switch` made v3 the release (see [The switch to
+Rust](#the-switch-to-rust)) and deleted the Go code. The Go files that this document names are those of v2; read them
+at the tag `v2.7.2`, the last release from Go. The Go tests that wrote data or dumps for the Rust tests
+(`TestRust*`, with their `JACTIONLINT_UPDATE_RUST_*` variables) went with the Go code: the files they wrote are now
+edited with the Rust code. What was not ported is in [What v3 drops](#what-v3-drops).
 
 ## How the port works
 
-- **Next to the Go code, on main.** The Cargo workspace is at the root of the repository (`Cargo.toml`, `crates/`),
-  beside the Go package. Go stays the shipped implementation: releases, the action, Docker, Homebrew and the
-  playground all build from Go until the port reaches parity. A long-lived v3 branch was not chosen, because
-  several pull requests a week change the Go rules, and a branch would conflict with every one of them.
-- **The Go golden files are the specification.** `crates/jactionlint/tests/golden.rs` lints every workflow fixture of
-  `testdata/examples` and `testdata/err` with the linter, as `TestLinterLintError` does, and compares the findings
-  with the `.out` files. `tests/projects.rs` does the same for `testdata/projects` (and the repository tests of
-  `testdata/find_project` and `testdata/config`), and `tests/format_golden.rs` for `testdata/format`. A golden line
-  names the kind of its finding, which is the name of the rule implementation, so the harnesses compare the lines
-  whose kind is ported (`jactionlint_rules::ported_kinds()`, the parsers, and the linter's own `ignore` and
-  `unused-baseline-entry`), on both sides; an `unused-ignore` line about a rule which is not ported is left out
-  too. A rule family counts as ported when every golden line of its kind matches exactly, in every fixture.
-- **The gaps lists are the progress bar.** `crates/jactionlint/tests/golden_gaps.txt` (and `projects_gaps.txt`,
-  `format_golden_gaps.txt`) list the fixtures whose compared findings still differ. A test fails when a fixture
-  outside its list differs (a regression) and when a listed fixture matches (the list is stale). After porting
-  something, run `UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint` and commit the shorter lists. Porting a rule
-  family adds its kind to the comparison, so its golden lines are checked in every fixture from then on.
-- **New behavior still lands in Go first.** A change to a Go rule updates its golden files. If the rule is ported,
-  the Rust test fails until the port follows, so the two implementations cannot drift apart unnoticed.
+- **Next to the Go code, on main.** The Cargo workspace was built at the root of the repository (`Cargo.toml`,
+  `crates/`), beside the Go package, while Go stayed the shipped implementation. A long-lived v3 branch was not
+  chosen, because several pull requests a week changed the Go rules, and a branch would have conflicted with every
+  one of them.
+- **The Go golden files were the specification, and are now the tests.** `crates/jactionlint/tests/golden.rs` lints
+  every workflow fixture of `testdata/examples` and `testdata/err` with the linter, as `TestLinterLintError` did, and
+  compares the findings with the `.out` files. `tests/projects.rs` does the same for `testdata/projects` (and the
+  repository tests of `testdata/find_project` and `testdata/config`), and `tests/format_golden.rs` for
+  `testdata/format`. The `.out` files were written by v2; since the switch they specify the Rust code, and a change of
+  behavior updates them with `JACTIONLINT_UPDATE_GOLDEN=1`.
+- **The gaps lists were the progress bar.** `crates/jactionlint/tests/golden_gaps.txt` (and `projects_gaps.txt`,
+  `format_golden_gaps.txt`) list the fixtures whose findings differ from the `.out` files. They are empty, and a test
+  fails when a fixture differs. They stay, so that a fixture that cannot match yet can be listed with a reason
+  (`UPDATE_GOLDEN_GAPS=1 cargo test -p jactionlint` rewrites them).
+- **New behavior landed in Go first while v2 was released.** A change to a Go rule updated its golden files, and the
+  Rust test failed until the port followed, so the two implementations could not drift apart unnoticed. Since the
+  switch, changes are written in Rust only.
 - **Output stays the same.** The messages, positions, rule IDs, configuration file and command line options of v3
-  are the ones of v2, byte for byte, because the golden files say so. Intentional changes for v3 are listed in
-  [v3.md](../v3.md) and made after the port reaches parity, not during it.
+  are the ones of v2, byte for byte, but for the differences below. Intentional changes for v3 are listed in
+  [v3.md](../v3.md) and are made after the port, not during it.
 
 ## Where the port differs from v2 on purpose
 
-Only on input where v2 crashes, runs out of memory or takes minutes. Each limit is far above real workflows:
+v3 differs from v2 in three kinds of places: input where v2 crashes, runs out of memory or takes minutes (each limit is far above real workflows); bugs that v2 shares, mostly security issues in `jactionlint run` and findings that missed `parallel:` groups, fixed in v3 only; and changes that v3 makes as a major version, such as Tera templates:
 
 - **Expression nesting.** An expression nested deeper than 128 levels (parentheses, `!`, arguments, indexes, chains
   of operators or of `.a` and `[0]`) is an `expression-syntax` error. Go's stacks grow, Rust's do not, and GitHub
@@ -93,10 +98,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
   editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
   and the new entries of "rules" would differ, as in v2 nothing else changes.
-- **The rules which are not ported did not run.** An ignore comment, an entry of "ignores" or a baseline entry for
-  a rule which the port does not have is never reported as unused, as for a rule whose external command is
-  missing in v2. `--baseline-write` keeps the baseline entries of these rules for the files which still exist,
-  since the run cannot tell whether they still match.
+- **The rules which were not ported did not run** (during the port only). An ignore comment, an entry of "ignores"
+  or a baseline entry for a rule which the port did not have yet was never reported as unused, as for a rule whose
+  external command is missing in v2, and `--baseline-write` kept the baseline entries of such rules.
 - **Fixes** (step 11, see [Fixes and `update`](#fixes-and-update)): where v2 picks among equal choices in the
   random order of a Go map, the port takes the first in the order of the file: the variable of the step's `env:`
   which template-injection reuses when several are set from the same expression, the job which a missing-permissions
@@ -219,7 +223,6 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
     names the key of a finding or the key whose value it is in. v2 quotes the whole key in each message: 10,000
     zero width spaces in a 30 KB key (60 KB of YAML) made about 1 GB of messages.
 - **The external tools** (step 9):
-  - `--changed-since` runs git without the 60 second timeout of v2, as `git_read_command` does.
   - When shellcheck prints something which is not its JSON, the error quotes the parser's message, which is serde's
     (`expected value at line 1 column 1`) where v2 has the text of `encoding/json`
     (`invalid character 'x' looking for beginning of value`); the rest of the message and its `stdout=` are v2's.
@@ -599,8 +602,17 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 ## What v3 drops
 
 - **The Go library.** `github.com/jdx/jactionlint/v2` has no v3 successor. This replaces the "Go library" section
-  of [v3.md](../v3.md): there is no package split to do, because the Go code goes away. A Rust library API, if
+  of [v3.md](../v3.md): there is no package split to do, because the Go code is gone. A Rust library API, if
   any, is a later decision; until then everything in the crates is internal and may change.
+- **Developer tools that nothing runs automatically**, deleted with the Go code and not ported yet:
+
+  | v2 | Why it is not ported yet | Until it is |
+  | --- | --- | --- |
+  | `scripts/zizmor-diff` (`mise run zizmor-diff`) | A harness that compares jactionlint with zizmor on a corpus of local clones; the figures of [the measurements](./zizmor-measurements.md) come from it, and no CI job runs it | Its inputs (`mapping.json`, `corpus.txt`, `pedantic.yaml`) stay; run the harness from a v2 checkout with a v3 binary as `--jactionlint` |
+  | `scripts/fix-corpus` | Applies the fixes to a corpus of real workflows and checks that the result is valid and stable; run by hand only | `tests/fix_golden.rs` and the fix tests of every rule; run it from a v2 checkout |
+  | `fuzz/` and its corpus | Go native fuzzing of the parsers; to be redone with cargo-fuzz, whose corpus format differs | The differential tests of the parsers (`syntax_differential.rs`, `runscript_differential.rs`) and the 115,000 broken YAML files they were checked on |
+  | `mise run cov`, `mise run bench`, `TestScalingBudget` | Go coverage, Go benchmarks and a timing budget of the Go linter | `cargo llvm-cov` and criterion when they are needed |
+  | `internal/toolcmd` | Only `fix-corpus` and `zizmor-diff` used it | Goes with them |
 
 ## Where things go
 
@@ -620,13 +632,13 @@ workflow "..." must be a list of "owner/repo@ref"`); the port reads the list. `g
 | net/http, golang.org/x/net | reqwest with rustls, as in mise | |
 | golang.org/x/sync | `std::thread::scope` (lint in parallel, one thread per CPU), tokio only where the online checks need it | done for the linter |
 | text/template (`--format '{{ }}'`) | tera 2, as in mise, hk, tak, fnox and pitchfork | decided, see below |
-| GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | done for the pre-releases: release-v3.yaml, see [The release of v3](#the-release-of-v3) |
+| GoReleaser, release-please `go` | a release workflow like the one of mr-boxington, called by release-plz | done: release-v3.yaml, see [The release of v3](#the-release-of-v3) |
+| `go generate` and the generators in `scripts/` | `crates/xtask` (`cargo xtask`, `publish = false`) | done, see [Generated data](#generated-data) |
 
 ## Crates
 
 The port is a Cargo workspace with one crate per step of the port, so that a change to a rule does not rebuild the
-parsers, and so that the dependency order of the port is the dependency order of the code. Unported crates are stubs
-that name the Go files they will hold.
+parsers, and so that the dependency order of the port is the dependency order of the code.
 
 | Crate | Holds | Step |
 | --- | --- | --- |
@@ -644,6 +656,7 @@ that name the Go files they will hold.
 | `jactionlint-github` | online checks and their clients | 12 |
 | `jactionlint-runner` | `jactionlint run` | 13 |
 | `jactionlint-wasm` | the playground in WebAssembly (`publish = false`) | 14 |
+| `xtask` | the tools of the repository: the generators of the data tables, the rules page, the schemas and `check-checks` (`publish = false`; `cargo xtask help` lists them) | 6, the switch |
 
 Builds go through [mbx](https://github.com/jdx/mr-boxington), the `cargo` wrapper that mise.toml configures, as in
 the other Rust projects of the maintainer. Rust itself comes from rustup.
@@ -655,34 +668,22 @@ uses trusted publishing only: `.github/workflows/release-plz.yaml` exchanges the
 short-lived crates.io token, and each crate has a Trusted Publisher on crates.io naming this repository and that
 file. No registry token is stored anywhere.
 
-Versions come in two tiers (see release-plz.toml). `jactionlint` continues the version of the Go releases and stays a
-pre-release (3.0.0-alpha.N) until the port reaches parity. The other crates are internals with no stability promise
+Versions come in two tiers (see release-plz.toml). `jactionlint` continues the version of the Go releases: v3 starts
+at 3.0.0, after the 3.0.0-alpha.N pre-releases of the port. The other crates are internals with no stability promise
 and share one 0.x version.
 
 Releases work as in mr-boxington. On every push to main, release-plz opens or updates a release pull request that
-bumps the versions and writes `crates/*/CHANGELOG.md`. Merging it publishes the new versions, tags every crate
-(`jactionlint-v3.0.0-alpha.1`, `jactionlint-core-v0.0.2`, ...) and drafts a GitHub pre-release of `jactionlint` only.
-communique rewrites the notes of the draft from the commits of the port (the `rust` package in communique.toml:
-`crates/`, `Cargo.toml`, `Cargo.lock`, compared with the previous `jactionlint-v*` tag), then the workflow publishes
-it. A communique failure keeps the release-plz notes and does not stop the release.
+bumps the versions and writes `crates/*/CHANGELOG.md`; auto-merge-release.yaml merges it. Merging it publishes the
+new versions, tags `jactionlint` as `vX.Y.Z` and the internal crates as `<crate>-vX.Y.Z`, and drafts the GitHub
+release of `jactionlint`, which becomes "Latest". communique rewrites the notes of the draft from the commits since the
+previous `v*` tag, a sponsor section is appended, and release-v3.yaml attaches the binaries, the packslip, the
+wheels and the cask before the workflow publishes it. A communique failure keeps the release-plz notes and does not
+stop the release. [The release of v3](#the-release-of-v3) lists what is built.
 
-v2 is still released from Go by release-please, which owns the `v*` tags, the "Latest" release and CHANGELOG.md. The
-two do not meet:
-
-- the Rust tags start with the crate name, so release.yaml, which builds the Go release on `v*.*.*`, ignores them
-- the Rust release is a pre-release and is never marked "Latest"
-- release-please-config.json excludes `crates/` from v2: a commit that changes only files in it does not count for a
-  v2 release or its changelog. The auto-merge of releases only merges the release-please branch.
-
-`exclude-paths` of release-please only matches directories (a changed file must start with the path and a `/`), so
-the root files of the workspace (`Cargo.toml`, `Cargo.lock`, release-plz.toml, rustfmt.toml) cannot be excluded. A
-`feat` or `fix` commit of the port which also changes one of them, such as one adding a dependency, counts for v2 too
-and is listed in its changelog. To keep it out, add the dependency in a commit of its own with a type that v2 does not
-release (`build(rust):` or `chore(rust):`), or give the merged pull request such a type for release-please with a
-`BEGIN_COMMIT_OVERRIDE` block in its description. Moving the workspace out of the root (`crates/Cargo.toml`) would
-exclude it all, at the cost of running `cargo` from `crates/`.
-
-When v3 replaces v2, `jactionlint` takes the `v{{ version }}` tags and "Latest", and release-please is retired.
+Until the switch, v2 was released from Go by release-please, which owned the `v*` tags, "Latest" and CHANGELOG.md,
+while the port released `jactionlint-v3.0.0-alpha.N` pre-releases. release-please excluded `crates/` from v2, and a
+commit of the port that also changed a root file of the workspace counted for v2 too. Both are gone with
+release-please: the root CHANGELOG.md keeps the history of v1 and v2, and release-plz writes the changelog of v3.
 
 A new crate cannot be created through trusted publishing: publish its first version by hand with a token that has
 the `publish-new` scope, then add its Trusted Publisher (crate settings on crates.io, or `POST
@@ -698,7 +699,7 @@ Two things bit the first publish:
   version in `target/`, and the next run fails to compile against it. Run `cargo clean -p <crate>` for the internal
   crates, and remove `target/package`, before publishing again.
 
-Secrets of the repository used by release-plz.yaml, both shared with the v2 release:
+Secrets of the repository used by release-plz.yaml:
 
 - `RELEASE_PLZ_TOKEN`: a token with `contents: write` and `pull-requests: write`. Release pull requests made with the
   token of the run would not run CI, and communique cannot find a draft release by its tag with that token.
@@ -708,7 +709,7 @@ No crates.io token is stored: the token comes from OIDC.
 
 ## Order of work
 
-The Go code is about 139,000 lines without tests. The port follows the dependency order, from the leaves up:
+The Go code was about 139,000 lines without tests. The port followed the dependency order, from the leaves up:
 
 | Step | Go files | Go lines | Status |
 | --- | --- | ---: | --- |
@@ -717,7 +718,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format, printed from the port's own linting but for the SARIF template, which waits for every rule |
 | 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
-| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) with step 11, and the generators for the switch |
+| 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | done (`jactionlint-data`, with the types and the schema of the facts; `fix_permissions_table.go` came with step 11). The generators are ported to `crates/xtask` and write the same bytes as the Go ones, see [Generated data](#generated-data) |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go`, `explain.go`, `completion.go`, the export of `facts.go` | 3,500 | done (`jactionlint::linter`, `jactionlint::cli`, `jactionlint::project`; the rule interface in `jactionlint-rules`, with `env-var` as the example): every option parses like v2 (`--fix`, `--diff` and `update` came with step 11). `process.go` (the external commands) is done with shellcheck and pyflakes in step 9; `checkSourceRules` and `finishRequiredChecksRun` are done with their rules (the workflow family, step 8), the shared findings of reusable workflows wait for theirs; `expr_literal.go`, `expr_scan.go` and `expr_cache.go` are in `jactionlint_rules::support` (step 8a), since several families use them |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | the shared support done (step 8a, `jactionlint_rules::support`), with the plan of the families in [The families of rules](#the-families-of-rules); every family done (`env-var`, untrusted, triggers, actions, workflow, taint, scripts, permissions and expression); what waits for steps 9 to 12 is listed with each family |
 | 9. Shell and taint analysis | `shell_scan.go`, `script_*.go`, `run_script.go`, `untrusted_*.go`, `template_injection.go`, `internal/runscript` | 5,700 + | shell parser done (`jactionlint_shell::syntax`), `internal/runscript` done (`jactionlint_shell::runscript`), `run_script.go` and `script_cache.go` done (`support::run_context`); the other files go with the rule families that use them; **done** with `process.go` and `external_tools.go` (`jactionlint_rules::external`: the runner of the commands, go-shellwords, the statuses and notes of the tools), the rules shellcheck, pyflakes (with `--ruff`) and github-script-syntax, the options `--shellcheck`, `--pyflakes`, `--ruff` and `--shellcheck-rcfile`, and `changed_since.go` with `--changed-since` (`jactionlint::linter::changed_since`; `git_command.go` is `jactionlint_workflow::git`). Their tests run when the tool is installed and are skipped otherwise, as in Go. `TestToolScriptsAreCountedOncePerFile`, which needs `--fix` (it lints a file again; `ExternalTools::record` counts the scripts of a path once), came with step 11 |
@@ -725,31 +726,32 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 11. Fixes and `update` | `fix*.go`, `update*.go` | 4,000 | done, see [Fixes and `update`](#fixes-and-update): the helpers in `jactionlint-fix`, the fix of every rule, `--fix`, `--diff` and `jactionlint update` in `jactionlint` |
 | 12. Online checks | `github_*.go`, `registry_*.go`, `online*.go` | 7,400 | done (`jactionlint-github`, the nine online rules, the online parts of the families, the pin fixes, `--online`, `JACTIONLINT_ONLINE`, `--online-report` and `--suggest-timeouts`, and the online part of unmatched-branch-filter), see [The online checks](#the-online-checks) |
 | 13. `jactionlint run` | `internal/runner` | 10,700 | ported in `jactionlint-runner` on `rust/s11-run`: the engine, the actions, the containers, the shims, `jactionlint run` and `jactionlint cache`, see [`jactionlint run`](#jactionlint-run) |
-| 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | done beside v2 on `rust/s12-release`, see [The release of v3](#the-release-of-v3): the binaries, the image and the wheels of every `jactionlint-v*` pre-release (release-v3.yaml), the cask, the playground in wasm (`jactionlint-wasm`), behind a build flag; what the switch changes is in [The switch to Rust](#the-switch-to-rust) |
+| 14. Playground (wasm), release, Docker, Homebrew, action.yml | `playground/`, `.goreleaser.yaml`, `Dockerfile` | | done: built beside v2 on `rust/s12-release`, and the release since `rust/s13-switch`, see [The release of v3](#the-release-of-v3) and [The switch to Rust](#the-switch-to-rust) |
 
 The golden harness covers steps 2 to 9. Steps 10 to 13 have golden files of their own (`testdata/fix`,
 `testdata/nofix`, `testdata/online`, `testdata/format`, `testdata/actions_lock`, ...), and each step adds a harness
 for its directory the same way. `testdata/ok` (files with no finding) joins the harness once the default rules are
 ported.
 
-Once every step is done and every gaps list is empty, v3 switches the release to Rust and deletes the Go code.
+Every step is done and every gaps list is empty, so v3 switched the release to Rust and deleted the Go code.
 
 ## The release of v3
 
-Step 14 builds what GoReleaser builds for v2, from the Rust crates, for the `jactionlint-v*` tags only. Nothing that
-v2 users get changes: the `v*` tags, "Latest", the cask on main, the PyPI project, the `X.Y.Z` and `latest` images,
-`action.yml` and the deployed playground stay those of v2 until [the switch](#the-switch-to-rust).
+Step 14 built what GoReleaser built for v2, from the Rust crates, first for the `jactionlint-v*` pre-releases beside
+v2, and since [the switch](#the-switch-to-rust) for the `v*` releases. A user of v2 gets the same assets under the same
+names:
 
-| v2 (Go) | v3 (Rust) | Until the switch |
-| --- | --- | --- |
-| release.yaml runs GoReleaser on a `v*.*.*` tag: archives for 11 platforms, `jactionlint_VERSION_checksums.txt` | release-v3.yaml, which the `upload-assets` job of release-plz.yaml calls with the tag of `jactionlint` before it publishes the draft, as mr-boxington does. The same 11 archives, by the same names (`jactionlint_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), with the same files (README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md, `docs/*.md`, the man page) and the same checksums file. Linux is static (musl) and built by cross, as FreeBSD is; macOS and Windows build natively, Windows with the C runtime linked in (`+crt-static` in .cargo/config.toml); the macOS binaries are signed and notarized as in release.yaml | on every pre-release |
-| a packslip of the archives | the same action, with the tag and the commit, which attests the archives | on every pre-release |
-| `installedFrom` by `-ldflags -X` | `JACTIONLINT_INSTALLED_FROM` at build time (`option_env!`): "installed by downloading from release page", or "installed from PyPI" for the binary of a wheel, which the build job builds a second time | |
-| wheels by go-to-wheel, published to PyPI by the `pypi` job | `scripts/binary-to-wheel.py` puts those binaries into wheels of the same layout and platforms (macOS is tagged 10.12 and 11.0, Rust's minimums), and the `wheels` job installs one | built, an artifact of the run. The `pypi` job of release-plz.yaml never publishes a pre-release, and publishes nothing until the variable `JACTIONLINT_V3_PYPI` is `true` |
-| Dockerfile (Go), `ghcr.io/jdx/jactionlint:X.Y.Z` and `:latest` | Dockerfile.v3: the same image (alpine, shellcheck, pyflakes, user guest) with the binary built from the crates, or with `--build-arg BINARY=prebuilt` taken from the context (`linux_amd64/jactionlint`, `linux_arm64/jactionlint`), which the release does | pushed as `ghcr.io/jdx/jactionlint:3.0.0-alpha.N`, which no v2 tag can be; never `latest` |
-| the cask Casks/jactionlint.rb, which GoReleaser commits | `scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS` writes the same cask, byte for byte but its first line | an artifact of the run (`homebrew-cask`), not committed |
-| action.yml downloads `jactionlint_VERSION_OS_ARCH` from the tag `vVERSION` (scripts/download-jactionlint.bash) | the archives keep those names, so the action and the script take v3 without a change once its tags are `v3.*` | unchanged: `version` must be X.Y.Z, so the action cannot pick a pre-release |
-| the playground: playground/main.go for `GOOS=js`, with `wasm_exec.js` | `crates/jactionlint-wasm` (`publish = false`) for `wasm32-unknown-unknown`, with the glue of wasm-bindgen (`--target web`). `mise run docs:wasm-rust` writes docs/public/playground-rust, and a site built with `VITE_JACTIONLINT_PLAYGROUND=rust` loads it instead of main.wasm, through the same `window.runActionlint` (docs/.vitepress/theme/playground/wasm.ts). `mise run docs:test-rust` runs docs/tests/wasm.test.ts on it, with every permalink of docs/checks.md | the deployed site is built from Go |
+| v2 (Go) | v3 (Rust) |
+| --- | --- |
+| release.yaml ran GoReleaser on a `v*.*.*` tag: archives for 11 platforms, `jactionlint_VERSION_checksums.txt` | release-v3.yaml, which the `upload-assets` job of release-plz.yaml calls with the tag of `jactionlint` before it publishes the draft, as mr-boxington does. The same 11 archives, by the same names (`jactionlint_VERSION_OS_ARCH.tar.gz`, `.zip` for Windows), with the same files (README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md, `docs/*.md`, the man page) and the same checksums file. Linux is static (musl) and built by cross, as FreeBSD is; macOS and Windows build natively, Windows with the C runtime linked in (`+crt-static` in .cargo/config.toml); the macOS binaries are signed and notarized |
+| a packslip of the archives | the same action, with the tag and the commit, which attests the archives |
+| `installedFrom` by `-ldflags -X` | `JACTIONLINT_INSTALLED_FROM` at build time (`option_env!`): "installed by downloading from release page", or "installed from PyPI" for the binary of a wheel, which the build job builds a second time |
+| wheels by go-to-wheel, published to PyPI by the `pypi` job of release.yaml | `scripts/binary-to-wheel.py` puts those binaries into wheels of the same layout and platforms (macOS is tagged 10.12 and 11.0, Rust's minimums), the `wheels` job installs one, and the `pypi` job of release-plz.yaml publishes them with trusted publishing, in the environment `pypi`. It never publishes a pre-release |
+| Dockerfile (Go), `ghcr.io/jdx/jactionlint:X.Y.Z` and `:latest` | Dockerfile: the same image (alpine, shellcheck, pyflakes, user guest) with the binary built from the crates, or with `--build-arg BINARY=prebuilt` taken from the context (`linux_amd64/jactionlint`, `linux_arm64/jactionlint`), which the release does. It pushes `X.Y.Z` and `latest`, but `latest` never for a pre-release |
+| the cask Casks/jactionlint.rb, which GoReleaser committed | `scripts/homebrew-cask.bash VERSION TAG_PREFIX CHECKSUMS` writes the same cask, byte for byte but its first line, and the release commits it to main with `RELEASE_PLZ_TOKEN` |
+| action.yml downloads `jactionlint_VERSION_OS_ARCH` from the tag `vVERSION` (scripts/download-jactionlint.bash) | unchanged: the archives keep those names. The release bumps the `version` default of action.yml, the download script and the pinned examples of the docs in one commit, and checks that the script downloads the new release |
+| the playground: playground/main.go for `GOOS=js`, with `wasm_exec.js` | `crates/jactionlint-wasm` (`publish = false`) for `wasm32-unknown-unknown`, with the glue of wasm-bindgen (`--target web`). `mise run docs:wasm` writes docs/public/playground, which the site loads through the same `window.runActionlint` (docs/.vitepress/theme/playground/wasm.ts). `mise run docs:test` runs docs/tests/wasm.test.ts on it, with every permalink of docs/checks.md |
+| release.yaml commented on the issues and pull requests that a release fixed, and added a sponsor section to the notes | the same jobs, in release-plz.yaml after the release is published |
 
 What the wasm build needed from the crates:
 
@@ -759,8 +761,8 @@ What the wasm build needed from the crates:
 - `std::time::Instant::now` panics on `wasm32-unknown-unknown`, so the linter times its stages with
   `jactionlint_core::time::Instant`, which is web-time's there and std's everywhere else. `SystemTime::now` is not
   called: the playground always gives the linter `now` (the day of a permalink test, or `Date.now()`).
-- The configuration of the examples, `exampleconfig.yaml` in the crate, is kept equal to
-  internal/exampleconfig by `TestRustExampleConfig`.
+- The configuration of the examples, `exampleconfig.yaml` in the crate, was kept equal to
+  internal/exampleconfig by `TestRustExampleConfig`. With the Go code gone, the file in the crate is the only copy.
 
 The release builds found two bugs of `jactionlint-runner` outside x86_64: the libc crate has no
 `SYS_kexec_file_load` for musl on aarch64, and `libc::syscall` returns 32 bits on 32-bit targets.
@@ -770,70 +772,73 @@ To try it without a release:
 - `cross build --release --locked -p jactionlint --target <target>` (cross 0.2.5, `mise x
   github:cross-rs/cross@0.2.5 --`), with a `--target-dir` per target: the build scripts of one image do not run in
   another;
-- `docker build -f Dockerfile.v3 .`;
-- `mise run docs:test-rust`, and `VITE_JACTIONLINT_PLAYGROUND=rust npm run docs:build` in docs/ for the site.
+- `docker build .`;
+- `mise run docs:wasm`, `mise run docs:test` and `mise run docs:build` for the site.
 
 ## The switch to Rust
 
-The pull request `rust/s13-switch` makes v3 the release. For the packaging, it must:
+The pull request `rust/s13-switch` made v3 the release and deleted the Go code. Its packaging items, all done:
 
-1. **Tags and versions.** In release-plz.toml, set `git_tag_name = "v{{ version }}"` and `git_release_latest =
-   true` for `jactionlint`, and release 3.0.0. In release-v3.yaml, accept `v` tags in the `source` job (it checks
-   for `jactionlint-v`), and pass `v` as the tag prefix of `homebrew-cask.bash`. Set `tag_pattern = "v*"` for the
-   `rust` package of communique.toml, or drop the package.
-2. **Retire the Go release.** Delete release.yaml, .goreleaser.yaml, release-please.yaml,
-   release-please-config.json and its manifest, and point auto-merge-release.yaml at the release-plz branch. Port
-   what release.yaml does after the release: the sponsor section of the notes (to `enhance-release` of
-   release-plz.yaml), `comment-release-fixes`, the download check (`scripts/download-jactionlint.bash VERSION`), and
-   the commit that bumps the version of the download script and the pinned examples of README.md, docs/index.md,
-   docs/ci.md and docs/online.md.
-3. **action.yml.** Its `version` default is bumped by release-please (`x-release-please-version`); the version bump
-   commit of item 2 must bump it instead. The download script needs no change.
-4. **Homebrew.** Commit the cask that the `package` job writes to Casks/jactionlint.rb on main, with
-   `RELEASE_PLZ_TOKEN` (main is protected), as GoReleaser does.
-5. **PyPI.** Add a trusted publisher on PyPI for this repository, the workflow release-plz.yaml and the environment
-   `pypi`, then set the repository variable `JACTIONLINT_V3_PYPI` to `true` (or drop that condition), and remove the
-   publisher of release.yaml.
-6. **Docker.** Rename Dockerfile.v3 (and Dockerfile.v3.dockerignore) to Dockerfile, push `latest` too, and drop the
-   `GOLANG_VER` build argument from the `docker` job of ci.yaml.
-7. **Playground.** Build the site with the Rust playground: make `docs:wasm` run scripts/build-wasm-rust.bash and
-   Playground.vue load it without the flag (or set `VITE_JACTIONLINT_PLAYGROUND=rust` in docs-build.yaml and
-   pages.yaml, with Rust, the wasm32 target and wasm-bindgen installed); the `wasm` job of ci.yaml runs
-   `docs:test-rust`. Delete playground/, scripts/build-wasm.bash, the `lint:wasm` task and the wasm build of
-   codeql.yaml.
+1. **Tags and versions.** release-plz.toml gives `jactionlint` the tags `v{{ version }}` and "Latest", and its
+   version is 3.0.0. release-v3.yaml accepts `v` tags, and passes `v` as the tag prefix of `homebrew-cask.bash`. The
+   `jactionlint` package of communique.toml (it was `rust`) compares with the previous `v*` tag.
+2. **Retire the Go release.** release.yaml, .goreleaser.yaml, release-please.yaml, release-please-config.json and
+   its manifest are deleted, and auto-merge-release.yaml merges the release-plz branch. What release.yaml did after
+   the release is in release-plz.yaml: the sponsor section of the notes, `comment-release-fixes`, the download check
+   (`scripts/download-jactionlint.bash VERSION`), and the commit that bumps the version of the download script and
+   the pinned examples of README.md, docs/index.md, docs/ci.md and docs/online.md (the `bump-version` job). The release-please `generate` job became the weekly workflow generate.yaml, which opens a pull
+   request.
+3. **action.yml.** Its `version` default and the other lines marked `x-release-version` (docs/.vitepress/version.ts,
+   docs/ci.md) are set in the release pull request by the `release-pr` job, as release-please did, so that the
+   tagged commit carries its own version: `uses: jdx/jactionlint@v3.0.0`, or the commit of that tag, downloads 3.0.0.
+   `bump-version` sets them again on main in case the release pull request was merged before that step. The download
+   script needed no change.
+4. **Homebrew.** The cask that the `package` job writes is committed to Casks/jactionlint.rb on main by the
+   `bump-version` job, with `RELEASE_PLZ_TOKEN` (main is protected), once the release is published.
+5. **PyPI.** The `pypi` job of release-plz.yaml publishes the wheels of every release that is not a pre-release,
+   with trusted publishing in the environment `pypi`. The condition on the variable `JACTIONLINT_V3_PYPI` is gone.
+6. **Docker.** Dockerfile.v3 is now Dockerfile (with its `.dockerignore`), the release pushes `latest` too, and the
+   `docker` job of ci.yaml builds it without the `GOLANG_VER` build argument.
+7. **Playground.** The site is built with the Rust playground: `docs:wasm` runs scripts/build-wasm.bash (which was
+   build-wasm-rust.bash; the Go one is deleted) into docs/public/playground, with the wasm32 target and wasm-bindgen.
+   The `wasm` job of ci.yaml tests it. playground/, the `lint:wasm` task and the Go wasm build of codeql.yaml are
+   deleted.
+
+What a maintainer must do by hand, because it is a setting of a service and not a file of the repository:
+
+- **PyPI:** on pypi.org, add a trusted publisher to the project `jactionlint` for the repository `jdx/jactionlint`,
+  the workflow `release-plz.yaml` and the environment `pypi`, and remove the publisher of `release.yaml`, which no
+  longer exists. Until then the `pypi` job of the first v3 release fails, and the other assets are not affected.
+- **The environment `pypi`** of the repository, which release.yaml used, is used by release-plz.yaml now: keep it.
+- **Branch protection** requires only the check `final` of ci.yaml, which stays: nothing to change. The CI jobs
+  keep their IDs; "Rust port" is now named "Rust".
+- **The variable `JACTIONLINT_V3_PYPI`**, if it was set, can be deleted.
 
 ## Generated data
 
-The tables of `jactionlint-data` are copies of the Go tables of v2. `TestRustData` (rust_data_test.go) writes them
-from the Go values with `JACTIONLINT_UPDATE_RUST_DATA=1` and fails when they differ, as `TestRustRuleTable` does for
-the rule metadata:
+The tables of `jactionlint-data` were copies of the Go tables of v2, which `TestRustData` (rust_data_test.go) wrote
+from the Go values and checked. Since the switch they are generated in Rust or edited by hand:
 
-| Go | Rust (`crates/jactionlint-data/src`) |
-| --- | --- |
-| popular_actions.go (`PopularActions`, `OutdatedPopularActionSpecs`, `PopularActionRuntimes`) | `popular_actions_data.rs`, read through `popular_actions` |
-| all_webhooks.go | `webhooks_data.rs`, read through `webhooks` |
-| availability.go (the cases of `WorkflowKeyAvailability`, `SpecialFunctionNames`, `AllContexts`) | `availability_data.rs`, read through `availability` |
-| the label tables of rule_runner_label.go, runner_label_providers.go, runner_label_retirement.go | `runner_labels_data.rs`, read through `runner_labels` |
-| `FactsSchema()` of facts_schema.go | `facts_schema.json`; the types of facts.go are written by hand in `facts` and checked against it |
+| Table (`crates/jactionlint-data/src`) | Source | Written by |
+| --- | --- | --- |
+| `popular_actions_data.rs` (the actions, their inputs and outputs, outdated versions, runtimes) | the `action.yml` of each action, fetched from GitHub; the list is `scripts/generate-popular-actions/popular_actions.json` | `cargo xtask popular-actions` |
+| `webhooks_data.rs` | the documentation of GitHub on the events that trigger workflows | `cargo xtask webhook-events` |
+| `availability_data.rs` (the contexts and special functions available at each workflow key) | the "Context availability" table of the GitHub documentation | `cargo xtask availability` |
+| `payload_data.rs` of `jactionlint-expr` (the payload shapes of the events) | the webhook schemas of `octokit/webhooks` and the OpenAPI description of GitHub | `cargo xtask event-payloads` |
+| `runner_labels_data.rs` (the label tables of the runner label rules) | the runner documentation of GitHub and of the providers | hand-edited; it has no "Generated" header |
+| `timezones_data.rs` (the time zone names that `on.schedule` accepts) | the names of Go's bundled tzdata, as v2 accepted them | hand-edited, when the IANA database adds or removes a zone |
+| `facts_schema.json` (the schema of `--export-facts`) | itself | hand-edited; `schema/jactionlint-facts.json` is checked to be the same document, and the types of `facts` to match it |
+
+`mise run generate` (`cargo xtask generate`) runs the four generators. They are the Go generators of `scripts/`
+written again in Rust, and before the Go code was deleted they were run on the same inputs as the Go ones and wrote
+the same bytes; popular-actions, which fetches from GitHub, was compared on a recorded set of `action.yml` files. The
+READMEs in `scripts/generate-*` describe their options.
 
 The tables are sorted static slices, searched by binary search: the crate builds in under a second. The lookups have
 the semantics of the Go maps they replace (exact keys; the caller lower-cases where v2 does), and the label
-functions fold case where v2 does. `mise run generate` and the `generate` job of release-please.yaml run the test
-after `go generate`. The payload shapes of event_payloads.go stay in `jactionlint-expr` (`payload_data.rs`, with its
-own drift test), because the type checker is their only reader; `special_function_names` of `jactionlint-expr` is
-compared with the one of `jactionlint-data` by a test, so that the type checker does not wait for the data to build.
-
-When the Go code is deleted, `TestRustData` goes with it, and:
-
-- the generators of `go generate` (`scripts/generate-popular-actions`, `generate-webhook-events`,
-  `generate-availability`, `generate-event-payloads`) are ported to Rust, in one unpublished binary crate
-  (`publish = false`, so it needs no first publish), and write the `*_data.rs` files and `payload_data.rs` in the
-  format above. generate-popular-actions reads action.yml with the parser of step 10, so the port waits for it. Until
-  the switch they stay in Go and their output reaches Rust through the test.
-- the runner label tables, written by hand in v2, are edited in `runner_labels_data.rs`, which then loses its
-  "Generated" header.
-- `facts_schema.json` becomes the source of the schema; a test already checks that schema/jactionlint-facts.json is
-  the same document and that the types match it.
+functions fold case where v2 does. The payload shapes stay in `jactionlint-expr`, because the type checker is their
+only reader; `special_function_names` of `jactionlint-expr` is compared with the one of `jactionlint-data` by a test,
+so that the type checker does not wait for the data to build.
 
 ## `jactionlint run`
 
@@ -845,7 +850,7 @@ The packages that `internal/runner` is built on are ported ahead of it, because 
 | `internal/runner/cache` | `jactionlint_runner::cache`. `real_actions_cache` runs `@actions/cache` against it when `JACTIONLINT_ACTIONS_CACHE_DIRS` names installs of it, as `TestRealActionsCache` does |
 | `internal/sandbox` | `jactionlint_runner::sandbox`, with `#[cfg]` where Go has build tags. The escape suite is `tests/sandbox_escape`, a test without libtest, because the sandbox starts the test binary again as its helper |
 | `context.Context` | `jactionlint_runner::ctx::Context`, the cancellation that `sandbox::run` takes |
-| `internal/toolcmd` | not ported: only the Go scripts `fix-corpus` and `zizmor-diff` use it, and it goes with them |
+| `internal/toolcmd` | not ported: only the Go scripts `fix-corpus` and `zizmor-diff` used it, and it went with them |
 
 What the runner will call:
 
@@ -1181,20 +1186,21 @@ depend on each other are written in parallel and stacked after.
 | Release, playground, Docker | `rust/s12-release` | 14 |
 | Switch to Rust | `rust/s13-switch` | v3 releases from Rust; the Go code is deleted |
 
-While v2 is still released from Go, a change to the Go code lands on main first and the stack is rebased on it.
-`TestRustRuleTable` fails when a Go change adds or changes a rule without the Rust table.
+While v2 was released from Go, a change to the Go code landed on main first and the stack was rebased on it.
+`TestRustRuleTable` failed when a Go change added or changed a rule without the Rust table. Since the switch the
+registry in `jactionlint-config/src/rule_table.rs` is edited by hand.
 
 ## Working on the port
 
-- Build and test: `cargo build`, `cargo test --workspace`. Formatting and lints: `cargo fmt`,
-  `cargo clippy --workspace --all-targets`
-  (hk runs both). CI runs them in the `Rust port` job.
-- Port a Go file faithfully first, idiomatically second: same messages, same positions, same order of checks. Name
-  the Go function in a comment where the Rust code is not an obvious translation.
-- Go's `%q` and `%v` formatting appear in many messages. Use the shared helpers instead of `{:?}`, which escapes
-  differently.
-- When a golden line cannot match for a good reason, do not change the golden file from the Rust side. Fix the
-  port, or change the Go behavior first in its own pull request.
+- Build and test: `cargo build`, `cargo test --workspace` (`mise run test`). Formatting and lints: `cargo fmt`,
+  `cargo clippy --workspace --all-targets` (`mise run lint`, through hk). [CONTRIBUTING.md](../CONTRIBUTING.md) has
+  the rest.
+- Code ported from v2 kept the messages, the positions and the order of checks of the Go code, and names the Go
+  function in a comment where the Rust code is not an obvious translation. Keep those comments: they lead to the Go
+  code at `v2.7.2`.
+- Go's `%q` and `%v` formatting appear in many messages. Use the shared helpers of `jactionlint_core::gofmt` instead
+  of `{:?}`, which escapes differently.
+- A change of behavior updates the golden files of `testdata` with the code, in the same pull request.
 
 ## The families of rules
 
@@ -1453,8 +1459,9 @@ family differs from v2 (the gaps lists stayed empty). The modules are named afte
   (`SOURCE_RULES`, `check_source_rules`), which the linter calls in `finish_check` where v2 calls
   `checkSourceRules`. Its character classes are written from Go's Unicode tables by `TestRustInvisibleTable`
   (rust_invisible_table_test.go) into `rules/invisible_characters/table.rs`.
-- jactionlint-data has the time zones of `time.LoadLocation` (`timezones`, the names of Go's bundled tzdata
-  written by `TestRustData`) and `time.Local`, for the cron schedules of events.
+- jactionlint-data has the time zones of `time.LoadLocation` (`timezones`, the names of Go's bundled tzdata, which
+  `TestRustData` wrote until the switch and which are edited by hand since) and `time.Local`, for the cron schedules
+  of events.
 - `is_generated_source` moved from the linter to `support::generated`, since unmatched-paths-filter needs it, and
   `eval_literal_bool` of `jactionlint_config::ignores` is public for required_checks.
 - unmatched-branch-filter (`rules::branch_filter`, rule_branch_filter.go) came to main after the family was ported. It
@@ -1662,12 +1669,14 @@ the alias above (70 runs) and, without `--select`, the SARIF properties of shell
 
 ## Comparing with v2
 
-Build v2 with `go build -o <scratch>/jal-go ./cmd/jactionlint` and the port with `cargo build`, and run both in
-the same directory with the same arguments, comparing stdout, stderr and the exit status. Run them with
-`XDG_CONFIG_HOME` pointing at an empty directory and without `JACTIONLINT_ONLINE`, restrict the rules to the ported
-ones with `--select` (the IDs of `jactionlint::ported_rule_ids()`), and mask the version in the SARIF and the facts.
-The directories of `testdata/projects` become repositories with their `workflows` moved to `.github/workflows`, their
-config file to `.github/` and a `.git` directory.
+The Go code is gone from main, so build v2 from a tag: `go install github.com/jdx/jactionlint/v2/cmd/jactionlint@v2.7.2`
+(it lands in `$(go env GOPATH)/bin`), or `go build -o <scratch>/jal-go ./cmd/jactionlint` in a checkout of the tag.
+Build v3 with `cargo build`, and run both in the same directory with the same arguments, comparing stdout, stderr
+and the exit status. Run them with `XDG_CONFIG_HOME` pointing at an empty directory and without
+`JACTIONLINT_ONLINE`, and mask the version in the SARIF and the facts. During the port, `--select` restricted the
+rules to the ported ones (`jactionlint::ported_rule_ids()`). The directories of `testdata/projects` become
+repositories with their `workflows` moved to `.github/workflows`, their config file to `.github/` and a `.git`
+directory. The results below are the record of the port.
 
 At the end of step 7, 888 of 896 runs were identical: the 40 projects of testdata/projects in 5 formats, with
 `--baseline-write`, `--baseline`, `--baseline-check`, a single file and `--export-facts`; every file of testdata/examples,

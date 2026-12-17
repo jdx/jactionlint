@@ -22,7 +22,8 @@ pub const FACTS_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/jdx/jactionlint/main/schema/jactionlint-facts.json";
 
 /// The JSON Schema (draft-07) of the document, as `--print-facts-schema` prints it (`FactsSchema()`), with the final
-/// newline. It is a copy of the output of v2, which TestRustData keeps in step.
+/// newline. facts_schema.json is the source of the schema: `cargo xtask schema` writes it to
+/// schema/jactionlint-facts.json, and the tests check that the types match it.
 pub const FACTS_SCHEMA: &str = include_str!("facts_schema.json");
 
 /// The version of the facts document (`FactsVersion`). A field is not removed and does not change its meaning within

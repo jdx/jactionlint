@@ -4712,7 +4712,7 @@ jactionlint reports:
 - an input that the action requires and that is not set at `with:`
 - an input set at `with:` that the action does not define (this commonly occurs by a typo)
 
-The data set is generated ahead of time from the `action.yml` of each action and compiled into the binary, so the check needs no network access. [The data set](https://github.com/jdx/jactionlint/blob/main/popular_actions.go) lists the actions and their inputs. To request more actions, [open an issue](https://github.com/jdx/jactionlint/issues/new). With `--online`, jactionlint reads the other actions from GitHub: see [Inputs and outputs of any action](#check-remote-action-metadata).
+The data set is generated ahead of time from the `action.yml` of each action and compiled into the binary, so the check needs no network access. [The data set](https://github.com/jdx/jactionlint/blob/main/crates/jactionlint-data/src/popular_actions_data.rs) lists the actions and their inputs. To request more actions, [open an issue](https://github.com/jdx/jactionlint/issues/new). With `--online`, jactionlint reads the other actions from GitHub: see [Inputs and outputs of any action](#check-remote-action-metadata).
 
 The data set has one entry per major version of an action. jactionlint looks it up with the major version of
 

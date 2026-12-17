@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use super::super::client::{HttpGitHubClient, HttpGitHubOptions};
@@ -71,6 +71,28 @@ impl Resp {
 }
 
 pub type Handler = Arc<dyn Fn(&Req) -> Resp + Send + Sync>;
+
+/// Holds the answers of a handler until the test opens it, for a test of a client's timeout. A handler which sleeps
+/// longer than the timeout is not enough: reqwest's blocking client looks at its deadline only when it wakes up, and
+/// takes an answer which came in while it waited for the CPU, as it can on a loaded runner. Behind a closed gate the
+/// answer comes after the client has given up, however late it wakes.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    /// Blocks until the gate is opened, or for a minute at most so that a failing test cannot hang.
+    pub fn wait(&self) {
+        let (open, cv) = &*self.0;
+        let guard = open.lock().unwrap();
+        let _ = cv.wait_timeout_while(guard, Duration::from_secs(60), |open| !*open).unwrap();
+    }
+
+    pub fn open(&self) {
+        let (open, cv) = &*self.0;
+        *open.lock().unwrap() = true;
+        cv.notify_all();
+    }
+}
 
 fn decode_query(q: &str) -> Vec<(String, String)> {
     q.split('&')

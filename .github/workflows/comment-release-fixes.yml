@@ -1,7 +1,9 @@
 name: comment release fixes
+# The comments for a release, by hand. The `comment-release-fixes` job of release-plz.yaml comments after every
+# release; this workflow does not also run on `release: published`, since release-plz.yaml publishes the release with
+# a token that would start it a second time.
 on:
   {
-    release: { types: [published] },
     workflow_dispatch:
       {
         inputs:
@@ -13,7 +15,7 @@ on:
   }
 concurrency:
   # One run per tag: a second run for the same release waits instead of commenting twice
-  group: ${{ github.workflow }}-${{ inputs.tag || github.event.release.tag_name }}
+  group: ${{ github.workflow }}-${{ inputs.tag }}
   cancel-in-progress: false
 jobs:
   comment:
@@ -22,7 +24,7 @@ jobs:
     uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@4c952564543dd54d60f15ef4062af7fb60c5561d # v1.1.0
     with:
       {
-        tag: "${{ inputs.tag || github.event.release.tag_name }}",
+        tag: "${{ inputs.tag }}",
         marker_prefix: jactionlint-fixed-in,
         dry_run: "${{ inputs.dry_run || false }}",
       }

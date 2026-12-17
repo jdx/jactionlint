@@ -1,9 +1,9 @@
 //! The playground of jactionlint: the linter compiled to WebAssembly (`wasm32-unknown-unknown`), with the JavaScript
-//! glue of wasm-bindgen. It is the Rust counterpart of playground/main.go, which builds the Go playground of v2; the
-//! page loads one or the other (docs/.vitepress/theme/playground/wasm.ts).
+//! glue of wasm-bindgen. It replaces playground/main.go, which built the Go playground of v2; the page loads it in
+//! docs/.vitepress/theme/playground/wasm.ts.
 //!
-//! `mise run docs:wasm-rust` builds it into docs/public/playground-rust. The page calls [`lint`] with the text of the
-//! editor and gets the findings as JSON, the fields of `encodeErrorAsMap` in main.go.
+//! `mise run docs:wasm` builds it into docs/public/playground. The page calls [`lint`] with the text of the editor
+//! and gets the findings as JSON, the fields of `encodeErrorAsMap` in the main.go of v2.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,8 +12,11 @@ use jactionlint_config::ignores::Date;
 use jactionlint_core::Error;
 use serde::Serialize;
 
-/// The configuration which the examples of docs/checks.md are linted with (`exampleconfig.YAML` of
-/// internal/exampleconfig). TestRustExampleConfig in rust_exampleconfig_test.go keeps the copy equal to it.
+/// The configuration which the examples of docs/checks.md are linted with, by `cargo xtask check-checks` (which
+/// writes their outputs) and by the playground (which their links open). One source keeps the two outputs equal.
+/// Every example is a minimal workflow showing one check, so it lacks what the rules of the default profile ask every
+/// real workflow for (timeouts, permissions, pinned actions, a concurrency group): exampleconfig.yaml turns those
+/// rules off. It was `exampleconfig.YAML` of internal/exampleconfig in v2.
 pub const EXAMPLE_CONFIG: &str = include_str!("exampleconfig.yaml");
 
 /// A finding as the page sees it.

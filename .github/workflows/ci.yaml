@@ -20,67 +20,29 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # All the tools of mise.toml: shellcheck and pyflakes, whose tests are skipped without them, node for the
+      # upstream manager, and mbx, the `cargo` wrapper. Installing mbx from mise.lock puts it on PATH for the
+      # mr-boxington action, so the action and the wrapper use one mbx. Rust comes from the runner.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-      - name: Restore Go modules
-        id: go-mod-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'mise.toml') }}
-          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
-      - name: Download Go modules
-        run: go mod download
-      - name: Save Go modules
-        if: steps.go-mod-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
-      - name: Restore Go build and test cache
-        id: go-build-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.os == 'Windows' && '~/AppData/Local/go-build' || runner.os == 'macOS' && '~/Library/Caches/go-build' || '~/.cache/go-build' }}
-          key: go-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'mise.toml') }}-${{ hashFiles('**/*.go') }}
-          restore-keys: |
-            go-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'mise.toml') }}-
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      # crates/jactionlint/tests/golden.rs and the other harnesses compare the findings with the golden files of testdata
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
       - parallel:
-          - name: Test Go packages with race detector
-            if: matrix.os == 'ubuntu-latest'
-            run: go test -race ./...
-          - name: Test Go packages
-            if: matrix.os == 'macos-latest'
-            run: go test ./...
-          - name: Test Go packages (Windows)
-            if: matrix.os == 'windows-latest'
-            shell: pwsh
-            run: pwsh -NoProfile -File ./scripts/ci/test-windows.ps1
           - name: Check upstream pins
             run: mise run upstream:check
           - name: Test upstream manager
             run: mise run upstream:test
-          - name: Build without cgo
-            run: go build ./cmd/jactionlint
-            env:
-              # Note: -race requires cgo
-              CGO_ENABLED: 0
-          - name: Build with race instrumentation
-            run: go build -race -o jactionlint-race ./cmd/jactionlint
-      - name: Save Go build and test cache
-        if: always() && steps.go-build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.os == 'Windows' && '~/AppData/Local/go-build' || runner.os == 'macOS' && '~/Library/Caches/go-build' || '~/.cache/go-build' }}
-          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
       - name: Dog fooding 🐶
+        shell: bash
         run: |
           echo "::add-matcher::.github/jactionlint-matcher.json"
-          ./jactionlint --color
+          cargo run --quiet --locked --package jactionlint -- --color
   wasm:
     name: Wasm
     runs-on: ubuntu-latest
@@ -90,20 +52,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
-      # Builds main.wasm, then runs the playground tests against it (the permalinks in docs/checks.md etc.)
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      # Builds the playground from crates/jactionlint-wasm, then runs the playground tests against it (the permalinks
+      # in docs/checks.md etc.)
       - name: Test playground
         run: mise run docs:test
   rust:
-    name: Rust port
+    name: Rust
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # This job only builds Rust, so it installs only mbx, the `cargo` wrapper in mise.toml. Installing it from
-      # mise.lock puts it on PATH for the mr-boxington action, so the action and the wrapper use one mbx. Rust comes
-      # from the runner.
+      # This job only builds Rust, so it installs only mbx, the `cargo` wrapper in mise.toml. Rust comes from the
+      # runner.
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: mr-boxington
@@ -113,10 +76,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      # crates/jactionlint/tests/golden.rs compares the ported findings with the Go golden files (docs/rust-port.md)
-      - name: Test
-        run: cargo test --workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -126,6 +86,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - run: rustup component add clippy rustfmt
+      # rustfmt, clippy, shellcheck, the workflows of this repository, and docs/rules.md, schema/*.json and the
+      # examples of docs/checks.md, which cargo xtask writes (hk.pkl)
       - run: hk check --all
   docker:
     name: Dockerfile
@@ -135,12 +99,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # The image built from the crates of this commit (BINARY=source, the default of the Dockerfile)
       - name: Build image
         id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          build-args: |
-            GOLANG_VER=1.27
           push: false
       - name: Test Docker image
         run: docker container run

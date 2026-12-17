@@ -1,6 +1,6 @@
 // Generates og.png, the social card of the site (og:image and twitter:image in config.mts). Called from the VitePress
 // `buildEnd` hook, so the card follows each release without anyone redrawing it: the version comes from version.ts
-// (release-please bumps it) and the bars count the rules of docs/rules.md by group at this release and at the two
+// (the version bump commit after a release updates it) and the bars count the rules of docs/rules.md by group at this release and at the two
 // minor releases before it, read from their git tags.
 //
 // The card is an SVG rendered with resvg and the fonts next to this file, so the build needs no browser. Without git

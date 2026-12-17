@@ -308,15 +308,21 @@ function changedFiles(dir, oldSha, newSha) {
   return git(['-C', dir, 'diff', '--name-only', `${oldSha}..${newSha}`], root).split(/\r?\n/).filter(Boolean)
 }
 
+// The local files of the integration with each upstream, in the Rust crates of jactionlint (upstream actionlint stays Go)
+const rulesDir = 'crates/jactionlint-rules/src/rules'
+const shellcheckReviewFiles = [`${rulesDir}/shellcheck.rs`, `${rulesDir}/shellcheck/tests.rs`]
+const pyflakesReviewFiles = [`${rulesDir}/pyflakes.rs`, `${rulesDir}/pyflakes/tests.rs`]
+
 function verifierInputs() {
   const common = ['.gitmodules', '.config/repo/lockstep.json', 'mise.toml', 'scripts/upstream/main.mjs', 'scripts/upstream/feature-review.mjs']
   if (repo.name === 'actionlint') {
-    const goFiles = git(['ls-files', '--cached', '--others', '--exclude-standard', '--', '*.go']).split(/\r?\n/).filter(Boolean)
-    return [...new Set([...common, ...goFiles])]
+    // A pathspec wildcard of git also matches /, so this is every Rust file of the crates
+    const rustFiles = git(['ls-files', '--cached', '--others', '--exclude-standard', '--', 'crates/*.rs']).split(/\r?\n/).filter(Boolean)
+    return [...new Set([...common, ...rustFiles])]
   }
   const projectInputs = repo.name === 'zizmor' ? ['scripts/zizmor-diff/mapping.json']
-    : repo.name === 'shellcheck' ? ['rule_shellcheck.go', 'rule_shellcheck_test.go']
-      : ['rule_pyflakes.go', 'rule_pyflakes_test.go']
+    : repo.name === 'shellcheck' ? shellcheckReviewFiles
+      : pyflakesReviewFiles
   return [...new Set([...common, ...projectInputs])]
 }
 
@@ -340,16 +346,26 @@ function localReviewIndex(name) {
     return Object.fromEntries(Object.entries(mapping.audits ?? {}).map(([id, row]) => [id, row.jactionlint.map(item => item.rule)]))
   }
   if (name === 'actionlint') {
-    const rules = readdirSync(root).filter(file => /^rule_.*\.go$/.test(file)).flatMap(file => {
+    // The rules of the port keep the names of the rule types of actionlint (RuleExpression, ...)
+    const rules = rustFiles(path.join(root, 'crates/jactionlint-rules/src')).flatMap(file => {
       const text = readFileSync(path.join(root, file), 'utf8')
-      return [...text.matchAll(/^type (Rule[A-Za-z0-9]+) struct/gm)].map(match => [match[1], `${match[1]} (${file})`])
+      return [...text.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?struct (Rule[A-Za-z0-9]+)\b/gm)].map(match => [match[1], `${match[1]} (${file})`])
     })
     return Object.fromEntries(rules)
   }
   if (name === 'shellcheck') {
-    return { __review_files: ['rule_shellcheck.go', 'rule_shellcheck_test.go'] }
+    return { __review_files: shellcheckReviewFiles }
   }
-  return { __review_files: ['rule_pyflakes.go', 'rule_pyflakes_test.go'] }
+  return { __review_files: pyflakesReviewFiles }
+}
+
+// The Rust files below dir, as paths relative to the root with slashes, sorted; none when dir does not exist
+function rustFiles(dir) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.rs'))
+    .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
+    .sort()
 }
 
 function requireText(file) {

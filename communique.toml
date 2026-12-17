@@ -1,7 +1,7 @@
 context = """
 jactionlint is a static checker for GitHub Actions workflow files, maintained as a fork of rhysd/actionlint. It validates workflow syntax, ${{ }} expressions, action inputs and outputs, reusable workflows, runner labels and security issues, and integrates shellcheck and pyflakes for run scripts.
 
-v2 is written in Go and tagged `v2.*`. v3 is a rewrite in Rust, published to crates.io as the `jactionlint` crate and released as `jactionlint-v3.*` pre-releases while it is ported. Notes for a `jactionlint-v3.*` tag describe the progress of the port: what the Rust command checks now and how its output matches v2, not v2 features.
+v3 is a rewrite of v2 (Go) in Rust, released as `v3.*` tags and published to crates.io as the `jactionlint` crate. v3.0.0 is the first release from Rust: its notes describe the switch from Go (installation, `--format` templates in Tera, the differences that docs/v3-migration.md lists) rather than every commit of the port. The other crates of the workspace are internals with tags of their own (`jactionlint-core-v*`), which are not releases of the project.
 """
 
 system_extra = """
@@ -13,8 +13,9 @@ Credit only people other than @jdx. @jdx maintains jactionlint and writes most c
 [defaults]
 emoji = false
 
-# The Rust rewrite, released by release-plz.yaml as `jactionlint-v3.*` pre-releases. Only the changes of the port are
-# described, and the previous release is the previous Rust one, not a v2 release.
-[packages.rust]
-paths = ["crates", "Cargo.toml", "Cargo.lock"]
-tag_pattern = "jactionlint-v*"
+# The releases of the command, `vX.Y.Z`. Without the pattern the tags of the internal crates
+# (`jactionlint-core-v0.0.2`) could be taken for the previous release. The previous release of v3.0.0 is v2.7.2, the
+# last Go release.
+[packages.jactionlint]
+paths = ["crates", "Cargo.toml", "Cargo.lock", "action.yml", "Dockerfile", "scripts/download-jactionlint.bash"]
+tag_pattern = "v*"

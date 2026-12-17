@@ -18,7 +18,7 @@ Choose the output format for people, annotations, code scanning or scripts, and 
 | A script that parses one document | `json` | `jactionlint --format json` |
 | A script that reads one finding per line | `jsonl` | `jactionlint --format jsonl` |
 | A count per rule and per file in a CI log | `summary` | `jactionlint --format summary` |
-| Your own text | A Go template: any value that contains `{{ }}` | [Custom templates](#custom-templates) |
+| Your own text | A [Tera](https://keats.github.io/tera/docs/) template: any value that contains `{{ }}` or `{% %}` | [Custom templates](#custom-templates) |
 
 A value that is neither a format nor a template exits with status 2. The exit status does not depend on the format, and `--min-severity` hides the findings below a level from every format. [Exit status](./cli.md#exit-status) lists every cause.
 
@@ -241,7 +241,7 @@ jactionlint --profile correctness --select malformed-expression-delimiters --for
 <a id="example-serialized-in-json-lines"></a>
 ### jsonl
 
-`jsonl` prints one finding object per line ([JSON Lines](https://jsonlines.org/)), in the same order as `json`. Each line is valid against the same schema, so a script can process the findings as a stream. `jactionlint --format '{{range $err := .}}{{json $err}}{{end}}'` prints the same bytes.
+`jsonl` prints one finding object per line ([JSON Lines](https://jsonlines.org/)), in the same order as `json`. Each line is valid against the same schema, so a script can process the findings as a stream. `jactionlint --format '{% for f in findings %}{{ f | json }}{% endfor %}'` prints the same bytes.
 
 ```sh
 jactionlint --profile correctness --select undefined-job-needs,undefined-property --format jsonl
@@ -260,21 +260,21 @@ One table covers the three places that expose a finding: the keys of `json` and 
 
 | JSON key | Template field | SARIF | Meaning | Present |
 | --- | --- | --- | --- | --- |
-| `message` | `{{$err.Message}}` | `message.text` | The message of the finding | Always |
-| `filepath` | `{{$err.Filepath}}` | `artifactLocation.uri` | The path of the file, relative to the working directory when possible. For stdin it is `<stdin>`, or the value of `--stdin-filename` | Always |
-| `line` | `{{$err.Line}}` | `region.startLine` | The line where the finding starts (1-based) | Always |
-| `column` | `{{$err.Column}}` | `region.startColumn` | The column where the finding starts (1-based, in Unicode code points) | Always |
-| `end_line` | `{{$err.EndLine}}` | `region.endLine` | The line where the region ends. It equals `line` unless the region spans several lines | Always |
-| `end_column` | `{{$err.EndColumn}}` | `region.endColumn` | The end of the region. The JSON key and the template field are inclusive, the SARIF value is exclusive. For a region over several lines, the JSON key and the template field end the indicator on the first line, and the SARIF value is a column of `end_line` | Always |
-| `kind` | `{{$err.Kind}}` | `properties.kind` | The legacy checker name, such as `expression` or `job-needs`, which several rules can share. A rule that has no legacy checker uses its own ID. Use `id` instead | Always (SARIF: only when it differs from the ID) |
-| `id` | `{{$err.ID}}` | `ruleId` | The [rule ID](./rules.md), such as `template-injection` | Always |
-| `severity` | `{{$err.Severity}}` | `level` | The level: `error`, `warn` or `info` (SARIF: `error`, `warning` or `note`) | Always |
-| `doc_url` | `{{$err.DocURL}}` | `helpUri` of the rule | The URL of the documentation of the rule | Built-in rules |
-| `snippet` | `{{$err.Snippet}}` | none | The source line with the `^~~~` indicator under the region, separated by a line feed | When there is a line to show |
-| `fix` | `{{$err.Fix}}` | `fixes` | The automatic fix, described below | When the finding has a fix (SARIF: only a safe one) |
-| `no_fix` | `{{$err.NoFix}}` | `properties.noFixCode`, `noFixReason`, `noFixOption` | Why a finding that the rule could fix has no fix, described below | Only for such a finding |
-| `events` | `{{$err.Events}}` | `properties.events` | The events of the workflow, with `--finding-context` | See [Events and token permissions](#events-and-token-permissions-of-a-finding) |
-| `permissions` | `{{$err.Permissions}}` | `properties.permissions` | The permissions of the token of the job, with `--finding-context` | See [Events and token permissions](#events-and-token-permissions-of-a-finding) |
+| `message` | `{{ f.message }}` | `message.text` | The message of the finding | Always |
+| `filepath` | `{{ f.filepath }}` | `artifactLocation.uri` | The path of the file, relative to the working directory when possible. For stdin it is `<stdin>`, or the value of `--stdin-filename` | Always |
+| `line` | `{{ f.line }}` | `region.startLine` | The line where the finding starts (1-based) | Always |
+| `column` | `{{ f.column }}` | `region.startColumn` | The column where the finding starts (1-based, in Unicode code points) | Always |
+| `end_line` | `{{ f.end_line }}` | `region.endLine` | The line where the region ends. It equals `line` unless the region spans several lines | Always |
+| `end_column` | `{{ f.end_column }}` | `region.endColumn` | The end of the region. The JSON key and the template field are inclusive, the SARIF value is exclusive. For a region over several lines, the JSON key and the template field end the indicator on the first line, and the SARIF value is a column of `end_line` | Always |
+| `kind` | `{{ f.kind }}` | `properties.kind` | The legacy checker name, such as `expression` or `job-needs`, which several rules can share. A rule that has no legacy checker uses its own ID. Use `id` instead | Always (SARIF: only when it differs from the ID) |
+| `id` | `{{ f.id }}` | `ruleId` | The [rule ID](./rules.md), such as `template-injection` | Always |
+| `severity` | `{{ f.severity }}` | `level` | The level: `error`, `warn` or `info` (SARIF: `error`, `warning` or `note`) | Always |
+| `doc_url` | `{{ f.doc_url }}` | `helpUri` of the rule | The URL of the documentation of the rule | Built-in rules |
+| `snippet` | `{{ f.snippet }}` | none | The source line with the `^~~~` indicator under the region, separated by a line feed | When there is a line to show |
+| `fix` | `{{ f.fix }}` | `fixes` | The automatic fix, described below | When the finding has a fix (SARIF: only a safe one) |
+| `no_fix` | `{{ f.no_fix }}` | `properties.noFixCode`, `noFixReason`, `noFixOption` | Why a finding that the rule could fix has no fix, described below | Only for such a finding |
+| `events` | `{{ f.events }}` | `properties.events` | The events of the workflow, with `--finding-context` | See [Events and token permissions](#events-and-token-permissions-of-a-finding) |
+| `permissions` | `{{ f.permissions }}` | `properties.permissions` | The permissions of the token of the job, with `--finding-context` | See [Events and token permissions](#events-and-token-permissions-of-a-finding) |
 
 The `fix` object has three keys:
 
@@ -351,8 +351,7 @@ The end of the region is where the formats differ:
 | `json`, `jsonl` | `end_column` | The column of the last character of the region (inclusive). For a region over several lines, the end of the indicator on `line`, not a column of `end_line` |
 | `github` | `endColumn` | Inclusive, the same number as `end_column`. It is absent for a region over several lines |
 | `sarif` | `region.endColumn` | The column after the last character on `endLine` (exclusive) |
-| Template | `$err.EndColumn` | Inclusive, the same number as `end_column` |
-| Go API | `Error.EndColumn` | Exclusive, the same number as SARIF |
+| Template | `f.end_column` | Inclusive, the same number as `end_column` |
 | `text`, `oneline`, `gcc` | none | No end column is printed. `text` underlines the region under the snippet |
 
 The indicator under the snippet is aligned by display width, so a wide character takes two cells there but one column in the numbers. To try it, save this file as `.github/workflows/ci.yaml`, replacing the sample. It has a key of five Japanese characters:
@@ -479,40 +478,43 @@ A result never has both `fixes` and `noFixCode`. The log holds no unsafe fix, so
 
 ## Custom templates
 
-A `--format` value that contains `{{ }}` is a template in [Go template syntax](https://pkg.go.dev/text/template). The template runs once, on the list of all findings of the run, so a template that prints one line per finding starts with `range`. `--format '{{json .}}'` prints the same as `--format json`, and `--format '{{range $err := .}}{{json $err}}{{end}}'` the same as `--format jsonl`.
+A `--format` value that contains `{{ }}` or `{% %}` is a template in [Tera](https://keats.github.io/tera/docs/) syntax, the template language of mise and hk. The template runs once, on the list of all findings of the run, so a template that prints one line per finding starts with a `for` loop. `--format '{{ findings | json }}'` prints the same as `--format json`, and `--format '{% for f in findings %}{{ f | json }}{% endfor %}'` the same as `--format jsonl`.
+
+v2 took a Go template here (`{{range $err := .}}...{{end}}`). jactionlint refuses such a template with exit status 2 and a message that shows the Tera version: [Migrating to v3](./v3-migration.md#format-templates-use-tera) has the templates of v2 next to their Tera versions.
 
 ### Formatting syntax
 
-In `{{ }}`, a dot (`.`) is the list of findings. The `range` action walks the list, like `for ... = range ... {}` in Go:
+The list of findings is `findings`. A `for` loop walks it:
 
 ```
-{{range $err := .}} this part runs once for each finding, with the finding in $err {{end}}
+{% for f in findings %} this part runs once for each finding, with the finding in f {% endfor %}
 ```
 
-The fields of `$err` are the Template column of the [table of fields](#fields-of-a-finding). Without `--finding-context`, `$err.Events` and `$err.Permissions` are empty. Two fields have parts of their own:
+The fields of `f` are the keys of `--format json`, in the Template column of the [table of fields](#fields-of-a-finding). A field that the JSON leaves out still exists in a template: `f.snippet` and `f.doc_url` are empty strings, and `f.fix` and `f.no_fix` are none, so `{% if f.fix %}` tests for a fix. Reading a part of a fix that is none, such as `f.fix.description`, fails the run, so test first. Without `--finding-context`, `f.events` and `f.permissions` are empty. Two fields have parts of their own:
 
 | Field | Parts |
 | --- | --- |
-| `$err.Fix` | `.Description`, `.Unsafe` and `.Edits`, a list of edits with `.Start`, `.End` and `.NewText`. It is empty when there is no fix, so `{{if $err.Fix}}` tests for one |
-| `$err.NoFix` | `.Code`, `.Reason` and `.Option` |
+| `f.fix` | `f.fix.description`, `f.fix.unsafe` and `f.fix.edits`, a list of edits with `start`, `end` and `new_text`. `unsafe` is `false` for a safe fix |
+| `f.no_fix` | `f.no_fix.code`, `f.no_fix.reason` and `f.no_fix.option` |
 
-Besides the actions of the Go library (`if`, `with`, `printf`, `len` and others), jactionlint defines these:
+Besides the filters and tests of Tera (`length`, `upper`, `replace`, `first`, `default` and others), jactionlint defines these:
 
-| Action | Result | Example |
+| Name | Result | Example |
 | --- | --- | --- |
-| `json x` | `x` as JSON, followed by a line feed | `{{json $err}}` |
-| `replace x y z` | `x` with each `y` replaced by `z`. More pairs of `y z` can follow | `{{replace $err.Filepath "/" "\\\\"}}` |
-| `toPascalCase x` | `x` in PascalCase, for example `foo-bar` becomes `FooBar` | `{{toPascalCase $err.Kind}}` |
-| `allRules` | The list of rule objects | `{{range $r := allRules}}{{$r.ID}} {{end}}` |
-| `allKinds` | The list of legacy kind objects | `{{range $k := allKinds}}{{$k.Name}} {{end}}` |
-| `getVersion` | The version of jactionlint | `{{getVersion}}` |
+| `json` filter | The value as JSON, followed by a line feed | `{{ f \| json }}` |
+| `toPascalCase` filter | The value in PascalCase, for example `foo-bar` becomes `FooBar` | `{{ f.kind \| toPascalCase }}` |
+| `allRules()` | The list of rule objects | `{% for r in allRules() %}{{ r.id }} {% endfor %}` |
+| `allKinds()` | The list of legacy kind objects | `{% for k in allKinds() %}{{ k.name }} {% endfor %}` |
+| `getVersion()` | The version of jactionlint | `{{ getVersion() }}` |
 
-A rule object from `allRules` has `ID`, `Name` (the ID in PascalCase), `Description`, `Group` (`correctness`, `security`, `policy` or `style`), `DefaultLevel`, `Profile` and `URL`. `Profile` is the first profile that enables the rule, and it is empty when no profile does. A kind object from `allKinds` has `{{$kind.Name}}` and `{{$kind.Description}}`, for example `syntax-check` and `Checks for GitHub Actions workflow syntax`. Kinds are the legacy checker names of the `kind` field, not rules.
+Tera's own `replace` filter replaces one string with another: `{{ f.filepath | replace(from="/", to="-") }}`. Chain it to replace several.
 
-A pipe sends a value to an action. This template prints the line and the message of the first finding as a quoted string:
+A rule object from `allRules()` has `id`, `name` (the ID in PascalCase), `description`, `group` (`correctness`, `security`, `policy` or `style`), `default_level`, `profile` and `url`. `profile` is the first profile that enables the rule, and it is empty when no profile does. A kind object from `allKinds()` has `name` and `description`, for example `syntax-check` and `Checks for GitHub Actions workflow syntax`. Kinds are the legacy checker names of the `kind` field, not rules.
+
+An index picks one finding, and a filter changes a value. This template prints the line and the message of the first finding as a quoted string:
 
 ```sh
-jactionlint --profile correctness --format 'line is {{(index . 0).Line}}, message is {{(index . 0).Message | printf "%q"}}\n'
+jactionlint --profile correctness --format 'line is {{ findings[0].line }}, message is {{ findings[0].message | json }}'
 ```
 
 ```
@@ -522,21 +524,21 @@ line is 5, message is "job \"test\" needs job \"build\" which does not exist in 
 Before it parses the template, jactionlint turns the escapes `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v` and `\\` in the format string into the characters they stand for. That is why `\n` ends a line in the examples. It also means that a backslash inside a string of the template needs four backslashes on the command line: the unescaping turns `\\\\` into `\\`, and the template reads `\\` as one backslash. This command prints the path with backslashes:
 
 ```sh
-jactionlint --profile correctness --format '{{range $err := .}}{{replace $err.Filepath "/" "\\\\"}}|{{end}}\n'
+jactionlint --profile correctness --format '{% for f in findings %}{{ f.filepath | replace(from="/", to="\\\\") }}|{% endfor %}\n'
 ```
 
 ```
 .github\workflows\ci.yaml|.github\workflows\ci.yaml|.github\workflows\ci.yaml|
 ```
 
-A template that writes one backslash as `"\\"` does not parse, because the unescaping leaves a single backslash that escapes the closing quote. jactionlint then exits with status 2. A template that parses but fails while it runs, for example by naming a field that does not exist, exits with status 3.
+A template that does not parse exits with status 2. A template that parses but fails while it runs, for example by naming a variable that does not exist, exits with status 3.
 
 ### Example: Markdown
 
 This template prints a Markdown report with the snippet of each finding in a code block:
 
 ````sh
-jactionlint --profile correctness --format '{{range $err := .}}### Finding at line {{$err.Line}}, column {{$err.Column}} of `{{$err.Filepath}}`\n\n{{$err.Message}}\n\n```\n{{$err.Snippet}}\n```\n\n{{end}}'
+jactionlint --profile correctness --format '{% for f in findings %}### Finding at line {{ f.line }}, column {{ f.column }} of `{{ f.filepath }}`\n\n{{ f.message }}\n\n```\n{{ f.snippet }}\n```\n\n{% endfor %}'
 ````
 
 ````markdown
@@ -571,10 +573,10 @@ property "msg" is not defined in object type {}
 
 ### Example: one line per finding with its fix
 
-This template prints the file, the line and the rule ID, and marks the findings that `--fix` can repair. It uses `if` and the `Fix` field:
+This template prints the file, the line and the rule ID, and marks the findings that `--fix` can repair. It uses `if` and the `fix` field:
 
 ```sh
-jactionlint --profile correctness --format '{{range $err := .}}{{$err.Filepath}}:{{$err.Line}} {{$err.ID}}{{if $err.Fix}} (fixable){{end}}\n{{end}}'
+jactionlint --profile correctness --format '{% for f in findings %}{{ f.filepath }}:{{ f.line }} {{ f.id }}{% if f.fix %} (fixable){% endif %}\n{% endfor %}'
 ```
 
 ```

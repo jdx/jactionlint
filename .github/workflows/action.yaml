@@ -34,11 +34,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
       # The action downloads releases, and the options it passes only exist from v2 on, so it runs the executable
       # built from this commit
       - name: Build jactionlint
         shell: bash
-        run: go build -o "${RUNNER_TEMP}/jactionlint-test" ./cmd/jactionlint
+        run: |
+          cargo build --locked --package jactionlint
+          exe=""
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          cp "target/debug/jactionlint${exe}" "${RUNNER_TEMP}/jactionlint-test"
       - name: Check the workflows of this repository
         id: clean
         uses: $/

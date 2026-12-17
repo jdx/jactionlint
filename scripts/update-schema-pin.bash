@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pin the workflow schemas of actions/runner that TestSchemaConformance compares the parser with.
+# Pin the workflow schemas of actions/runner that crates/jactionlint/tests/schema_conformance.rs compares the parser with.
 #
 #   scripts/update-schema-pin.bash            # pin the head of the default branch of actions/runner
 #   scripts/update-schema-pin.bash <commit>   # pin a commit

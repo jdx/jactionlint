@@ -1,15 +1,9 @@
 //! Differential test of the runscript module against internal/runscript of v2, whose output is in
-//! tests/data/runscript.txt: TestRustRunscript in rust_runscript_test.go analyzes each script of the corpus of the
-//! shell parser and writes the script and a dump of everything runscript finds in it. This test analyzes the same
-//! scripts and makes the same dump, which must be identical.
-//!
-//! Regenerate the fixture with `JACTIONLINT_UPDATE_RUST_SHELL=1 go test -run TestRustRunscript` at the root of the
-//! repository. To compare every script of the corpus instead of the committed sample:
-//!
-//! ```text
-//! JACTIONLINT_RUST_RUNSCRIPT_FULL=/tmp/runscript-full.txt go test -run TestRustRunscript
-//! JACTIONLINT_RUST_RUNSCRIPT_FULL=/tmp/runscript-full.txt cargo test -p jactionlint-shell --test runscript_differential
-//! ```
+//! tests/data/runscript.txt: TestRustRunscript of v2 analyzed each script of the corpus of the shell parser and wrote
+//! the script and a dump of everything runscript found in it. This test analyzes the same scripts and makes the same
+//! dump, which must be identical. The Go code is gone, so the fixture is a fixed recording now. A file of the same
+//! format recorded from the whole corpus by v2 can still be compared with
+//! `JACTIONLINT_RUST_RUNSCRIPT_FULL=<file> cargo test -p jactionlint-shell --test runscript_differential`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -397,7 +391,7 @@ fn corpus_sample() {
     check_file(&data("runscript.txt"));
 }
 
-/// The whole corpus, written by `JACTIONLINT_RUST_RUNSCRIPT_FULL=<file> go test -run TestRustRunscript`.
+/// The whole corpus, recorded by v2 (`TestRustRunscript` with `JACTIONLINT_RUST_RUNSCRIPT_FULL=<file>`).
 #[test]
 fn full_corpus() {
     if let Ok(path) = std::env::var("JACTIONLINT_RUST_RUNSCRIPT_FULL") {

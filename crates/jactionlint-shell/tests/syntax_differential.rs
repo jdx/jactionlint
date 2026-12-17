@@ -1,14 +1,8 @@
-//! Differential test of the shell parser against mvdan.cc/sh, whose output is in tests/data: TestRustShellAST in
-//! rust_shell_ast_test.go parses each script with mvdan's parser and writes the script and a dump of the tree (or
-//! of the error). This test parses the same scripts and makes the same dump, which must be identical.
-//!
-//! Regenerate the fixtures with `JACTIONLINT_UPDATE_RUST_SHELL=1 go test -run TestRustShellAST` at the root of the
-//! repository. To compare every script of the corpus instead of the committed sample:
-//!
-//! ```text
-//! JACTIONLINT_RUST_SHELL_FULL=/tmp/shell-full.txt go test -run TestRustShellAST
-//! JACTIONLINT_RUST_SHELL_FULL=/tmp/shell-full.txt cargo test -p jactionlint-shell --test syntax_differential
-//! ```
+//! Differential test of the shell parser against mvdan.cc/sh, whose output is in tests/data: TestRustShellAST of v2
+//! parsed each script with mvdan's parser and wrote the script and a dump of the tree (or of the error). This test
+//! parses the same scripts and makes the same dump, which must be identical. The Go code is gone, so the fixtures are
+//! fixed recordings now. A file of the same format recorded from the whole corpus by v2 can still be compared with
+//! `JACTIONLINT_RUST_SHELL_FULL=<file> cargo test -p jactionlint-shell --test syntax_differential`.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -644,7 +638,7 @@ fn corpus_sample() {
     check_file(&data("corpus.txt"));
 }
 
-/// The whole corpus, written by `JACTIONLINT_RUST_SHELL_FULL=<file> go test -run TestRustShellAST`.
+/// The whole corpus, recorded by v2 (`TestRustShellAST` with `JACTIONLINT_RUST_SHELL_FULL=<file>`).
 #[test]
 fn full_corpus() {
     if let Ok(path) = std::env::var("JACTIONLINT_RUST_SHELL_FULL") {

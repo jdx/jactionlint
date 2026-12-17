@@ -10,7 +10,7 @@ beforeAll(async () => {
   lint = await loadRealLinter();
 });
 
-describe("main.wasm", () => {
+describe("the playground wasm", () => {
   it("reports a missing runs-on", () => {
     const errs = lint("\non: push\n\njobs:\n  test:\n    steps:\n      - run: echo 'hi'");
     expect(errs).toEqual([

@@ -55,8 +55,10 @@ jobs:
             echo "Manual dispatch; skipping release cadence guards"
           fi
 
-          PR_NUMBER=$(gh pr list -R jdx/jactionlint --base main --head release-please--branches--main--components--jactionlint --state open --limit 100 --json number,headRefName,headRepositoryOwner \
-            --jq '[.[] | select(.headRefName == "release-please--branches--main--components--jactionlint") | select(.headRepositoryOwner.login == "jdx")][0].number // empty')
+          # The release pull request of release-plz (release-plz.yaml): a branch release-plz-<time> of this repository
+          # with the label "release" (pr_labels of release-plz.toml)
+          PR_NUMBER=$(gh pr list -R jdx/jactionlint --base main --label release --state open --limit 100 --json number,headRefName,headRepositoryOwner \
+            --jq '[.[] | select(.headRefName | startswith("release-plz-")) | select(.headRepositoryOwner.login == "jdx")][0].number // empty')
           if [ -z "$PR_NUMBER" ]; then
             echo "No open PR from release to main"
             exit 0

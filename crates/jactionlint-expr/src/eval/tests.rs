@@ -344,7 +344,7 @@ fn refs_and_can_eval() {
 /// The cases of testdata/corpus.json of internal/runner/eval (TestCorpus).
 #[test]
 fn corpus() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../internal/runner/eval/testdata/corpus.json");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/eval/testdata/corpus.json");
     let text = std::fs::read_to_string(path).unwrap();
     let cases = match from_json(&text).unwrap() {
         Value::Array(ref a) => a.clone(),
