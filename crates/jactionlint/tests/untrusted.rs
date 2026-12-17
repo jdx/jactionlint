@@ -565,6 +565,11 @@ fn a_check_of_an_artifact_in_the_background_must_be_waited_for() {
     assert_eq!(lint(&format!("{other}{no_id}      - wait: other\n{use_}")), ["9"]);
     // a cancel before the wait may stop the check before it fails
     assert_eq!(lint(&format!("{check}      - cancel: sum\n      - wait-all:\n{use_}")), ["9"]);
+    // a wait that may be skipped waits for nothing; one that runs whenever the job goes on does
+    assert_eq!(lint(&format!("{check}      - wait: sum\n        if: ${{{{ false }}}}\n{use_}")), ["9"]);
+    assert_eq!(lint(&format!("{check}      - wait-all:\n        if: github.ref == 'refs/heads/main'\n{use_}")), ["9"]);
+    assert_eq!(lint(&format!("{check}      - wait: sum\n        if: always()\n{use_}")), [""; 0]);
+    assert_eq!(lint(&format!("{check}      - wait: sum\n        if: ${{{{ success() }}}}\n{use_}")), [""; 0]);
     // a check that does not run in the background
     assert_eq!(lint(&format!("{}{use_}", check.replace("true", "false"))), [""; 0]);
 
@@ -582,6 +587,7 @@ fn a_check_of_an_artifact_in_the_background_must_be_waited_for() {
     let wait = "      - wait: dl\n";
     assert_eq!(bg(&format!("{check}{wait}{use_}")), 1);
     assert_eq!(bg(&format!("{wait}{check}{use_}")), 0);
+    assert_eq!(bg(&format!("{wait}        if: ${{{{ false }}}}\n{check}{use_}")), 1);
 }
 
 /// A permission check with `background: true` holds back only the steps after a wait for it, in the job, in a job that
@@ -606,6 +612,7 @@ fn a_permission_check_in_the_background_must_be_waited_for() {
     assert_eq!(job(&format!("{gate}      - wait-all:\n{checkout}")), 0);
     assert_eq!(job(&format!("{gate}      - wait: perm\n{checkout}")), 0);
     assert_eq!(job(&format!("{gate}      - cancel: perm\n      - wait-all:\n{checkout}")), 1);
+    assert_eq!(job(&format!("{gate}      - wait-all:\n        if: ${{{{ false }}}}\n{checkout}")), 1);
 
     // the check in a job that the job of the checkout needs
     let needed = |after: &str| {
@@ -838,6 +845,7 @@ fn an_artifact_in_the_root_of_the_workspace() {
     };
     assert_eq!(bg(&format!("{checkout}      - wait: dl\n      - run: npm ci\n")), 1);
     assert_eq!(bg(&format!("      - wait: dl\n{checkout}      - run: npm ci\n")), 0);
+    assert_eq!(bg(&format!("      - wait: dl\n        if: ${{{{ false }}}}\n{checkout}      - run: npm ci\n")), 1);
 
     let gh = |cmd: &str| {
         found(

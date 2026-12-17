@@ -251,7 +251,8 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **A check in the background must be waited for.** For `untrusted-artifact` and `untrusted-checkout`, a check with
   `background: true` (or a `background:` expression) runs while the job goes on with the next steps, so it holds
   back only the steps after a `wait-all`, or a `wait` that names its ID, that comes after it, and not when a `cancel`
-  that may stop it comes before that wait. This holds for a check of an artifact, a permission check in the job, one
+  that may stop it comes before that wait. A wait that may be skipped waits for nothing: one with an `if:` other than
+  `success()`, `always()`, `!cancelled()` or `true` (`if: ${{ false }}`) does not count. This holds for a check of an artifact, a permission check in the job, one
   in a job that the job needs (where a check that is never waited for may still run when that job ends), and one in a
   local composite action (which fails the step that calls it only when the action waits for it). A download of an
   artifact in the background may still write its files while the next steps run: a check counts only when it starts

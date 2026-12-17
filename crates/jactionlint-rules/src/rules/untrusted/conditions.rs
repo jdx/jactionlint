@@ -304,6 +304,30 @@ fn wait_covers(w: &ExecWait, id: Option<&str>) -> bool {
             .is_some_and(|id| w.names.iter().flatten().any(|n| !n.contains_expression() && go_to_lower(&n.value) == id))
 }
 
+/// The wait step runs whenever the job has not failed: it has no `if:`, or only `success()`, `always()`,
+/// `!cancelled()` or `true`. A wait with another condition may be skipped (`if: ${{ false }}`), and then waits for
+/// nothing.
+fn wait_runs(s: &Step) -> bool {
+    let Some(cond) = &s.if_ else { return true };
+    if cond.contains_expression() && !cond.is_expression_assigned() {
+        return false;
+    }
+    let (exprs, ok) = condition_exprs(Some(cond));
+    if !ok || exprs.len() != 1 {
+        return false;
+    }
+    match &exprs[0] {
+        ExprNode::Bool { value, .. } => *value,
+        ExprNode::FuncCall { callee, args, .. } => {
+            args.is_empty() && (go_equal_fold(callee, "success") || go_equal_fold(callee, "always"))
+        }
+        ExprNode::NotOp { operand, .. } => {
+            matches!(operand.as_ref(), ExprNode::FuncCall { callee, args, .. } if args.is_empty() && go_equal_fold(callee, "cancelled"))
+        }
+        _ => false,
+    }
+}
+
 /// The cancel step may stop the background step with the ID: it names it, or its name has an expression.
 fn cancel_may_stop(c: &ExecCancel, id: Option<&str>) -> bool {
     c.name.as_ref().is_some_and(|n| n.contains_expression() || id.is_some_and(|id| go_to_lower(&n.value) == id))
@@ -311,7 +335,8 @@ fn cancel_may_stop(c: &ExecCancel, id: Option<&str>) -> bool {
 
 /// The step `steps[c]` has finished, and its result counts for the job, before the step `steps[j]` starts. A step that
 /// does not run in the background (see [`runs_in_background`]) finishes before the next one starts. A background step
-/// does so only when a `wait` or `wait-all` step between the two waits for it, and no `cancel` step before that wait
+/// does so only when a `wait` or `wait-all` step between the two that runs (see [`wait_runs`]) waits for it, and no
+/// `cancel` step before that wait
 /// may stop it: the job then records its result, and a failure stops the steps that have the implicit `success()`
 /// (`wait` in internal/runner/bg.go). The steps of a parallel group are left to the group: the group ends when all of
 /// them are done, so this is true for them, and the callers judge the steps beside them.
@@ -322,7 +347,7 @@ pub fn background_done_before(steps: &[&Step], groups: &[usize], c: usize, j: us
     let id = background_id(steps[c]);
     for (k, s) in steps.iter().enumerate().take(j).skip(c + 1) {
         match &s.exec {
-            Some(Exec::Wait(w)) if groups[k] == 0 && wait_covers(w, id.as_deref()) => return true,
+            Some(Exec::Wait(w)) if groups[k] == 0 && wait_runs(s) && wait_covers(w, id.as_deref()) => return true,
             Some(Exec::Cancel(x)) if cancel_may_stop(x, id.as_deref()) => return false,
             _ => {}
         }
@@ -360,7 +385,7 @@ impl PermissionGateState {
     /// `cancel` that may stop one makes it hold nothing.
     pub fn pass(&mut self, s: &Step, group: usize) {
         match &s.exec {
-            Some(Exec::Wait(w)) if group == 0 => {
+            Some(Exec::Wait(w)) if group == 0 && wait_runs(s) => {
                 let before = self.waiting.len();
                 self.waiting.retain(|id| !wait_covers(w, id.as_deref()));
                 if self.waiting.len() != before {
