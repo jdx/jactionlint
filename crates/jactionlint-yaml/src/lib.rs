@@ -19,6 +19,9 @@ use std::rc::Rc;
 
 use saphyr_parser::{Event, Parser, ScalarStyle, Span, Tag};
 
+mod scalar_lines;
+pub use scalar_lines::scalar_continuation_lines;
+
 /// The kind of a node, as `yaml.Kind`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

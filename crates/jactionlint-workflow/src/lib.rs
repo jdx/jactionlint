@@ -4,6 +4,7 @@
 //! It has no stability promise: everything here may change in any release.
 
 pub mod ast;
+pub mod comments;
 pub mod parse;
 
 pub use parse::parse;

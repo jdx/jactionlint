@@ -42,6 +42,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   here-document nests from its `<<` operator, with the links read after the operator on its line. mvdan.cc/sh has
   no limit, and in a debug build about 130 levels, or a pipeline of 2,000 commands, overflowed the 2 MiB stack of a
   thread.
+- **Braces in update tag patterns.** A group of braces in `update.include-tags` or `update.exclude-tags` nested
+  inside more than 100 others (`{{{...}}}`) is a config error, "the braces nest more than 100 deep". v2 expands
+  braces by recursion with no limit, which in Rust would overflow the stack; a long chain of groups (`{a}{a}...`)
+  is expanded in a loop and has no limit, as in v2.
 - **Aliases.** A YAML document whose aliases add more than a million nodes is a YAML syntax error, `document contains
   excessive aliasing`, as in yaml.v3. v2 (yaml.v4) expands such a "billion laughs" document until it runs out of
   memory.
@@ -65,6 +69,22 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   (`edit-conflict`), but it misses one when the earlier fix both inserts and replaces at one offset: with a fix of
   `[0,0)` and `[0,10)`, it writes a later fix of `[2,3)` too, and a tool which applies all the fixes of the log
   fails. The port leaves that fix out with `edit-conflict`.
+- **`--migrate-config`** edits the text of the config file: it removes the deprecated keys with the comments right
+  above them and writes their entries into "rules". v2 encodes the whole document again with yaml.v4, which also
+  drops the blank lines and re-quotes and re-indents the keys it did not change. The migrated keys, the entries and
+  their order are v2's. A config file whose top-level mapping is in flow style (`{...}`) is an error. "rules" is
+  edited only when it gets new entries, where v2 also rewrites `rules: {}` and `rules: *r` with nothing to add. v2
+  replaces `rules: *r` with a mapping of the new entries alone, dropping the rules of the anchor; the port does that
+  for an alias of an empty mapping, the only one a valid config can have there, and refuses an alias of a mapping
+  with entries or a rule ID written as an alias in a block "rules" rather than write the entries in the wrong place.
+  It also refuses a top-level key written as an alias (`*k : true`), whose lines it cannot tell, and a file whose
+  bytes after the first document do not decode, which it would keep as they are; v2 writes the first document alone.
+  A line of a scalar which looks like a comment (`# text` in a block or quoted scalar) stays in its scalar. After
+  editing, the port reads the result back, and refuses to migrate when anything but the deprecated keys, "profile"
+  and the new entries of "rules" would differ, as in v2 nothing else changes.
+- **Several invalid entries of a mapping.** Where v2 checks the entries of a Go map ("rules", "paths", the options
+  which are mappings), it reports one of the invalid ones at random. The port reports the first one in the file
+  (in key order for the values of an option).
 
 Two known differences are not on purpose, both about a file with more than one YAML document:
 
@@ -78,6 +98,9 @@ Two known differences are not on purpose, both about a file with more than one Y
 
 On Windows, go-runewidth takes East Asian widths from the code page of the console; the port takes the default
 widths there, so the `^~~~` indicator of ambiguous-width characters can be shorter than in v2 on a CJK console.
+A YAML syntax error in a config file reads `go-yaml load error at L1.C4: <message>` in the port; v2 also names the
+stage and the context of libyaml, and the range from the context mark, as in `go-yaml load error in scanner (while
+scanning a quoted scalar) at L1.C4-L2.C1: <message>`. jactionlint-yaml does not keep them.
 
 ## What v3 drops
 
@@ -198,7 +221,7 @@ The Go code is about 139,000 lines without tests. The port follows the dependenc
 | 2. AST and workflow parser | `ast.go`, `parse.go`, `scalar_map.go`, `source_offsets.go`, `comments.go` | 4,000 | parser done (`jactionlint-workflow`, all syntax-check goldens but the one of inline ignores match); the comment index and the caches of `String` are left |
 | 3. Expressions: lexer, parser, types, type checker | `expr*.go` | 4,000 | done (`jactionlint-expr`, every case of the Go tests); `expr_literal.go`, `expr_scan.go`, `expr_cache.go` and the availability tables wait for step 7 |
 | 4. Output formats | `error.go`, `format*.go`, `diagnostic.go` | 2,500 | done (`jactionlint::format`, `jactionlint::diagnostic`): every native format prints the bytes of v2 on the findings of v2 for the examples and errors of testdata; templates are Tera. `tests/format_golden.rs` covers testdata/format; printing it from the port's own linting waits for the linter and the expression rules |
-| 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | |
+| 5. Config, profiles, rule registry, ignores, baseline | `config*.go`, `rule_registry.go`, `rule_id.go`, `select.go`, `inline_ignore.go`, `baseline.go`, `zizmor_ignore.go` | 4,400 | done (`jactionlint-config`, with the comment index of `comments.go` in `jactionlint-workflow`); `rule_id.go` is a rule and goes with step 8; what needs the linter (`ignoreRun`, `WriteBaseline`, `MigrateIgnores`, the baseline results) waits for step 7 |
 | 6. Generated data | `popular_actions.go`, `all_webhooks.go`, `availability.go`, `event_payloads.go`, `runner_label*.go`, `fix_permissions_table.go`, `facts*.go` and their generators in `scripts/` | 9,200 | tables done (`jactionlint-data`, written from v2 by `TestRustData`, see [Generated data](#generated-data)), with the types and the schema of the facts; the export of the facts waits for step 7, `fix_permissions_table.go` (code over the closures of `action_permissions.go`) for step 11, and the generators for the switch |
 | 7. Linter, project discovery, the command line | `linter*.go`, `project.go`, `command*.go`, `process.go`, `pass.go` | 3,500 | |
 | 8. Rules, in families (one pull request per family) | `rule_*.go` | 37,500 | |
