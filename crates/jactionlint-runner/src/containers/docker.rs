@@ -72,16 +72,10 @@ impl JobRun {
             if !in_dir(&ra.dir, &dockerfile) {
                 return failf(format!("the Dockerfile {} is outside the action", meta.image));
             }
-            // the engine reads the Dockerfile of a local action as the user, outside the sandbox: a link on its way
-            // that leads out of the workspace, which a step may have made, is refused (v2 lets the engine follow it)
             if ra.local
-                && let Err(e) = crate::util::rel(&self.work, &dockerfile)
-                    .map_or(Err(std::io::Error::other(crate::util::LeadsOutside)), |r| {
-                        crate::util::open_file_beneath(&self.work, &r)
-                    })
-                && crate::util::leads_outside(&e)
+                && let Err(err) = open_local_dockerfile(&self.work, &dockerfile)
             {
-                return failf(format!("the Dockerfile {dockerfile} resolves outside the workspace (a symlink?)"));
+                return failf(err);
             }
             let sum = Sha256::digest(format!("{dockerfile}|{}|{}", ra.sha, cfg.platform).as_bytes());
             image = format!("jactionlint-action:{}", sum[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
@@ -251,5 +245,49 @@ impl JobRun {
                 eng.output(&Context::background().with_timeout(Duration::from_secs(60)), &["rm", "-f", "-v", &cname]);
         }
         (res, Some(eff2), String::new())
+    }
+}
+
+/// Opens the Dockerfile of a local action, which the engine's client reads as the user, outside the sandbox. It is
+/// opened from the workspace one name at a time ([`crate::util::open_file_beneath`]): a link on its way that leads
+/// out of the workspace, which a step may have made, is refused, and so is anything but a regular file, such as a
+/// named pipe that the client would wait on before the step and its timeout start. Any failure fails the step before
+/// the build. v2 passes the path to the engine whatever is there.
+fn open_local_dockerfile(work: &str, dockerfile: &str) -> Result<std::fs::File, String> {
+    let outside = || format!("the Dockerfile {dockerfile} resolves outside the workspace (a symlink?)");
+    let r = crate::util::rel(work, dockerfile).ok_or_else(outside)?;
+    crate::util::open_file_beneath(work, &r).map_err(|e| {
+        if crate::util::leads_outside(&e) { outside() } else { crate::util::path_error("open", dockerfile, &e) }
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// A named pipe that a step put in the place of the Dockerfile of a local action fails the check, without
+    /// blocking on it, and so does a missing file; a link that stays in the workspace is followed.
+    #[test]
+    fn local_dockerfile_must_be_a_regular_file() {
+        let t = crate::fetch::tests::TempDir::new();
+        let act = t.0.join("act");
+        std::fs::create_dir_all(&act).unwrap();
+        let work = t.0.to_str().unwrap().to_string();
+        let df = act.join("Dockerfile").to_str().unwrap().to_string();
+        let fifo = std::ffi::CString::new(df.clone()).unwrap();
+        // SAFETY: a valid C string
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (w, d) = (work.clone(), df.clone());
+        std::thread::spawn(move || tx.send(super::open_local_dockerfile(&w, &d).map(drop)));
+        let err = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the check blocked on a named pipe");
+        assert!(err.as_ref().is_err_and(|e| e.contains("not a regular file")), "{err:?}");
+        std::fs::remove_file(&df).unwrap();
+        assert!(super::open_local_dockerfile(&work, &df).is_err(), "a missing Dockerfile passed the check");
+        std::fs::write(act.join("Dockerfile.real"), "FROM scratch\n").unwrap();
+        std::os::unix::fs::symlink("Dockerfile.real", &df).unwrap();
+        super::open_local_dockerfile(&work, &df).unwrap();
+        std::fs::remove_file(&df).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", &df).unwrap();
+        let err = super::open_local_dockerfile(&work, &df).unwrap_err();
+        assert!(err.contains("resolves outside the workspace"), "{err}");
     }
 }

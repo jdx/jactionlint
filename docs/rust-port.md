@@ -880,6 +880,9 @@ Differences from v2 in the runner, on purpose or unavoidable:
   step could link the `action.yml` of a later local action to a private key of the user, and the decode error
   printed its start. The decode errors of an `action.yml` name the type of the value and not the value, where
   yaml.v4 quotes up to ten characters of it.
+- A `Dockerfile` of a local action that cannot be opened as above, such as a named pipe that a step put in its place
+  or a missing file, fails the step before the build. v2 starts the build, whose client then waits on the pipe
+  outside the step's timeout.
 - The run directory is set up from the checkout one name at a time without following a link: a `.jactionlint` or
   `.jactionlint/run` that is a link fails the run before any step starts, `.jactionlint/.gitignore` is written as a
   new file renamed over the old one, and the artifacts kept after the run are not moved through a link at
