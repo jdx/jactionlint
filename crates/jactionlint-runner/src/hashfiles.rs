@@ -65,26 +65,42 @@ pub fn hash_files(root: &str, patterns: &[String]) -> Result<String, String> {
 }
 
 /// Calls `f` with the slash-separated path of each regular file under the directory, in lexical order like
-/// `filepath.WalkDir`, skipping `.git` directories, symbolic links, special files and what cannot be read.
+/// `filepath.WalkDir`, skipping `.git` directories, symbolic links, special files and what cannot be read. The
+/// directories still to read are a work list and not calls, so a tree deeper than the stack, which a step can make by
+/// changing directories, does not abort the runner.
 fn walk(root: &str, rel: &str, f: &mut dyn FnMut(&str)) {
-    let dir = if rel.is_empty() { root.to_string() } else { crate::util::join2(root, rel) };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return };
-    let mut ents: Vec<(String, std::fs::FileType)> = rd
-        .filter_map(|e| e.ok())
-        .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?)))
-        .collect();
-    ents.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, ft) in ents {
-        let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-        if ft.is_dir() {
-            if name == ".git" {
+    /// What is left: a directory to read, or a file to give to `f`. The next one is the last.
+    enum Todo {
+        Dir(String),
+        File(String),
+    }
+    let mut todo = vec![Todo::Dir(rel.to_string())];
+    while let Some(t) = todo.pop() {
+        let rel = match t {
+            Todo::File(r) => {
+                f(&r);
                 continue;
             }
-            walk(root, &r, f);
-        } else if ft.is_file() {
-            // Only regular files: a named pipe a step made would block the read for ever, outside the
-            // cancellation of the job, and a device such as /dev/zero would never end (v2 reads them).
-            f(&r);
+            Todo::Dir(r) => r,
+        };
+        let dir = if rel.is_empty() { root.to_string() } else { crate::util::join2(root, &rel) };
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut ents: Vec<(String, std::fs::FileType)> = rd
+            .filter_map(|e| e.ok())
+            .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.file_type().ok()?)))
+            .collect();
+        ents.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, ft) in ents.into_iter().rev() {
+            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if ft.is_dir() {
+                if name != ".git" {
+                    todo.push(Todo::Dir(r));
+                }
+            } else if ft.is_file() {
+                // Only regular files: a named pipe a step made would block the read for ever, outside the
+                // cancellation of the job, and a device such as /dev/zero would never end (v2 reads them).
+                todo.push(Todo::File(r));
+            }
         }
     }
 }
@@ -160,5 +176,22 @@ mod tests {
         // The open itself refuses a pipe, for one put in the place of a file after the walk.
         assert!(open_regular(&dir.join("pipe").to_string_lossy()).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tree deeper than the stack, which a step can make by changing directories, is walked as far as a path can
+    /// reach without aborting the runner.
+    #[cfg(unix)]
+    #[test]
+    fn test_hash_files_of_a_tree_deeper_than_the_stack() {
+        use crate::util::{DEEP, deep_tree, on_small_stack};
+        let t = crate::fetch::tests::TempDir::new();
+        std::fs::write(t.0.join("a.txt"), "one").unwrap();
+        std::fs::create_dir(t.0.join("deep")).unwrap();
+        deep_tree(&t.0.join("deep"), DEEP);
+        let d = t.0.to_string_lossy().into_owned();
+        let got = on_small_stack(|| hash_files(&d, &["*.txt".to_string()]));
+        let mut want = Sha256::new();
+        want.update(Sha256::digest(b"one"));
+        assert_eq!(got, Ok(hex(&want.finalize())));
     }
 }

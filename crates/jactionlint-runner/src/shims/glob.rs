@@ -261,20 +261,39 @@ fn glob_dir(
     m
 }
 
-/// `glob.globDoubleStar`: the directory and everything under it (only the directories unless files can match).
+/// `glob.globDoubleStar`: the directory and everything under it (only the directories unless files can match). The
+/// directories still to read are a work list and not calls, so a tree deeper than the stack does not abort the
+/// runner; the paths come in the order of Go's recursion.
 fn glob_double_star(fs: &DirFs, dir: &str, m: Vec<OsString>, can_match_files: bool) -> Vec<OsString> {
+    /// What is left to add: a directory to read, or a file to add as it is. The next one is the last.
+    enum Todo {
+        Dir(String),
+        File(OsString),
+    }
     let mut matches = m;
-    let Some(ents) = fs.read_dir(dir) else { return matches };
-    matches.push(dir.into());
-    for (name, ft) in &ents {
-        if fs.is_dir(dir, name, ft) {
-            // Go cannot read a directory whose name is not UTF-8 (not a valid path): it adds nothing
-            if let Some(name) = name.to_str() {
-                matches = glob_double_star(fs, &path_join(dir, name), matches, can_match_files);
+    let mut todo = vec![Todo::Dir(dir.to_string())];
+    while let Some(t) = todo.pop() {
+        let dir = match t {
+            Todo::File(p) => {
+                matches.push(p);
+                continue;
             }
-        } else if can_match_files {
-            matches.push(path_join_os(dir, name));
+            Todo::Dir(d) => d,
+        };
+        let Some(ents) = fs.read_dir(&dir) else { continue };
+        let mut next = Vec::new();
+        for (name, ft) in &ents {
+            if fs.is_dir(&dir, name, ft) {
+                // Go cannot read a directory whose name is not UTF-8 (not a valid path): it adds nothing
+                if let Some(name) = name.to_str() {
+                    next.push(Todo::Dir(path_join(&dir, name)));
+                }
+            } else if can_match_files {
+                next.push(Todo::File(path_join_os(&dir, name)));
+            }
         }
+        matches.push(dir.into());
+        todo.extend(next.into_iter().rev());
     }
     matches
 }

@@ -190,6 +190,29 @@ pub(crate) fn write_new_file(p: &str, data: &[u8], mode: u32) -> Result<(), Stri
     f.write_all(data).map_err(|e| path_error("write", p, &e))
 }
 
+/// `os.RemoveAll` of a directory that steps could write in (the run directory, the home): a link is removed, not
+/// followed, and a path that does not exist is not an error. On Unix the tree is removed through directory handles
+/// with a work list ([`BeneathDir::remove_all`]), so a tree deeper than the stack, which a step can make by changing
+/// directories, does not abort the runner, where `std::fs::remove_dir_all` recurses once per level. Elsewhere it is
+/// `std::fs::remove_dir_all`, which on Windows is iterative.
+pub(crate) fn remove_tree(p: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let name = base(p);
+        if check_name(&name).is_ok() {
+            return match BeneathDir::open(&dir(p), "", false) {
+                Ok(d) => d.remove_all(&name),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            };
+        }
+    }
+    match std::fs::remove_dir_all(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
 /// A directory opened under a root one name at a time, without following a link, for the runner to write in a
 /// directory that steps can change while it works there (a `background: true` step, say). A path checked by name
 /// and then opened by name can meet a link put in its place between the two; a write through such a directory
@@ -363,16 +386,52 @@ impl BeneathDir {
         unsafe { st.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFREG
     }
 
+    /// [`BeneathDir::remove_all`] of a name. The levels of the tree are a work list and not calls, so a tree deeper
+    /// than the stack, which a step can make by changing directories, is removed as any other. Each level holds its
+    /// open directory until it is empty, as `os.RemoveAll` does, so the depth is bounded by the number of open files
+    /// (an error, not an abort).
     fn remove_all_c(&self, c: &std::ffi::CStr) -> std::io::Result<()> {
+        /// A directory being emptied: its handle, its name in the directory above and the names still in it, the
+        /// next one last.
+        struct Level {
+            dir: BeneathDir,
+            name: std::ffi::CString,
+            names: Vec<std::ffi::CString>,
+        }
+        let level = |dir: BeneathDir, name: &std::ffi::CStr| -> std::io::Result<Level> {
+            let mut names = dir.names()?;
+            names.reverse();
+            Ok(Level { dir, name: name.to_owned(), names })
+        };
+        let Some(sub) = self.unlink_or_open(c)? else { return Ok(()) };
+        let mut stack = vec![level(sub, c)?];
+        while let Some(top) = stack.last_mut() {
+            if let Some(n) = top.names.pop() {
+                if let Some(sub) = top.dir.unlink_or_open(&n)? {
+                    let next = level(sub, &n)?;
+                    stack.push(next);
+                }
+                continue;
+            }
+            let Some(done) = stack.pop() else { break };
+            drop(done.dir);
+            stack.last().map_or(self, |l| &l.dir).remove_dir_c(&done.name)?;
+        }
+        Ok(())
+    }
+
+    /// Removes the name of the directory when it is not a directory (a link is removed, not followed), and opens it,
+    /// without following a link, when it is one; `None` when nothing is left to remove.
+    fn unlink_or_open(&self, c: &std::ffi::CStr) -> std::io::Result<Option<BeneathDir>> {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let fd = self.0.as_raw_fd();
         // SAFETY: a valid descriptor and C string; the result is checked
         if unsafe { libc::unlinkat(fd, c.as_ptr(), 0) } == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let e = std::io::Error::last_os_error();
         match e.raw_os_error() {
-            Some(libc::ENOENT) => return Ok(()),
+            Some(libc::ENOENT) => return Ok(None),
             // a directory: EISDIR on Linux, EPERM on macOS
             Some(libc::EISDIR | libc::EPERM) => {}
             _ => return Err(e),
@@ -385,14 +444,14 @@ impl BeneathDir {
             return Err(std::io::Error::last_os_error());
         }
         // SAFETY: sub was just opened and is owned by nothing else
-        let sub = BeneathDir(unsafe { OwnedFd::from_raw_fd(sub) });
-        let names = sub.names()?;
-        for n in &names {
-            sub.remove_all_c(n)?;
-        }
-        drop(sub);
+        Ok(Some(BeneathDir(unsafe { OwnedFd::from_raw_fd(sub) })))
+    }
+
+    /// Removes the empty directory `c` of the directory; one that is gone already is not an error.
+    fn remove_dir_c(&self, c: &std::ffi::CStr) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
         // SAFETY: a valid descriptor and C string; the result is checked
-        if unsafe { libc::unlinkat(fd, c.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+        if unsafe { libc::unlinkat(self.0.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
             let e = std::io::Error::last_os_error();
             if e.kind() != std::io::ErrorKind::NotFound {
                 return Err(e);
@@ -631,6 +690,40 @@ pub(crate) fn relpath(root: &str, p: &str) -> String {
     }
 }
 
+/// Makes a chain of `depth` directories named `d` under `root`, one inside the other, with a file `f` in the last
+/// one, through directory handles (`mkdirat`), as a step can make it by changing directories: the path of the last
+/// one is far longer than `PATH_MAX`.
+#[cfg(all(test, unix))]
+pub(crate) fn deep_tree(root: &Path, depth: usize) {
+    let mut d = BeneathDir::open(&root.to_string_lossy(), "", false).unwrap();
+    for _ in 0..depth {
+        d.make_dir("d").unwrap();
+        d = d.open_dir("d").unwrap();
+    }
+    d.create_file("f", 0o644, true).unwrap();
+}
+
+/// Runs `f` on a thread with a stack of 256 KiB, far less than a walk with one call for each level of [`deep_tree`]
+/// needs. It makes sure first that the process may hold a directory open for each level.
+#[cfg(all(test, unix))]
+pub(crate) fn on_small_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a valid buffer. A limit that cannot be raised makes the walks fail with EMFILE, which the test reports.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_cur < 8192 {
+            lim.rlim_cur = lim.rlim_max.min(8192);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+        }
+    }
+    std::thread::scope(|s| {
+        std::thread::Builder::new().stack_size(256 * 1024).spawn_scoped(s, f).unwrap().join().unwrap()
+    })
+}
+
+/// The depth of the chains of directories that the tests of deep walks make.
+#[cfg(all(test, unix))]
+pub(crate) const DEEP: usize = 3000;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,5 +810,23 @@ mod tests {
         assert!(r.is_err(), "a failed read of the directory listed {r:?}");
         // the directory itself is still listed whole
         assert_eq!(dir.entries().unwrap().len(), 1);
+    }
+
+    /// A tree deeper than the stack is removed, by name in a directory and by path, without aborting the runner.
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_tree_deeper_than_the_stack() {
+        let t = crate::fetch::tests::TempDir::new();
+        let root = t.0.to_string_lossy().into_owned();
+        std::fs::create_dir(t.0.join("a")).unwrap();
+        deep_tree(&t.0.join("a"), DEEP);
+        let d = BeneathDir::open(&root, "", false).unwrap();
+        on_small_stack(|| d.remove_all("a")).unwrap();
+        assert!(!t.0.join("a").exists());
+        std::fs::create_dir(t.0.join("b")).unwrap();
+        deep_tree(&t.0.join("b"), DEEP);
+        on_small_stack(|| remove_tree(&join2(&root, "b"))).unwrap();
+        assert!(!t.0.join("b").exists());
+        assert!(remove_tree(&join2(&root, "b")).is_ok(), "a path that does not exist");
     }
 }

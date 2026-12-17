@@ -587,3 +587,46 @@ fn cache_restore_does_not_follow_a_link_planted_after_the_check() {
     restore_entry(&dir_l, &mut &b""[..], &w, &sub, &join2(&sub, "l")).unwrap();
     assert!(std::fs::symlink_metadata(join2(&sub, "l")).unwrap().file_type().is_symlink());
 }
+
+/// A tree deeper than the stack, which a step can make by changing directories, is walked for an upload or a cache,
+/// matched by `**` and copied by a download without aborting the runner. The walks by path stop where the path
+/// becomes too long for the system (an error that the callers skip); the copy goes on, one name at a time.
+#[cfg(unix)]
+#[test]
+fn walks_of_a_tree_deeper_than_the_stack() {
+    use crate::util::{BeneathDir, DEEP, deep_tree, on_small_stack};
+    let t = TempDir::new();
+    let root = real(&t);
+    let src = join2(&root, "src");
+    std::fs::create_dir(&src).unwrap();
+    deep_tree(std::path::Path::new(&src), DEEP);
+    let (mut seen, mut errors) = (0, 0);
+    on_small_stack(|| {
+        walk_dir(&src, &mut |_, _, err| {
+            if err.is_some() {
+                errors += 1;
+            } else {
+                seen += 1;
+            }
+            Ok(())
+        })
+    })
+    .unwrap();
+    // the root and each directory as far as a path can reach (`/d` a level: about 2000 on Linux, 500 on macOS), and
+    // the error past it
+    let reach = (libc::PATH_MAX as usize - src.len()) / 2;
+    assert!(seen >= reach, "{seen} paths walked, {reach} expected");
+    assert_eq!(errors, 1);
+    let found = on_small_stack(|| glob::glob(&src, "**")).unwrap();
+    assert!(found.len() + 2 >= reach, "{} paths matched, {reach} expected", found.len());
+    // The copy checks each directory from the root of the workspace, so it takes time in the square of the depth: a
+    // shorter chain, still deeper than the stack would allow.
+    let short = join2(&root, "short");
+    std::fs::create_dir(&short).unwrap();
+    deep_tree(std::path::Path::new(&short), 1000);
+    let dst = OsString::from(join2(&root, "dst"));
+    let d = BeneathDir::open(&short, "", false).unwrap();
+    on_small_stack(|| copy_tree(d, OsStr::new(&short), &dst, &root, &root)).unwrap();
+    let last = BeneathDir::open(&root, format!("dst{}", "/d".repeat(1000)), false).unwrap();
+    assert!(last.is_file("f"));
+}

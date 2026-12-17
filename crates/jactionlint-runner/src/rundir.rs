@@ -159,7 +159,7 @@ impl RunDir {
 
     /// `Remove`: deletes the scratch area (not the tool cache).
     pub fn remove(&self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = crate::util::remove_tree(&self.root);
     }
 
     /// `BaseEnv`: the environment every step starts from, before the GITHUB_* variables and the step's own env.
@@ -211,7 +211,7 @@ impl RunDir {
             }
         };
         let home = join2(&hb, "home");
-        if let Err(e) = std::fs::remove_dir_all(&home)
+        if let Err(e) = crate::util::remove_tree(&home)
             && e.kind() != io::ErrorKind::NotFound
         {
             return Err(format!("cannot empty {home}: {}", path_error("unlinkat", &home, &e)));
@@ -285,26 +285,31 @@ fn list_workspace_files(src: &str) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// The files under the directory in lexical order, without .jactionlint and .git (`filepath.WalkDir`).
+/// The files under the directory in lexical order, without .jactionlint and .git (`filepath.WalkDir`). The
+/// directories still to read are a work list and not calls, so a tree deeper than the stack does not abort the runner.
 fn walk_files(root: &str, rel: &str, out: &mut Vec<String>) -> Result<(), WalkError> {
-    let d = if rel.is_empty() { root.to_string() } else { join2(root, rel) };
-    let rd = std::fs::read_dir(&d).map_err(|e| WalkError(path_error("open", &d, &e)))?;
-    let mut ents: Vec<(String, std::fs::FileType)> = Vec::new();
-    for e in rd {
-        let e = e.map_err(|e| WalkError(path_error("readdirent", &d, &e)))?;
-        let ft = e.file_type().map_err(|e| WalkError(path_error("lstat", &d, &e)))?;
-        ents.push((e.file_name().to_string_lossy().into_owned(), ft));
-    }
-    ents.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, ft) in ents {
-        let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-        if r == ".jactionlint" || r == ".git" {
+    // a directory to read (true) or a file to list, the next one last
+    let mut todo: Vec<(String, bool)> = vec![(rel.to_string(), true)];
+    while let Some((rel, is_dir)) = todo.pop() {
+        if !is_dir {
+            out.push(rel);
             continue;
         }
-        if ft.is_dir() {
-            walk_files(root, &r, out)?;
-        } else {
-            out.push(r);
+        let d = if rel.is_empty() { root.to_string() } else { join2(root, &rel) };
+        let rd = std::fs::read_dir(&d).map_err(|e| WalkError(path_error("open", &d, &e)))?;
+        let mut ents: Vec<(String, std::fs::FileType)> = Vec::new();
+        for e in rd {
+            let e = e.map_err(|e| WalkError(path_error("readdirent", &d, &e)))?;
+            let ft = e.file_type().map_err(|e| WalkError(path_error("lstat", &d, &e)))?;
+            ents.push((e.file_name().to_string_lossy().into_owned(), ft));
+        }
+        ents.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, ft) in ents.into_iter().rev() {
+            let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            if r == ".jactionlint" || r == ".git" {
+                continue;
+            }
+            todo.push((r, ft.is_dir()));
         }
     }
     Ok(())
@@ -319,22 +324,26 @@ impl std::fmt::Display for WalkError {
     }
 }
 
-/// `copyTree`.
+/// `copyTree`. The paths still to copy are a work list and not calls, so a tree deeper than the stack does not abort
+/// the runner.
 fn copy_tree(src: &str, dst: &str) -> io::Result<()> {
-    let st = std::fs::symlink_metadata(src)?;
-    if st.is_dir() {
-        crate::util::create_dir_all(dst)?;
-        let mut names: Vec<String> = std::fs::read_dir(src)?
+    // the next pair to copy is the last
+    let mut todo = vec![(src.to_string(), dst.to_string())];
+    while let Some((src, dst)) = todo.pop() {
+        let st = std::fs::symlink_metadata(&src)?;
+        if !st.is_dir() {
+            copy_entry(&src, &dst)?;
+            continue;
+        }
+        crate::util::create_dir_all(&dst)?;
+        let mut names: Vec<String> = std::fs::read_dir(&src)?
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        for n in names {
-            copy_tree(&join2(src, &n), &join2(dst, &n))?;
-        }
-        return Ok(());
+        todo.extend(names.iter().rev().map(|n| (join2(&src, n), join2(&dst, n))));
     }
-    copy_entry(src, dst)
+    Ok(())
 }
 
 /// `copyEntry`: copies a file, a symlink (as a link) or skips anything else (sockets, devices).
@@ -553,5 +562,24 @@ mod tests {
         let work = join(&["/tmp", &format!("a{sep}b"), ".jactionlint", "run", "x", "work"]);
         let rd = RunDir { work, ..Default::default() };
         assert_eq!(rd.base_env().get("MISE_CEILING_PATHS"), None);
+    }
+
+    /// A tree deeper than the stack in the checkout is listed and copied as far as a path can reach, without
+    /// aborting the runner.
+    #[cfg(unix)]
+    #[test]
+    fn walks_of_a_tree_deeper_than_the_stack() {
+        use crate::util::{DEEP, deep_tree, on_small_stack};
+        let t = crate::fetch::tests::TempDir::new();
+        let root = t.0.to_string_lossy().into_owned();
+        std::fs::create_dir(t.0.join("src")).unwrap();
+        deep_tree(&t.0.join("src"), DEEP);
+        let src = join2(&root, "src");
+        let mut files = Vec::new();
+        let r = on_small_stack(|| walk_files(&src, "", &mut files));
+        assert!(r.is_err_and(|e| e.0.contains("too long")), "the walk past the longest path");
+        let r = on_small_stack(|| copy_tree(&src, &join2(&root, "dst")));
+        assert!(r.is_err(), "the copy past the longest path");
+        assert!(std::fs::metadata(join2(&root, "dst/d/d/d/d")).unwrap().is_dir());
     }
 }

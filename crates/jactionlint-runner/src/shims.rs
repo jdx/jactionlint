@@ -240,42 +240,41 @@ type WalkFn<'a> = dyn FnMut(&OsStr, Option<std::fs::FileType>, Option<&std::io::
 
 /// `filepath.WalkDir` for the shims: calls `f` with each path under `root` (the root first) and its type, in lexical
 /// order, without following links. An error to read a directory is passed to `f` after the directory itself; `f`
-/// returns an error to stop. The names are those of the file system, which on Unix need not be UTF-8, as in v2.
+/// returns an error to stop. The names are those of the file system, which on Unix need not be UTF-8, as in v2. The
+/// paths still to visit are a work list and not calls, so a tree deeper than the stack, which a step can make by
+/// changing directories, does not abort the runner.
 fn walk_dir(root: impl AsRef<OsStr>, f: &mut WalkFn) -> Result<(), String> {
     let root = root.as_ref();
-    match std::fs::symlink_metadata(root) {
-        Err(e) => f(root, None, Some(&e)),
-        Ok(st) => walk_entry(root, st.file_type(), f),
-    }
-}
-
-fn walk_entry(p: &OsStr, ft: std::fs::FileType, f: &mut WalkFn) -> Result<(), String> {
-    f(p, Some(ft), None)?;
-    if !ft.is_dir() {
-        return Ok(());
-    }
-    let ents = match std::fs::read_dir(p) {
-        Ok(rd) => {
-            let mut v: Vec<(OsString, std::fs::FileType)> = Vec::new();
-            for e in rd {
-                match e {
-                    Ok(e) => {
-                        if let Ok(t) = e.file_type() {
-                            v.push((e.file_name(), t));
-                        }
-                    }
-                    Err(err) => return f(p, Some(ft), Some(&err)),
-                }
-            }
-            v.sort_by(|a, b| a.0.cmp(&b.0));
-            v
-        }
-        Err(err) => return f(p, Some(ft), Some(&err)),
+    let st = match std::fs::symlink_metadata(root) {
+        Err(e) => return f(root, None, Some(&e)),
+        Ok(st) => st,
     };
-    for (name, t) in ents {
-        walk_entry(&join_os(p, &name), t, f)?;
+    // the next path to visit is the last one
+    let mut todo: Vec<(OsString, std::fs::FileType)> = vec![(root.to_owned(), st.file_type())];
+    while let Some((p, ft)) = todo.pop() {
+        f(&p, Some(ft), None)?;
+        if !ft.is_dir() {
+            continue;
+        }
+        match read_dir_sorted(&p) {
+            Ok(ents) => todo.extend(ents.into_iter().rev().map(|(name, t)| (join_os(&p, &name), t))),
+            Err(err) => f(&p, Some(ft), Some(&err))?,
+        }
     }
     Ok(())
+}
+
+/// The entries of the directory `p` sorted by name, with their types; a link is not followed.
+fn read_dir_sorted(p: &OsStr) -> std::io::Result<Vec<(OsString, std::fs::FileType)>> {
+    let mut v: Vec<(OsString, std::fs::FileType)> = Vec::new();
+    for e in std::fs::read_dir(p)? {
+        let e = e?;
+        if let Ok(t) = e.file_type() {
+            v.push((e.file_name(), t));
+        }
+    }
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(v)
 }
 
 /// `uploadFiles`: the regular files that the path patterns match, relative to work, without following links, and
@@ -670,7 +669,7 @@ fn copy_artifact(
     #[cfg(unix)]
     {
         let d = open_artifacts(base, root, name).map_err(|e| path_error("open", &src.to_string_lossy(), &e))?;
-        copy_tree(&d, &src, dst, work, &real_root)
+        copy_tree(d, &src, dst, work, &real_root)
     }
     #[cfg(not(unix))]
     {
@@ -701,29 +700,46 @@ fn copy_artifact(
 /// The walk of [`copy_artifact`] on Unix: makes `dst` (checked to stay under `work`) and copies into it the
 /// regular files and directories of `src` (shown as `shown` in errors), in lexical order. Links, named pipes and
 /// devices are left out. The names are copied as the file system has them, so a name that is not UTF-8 keeps its
-/// bytes, as in v2.
+/// bytes, as in v2. The levels of the tree are a work list and not calls, so a tree deeper than the stack does not
+/// abort the runner; each holds its open directory while the copy is below it.
 #[cfg(unix)]
 fn copy_tree(
-    src: &crate::util::BeneathDir,
+    src: crate::util::BeneathDir,
     shown: &OsStr,
     dst: &OsStr,
     work: &str,
     real_root: &str,
 ) -> Result<(), String> {
-    use crate::util::EntryKind;
-    make_dir_beneath(real_root, resolve_inside_os(work, dst)?)?;
-    let ents = src.entries().map_err(|e| path_error("open", &shown.to_string_lossy(), &e))?;
-    for (name, kind) in ents {
-        let (p, target) = (join_os(shown, &name), join_os(dst, &name));
-        let p_text = p.to_string_lossy();
+    use crate::util::{BeneathDir, EntryKind};
+    /// A directory being copied: its handle, its paths, and the entries still to copy.
+    struct Level {
+        dir: BeneathDir,
+        shown: OsString,
+        dst: OsString,
+        ents: std::vec::IntoIter<(OsString, EntryKind)>,
+    }
+    let level = |dir: BeneathDir, shown: OsString, dst: OsString| -> Result<Level, String> {
+        make_dir_beneath(real_root, resolve_inside_os(work, &dst)?)?;
+        let ents = dir.entries().map_err(|e| path_error("open", &shown.to_string_lossy(), &e))?;
+        Ok(Level { dir, shown, dst, ents: ents.into_iter() })
+    };
+    let mut stack = vec![level(src, shown.to_owned(), dst.to_owned())?];
+    while let Some(top) = stack.last_mut() {
+        let Some((name, kind)) = top.ents.next() else {
+            stack.pop();
+            continue;
+        };
+        let (p, target) = (join_os(&top.shown, &name), join_os(&top.dst, &name));
         match kind {
             EntryKind::Dir => {
-                let sub = src.open_dir(&name).map_err(|e| path_error("open", &p_text, &e))?;
-                copy_tree(&sub, &p, &target, work, real_root)?;
+                let sub = top.dir.open_dir(&name).map_err(|e| path_error("open", &p.to_string_lossy(), &e))?;
+                let next = level(sub, p, target)?;
+                stack.push(next);
             }
             EntryKind::File => {
+                let p_text = p.to_string_lossy();
                 let real = resolve_inside_os(work, &target)?;
-                let input = src.open_file(&name).map_err(|e| path_error("open", &p_text, &e))?;
+                let input = top.dir.open_file(&name).map_err(|e| path_error("open", &p_text, &e))?;
                 copy_file(input, &p_text, real_root, &real)?;
             }
             EntryKind::Other => {}
