@@ -106,6 +106,12 @@ jobs:
         env:
           JACTIONLINT_UPDATE_PAYLOAD_DATA: '1'
         if: ${{ steps.find.outputs.found == 'true' }}
+      # The other generated tables of the port (crates/jactionlint-data) are written from the Go tables by TestRustData.
+      - name: Update the Rust copies of the other tables
+        run: go test -run '^TestRustData$' .
+        env:
+          JACTIONLINT_UPDATE_RUST_DATA: '1'
+        if: ${{ steps.find.outputs.found == 'true' }}
       - name: Check changes
         id: diff
         run: |

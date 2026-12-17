@@ -275,8 +275,9 @@ pub fn builtin_global_variable_types() -> &'static HashMap<&'static str, ExprTyp
 /// availability.go, which is generated from
 /// https://docs.github.com/en/actions/learn-github-actions/contexts#context-availability).
 ///
-/// TODO: port `WorkflowKeyAvailability` and `AllContexts` of availability.go, which the expression rule needs to
-/// call `set_context_availability` and `set_special_function_availability`.
+/// It is a copy of `jactionlint_data::availability::special_function_names`, which a test compares it with: the
+/// rest of availability.go (`WorkflowKeyAvailability`, `AllContexts`), which the expression rule needs to call
+/// `set_context_availability` and `set_special_function_availability`, is in jactionlint-data.
 pub fn special_function_names() -> &'static [(&'static str, &'static [&'static str])] {
     const IFS: &[&str] = &["jobs.<job_id>.if", "jobs.<job_id>.steps.if", "jobs.<job_id>.snapshot.if"];
     &[
