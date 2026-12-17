@@ -582,6 +582,11 @@ pub(crate) fn client_reads_env(name: &str) -> bool {
 /// The client runs on this machine, outside the container, so a value with a line break is refused for a name that
 /// the client reads itself ([`client_reads_env`]): `LD_PRELOAD="/tmp/x.so:\n"` on a step would make the client load
 /// a library that the workflow wrote, outside the container. v2 passes every name.
+///
+/// `dir` is [`crate::rundir::RunDir::client`] of the job, which no container mounts and no step can write: a line
+/// with no `=` that a step added to the file between its write and the client's read would have the client copy that
+/// variable of this machine (`GITHUB_TOKEN`, say) into the container. v2 writes the file in the directory of the step
+/// files, which a job container mounts writable.
 pub fn env_args(dir: &str, name: &str, env: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut args = Vec::new();
     let mut client_env = Vec::new();
@@ -607,8 +612,11 @@ pub fn env_args(dir: &str, name: &str, env: &[String]) -> Result<(Vec<String>, V
         b.push('\n');
     }
     if !b.is_empty() {
+        if dir.is_empty() {
+            return Err("there is no directory for the env file of the container engine's client".to_string());
+        }
         let p = join2(dir, name);
-        // the directory is mounted into the job container, so a step may have left a link at this path
+        // made anew, never through whatever is at the path
         crate::util::write_new_file(&p, b.as_bytes(), 0o600)?;
         args.splice(0..0, ["--env-file".to_string(), p]);
     }

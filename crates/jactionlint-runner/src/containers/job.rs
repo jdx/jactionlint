@@ -34,7 +34,9 @@ pub struct JobContainer {
     pub root: bool,
     /// False for a job that runs on this machine and only has services next to it.
     pub in_container: bool,
-    pub files: String,
+    /// Where the env files of `exec` go: [`crate::rundir::RunDir::client`] of the job, which the container does not
+    /// mount.
+    pub env_dir: String,
     pub mounts: Vec<(String, String)>,
 }
 
@@ -95,7 +97,7 @@ impl JobRun {
             services: Vec::new(),
             root: root_mode,
             in_container: !image.is_empty(),
-            files: self.rd.files.clone(),
+            env_dir: self.rd.client.clone(),
             mounts: Vec::new(),
         };
 
@@ -228,7 +230,7 @@ impl JobRun {
                 self.add_env(&mut m, spec.env.as_ref(), &self.env)?;
                 envs.extend(m.into_iter().map(|(k, v)| format!("{k}={v}")));
             }
-            let (ea, cenv) = env_args(&self.rd.files, "container.env", &envs)?;
+            let (ea, cenv) = env_args(&self.rd.client, "container.env", &envs)?;
             if !cenv.is_empty() {
                 return Err("container env values with line breaks are not supported".to_string());
             }
@@ -306,7 +308,7 @@ impl JobRun {
             self.add_env(&mut m, spec.env.as_ref(), &self.env)?;
             envs.extend(m.into_iter().map(|(k, v)| format!("{k}={v}")));
         }
-        let (ea, cenv) = env_args(&self.rd.files, &format!("service-{}.env", sanitize_name(id)), &envs)?;
+        let (ea, cenv) = env_args(&self.rd.client, &format!("service-{}.env", sanitize_name(id)), &envs)?;
         if !cenv.is_empty() {
             return Err("env values with line breaks are not supported".to_string());
         }
@@ -465,7 +467,7 @@ impl JobContainer {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let name = format!("exec-{}-{}.env", base36(nanos), base36(u128::from(seq)));
-        let (env_list, client_env) = env_args(&self.files, &name, &pol.env)?;
+        let (env_list, client_env) = env_args(&self.env_dir, &name, &pol.env)?;
         let mut argv: Vec<String> = [self.eng.bin.as_str(), "exec", "-i", "-w", dir].map(String::from).into();
         argv.extend(env_list);
         argv.push(self.name.clone());

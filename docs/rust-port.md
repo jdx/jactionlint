@@ -967,6 +967,12 @@ Differences from v2 in the runner, on purpose or unavoidable:
 - Each step run in a job container gets an env file with a name of its own, from the clock and a counter. v2 names
   it from the clock only, so two steps of a job that start in the same tick (`parallel`, a background step) shared
   one file, and a step could start with the environment, and the secrets, of the other.
+- The env files that the engine's client is given for a container (`--env-file` of the job container, its services, each
+  step in it and each Docker action) are written in a directory of the job's own, `client` with the mode 0o700, which no
+  container mounts and no step can write. v2 writes them in the directory of the step files, which a job container
+  mounts writable, so a step running meanwhile (`background: true`) could add a bare `GITHUB_TOKEN` line to the file of
+  a later step before the client read it, and the client, which runs on this machine with its environment, would copy
+  that variable into the container past `--secret` and `--pass-env`.
 - The `package.json` files in the parents of the workspace, of the working directory and of a JavaScript action,
   which a step may read because Node.js looks for them, leave out a file that is, or lies behind, a link in a
   directory the step can write. The sandbox grants a path where its links lead, and v2 follows such a link, so a

@@ -146,7 +146,7 @@ impl JobRun {
         // the image has its own PATH
         let mut kept: Vec<String> = env.into_iter().filter(|kv| !kv.starts_with("PATH=")).collect();
         kept.extend(aenv.iter().map(|(k, v)| format!("{k}={v}")));
-        let (ea, cenv) = match env_args(&rd.files, &format!("docker-action-{}.env", n.0.replace(' ', "-")), &kept) {
+        let (ea, cenv) = match env_args(&rd.client, &format!("docker-action-{}.env", n.0.replace(' ', "-")), &kept) {
             Ok(x) => x,
             Err(err) => return failf(err),
         };

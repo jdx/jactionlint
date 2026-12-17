@@ -23,6 +23,12 @@ pub struct RunDir {
     pub temp: String,
     /// Holds GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT, GITHUB_STATE and GITHUB_STEP_SUMMARY of each step.
     pub files: String,
+    /// `<root>/client`, with the mode 0o700: the env files that the engine's client (docker or podman on this
+    /// machine) is given for a container. No container mounts it and no step can write it, so a step that runs
+    /// meanwhile (`background: true`) cannot change such a file before the client has read it: a bare `NAME` line
+    /// would have the client copy that variable from its own environment, the one of this machine. Empty in the area
+    /// of a run.
+    pub client: String,
     /// Persistent and shared between runs (RUNNER_TOOL_CACHE).
     pub tool_cache: String,
     /// The persistent place of the fake home of this repository. The home is emptied before each job, but its path
@@ -167,6 +173,23 @@ fn make_run_area(repo_root: &str) -> Result<String, String> {
     mkdir_temp(&run, &timestamp())
 }
 
+/// Makes the directory `p` with the mode 0o700 (less the umask). One that is there already is kept only when it is a
+/// directory and not a link.
+fn make_private_dir(p: &str) -> Result<(), String> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    match b.create(p) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match std::fs::symlink_metadata(p) {
+            Ok(m) if m.is_dir() => Ok(()),
+            Ok(_) => Err(format!("mkdir {p}: it is a symbolic link or not a directory")),
+            Err(e) => Err(path_error("lstat", p, &e)),
+        },
+        r => r.map_err(|e| path_error("mkdir", p, &e)),
+    }
+}
+
 fn home_dirs(home: &str) -> [String; 4] {
     [join2(home, ".config"), join2(home, ".cache"), join(&[home, ".local", "share"]), join(&[home, ".local", "state"])]
 }
@@ -206,6 +229,7 @@ impl RunDir {
             home: join2(&root, "home"),
             temp: join2(&root, "temp"),
             files: join2(&root, "files"),
+            client: String::new(),
             tool_cache: join(&[&state, "toolcache", &format!("{}-{}", p.os, p.arch)]),
             root,
             jobs,
@@ -291,6 +315,7 @@ impl RunDir {
             home,
             temp: join2(&root, "temp"),
             files: join2(&root, "files"),
+            client: join2(&root, "client"),
             tool_cache: self.tool_cache.clone(),
             home_base: self.home_base.clone(),
             root,
@@ -299,6 +324,7 @@ impl RunDir {
         for d in [&j.work, &j.home, &j.temp, &j.files] {
             mkdir_all(d)?;
         }
+        make_private_dir(&j.client)?;
         for d in home_dirs(&j.home) {
             mkdir_all(&d)?;
         }
@@ -762,6 +788,41 @@ mod tests {
         let (j, _lock) = rd.job(1, 0).unwrap();
         assert!(j.temp.starts_with(&rd.root) && rd.jobs_outside().is_none(), "{}", j.temp);
         rd.remove();
+        let _ = std::fs::remove_dir_all(&state);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// The env files of the engine's client go in a directory of the job's own, with the mode 0o700, outside every
+    /// directory that a container mounts (the workspace, the home, the temp directory, the step files, the tool
+    /// cache): a step running meanwhile cannot add a bare `NAME` line that the client would fill in from the
+    /// environment of this machine.
+    #[test]
+    fn client_env_files_are_outside_the_mounts() {
+        let state = temp_dir("client-state");
+        let repo = temp_dir("client-repo");
+        for in_place in [false, true] {
+            let rd = RunDir::new_in(&repo, &state, in_place).unwrap();
+            let (j, _lock) = rd.job(1, 0).unwrap();
+            let (args, _) = crate::containers::env_args(&j.client, "exec-1.env", &["A=1".to_string()]).unwrap();
+            assert_eq!(args[0], "--env-file");
+            let f = Path::new(&args[1]);
+            assert_eq!(std::fs::read_to_string(f).unwrap(), "A=1\n");
+            let mut mounted = vec![&j.home, &j.temp, &j.files, &j.tool_cache, &j.work];
+            if in_place {
+                mounted.push(&repo);
+            }
+            for m in mounted {
+                assert!(!f.starts_with(m), "{} is under {m}", f.display());
+            }
+            assert!(f.starts_with(&j.root), "{}", f.display());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let m = std::fs::symlink_metadata(&j.client).unwrap();
+                assert!(m.is_dir() && m.permissions().mode() & 0o077 == 0, "{:o}", m.permissions().mode());
+            }
+            rd.remove();
+        }
         let _ = std::fs::remove_dir_all(&state);
         let _ = std::fs::remove_dir_all(&repo);
     }

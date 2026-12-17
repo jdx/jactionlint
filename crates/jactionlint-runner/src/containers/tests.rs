@@ -286,7 +286,7 @@ fn container(services: Vec<ServiceContainer>) -> JobContainer {
         services,
         root: false,
         in_container: true,
-        files: std::env::temp_dir().to_string_lossy().into_owned(),
+        env_dir: std::env::temp_dir().to_string_lossy().into_owned(),
         mounts: Vec::new(),
     }
 }
