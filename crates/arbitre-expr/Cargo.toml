@@ -14,5 +14,7 @@ categories = ["development-tools"]
 arbitre-core.workspace = true
 
 [dev-dependencies]
-arbitre-data.workspace = true
+# By path only, without a version: cargo publish drops such a dev-dependency. With the version of the workspace it
+# would need arbitre-data on crates.io first, and release-plz publishes in the order of the normal dependencies only.
+arbitre-data = { path = "../arbitre-data" }
 regex.workspace = true
