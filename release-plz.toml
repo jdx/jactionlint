@@ -8,9 +8,10 @@
 pr_labels = ["release"]
 # Releases happen by merging a release PR, not by any push that happens to carry a version bump
 release_always = false
-# Only a change that users see opens a release pull request, as with release-please for v2: not the commit that bumps
-# the version in the docs after a release, nor a change of the docs, the tests or CI alone
-release_commits = "^(feat|fix|perf|revert)(\\(.*\\))?!?:"
+# Only a change that users see (feat, fix, perf, security, revert) opens a release pull request, as with release-please
+# for v2: not the commit that bumps the version in the docs after a release, nor a change of the docs, the tests or CI
+# alone
+release_commits = "^(feat|fix|perf|security|revert)(\\(.*\\))?!?:"
 # The library targets have no stability promise (every crate says so), so their public API is not a semver contract
 semver_check = false
 # A library: crates.io is its distribution. Only the command has a GitHub release (see below).
