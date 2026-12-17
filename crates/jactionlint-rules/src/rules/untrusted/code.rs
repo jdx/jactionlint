@@ -269,10 +269,10 @@ fn dir_of_word(w: &Word, base: Option<&str>) -> Option<String> {
 fn place_of_word(w: Option<&Arc<Word>>, here: &Place) -> Place {
     let Some(w) = w else { return Place::default() }; // `cd` alone goes home
     let v = w.value.trim_matches(super::conditions::go_space).replace('\\', "/");
-    let unknown = Place { dirs: Vec::new(), unknown: true };
+    let unknown = Place { dirs: Vec::new(), unknown: true, wide: false };
     if from_workspace_root(&v).is_some() {
         return match dir_of_word(w, None) {
-            Some(d) => Place { dirs: vec![d], unknown: false },
+            Some(d) => Place { dirs: vec![d], unknown: false, wide: false },
             None if w.dynamic() => unknown,
             None => Place::default(),
         };
@@ -280,26 +280,41 @@ fn place_of_word(w: Option<&Arc<Word>>, here: &Place) -> Place {
     if w.dynamic() || v == "-" {
         return unknown;
     }
+    let relative = !v.starts_with(['/', '~']);
     let dirs = here.dirs.iter().filter_map(|d| dir_of_word(w, Some(d))).collect();
-    // a relative move from a place that is not known stays one
-    Place { dirs, unknown: here.unknown && !v.starts_with(['/', '~']) }
+    // a relative move from a place that is not known stays one, and so does one from any directory
+    Place { dirs, unknown: here.unknown && relative, wide: here.wide && relative }
 }
+
+/// How many directories a [`Place`] holds. Each move that may not happen adds the directories it goes to from all
+/// the ones before it, so that their number may double with each: past this the place is any directory of the
+/// workspace (see [`Place::wide`]).
+const MAX_PLACE_DIRS: usize = 64;
 
 /// The places a command may run in: directories of the workspace, and whether it may also be one that is not known.
 #[derive(Clone, Debug, Default)]
 struct Place {
     dirs: Vec<String>,
     unknown: bool,
+    /// The place may be any directory of the workspace: there were more than [`MAX_PLACE_DIRS`] of them. `dirs` keeps
+    /// the first ones.
+    wide: bool,
 }
 
 impl Place {
     fn add(&mut self, o: &Place) {
         for d in &o.dirs {
-            if !self.dirs.contains(d) {
-                self.dirs.push(d.clone());
+            if self.dirs.contains(d) {
+                continue;
             }
+            if self.dirs.len() >= MAX_PLACE_DIRS {
+                self.wide = true;
+                break;
+            }
+            self.dirs.push(d.clone());
         }
         self.unknown |= o.unknown;
+        self.wide |= o.wide;
     }
 }
 
@@ -330,7 +345,11 @@ pub struct ScriptDir {
 
 impl ScriptDir {
     pub fn new(wd: &str) -> ScriptDir {
-        ScriptDir { here: Place { dirs: vec![wd.to_string()], unknown: false }, stack: Vec::new(), pending: None }
+        ScriptDir {
+            here: Place { dirs: vec![wd.to_string()], unknown: false, wide: false },
+            stack: Vec::new(),
+            pending: None,
+        }
     }
 
     /// The directories that a shell which a command of the script starts (`awk 'BEGIN { system("...") }'`) begins
@@ -349,9 +368,10 @@ impl ScriptDir {
         self.here.unknown
     }
 
-    /// The next command may run in the directory `dir` (not the workspace) or below it.
+    /// The next command may run in the directory `dir` (not the workspace) or below it: one of its directories is,
+    /// or there are too many of them to follow (see [`Place::wide`]).
     pub fn within(&self, dir: &str) -> bool {
-        !dir.is_empty() && self.here.dirs.iter().any(|d| under_dir(d, dir))
+        !dir.is_empty() && (self.here.wide || self.here.dirs.iter().any(|d| under_dir(d, dir)))
     }
 
     /// Follows the command `i` of the script when it moves to another directory, and adds back the directory before
@@ -377,7 +397,7 @@ impl ScriptDir {
                 let to = c.positional.first();
                 // `pushd` alone or `pushd +N` turns the stack: the place is not followed
                 let next = if c.name == "pushd" && to.is_none_or(|w| w.value.starts_with(['+', '-'])) {
-                    Place { dirs: Vec::new(), unknown: true }
+                    Place { dirs: Vec::new(), unknown: true, wide: false }
                 } else {
                     place_of_word(to, &self.here)
                 };
@@ -1369,6 +1389,24 @@ mod tests {
         assert!(!run("cd base || { echo 'no base'; exit 1; }\nfind . -exec sh {} \\;"));
         assert!(!run("if ! cd base; then\n  echo 'no base'\n  exit 1\nfi\nfind . -exec sh {} \\;"));
         assert!(!run("cd base || return\nfind . -exec sh {} \\;"));
+    }
+
+    #[test]
+    fn many_moves_that_may_not_happen() {
+        // each conditional move adds the directories it goes to from all the places before it: past
+        // MAX_PLACE_DIRS of them the place is any directory, which may be the checkout
+        let script = (0..40).map(|i| format!("[ -n \"$X\" ] && cd d{i}\n")).collect::<String>();
+        let s = analyze(&script, "").unwrap();
+        let mut cwd = ScriptDir::new("");
+        for i in 0..s.commands.len() {
+            cwd.follow(&s, i);
+            assert!(cwd.dirs().len() <= MAX_PLACE_DIRS, "{} directories after command {i}", cwd.dirs().len());
+        }
+        assert!(cwd.within("pr"));
+        assert!(runs_from(&format!("{script}make"), None, "pr").is_some());
+        // a move to a known directory ends it
+        assert!(runs_from(&format!("{script}cd /tmp\nmake"), None, "pr").is_none());
+        assert!(runs_from(&format!("{script}cd \"$GITHUB_WORKSPACE/base\"\nmake"), None, "pr").is_none());
     }
 
     #[test]
