@@ -682,6 +682,36 @@ fn command_injection_github_script() {
             1,
         ),
         (
+            "a quoted shell key",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { \"shell\": true });",
+            1,
+        ),
+        (
+            "a single quoted shell key with a path",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync('echo', [process.env.BODY], { cwd: '.', 'shell': '/bin/bash' });",
+            1,
+        ),
+        (
+            "a quoted shell key that is false",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { \"shell\": false });",
+            0,
+        ),
+        (
+            "a quoted shell key of a nested object",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { env: { \"shell\": 'bash' } });",
+            0,
+        ),
+        (
+            "a quoted shell key in a comment",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { /* \"shell\": true */ cwd: '.' });",
+            0,
+        ),
+        (
+            "a string shell as a value",
+            "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { cwd: x ? \"shell\" : 'y' });",
+            0,
+        ),
+        (
             "shell false",
             "const { execSync, spawnSync, execFileSync, execFile, exec: cpExec } = require('child_process');\nspawnSync(`echo ${process.env.BODY}`, { shell: false });",
             0,

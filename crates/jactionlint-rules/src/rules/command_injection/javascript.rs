@@ -889,10 +889,18 @@ impl JsScan<'_> {
     }
 
     /// `hasShellOption`: an options argument of the call has a property `shell` of its own set to true or to a
-    /// string (the path of a shell). A property of a nested object, a comment, a string and a template literal do
-    /// not count: only the code of the object at depth one is read.
+    /// string (the path of a shell). The key may be quoted (`'shell': true`), which names the same property; v2
+    /// read only the bare key. A property of a nested object, a comment, a string that is not a key and a template
+    /// literal do not count: only the object at depth one is read.
     fn has_shell_option(&self, args: &[JsSpan]) -> bool {
         let s = self.clean.as_bytes();
+        // the value after a key that ends before `at` makes it a shell option
+        let shell_value = |at: usize, to: usize| -> bool {
+            let rest = trim_left_ws(&s[at..to]);
+            let Some(v) = rest.strip_prefix(b":") else { return false };
+            let v = trim_left_ws(v);
+            v.starts_with(b"true") || v.first().is_some_and(|c| b"'\"`".contains(c))
+        };
         for a in args {
             if !trim_space(self.seg(a.from, a.to)).starts_with('{') {
                 continue;
@@ -900,6 +908,9 @@ impl JsScan<'_> {
             let mut depth = 0;
             for j in a.from..a.to {
                 if !self.is_code(j) {
+                    if depth == 1 && self.quoted_key(j, a.from, a.to, "shell") && shell_value(j + 7, a.to) {
+                        return true;
+                    }
                     continue;
                 }
                 match s[j] {
@@ -909,10 +920,7 @@ impl JsScan<'_> {
                         if depth != 1 || !s[j..a.to].starts_with(b"shell") || (j > a.from && is_js_ident(s[j - 1])) {
                             continue;
                         }
-                        let rest = trim_left_ws(&s[j + 5..a.to]);
-                        let Some(v) = rest.strip_prefix(b":") else { continue };
-                        let v = trim_left_ws(v);
-                        if v.starts_with(b"true") || v.first().is_some_and(|c| b"'\"`".contains(c)) {
+                        if shell_value(j + 5, a.to) {
                             return true;
                         }
                     }
@@ -920,6 +928,23 @@ impl JsScan<'_> {
             }
         }
         false
+    }
+
+    /// `quotedKey`: a string that starts at i, between from and to, is exactly the name in quotes and stands where
+    /// an object has a key: after the `{` or a `,` of the object.
+    fn quoted_key(&self, i: usize, from: usize, to: usize, name: &str) -> bool {
+        let s = self.clean.as_bytes();
+        let q = s[i];
+        let end = i + name.len() + 1; // the closing quote
+        if !matches!(q, b'\'' | b'"') || end >= to || s[end] != q || &s[i + 1..end] != name.as_bytes() {
+            return false;
+        }
+        // the quote opens the string (it does not sit in a comment or another string) and the string ends there
+        if (i > from && !self.is_code(i - 1)) || self.is_code(end) || (end + 1 < to && !self.is_code(end + 1)) {
+            return false;
+        }
+        let before = (from..i).rev().find(|&k| !is_space(s[k]));
+        before.is_some_and(|k| self.is_code(k) && matches!(s[k], b'{' | b','))
     }
 
     /// `matchClose`: the offset of the bracket that closes the one at i.

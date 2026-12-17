@@ -391,6 +391,9 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   name or another input without line breaks that is written with nothing constant in front of it (`echo "$TITLE" >>
   "$GITHUB_OUTPUT"`) is reported: one line is a record already, so an issue titled `approved=true` sets the output
   `approved`. v2 dropped every input that cannot hold a line break, even there.
+- **A quoted `shell` key in the options of `child_process`.** For `command-injection` in `actions/github-script`,
+  `{ "shell": true }` and `{ 'shell': '/bin/bash' }` turn on the shell of `spawn`, `execFile` and their sync forms,
+  as the bare key does. v2 read only the bare key, so a quoted one hid the call.
 - **A download or an extraction in a `parallel` group.** `local-action-checkout` takes an artifact download or an
   archive extraction in a `parallel:` group as filling the workspace for the steps after the group, so a later
   `uses: ./path` outside `.github/` is not reported. v2 looks at the group step only, not at the steps in it, and
