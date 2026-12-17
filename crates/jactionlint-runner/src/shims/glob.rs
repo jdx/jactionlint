@@ -490,9 +490,11 @@ mod tests {
         assert!(g("a/./e.txt").is_empty());
         assert!(g("nope").is_empty());
         assert_eq!(glob(&root, "a[").unwrap_err(), ERR_BAD_PATTERN);
-        assert_eq!(filepath_glob(&format!("{root}/a/*.txt")).unwrap(), vec![OsString::from(format!("{root}/a/e.txt"))]);
-        assert_eq!(filepath_glob(&format!("{root}/x.txt")).unwrap(), vec![OsString::from(format!("{root}/x.txt"))]);
-        assert_eq!(filepath_glob("/").unwrap(), vec![OsString::from("/")]);
+        // FilepathGlob gives paths of the platform: on Windows `\` separates them, also where the pattern had `/`
+        let native = |p: String| OsString::from(if cfg!(windows) { p.replace('/', "\\") } else { p });
+        assert_eq!(filepath_glob(&format!("{root}/a/*.txt")).unwrap(), vec![native(format!("{root}/a/e.txt"))]);
+        assert_eq!(filepath_glob(&format!("{root}/x.txt")).unwrap(), vec![native(format!("{root}/x.txt"))]);
+        assert_eq!(filepath_glob("/").unwrap(), vec![native("/".to_string())]);
         let _ = std::fs::remove_dir_all(&t);
     }
 
