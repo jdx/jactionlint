@@ -189,6 +189,62 @@ fn command_injection_set_ranges() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// A sed script is judged as a whole, with all its `-e` parts in order: a later command that writes a character
+/// outside the set undoes the whitelist (`truexid` becomes `true;id`).
+#[test]
+fn command_injection_sed_script_sequence() {
+    const HEAD: &str = "on: issue_comment\npermissions: {}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          BODY: ${{ github.event.comment.body }}\n        run: |\n";
+    let tests: &[(&str, &str, usize)] = &[
+        ("a later substitution writes ;", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]/-/g;s/x/;/g'); eval \"echo $V\"", 1),
+        ("a later -e writes ;", "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]/-/g' -e 's/x/;/g'); eval \"echo $V\"", 1),
+        (
+            "a later --expression writes ;",
+            "V=$(printf %s \"$BODY\" | sed --expression='s/[^a-z]/-/g' --expression 's/x/;/g'); eval \"echo $V\"",
+            1,
+        ),
+        (
+            "a later -e in a cluster",
+            "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]//g' -ne 's/x/;/gp'); eval \"echo $V\"",
+            1,
+        ),
+        ("a later line of the script", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g\ns/x/`/g'); eval \"echo $V\"", 1),
+        ("a script from a file", "V=$(printf %s \"$BODY\" | sed -e 's/[^a-z]//g' -f x.sed); eval \"echo $V\"", 1),
+        ("the next line is read raw", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g;N'); eval \"echo $V\"", 1),
+        ("the raw line is printed first", "V=$(printf %s \"$BODY\" | sed 'p;s/[^a-z]//g'); eval \"echo $V\"", 1),
+        ("the whitelist for some lines only", "V=$(printf %s \"$BODY\" | sed '1s/[^a-z]//g'); eval \"echo $V\"", 1),
+        ("the whitelist skips the first match", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//2g'); eval \"echo $V\"", 1),
+        ("a later y writes ;", "V=$(printf %s \"$BODY\" | sed 's/[^a-z]//g;y/x/;/'); eval \"echo $V\"", 1),
+        (
+            "a later substitution writes a letter",
+            "V=$(printf %s \"$BODY\" | sed 's/[^a-z]/-/g;s/x/y/g'); eval \"echo $V\"",
+            0,
+        ),
+        (
+            "later -e parts that write letters or delete",
+            "V=$(printf %s \"$BODY\" | sed -E -e 's/^-+//' -e 's/[^a-z]/-/g' -e 's/-+/-/g' -e '/^$/d'); eval \"echo $V\"",
+            0,
+        ),
+        ("another delimiter", "V=$(printf %s \"$BODY\" | sed 's|[^a-z]||g'); eval \"echo $V\"", 0),
+        ("a slash in the set", "V=$(printf %s \"$BODY\" | sed 's/[^a-z./]//g'); eval \"echo $V\"", 0),
+        (
+            "a slash in the set, then a later ;",
+            "V=$(printf %s \"$BODY\" | sed 's/[^a-z/]//g;s/x/;/g'); eval \"echo $V\"",
+            1,
+        ),
+        ("printed with -n and p", "V=$(printf %s \"$BODY\" | sed -n 's/[^a-z]//gp'); eval \"echo $V\"", 0),
+    ];
+    let mut failed = Vec::new();
+    for (what, script, want) in tests {
+        let body: String = script.split('\n').map(|l| format!("          {l}\n")).collect();
+        let src = format!("{HEAD}{body}");
+        let got = count_command_injection(&src);
+        if got != *want {
+            failed.push(format!("{what}: {got} findings, want {want}\n{src}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// `TestCommandInjectionContext`: pwsh and cmd scripts are not parsed, and the rule works the same under a custom
 /// bash.
 #[test]

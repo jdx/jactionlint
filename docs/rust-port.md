@@ -392,6 +392,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `sed 's/[^a-z]/;/g'` keeps every `;` of a comment for `eval`, `tr -c 'a-z' '.'` writes dots to `$GITHUB_PATH`,
   and `sed 's/[^a-z]/=/g'` leaves a second line `NAME=value` in `$GITHUB_ENV`. Deleting the rest, or replacing it
   with `-`, stays safe. v2 checked the replacement for a newline (and sed's for `&`) only.
+- **The whole script of sed.** For the same rules, a sed script that cuts a value down to a set is judged as a
+  whole, with all its `-e` and `--expression` parts in order: after `s/[^SET]/REPL/g` (on every line, with no number
+  before `g`) only `d`, `p`, `q` and substitutions or `y` that write characters of the set may follow, and before it
+  nothing may print the line. `sed 's/[^a-z]/-/g;s/x/;/g'` turns a comment `truexid` into `true;id` for `eval`, and
+  so do `-e 's/[^a-z]/-/g' -e 's/x/;/g'`, `N`, `1s/[^a-z]//g` and a script read with `-f`. v2 trusted the script when
+  any part of it was such a whitelist, and read only the first `-e` part.
 - **A direct read next to a substitution that makes the same variable safe.** For the rules that follow a value
   through a bash script, a word that reads a variable itself and also through a substitution that makes it safe
   (`eval "echo $BODY $(printf '%q' "$BODY")"`, `$(echo "$BODY" | tr -cd 'a-z')`) is judged by the direct read. v2

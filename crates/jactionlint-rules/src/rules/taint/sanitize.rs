@@ -170,21 +170,8 @@ pub fn command_sanitizes(c: &Command, dest: &str) -> SanitizeKind {
             }
         }
         "sed" => {
-            let mut scripts = c.flag_values(&["-e", "--expression"]);
-            if scripts.is_empty() && !c.positional.is_empty() {
-                scripts.push(c.positional[0].clone());
-            }
-            let mut best = SanitizeKind::None;
-            for w in &scripts {
-                if !static_word(w) {
-                    continue;
-                }
-                let k = sed_sanitizes(&w.value, c.has_flag(&["-z"]), dest);
-                if k > best {
-                    best = k;
-                }
-            }
-            return best;
+            let Some(scripts) = sed_scripts(c) else { return SanitizeKind::None };
+            return sed_sanitizes(&scripts, c.has_flag(&["-z", "--null-data", "--zero-terminated"]), dest);
         }
         _ => {}
     }
@@ -210,27 +197,314 @@ fn first_line_only(c: &Command) -> bool {
     c.has_flag(&["-n"]) && c.positional.first().is_some_and(|p| p.value == "1")
 }
 
-static RE_SED_WHITELIST: GoRe = GoRe::new(|| go_regex(r"s/\[\^([^\]]+)\]/([^/\n]*)/[0-9I]*g"));
 static RE_SED_NEWLINE: GoRe = GoRe::new(|| go_regex(r"s/(\\n|\\r\\n|\\s|\[\[:space:\]\])/"));
 
-/// `sedSanitizes`: judges the script of sed. sed works on one line at a time, so a whitelist replaces every
-/// character of a line but never its newline (unless -z puts the whole input in one line): a set that holds `=`
-/// still lets a value carry a second line `NAME=value`. The replacement is held to the same set as the kept
-/// characters: `s/[^a-z]/;/g` keeps every `;` of the value, and `s/[^a-z]/./g` writes dots to a path.
-fn sed_sanitizes(script: &str, nul_separated: bool, dest: &str) -> SanitizeKind {
-    if let Some(m) = RE_SED_WHITELIST.captures(script)
-        && set_safe(&m[1], strict_dest(dest))
-        && charset_safe(&m[2], strict_dest(dest))
-        && !set_has_newline(&m[2])
-        && !m[2].contains('&')
-        && (nul_separated || !m[1].contains('=') && !m[2].contains('='))
-    {
+/// `sedSanitizes`: judges the script of sed, all its `-e` parts in order. sed works on one line at a time, so a
+/// whitelist replaces every character of a line but never its newline (unless -z puts the whole input in one line):
+/// a set that holds `=` still lets a value carry a second line `NAME=value`. See [`sed_whitelists`] for the whole
+/// script that cuts a value down to a set.
+fn sed_sanitizes(scripts: &[String], nul_separated: bool, dest: &str) -> SanitizeKind {
+    if sed_whitelists(&scripts.join("\n"), nul_separated, dest) {
         return SanitizeKind::Charset;
     }
-    if RE_SED_NEWLINE.is_match(script) && (nul_separated || script.contains('N')) {
+    if scripts.iter().any(|s| RE_SED_NEWLINE.is_match(s) && (nul_separated || s.contains('N'))) {
         return SanitizeKind::Newline;
     }
     SanitizeKind::None
+}
+
+/// `sedScripts`: the parts of the script of sed in the order sed runs them: the values of `-e` and `--expression`,
+/// or the first operand when there is none. None when a part is not static, comes from a file (`-f`), or an option
+/// is not known, so the script cannot be judged. sed has no table of options with values in the analyzer, so
+/// `-e SCRIPT` is read here from the words.
+fn sed_scripts(c: &Command) -> Option<Vec<String>> {
+    let mut scripts = Vec::new();
+    let mut first_operand = None;
+    let mut end_of_flags = false;
+    let mut i = 0;
+    while i < c.args.len() {
+        let w = &c.args[i];
+        let v = w.value.as_str();
+        i += 1;
+        if end_of_flags || !v.starts_with('-') || v == "-" || w.raw.starts_with('$') {
+            if first_operand.is_none() {
+                first_operand = Some(w.clone());
+            }
+            continue;
+        }
+        if v == "--" {
+            end_of_flags = true;
+            continue;
+        }
+        if !static_word(w) {
+            return None;
+        }
+        if let Some(long) = v.strip_prefix("--") {
+            let (name, value) = match long.split_once('=') {
+                Some((n, val)) => (n, Some(val.to_string())),
+                None => (long, None),
+            };
+            match name {
+                "expression" => {
+                    let value = match value {
+                        Some(val) => val,
+                        None => {
+                            let next = c.args.get(i)?;
+                            i += 1;
+                            if !static_word(next) {
+                                return None;
+                            }
+                            next.value.clone()
+                        }
+                    };
+                    scripts.push(value);
+                }
+                "quiet" | "silent" | "regexp-extended" | "null-data" | "zero-terminated" | "separate"
+                | "unbuffered" | "posix" | "sandbox" | "debug" | "follow-symlinks" | "in-place" | "line-length" => {}
+                _ => return None,
+            }
+            continue;
+        }
+        for (j, ch) in v.char_indices().skip(1) {
+            match ch {
+                'n' | 'E' | 'r' | 's' | 'u' | 'z' => {}
+                // -i[SUFFIX] and -l N: the rest of the word is their value
+                'i' => break,
+                'l' => {
+                    if j + 1 == v.len() {
+                        i += 1;
+                    }
+                    break;
+                }
+                'e' => {
+                    let rest = &v[j + 1..];
+                    if rest.is_empty() {
+                        let next = c.args.get(i)?;
+                        i += 1;
+                        if !static_word(next) {
+                            return None;
+                        }
+                        scripts.push(next.value.clone());
+                    } else {
+                        scripts.push(rest.to_string());
+                    }
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    if scripts.is_empty() {
+        let w = first_operand?;
+        if !static_word(&w) {
+            return None;
+        }
+        scripts.push(w.value.clone());
+    }
+    Some(scripts)
+}
+
+/// `sedWhitelists`: the script of sed cuts every line down to a harmless set, and nothing after that brings back a
+/// character outside it. The script must hold a substitution `s/[^SET]/REPL/g` that applies to every line (no
+/// address, not in a block); before it only commands that change the line without printing it (`s` without the `p`,
+/// `w` or `e` flag, `y`, `d`, blocks), after it only `d`, `p`, `q` and substitutions or `y` whose replacement is
+/// itself in the set. Anything else, such as `n` or `N` (which read a line that was not cut down), the hold space,
+/// branches or `a`, makes the script unsafe. The replacement is held to the same set as the kept characters:
+/// `s/[^a-z]/;/g` keeps every `;` of the value, and `s/[^a-z]/./g` writes dots to a path. Unlike v2, which trusted a
+/// script when any part of it was a whitelist (`s/[^a-z]/-/g;s/x/;/g` turns `truexid` into `true;id`).
+fn sed_whitelists(script: &str, nul_separated: bool, dest: &str) -> bool {
+    let for_path = strict_dest(dest);
+    let safe_text = |t: &str| charset_safe(t, for_path) && (nul_separated || !t.contains('='));
+    let b = script.as_bytes();
+    let mut i = 0;
+    let mut depth = 0usize;
+    let mut cut = false;
+    loop {
+        while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b';') {
+            i += 1;
+        }
+        if i == b.len() {
+            break;
+        }
+        if b[i] == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        let Some(addressed) = sed_address(b, &mut i) else { return false };
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+            i += 1;
+        }
+        let Some(&cmd) = b.get(i) else { return false };
+        i += 1;
+        match cmd {
+            b'{' => {
+                depth += 1;
+                continue;
+            }
+            b'}' => {
+                if addressed || depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            b'd' | b'D' => {}
+            // q prints the line before it quits
+            b'p' | b'P' | b'q' if !cut => return false,
+            b'p' | b'P' | b'q' | b'Q' => {
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            b's' | b'y' => {
+                let Some(d) = b.get(i).copied().filter(|&d| d.is_ascii() && d != b'\\' && d != b'\n') else {
+                    return false;
+                };
+                i += 1;
+                let Some(pattern) = sed_part(script, &mut i, d, cmd == b's') else { return false };
+                let Some(repl) = sed_part(script, &mut i, d, false) else { return false };
+                let flags_from = i;
+                while i < b.len() && b[i].is_ascii_alphanumeric() {
+                    i += 1;
+                }
+                let flags = &script[flags_from..i];
+                if cmd == b'y' {
+                    if !flags.is_empty() || cut && !safe_text(repl) {
+                        return false;
+                    }
+                } else if !cut
+                    && !addressed
+                    && depth == 0
+                    && whitelist_substitution(pattern, repl, flags, nul_separated, for_path)
+                    && safe_text(repl)
+                {
+                    cut = true;
+                } else if flags.contains(['w', 'W', 'e']) || !cut && flags.contains('p') || cut && !safe_text(repl) {
+                    return false;
+                }
+                if !flags.chars().all(|f| "gIipmM0123456789".contains(f)) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+            i += 1;
+        }
+        if i < b.len() && !matches!(b[i], b';' | b'\n' | b'}' | b'#') {
+            return false;
+        }
+    }
+    cut && depth == 0
+}
+
+/// `whitelistSubstitution`: `s/[^SET]/REPL/g` replaces every character outside a harmless set that holds no newline.
+/// A number before `g` (`2g`) leaves the first matches in place.
+fn whitelist_substitution(pattern: &str, repl: &str, flags: &str, nul_separated: bool, for_path: bool) -> bool {
+    let Some(set) = pattern.strip_prefix("[^").and_then(|p| p.strip_suffix(']')) else { return false };
+    !set.is_empty()
+        && !set.contains(']')
+        && set_safe(set, for_path)
+        && (nul_separated || !set.contains('='))
+        && !set_has_newline(repl)
+        && flags.contains('g')
+        && flags.chars().all(|f| matches!(f, 'g' | 'I' | 'i' | 'p'))
+}
+
+/// `sedAddress`: skips the address of a sed command (`3`, `$`, `/re/I`, `\%re%`, `first~step`, a range with `,` and
+/// `!`), reporting whether there was one. None when it cannot be read.
+fn sed_address(b: &[u8], i: &mut usize) -> Option<bool> {
+    let mut addressed = false;
+    for n in 0..2 {
+        if n == 1 {
+            if b.get(*i) != Some(&b',') {
+                break;
+            }
+            *i += 1;
+            if matches!(b.get(*i), Some(b'+' | b'~')) {
+                *i += 1;
+            }
+        }
+        match b.get(*i) {
+            Some(c) if c.is_ascii_digit() => {
+                while *i < b.len() && (b[*i].is_ascii_digit() || b[*i] == b'~') {
+                    *i += 1;
+                }
+            }
+            Some(b'$') => *i += 1,
+            Some(&d @ (b'/' | b'\\')) => {
+                let d = if d == b'\\' {
+                    *i += 1;
+                    b.get(*i).copied().filter(|&d| d.is_ascii() && d != b'\\' && d != b'\n')?
+                } else {
+                    d
+                };
+                *i += 1;
+                let s = std::str::from_utf8(b).ok()?;
+                sed_part(s, i, d, true)?;
+                while *i < b.len() && matches!(b[*i], b'I' | b'M') {
+                    *i += 1;
+                }
+            }
+            _ if n == 1 => return None,
+            _ => break,
+        }
+        addressed = true;
+    }
+    while *i < b.len() && (b[*i] == b' ' || b[*i] == b'\t') {
+        *i += 1;
+    }
+    if b.get(*i) == Some(&b'!') {
+        *i += 1;
+        addressed = true;
+    }
+    Some(addressed)
+}
+
+/// `sedPart`: the text up to the next unescaped delimiter (a regular expression or a replacement of `s`), and moves
+/// past the delimiter. In a regular expression, as GNU sed reads it, the delimiter does not end a bracket expression
+/// (`s/[^a-z./]//g`), and a backslash in one is itself (`[\]`). None when the part is not closed on its line.
+fn sed_part<'a>(script: &'a str, i: &mut usize, d: u8, regex: bool) -> Option<&'a str> {
+    let b = script.as_bytes();
+    let from = *i;
+    while *i < b.len() {
+        match b[*i] {
+            b'\\' => *i += 2,
+            b'\n' => return None,
+            b'[' if regex => {
+                *i += 1;
+                if b.get(*i) == Some(&b'^') {
+                    *i += 1;
+                }
+                if b.get(*i) == Some(&b']') {
+                    *i += 1;
+                }
+                loop {
+                    match b.get(*i)? {
+                        b']' => break,
+                        b'\n' => return None,
+                        b'[' if matches!(b.get(*i + 1), Some(b':' | b'=' | b'.')) => {
+                            let close = [b[*i + 1], b']'];
+                            *i += 2;
+                            while b.get(*i..*i + 2)? != close {
+                                *i += 1;
+                            }
+                            *i += 2;
+                        }
+                        _ => *i += 1,
+                    }
+                }
+                *i += 1;
+            }
+            c if c == d => {
+                *i += 1;
+                return Some(&script[from..*i - 1]);
+            }
+            _ => *i += 1,
+        }
+    }
+    None
 }
 
 /// `keepsSanitized`: the stage of a pipeline, which comes after the sanitizing one, cannot bring back what the
@@ -294,11 +568,7 @@ fn sed_keeps(c: &Command) -> bool {
     if c.has_flag(&["-z", "-s", "-i", "-n", "--null-data", "--in-place"]) {
         return false;
     }
-    let mut scripts = c.flag_values(&["-e", "--expression"]);
-    if scripts.is_empty() && !c.positional.is_empty() {
-        scripts.push(c.positional[0].clone());
-    }
-    !scripts.is_empty() && scripts.iter().all(|w| static_word(w) && sed_plain_substitution(&w.value))
+    sed_scripts(c).is_some_and(|scripts| scripts.iter().all(|s| sed_plain_substitution(s)))
 }
 
 /// `sanitizedCommands`: the commands of the substitutions of the word (indexes of the commands of the script) whose
