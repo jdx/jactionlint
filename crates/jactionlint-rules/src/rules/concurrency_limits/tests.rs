@@ -120,6 +120,16 @@ fn agrees_with_cancels_release() {
             true,
         ),
         (
+            "a Docker image pushed for the branch of the filter",
+            "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: ${{ github.ref == 'refs/heads/main' }}\n",
+            false,
+        ),
+        (
+            "a Docker image that is not pushed",
+            "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          push: false\n",
+            true,
+        ),
+        (
             "a test workflow",
             "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n",
             true,

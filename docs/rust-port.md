@@ -285,6 +285,11 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   them with case, and suggested a group in which a job would wait for its own workflow run. The group suggested for
   a workflow of pull requests, or for one that calls reusable workflows, skips the groups of the jobs too, with
   `-workflow` at its end; v2 suggested it even when a job already used it.
+- **`concurrency-limits` knows the branch of a push.** It decides whether a workflow releases something in the
+  scenarios of `concurrency-cancels-release`, which know the ref of each branch of the `branches:` filter of a push.
+  A workflow of `push: branches: [main]` whose `docker/build-push-action` has `push: ${{ github.ref ==
+  'refs/heads/main' }}` gets the advice of a release, `cancel-in-progress: false`. v2 did not know the ref in
+  `concurrency-limits`, so it advised `cancel-in-progress: true`, which `concurrency-cancels-release` then reported.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the

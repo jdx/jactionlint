@@ -12,7 +12,7 @@ use jactionlint_core::{NoFix, NoFixCode};
 use jactionlint_workflow::ast::{Event, Pos, Workflow, go_space};
 use regex::bytes::Regex;
 
-use super::concurrency_cancels_release::{CALLER_EVENT, release_signal};
+use super::concurrency_cancels_release::{CALLER_EVENT, push_scenarios, release_signal};
 use super::triggers_util::{config_rule_enabled, tag_filter_matches};
 use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
@@ -103,14 +103,23 @@ fn release_reason(w: &Workflow) -> Option<String> {
     }
     let jobs = w.jobs.as_ref()?;
     for e in on {
-        let mut event = e.event_name();
-        if event == "workflow_call" {
-            event = CALLER_EVENT; // the caller decides what github.event_name is, so no condition on it is known
-        }
-        let sc = Scenario { event: event.to_string(), ..Default::default() };
-        for id in job_ids_in_order(w) {
-            if let Some(why) = jobs.get(&id).and_then(|j| release_signal(j, &sc)) {
-                return Some(why);
+        // A push is evaluated in the scenarios of concurrency-cancels-release, which know the ref of the branches of
+        // its filter: a job that releases on "github.ref == 'refs/heads/main'" is one for "branches: [main]"
+        let scenarios: Vec<Scenario> = match e {
+            Event::Webhook(we) if we.hook.value == "push" => push_scenarios(we).into_iter().map(|r| r.sc).collect(),
+            _ => {
+                let mut event = e.event_name();
+                if event == "workflow_call" {
+                    event = CALLER_EVENT; // the caller decides what github.event_name is, so no condition on it is known
+                }
+                vec![Scenario { event: event.to_string(), ..Default::default() }]
+            }
+        };
+        for sc in &scenarios {
+            for id in job_ids_in_order(w) {
+                if let Some(why) = jobs.get(&id).and_then(|j| release_signal(j, sc)) {
+                    return Some(why);
+                }
             }
         }
     }

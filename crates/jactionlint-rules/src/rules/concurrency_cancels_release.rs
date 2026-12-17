@@ -26,8 +26,8 @@ use crate::support::source::SourceIndex;
 const ID: &str = "concurrency-cancels-release";
 
 /// `releaseScenario`: a way the workflow can be triggered other than by a pull request.
-struct ReleaseScenario {
-    sc: Scenario,
+pub(crate) struct ReleaseScenario {
+    pub(crate) sc: Scenario,
     /// The trigger is a release by itself: a tag push or a release event. Other triggers only matter when a job does
     /// something that looks like a release.
     high: bool,
@@ -291,30 +291,37 @@ fn scenario(event: &str, ref_prefix: &str) -> Scenario {
     Scenario { event: event.to_string(), ref_: String::new(), ref_prefix: ref_prefix.to_string() }
 }
 
+/// `pushScenarios`: the scenarios of a push event: one for pushed tags when the tag filter lets some through, one per
+/// pattern of the branch filter (with the exact ref for the name of a branch), and one for any push when the event
+/// has neither filter. concurrency-limits evaluates its release jobs in the same scenarios, so that both rules know
+/// the same of the ref.
+pub(crate) fn push_scenarios(we: &WebhookEvent) -> Vec<ReleaseScenario> {
+    let rs = |sc, high, explicit, what: String| ReleaseScenario { sc, high, explicit, what };
+    let mut out = Vec::new();
+    let has_tags = tag_filter_matches(we.tags.as_ref());
+    let has_branches = !filter_is_empty(we.branches.as_ref());
+    if has_tags {
+        out.push(rs(scenario("push", "refs/tags/"), true, true, "pushes of tags".to_string()));
+    }
+    if has_branches {
+        for b in &we.branches.as_ref().expect("the filter is not empty").values {
+            let mut sc = scenario("push", "refs/heads/");
+            if is_literal_branch(&b.value) {
+                sc.ref_ = format!("refs/heads/{}", b.value);
+                sc.ref_prefix.clear();
+            }
+            out.push(rs(sc, false, false, format!("pushes to {}", go_quote(&b.value))));
+        }
+    }
+    if !has_tags && !has_branches {
+        out.push(rs(scenario("push", ""), false, false, "pushes".to_string()));
+    }
+    out
+}
+
 impl RuleConcurrencyCancelsRelease {
     fn push(&mut self, sc: Scenario, high: bool, explicit: bool, what: impl Into<String>) {
         self.scenarios.push(ReleaseScenario { sc, high, explicit, what: what.into() });
-    }
-
-    fn add_push_scenarios(&mut self, we: &WebhookEvent) {
-        let has_tags = tag_filter_matches(we.tags.as_ref());
-        let has_branches = !filter_is_empty(we.branches.as_ref());
-        if has_tags {
-            self.push(scenario("push", "refs/tags/"), true, true, "pushes of tags");
-        }
-        if has_branches {
-            for b in &we.branches.as_ref().expect("the filter is not empty").values {
-                let mut sc = scenario("push", "refs/heads/");
-                if is_literal_branch(&b.value) {
-                    sc.ref_ = format!("refs/heads/{}", b.value);
-                    sc.ref_prefix.clear();
-                }
-                self.push(sc, false, false, format!("pushes to {}", go_quote(&b.value)));
-            }
-        }
-        if !has_tags && !has_branches {
-            self.push(scenario("push", ""), false, false, "pushes");
-        }
     }
 
     /// `check`: reports the concurrency block when it cancels a release. `jobs` are the jobs it covers.
@@ -483,7 +490,7 @@ impl Pass for RuleConcurrencyCancelsRelease {
                 "pull_request" | "pull_request_target" | "pull_request_review" | "pull_request_review_comment" => {}
                 "push" => {
                     if let Event::Webhook(we) = e {
-                        self.add_push_scenarios(we);
+                        self.scenarios.extend(push_scenarios(we));
                     }
                 }
                 "release" => self.push(scenario(name, "refs/tags/"), true, true, "release events"),
