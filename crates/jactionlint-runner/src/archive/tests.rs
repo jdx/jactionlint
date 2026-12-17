@@ -456,7 +456,7 @@ fn tar_errors_and_ends() {
     assert_eq!(read(&zero_then).unwrap_err().to_string(), "archive/tar: invalid tar header");
     // a global PAX header is returned, and its records do not change the next entry
     let mut tw = TarWriter::new(Vec::new());
-    let data = pax_record("comment", "0123456789abcdef");
+    let data = pax_record("comment", b"0123456789abcdef");
     tw.write_header(&Header {
         typeflag: TYPE_X_GLOBAL_HEADER,
         name: "pax_global_header".into(),
@@ -464,7 +464,7 @@ fn tar_errors_and_ends() {
         ..Default::default()
     })
     .unwrap();
-    tw.write_all(data.as_bytes()).unwrap();
+    tw.write_all(&data).unwrap();
     tw.write_header(&Header { typeflag: TYPE_REG_A, name: "old/".into(), ..Default::default() }).unwrap();
     tw.write_header(&Header { typeflag: TYPE_REG_A, name: "old/file".into(), ..Default::default() }).unwrap();
     let raw = tw.finish().unwrap();
@@ -490,10 +490,41 @@ fn tar_numbers() {
     assert_eq!(parse_numeric(&b256).unwrap(), 0x110);
     let neg = [0xffu8; 8];
     assert_eq!(parse_numeric(&neg).unwrap(), -1);
-    assert_eq!(pax_record("path", "a"), "9 path=a\n");
-    let r = pax_record("k", &"v".repeat(95));
+    assert_eq!(pax_record("path", b"a"), b"9 path=a\n");
+    let r = pax_record("k", "v".repeat(95).as_bytes());
     assert_eq!(r.len(), 102);
-    assert!(r.starts_with("102 "));
-    assert_eq!(split_ustar_path(&format!("{}/{}", "a".repeat(10), "b".repeat(99))).unwrap().0, "a".repeat(10));
-    assert!(split_ustar_path(&"a".repeat(101)).is_none());
+    assert!(r.starts_with(b"102 "));
+    assert_eq!(
+        split_ustar_path(format!("{}/{}", "a".repeat(10), "b".repeat(99)).as_bytes()).unwrap().0,
+        "a".repeat(10).as_bytes()
+    );
+    assert!(split_ustar_path("a".repeat(101).as_bytes()).is_none());
+}
+
+/// A name and a link target that are not UTF-8 (names of the file system on Unix) are written and read as bytes, in a
+/// PAX header, as Go's writer and reader keep them; the text of the header shows them with U+FFFD.
+#[test]
+fn tar_names_that_are_not_utf8() {
+    let mut h = Header { typeflag: TYPE_SYMLINK, ..Default::default() };
+    h.set_name_bytes(b"w/caf\xe9.txt".to_vec());
+    h.set_linkname_bytes(b"d\xff/x".to_vec());
+    let mut e = Header { typeflag: TYPE_REG, size: 1, ..Default::default() };
+    e.set_name_bytes(b"w/caf\xe8.txt".to_vec());
+    let mut tw = TarWriter::new(Vec::new());
+    tw.write_header(&h).unwrap();
+    tw.write_header(&e).unwrap();
+    tw.write_all(b"x").unwrap();
+    let raw = tw.finish().unwrap();
+    let mut tr = TarReader::new(&raw[..]);
+    let got = tr.next().unwrap().unwrap();
+    assert_eq!((got.name_bytes(), got.linkname_bytes()), (&b"w/caf\xe9.txt"[..], &b"d\xff/x"[..]));
+    assert_eq!((got.name.as_str(), got.linkname.as_str()), ("w/caf\u{fffd}.txt", "d\u{fffd}/x"));
+    assert_eq!(got, h);
+    let got = tr.next().unwrap().unwrap();
+    assert_eq!(got.name_bytes(), b"w/caf\xe8.txt");
+    assert!(tr.next().unwrap().is_none());
+    // a UTF-8 name keeps no copy of its bytes
+    let mut u = Header::default();
+    u.set_name_bytes("w/é".as_bytes().to_vec());
+    assert_eq!((u.name.as_str(), u.name_raw.as_deref()), ("w/é", None));
 }

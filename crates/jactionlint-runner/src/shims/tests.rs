@@ -580,12 +580,12 @@ fn cache_restore_does_not_follow_a_link_planted_after_the_check() {
     restore_entry(&link, &mut &b""[..], &w, &sub, &y).unwrap();
     assert_eq!(std::fs::read_link(&y).unwrap().to_string_lossy(), "z");
     let dir_h = Header { name: "w/sub/e/".into(), ..dir_h };
-    restore_entry(&dir_h, &mut &b""[..], &w, &sub, &join2(&sub, "e")).unwrap();
+    restore_entry(&dir_h, &mut &b""[..], &w, &sub, join2(&sub, "e")).unwrap();
     assert!(std::fs::metadata(join2(&sub, "e")).unwrap().is_dir());
     // a directory whose name is a link to a directory of the workspace is that directory, as in v2
     std::os::unix::fs::symlink("e", join2(&sub, "l")).unwrap();
     let dir_l = Header { name: "w/sub/l/".into(), ..dir_h };
-    restore_entry(&dir_l, &mut &b""[..], &w, &sub, &join2(&sub, "l")).unwrap();
+    restore_entry(&dir_l, &mut &b""[..], &w, &sub, join2(&sub, "l")).unwrap();
     assert!(std::fs::symlink_metadata(join2(&sub, "l")).unwrap().file_type().is_symlink());
 }
 
@@ -630,4 +630,39 @@ fn walks_of_a_tree_deeper_than_the_stack() {
     on_small_stack(|| copy_tree(d, OsStr::new(&short), &dst, &root, &root)).unwrap();
     let last = BeneathDir::open(&root, format!("dst{}", "/d".repeat(1000)), false).unwrap();
     assert!(last.is_file("f"));
+}
+
+/// A cache of a directory with names that are not UTF-8 (legal on Unix) round-trips through save and restore: two
+/// names with the same text once made UTF-8 stay two files, a directory with such a name keeps its files, and a link
+/// whose target is not UTF-8 keeps its bytes. v2 does the same, its strings being bytes.
+// Linux only: APFS on macOS refuses a name that is not UTF-8 (EILSEQ).
+#[cfg(target_os = "linux")]
+#[test]
+fn cache_of_names_that_are_not_utf8_round_trips() {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let t = TempDir::new();
+    let root = real(&t);
+    let (w, h) = (join2(&root, "w"), join2(&root, "h"));
+    let path = |dir: &str, rel: &[u8]| std::path::Path::new(dir).join(OsStr::from_bytes(rel));
+    let files: [(&[u8], &str); 4] =
+        [(b"caf\xe9.txt", "one"), (b"caf\xe8.txt", "two"), (b"d\xff/caf\xe9.txt", "three"), (b"ok.txt", "ok")];
+    std::fs::create_dir_all(path(&w, b"d\xff")).unwrap();
+    std::fs::create_dir_all(&h).unwrap();
+    for (rel, body) in files {
+        std::fs::write(path(&w, rel), body).unwrap();
+    }
+    std::os::unix::fs::symlink(OsStr::from_bytes(b"caf\xe9.txt"), path(&w, b"link\xfe")).unwrap();
+    let arch = join2(&root, "a.tgz");
+    // w, the four files, d\xff and the link
+    assert_eq!(write_cache_archive(&arch, &s(&["."]), &w, &h).unwrap(), 7);
+    let (w2, h2) = (join2(&root, "w2"), join2(&root, "h2"));
+    extract_cache(&arch, &w2, &h2).unwrap();
+    for (rel, body) in files {
+        assert_eq!(std::fs::read_to_string(path(&w2, rel)).unwrap(), body, "{}", rel.escape_ascii());
+    }
+    let link = std::fs::read_link(path(&w2, b"link\xfe")).unwrap();
+    assert_eq!(link.into_os_string().into_vec(), b"caf\xe9.txt");
+    let mut names: Vec<Vec<u8>> = std::fs::read_dir(&w2).unwrap().map(|e| e.unwrap().file_name().into_vec()).collect();
+    names.sort();
+    assert_eq!(names, [&b"caf\xe8.txt"[..], b"caf\xe9.txt", b"d\xff", b"link\xfe", b"ok.txt"]);
 }

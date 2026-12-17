@@ -28,6 +28,34 @@ pub(crate) fn clean(p: &str) -> String {
     go_clean(p)
 }
 
+/// [`clean`] of a `/`-separated path held as bytes, which need not be UTF-8 (a name of the file system on Unix).
+pub(crate) fn clean_bytes(p: &[u8]) -> Vec<u8> {
+    if p.is_empty() {
+        return b".".to_vec();
+    }
+    let rooted = p.starts_with(b"/");
+    let mut out: Vec<&[u8]> = Vec::new();
+    for part in p.split(|&c| c == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => {
+                if out.last().is_some_and(|l| *l != b"..") {
+                    out.pop();
+                } else if !rooted {
+                    out.push(b"..");
+                }
+            }
+            s => out.push(s),
+        }
+    }
+    let joined = out.join(&b'/');
+    match (rooted, joined.is_empty()) {
+        (true, _) => [&b"/"[..], &joined].concat(),
+        (false, true) => b".".to_vec(),
+        (false, false) => joined,
+    }
+}
+
 /// `filepath.Dir`.
 pub(crate) fn dir(p: &str) -> String {
     match p.rfind('/') {
@@ -283,7 +311,7 @@ impl BeneathDir {
     }
 
     /// `os.Remove` of the name in the directory: a file, a link or an empty directory; an error is ignored.
-    pub(crate) fn remove(&self, name: &str) {
+    pub(crate) fn remove(&self, name: impl AsRef<OsStr>) {
         use std::os::fd::AsRawFd;
         let Ok(c) = c_name(name) else { return };
         // SAFETY: a valid descriptor and C string
@@ -534,9 +562,9 @@ impl BeneathDir {
     }
 
     /// Makes the link `name` in the directory, which leads to `target`.
-    pub(crate) fn symlink(&self, target: &str, name: &str) -> std::io::Result<()> {
+    pub(crate) fn symlink(&self, target: impl AsRef<OsStr>, name: impl AsRef<OsStr>) -> std::io::Result<()> {
         use std::os::fd::AsRawFd;
-        check_name(name)?;
+        check_name(&name)?;
         let (t, c) = (c_name(target)?, c_name(name)?);
         // SAFETY: a valid descriptor and C strings; the result is checked
         if unsafe { libc::symlinkat(t.as_ptr(), self.0.as_raw_fd(), c.as_ptr()) } != 0 {

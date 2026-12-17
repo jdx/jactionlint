@@ -9,6 +9,7 @@
 //! else: restoring never writes anywhere else, whatever a poisoned entry says.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -18,7 +19,7 @@ use sha2::{Digest, Sha256};
 use jactionlint_core::gofmt::go_quote;
 use jactionlint_workflow::ast::Step;
 
-use super::{input, resolve_inside, walk_dir};
+use super::{input, join_os, rel_os, resolve_inside_os, walk_dir};
 use crate::action::{PostStep, ResolvedAction};
 use crate::archive::{GzReader, GzWriter, Header, TYPE_DIR, TYPE_REG, TYPE_SYMLINK, TarReader, TarWriter};
 use crate::cache::{CacheError, Store};
@@ -27,7 +28,7 @@ use crate::hashfiles::{glob_match, hex};
 use crate::job::{JobRun, JobShared, StepResult};
 use crate::printer::{Label, Printer};
 use crate::step::{Effects, Emit};
-use crate::util::{base, clean, dir, equal_fold, in_dir, is_abs, join2, os_text, path_error, rel, trim_space};
+use crate::util::{clean, clean_bytes, dir, equal_fold, in_dir, is_abs, join2, os_text, path_error, trim_space};
 
 /// `shimCacheSalt`.
 const SHIM_CACHE_SALT: &str = "jactionlint-shim-1";
@@ -234,18 +235,19 @@ fn save_cache(cj: &CacheJob, store: &Store, scopes: &[String], plan: &CachePlan)
 }
 
 /// `expandCachePaths`: turns the path patterns into files, by archive name: ~ is the home directory, relative paths
-/// are relative to the workspace, ** and ! work, and symlinks are never followed.
-fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut files: BTreeMap<String, String> = BTreeMap::new();
+/// are relative to the workspace, ** and ! work, and symlinks are never followed. The names and the paths are those
+/// of the file system, which on Unix need not be UTF-8, as in v2: such a name is neither left out nor taken for
+/// another one with the same text.
+fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTreeMap<Vec<u8>, OsString>, String> {
+    let mut files: BTreeMap<Vec<u8>, OsString> = BTreeMap::new();
     let roots = [("w", work), ("h", home)];
-    let name_of = |p: &str| -> Option<String> {
+    let name_of = |p: &OsStr| -> Option<Vec<u8>> {
         for (prefix, d) in roots {
-            if in_dir(d, p) {
-                let r = rel(d, p).unwrap_or_default();
+            if let Some(r) = rel_os(d, p) {
                 if r == "." {
-                    return Some(prefix.to_string());
+                    return Some(prefix.as_bytes().to_vec());
                 }
-                return Some(format!("{prefix}/{r}"));
+                return Some([prefix.as_bytes(), b"/", &os_bytes(&r)].concat());
             }
         }
         None
@@ -262,6 +264,8 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
         join2(work, pat.strip_prefix("./").unwrap_or(pat))
     };
     let excludes: Vec<String> = patterns.iter().filter_map(|p| p.strip_prefix('!')).map(abs).collect();
+    // The patterns are text: a byte of a name that is not UTF-8 is matched as U+FFFD, which `*` and `?` match, as in
+    // Go, where it is a rune of its own.
     let excluded = |p: &str| excludes.iter().any(|x| glob_match(x, p) || in_dir(x, p));
     for pat in patterns {
         if pat.starts_with('!') {
@@ -271,19 +275,47 @@ fn expand_cache_paths(patterns: &[String], work: &str, home: &str) -> Result<BTr
             super::glob::filepath_glob(&abs(pat)).map_err(|e| format!("bad path pattern {}: {e}", go_quote(pat)))?;
         for m in matches {
             let _ = walk_dir(&m, &mut |p, ft, err| {
-                let p = &*p.to_string_lossy();
-                if ft.is_none() || err.is_some() || excluded(p) {
+                if ft.is_none() || err.is_some() || excluded(&p.to_string_lossy()) {
                     return Ok(());
                 }
                 // outside the workspace and the home: not cached
                 if let Some(name) = name_of(p) {
-                    files.insert(name, p.to_string());
+                    files.insert(name, p.to_owned());
                 }
                 Ok(())
             });
         }
     }
     Ok(files)
+}
+
+/// The bytes of a path: on Unix those of the file system; elsewhere its text (Windows names are Unicode).
+fn os_bytes(p: &OsStr) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::borrow::Cow::Borrowed(p.as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        match p.to_string_lossy() {
+            std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
+            std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
+        }
+    }
+}
+
+/// The path of the bytes of a name in an archive: on Unix the bytes as they are; elsewhere their text.
+fn bytes_os(b: &[u8]) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        OsStr::from_bytes(b).to_owned()
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8_lossy(b).into_owned().into()
+    }
 }
 
 /// `writeCacheArchive`: how many entries it wrote.
@@ -295,45 +327,48 @@ pub(super) fn write_cache_archive(dst: &str, patterns: &[String], work: &str, ho
     let f = std::fs::File::create(dst).map_err(|e| path_error("open", dst, &e))?;
     let mut tw = TarWriter::new(GzWriter::new(std::io::BufWriter::new(f)));
     let mut count = 0;
-    // the names are sorted: a BTreeMap
+    // the names are sorted as bytes, as Go sorts its strings: a BTreeMap
     for (name, p) in &files {
+        let shown = p.to_string_lossy();
         let Ok(mut st) = std::fs::symlink_metadata(p) else { continue };
         // A file is read without following links in its path: the step may have made a directory of it a link out of
         // the workspace and the home (`link/private-file`), and the runner reads what the sandbox keeps from the step.
         // The header comes from the file opened, so that it describes what is copied.
         let mut input = None;
         if st.file_type().is_file() {
-            let (root, r) = match name.split_once('/') {
-                Some(("h", r)) => (home, r),
-                Some((_, r)) => (work, r),
-                None => (work, ""),
+            let (root, r): (&str, &[u8]) = match name.iter().position(|&c| c == b'/') {
+                Some(i) if &name[..i] == b"h" => (home, &name[i + 1..]),
+                Some(i) => (work, &name[i + 1..]),
+                None => (work, b""),
             };
-            let f = open_beneath(root, r).map_err(|e| format!("cannot save {p}: {e}"))?;
-            st = f.metadata().map_err(|e| path_error("stat", p, &e))?;
+            let f = open_beneath(root, bytes_os(r)).map_err(|e| format!("cannot save {shown}: {e}"))?;
+            st = f.metadata().map_err(|e| path_error("stat", &shown, &e))?;
             input = Some(f);
         }
-        let mut hdr = Header { name: name.clone(), mode: perm(&st) as i64, mtime: mod_time(&st), ..Header::default() };
+        let mut hdr = Header { mode: perm(&st) as i64, mtime: mod_time(&st), ..Header::default() };
+        let mut hname = name.clone();
         let ft = st.file_type();
         if ft.is_dir() {
             hdr.typeflag = TYPE_DIR;
-            hdr.name.push('/');
+            hname.push(b'/');
         } else if ft.is_symlink() {
             let Ok(target) = std::fs::read_link(p) else { continue };
             hdr.typeflag = TYPE_SYMLINK;
-            hdr.linkname = target.to_string_lossy().into_owned();
+            hdr.set_linkname_bytes(os_bytes(target.as_os_str()).into_owned());
         } else if ft.is_file() {
             hdr.typeflag = TYPE_REG;
             hdr.size = st.len() as i64;
         } else {
             continue;
         }
+        hdr.set_name_bytes(hname);
         tw.write_header(&hdr).map_err(|e| e.to_string())?;
         if let Some(input) = input {
             let want = st.len();
             let copied = std::io::copy(&mut input.take(want), &mut tw)
-                .map_err(|e| format!("{p} changed while it was being saved: {}", os_text(&e)))?;
+                .map_err(|e| format!("{shown} changed while it was being saved: {}", os_text(&e)))?;
             if copied < want {
-                return Err(format!("{p} changed while it was being saved: EOF"));
+                return Err(format!("{shown} changed while it was being saved: EOF"));
             }
         }
         count += 1;
@@ -407,7 +442,7 @@ pub(super) fn open_beneath(root: &str, rel: impl AsRef<std::ffi::OsStr>) -> std:
 /// Steps do not run on Windows; the path is checked for links out of the root, then opened.
 #[cfg(not(unix))]
 pub(super) fn open_beneath(root: &str, rel: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::fs::File> {
-    let p = resolve_inside(root, &rel.as_ref().to_string_lossy()).map_err(std::io::Error::other)?;
+    let p = super::resolve_inside(root, &rel.as_ref().to_string_lossy()).map_err(std::io::Error::other)?;
     let f = std::fs::File::open(p)?;
     if !f.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
@@ -440,12 +475,8 @@ fn mod_time(st: &std::fs::Metadata) -> i64 {
     }
 }
 
-/// `path.Clean`.
-fn path_clean(p: &str) -> String {
-    clean(p)
-}
-
-/// `extractCache`.
+/// `extractCache`. The names of the entries and the targets of the links are bytes, as v2 has them: on Unix a name
+/// that is not UTF-8 is restored as it is.
 pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(), String> {
     let f = std::fs::File::open(archive).map_err(|e| path_error("open", archive, &e))?;
     let gz = GzReader::new(std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
@@ -456,14 +487,19 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
             Ok(None) => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
-        let name = path_clean(h.name.strip_suffix('/').unwrap_or(&h.name));
-        let (prefix, rest) = name.split_once('/').unwrap_or((name.as_str(), ""));
+        let raw = h.name_bytes();
+        // path.Clean
+        let name = clean_bytes(raw.strip_suffix(b"/").unwrap_or(raw));
+        let (prefix, rest) = match name.iter().position(|&c| c == b'/') {
+            Some(i) => (&name[..i], &name[i + 1..]),
+            None => (&name[..], &b""[..]),
+        };
         let root = match prefix {
-            "w" => Some(work),
-            "h" => Some(home),
+            b"w" => Some(work),
+            b"h" => Some(home),
             _ => None,
         };
-        let Some(root) = root.filter(|_| !name.starts_with('/') && rest != ".." && !rest.starts_with("../")) else {
+        let Some(root) = root.filter(|_| !name.starts_with(b"/") && rest != b".." && !rest.starts_with(b"../")) else {
             return Err(format!(
                 "the archive has an entry {} outside the workspace and the home directory",
                 go_quote(&h.name)
@@ -481,57 +517,77 @@ pub(super) fn extract_cache(archive: &str, work: &str, home: &str) -> Result<(),
             crate::util::mkdir_all(root)?;
             continue;
         }
-        let mut target = join2(root, rest);
+        let target = join_os(root, bytes_os(rest));
         // Never write through a link: resolve the directory that holds the entry.
-        let real = resolve_inside(root, &dir(&target)).map_err(|e| format!("{}: {e}", h.name))?;
-        target = join2(&real, &base(&target));
+        let (parent, base) = split_last(&target);
+        let real = resolve_inside_os(root, parent).map_err(|e| format!("{}: {e}", h.name))?;
+        let target = join_os(&real, base);
         restore_entry(&h, &mut tr, root, &real, &target)?;
     }
 }
 
-/// Writes an entry of the archive at `target`, in the directory `real` that [`resolve_inside`] checked under `root`.
-/// On Unix the directory is opened one name at a time without following a link, and the entry is made in it by its
-/// name, so a link that a step put in the place of one of its directories after the check makes the restore fail
-/// instead of writing a file of this machine. v2 writes by name, through such a link.
+/// `filepath.Dir` and `filepath.Base` of a cleaned path with `/` that need not be UTF-8.
+fn split_last(p: &OsStr) -> (OsString, OsString) {
+    let b = os_bytes(p);
+    match b.iter().rposition(|&c| c == b'/') {
+        Some(0) => (OsString::from("/"), bytes_os(&b[1..])),
+        Some(i) => (bytes_os(&b[..i]), bytes_os(&b[i + 1..])),
+        None => (OsString::from("."), p.to_owned()),
+    }
+}
+
+/// Writes an entry of the archive at `target`, in the directory `real` that [`resolve_inside_os`] checked under
+/// `root`. On Unix the directory is opened one name at a time without following a link, and the entry is made in it
+/// by its name, so a link that a step put in the place of one of its directories after the check makes the restore
+/// fail instead of writing a file of this machine. v2 writes by name, through such a link. The names and the target
+/// of a link are bytes, which need not be UTF-8.
 #[cfg(unix)]
 pub(super) fn restore_entry(
     h: &Header,
     tr: &mut impl Read,
     root: &str,
-    real: &str,
-    target: &str,
+    real: impl AsRef<OsStr>,
+    target: impl AsRef<OsStr>,
 ) -> Result<(), String> {
+    let (real, target) = (real.as_ref(), target.as_ref());
     let real_root = std::fs::canonicalize(root).map_err(|e| path_error("lstat", root, &e))?;
     let real_root = real_root.to_string_lossy();
-    let Some(r) = rel(&real_root, real) else { return Err(format!("{real} is not under {real_root}")) };
-    let name = base(target);
+    let (real_text, target_text) = (real.to_string_lossy(), target.to_string_lossy());
+    let Some(r) = rel_os(&real_root, real) else { return Err(format!("{real_text} is not under {real_root}")) };
+    let name = split_last(target).1;
     match h.typeflag {
         TYPE_DIR => {
             // a link inside the root at the name of the directory leads to it, as os.MkdirAll follows it
-            let real_dir = resolve_inside(root, target).map_err(|e| format!("{}: {e}", h.name))?;
-            let Some(rd) = rel(&real_root, &real_dir) else {
-                return Err(format!("{real_dir} is not under {real_root}"));
+            let real_dir = resolve_inside_os(root, target).map_err(|e| format!("{}: {e}", h.name))?;
+            let Some(rd) = rel_os(&real_root, &real_dir) else {
+                return Err(format!("{} is not under {real_root}", real_dir.to_string_lossy()));
             };
-            crate::util::BeneathDir::open(&real_root, &rd, true).map_err(|e| path_error("mkdir", target, &e))?;
+            crate::util::BeneathDir::open(&real_root, &rd, true).map_err(|e| path_error("mkdir", &target_text, &e))?;
         }
         TYPE_REG => {
-            let d = crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", real, &e))?;
+            let d =
+                crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", &real_text, &e))?;
             d.remove(&name);
             let mut out = d
                 .create_file(&name, (h.mode as u32 & 0o777) | 0o200, true)
-                .map_err(|e| path_error("open", target, &e))?;
+                .map_err(|e| path_error("open", &target_text, &e))?;
             std::io::copy(tr, &mut out).map_err(|e| e.to_string())?;
         }
         TYPE_SYMLINK => {
             // `target` is in the resolved directory, so the link is checked against the resolved root: a root that
-            // is reached through a link would make every link look outside it. v2 checks it against the root.
-            let resolved = if is_abs(&h.linkname) { h.linkname.clone() } else { join2(&dir(target), &h.linkname) };
-            if is_abs(&h.linkname) || !in_dir(&real_root, &clean(&resolved)) {
+            // is reached through a link would make every link look outside it. v2 checks it against the root. The
+            // check is lexical, on the text of the paths: a byte that is not UTF-8 becomes U+FFFD, which is never
+            // `/` or `.`, so the text has the same `..` and separators as the bytes.
+            let link = &h.linkname;
+            let resolved = if is_abs(link) { link.clone() } else { join2(&dir(&target_text), link) };
+            if is_abs(link) || !in_dir(&real_root, &clean(&resolved)) {
                 return Ok(()); // a link that leaves the directory is not restored
             }
-            let d = crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", real, &e))?;
+            let d =
+                crate::util::BeneathDir::open(&real_root, &r, true).map_err(|e| path_error("mkdir", &real_text, &e))?;
             d.remove(&name);
-            d.symlink(&h.linkname, &name).map_err(|e| format!("symlink {} {target}: {}", h.linkname, os_text(&e)))?;
+            d.symlink(bytes_os(h.linkname_bytes()), &name)
+                .map_err(|e| format!("symlink {link} {target_text}: {}", os_text(&e)))?;
         }
         _ => {}
     }
@@ -544,9 +600,10 @@ pub(super) fn restore_entry(
     h: &Header,
     tr: &mut impl Read,
     root: &str,
-    _real: &str,
-    target: &str,
+    _real: impl AsRef<OsStr>,
+    target: impl AsRef<OsStr>,
 ) -> Result<(), String> {
+    let target = &*target.as_ref().to_string_lossy();
     match h.typeflag {
         TYPE_DIR => crate::util::mkdir_all(target)?,
         TYPE_REG => {

@@ -95,8 +95,9 @@ pub(crate) fn glob(root: &str, pattern: &str) -> Result<Vec<OsString>, &'static 
     Ok(do_glob(&fs, pattern, Vec::new(), true, true))
 }
 
-/// `doublestar.FilepathGlob`: the matching paths of an absolute or relative pattern, as paths.
-pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<String>, &'static str> {
+/// `doublestar.FilepathGlob`: the matching paths of an absolute or relative pattern, as paths. A name that is not
+/// UTF-8 is kept as the file system has it.
+pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<OsString>, &'static str> {
     if pattern.is_empty() {
         return Ok(Vec::new());
     }
@@ -110,10 +111,10 @@ pub(crate) fn filepath_glob(pattern: &str) -> Result<Vec<String>, &'static str> 
         if std::fs::symlink_metadata(&p).is_err() {
             return Ok(Vec::new());
         }
-        return Ok(vec![p]);
+        return Ok(vec![p.into()]);
     }
     let matches = glob(&base, f)?;
-    Ok(matches.iter().map(|m| path_join(&base, &m.to_string_lossy())).collect())
+    Ok(matches.iter().map(|m| path_join_os(&base, m)).collect())
 }
 
 /// `SplitPattern`: the part before the last slash that comes before any meta character (unescaped), and the rest.
@@ -481,9 +482,9 @@ mod tests {
         assert!(g("a/./e.txt").is_empty());
         assert!(g("nope").is_empty());
         assert_eq!(glob(&root, "a[").unwrap_err(), ERR_BAD_PATTERN);
-        assert_eq!(filepath_glob(&format!("{root}/a/*.txt")).unwrap(), vec![format!("{root}/a/e.txt")]);
-        assert_eq!(filepath_glob(&format!("{root}/x.txt")).unwrap(), vec![format!("{root}/x.txt")]);
-        assert_eq!(filepath_glob("/").unwrap(), vec!["/"]);
+        assert_eq!(filepath_glob(&format!("{root}/a/*.txt")).unwrap(), vec![OsString::from(format!("{root}/a/e.txt"))]);
+        assert_eq!(filepath_glob(&format!("{root}/x.txt")).unwrap(), vec![OsString::from(format!("{root}/x.txt"))]);
+        assert_eq!(filepath_glob("/").unwrap(), vec![OsString::from("/")]);
         let _ = std::fs::remove_dir_all(&t);
     }
 

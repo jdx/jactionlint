@@ -733,12 +733,18 @@ pub const TYPE_GNU_LONG_LINK: u8 = b'K';
 const BLOCK: usize = 512;
 const MAX_SPECIAL_FILE: u64 = 1 << 20;
 
-/// `tar.Header`, with the fields the runner uses. Names are read as UTF-8, with invalid bytes replaced.
+/// `tar.Header`, with the fields the runner uses. `name` and `linkname` are text, with the bytes that are not UTF-8
+/// replaced; such bytes, which a name of the file system on Unix can hold, are kept in `name_raw` and
+/// `linkname_raw`, which the writer writes in place of the text, as Go's strings of bytes keep them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
     pub typeflag: u8,
     pub name: String,
     pub linkname: String,
+    /// The bytes of the name when they are not UTF-8 ([`Header::set_name_bytes`]); `None` when `name` holds them.
+    pub name_raw: Option<Vec<u8>>,
+    /// The bytes of the link when they are not UTF-8 ([`Header::set_linkname_bytes`]).
+    pub linkname_raw: Option<Vec<u8>>,
     pub size: i64,
     pub mode: i64,
     pub uid: i64,
@@ -749,6 +755,36 @@ pub struct Header {
     pub mtime: i64,
     /// The records of a PAX header that are not one of the fields above (and all of those of a `g` header).
     pub pax_records: BTreeMap<String, String>,
+}
+
+impl Header {
+    /// The name as the archive has it, which need not be UTF-8.
+    pub fn name_bytes(&self) -> &[u8] {
+        self.name_raw.as_deref().unwrap_or(self.name.as_bytes())
+    }
+
+    /// The target of a link as the archive has it, which need not be UTF-8.
+    pub fn linkname_bytes(&self) -> &[u8] {
+        self.linkname_raw.as_deref().unwrap_or(self.linkname.as_bytes())
+    }
+
+    /// Sets the name from bytes: `name` is their text, and `name_raw` keeps them when they are not UTF-8.
+    pub fn set_name_bytes(&mut self, b: Vec<u8>) {
+        (self.name, self.name_raw) = text_and_raw(b);
+    }
+
+    /// Sets the target of a link from bytes, as [`Header::set_name_bytes`] sets the name.
+    pub fn set_linkname_bytes(&mut self, b: Vec<u8>) {
+        (self.linkname, self.linkname_raw) = text_and_raw(b);
+    }
+}
+
+/// The text of bytes, and the bytes themselves when they are not UTF-8.
+fn text_and_raw(b: Vec<u8>) -> (String, Option<Vec<u8>>) {
+    match String::from_utf8(b) {
+        Ok(s) => (s, None),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), Some(e.into_bytes())),
+    }
 }
 
 /// `isHeaderOnlyType`: the types whose size is not the length of their data.
@@ -780,8 +816,13 @@ fn read_full<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 fn parse_string(b: &[u8]) -> String {
+    String::from_utf8_lossy(parse_bytes(b)).into_owned()
+}
+
+/// The bytes of a field up to its first NUL, as Go's `parseString` keeps them.
+fn parse_bytes(b: &[u8]) -> &[u8] {
     let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-    String::from_utf8_lossy(&b[..end]).into_owned()
+    &b[..end]
 }
 
 /// `parser.parseOctal`.
@@ -841,11 +882,13 @@ enum Format {
     Gnu,
 }
 
-/// `parsePAXRecord`: a `<length> <key>=<value>\n` record and the rest.
-fn parse_pax_record(s: &str) -> io::Result<(&str, &str, &str)> {
-    let (n_str, rest) = s.split_once(' ').ok_or_else(err_tar_header)?;
-    let n: i64 = n_str.parse().map_err(|_| err_tar_header())?;
-    if n_str.starts_with('+') || n < 5 || n > s.len() as i64 {
+/// `parsePAXRecord`: a `<length> <key>=<value>\n` record and the rest. The record is bytes: the length counts
+/// bytes, and a path need not be UTF-8.
+fn parse_pax_record(s: &[u8]) -> io::Result<(&[u8], &[u8], &[u8])> {
+    let sp = s.iter().position(|&c| c == b' ').ok_or_else(err_tar_header)?;
+    let (n_str, rest) = (&s[..sp], &s[sp + 1..]);
+    let n: i64 = std::str::from_utf8(n_str).ok().and_then(|t| t.parse().ok()).ok_or_else(err_tar_header)?;
+    if n_str.starts_with(b"+") || n < 5 || n > s.len() as i64 {
         return Err(err_tar_header());
     }
     let n = n - (n_str.len() as i64 + 1);
@@ -853,15 +896,16 @@ fn parse_pax_record(s: &str) -> io::Result<(&str, &str, &str)> {
         return Err(err_tar_header());
     }
     let n = n as usize;
-    if n > rest.len() || !rest.is_char_boundary(n - 1) || !rest.is_char_boundary(n) {
+    if n > rest.len() {
         return Err(err_tar_header());
     }
-    let (rec, nl, rem) = (&rest[..n - 1], &rest[n - 1..n], &rest[n..]);
-    if nl != "\n" {
+    let (rec, nl, rem) = (&rest[..n - 1], rest[n - 1], &rest[n..]);
+    if nl != b'\n' {
         return Err(err_tar_header());
     }
-    let (k, v) = rec.split_once('=').ok_or_else(err_tar_header)?;
-    if k.is_empty() || (matches!(k, "path" | "linkpath" | "uname" | "gname") && v.contains('\0')) {
+    let eq = rec.iter().position(|&c| c == b'=').ok_or_else(err_tar_header)?;
+    let (k, v) = (&rec[..eq], &rec[eq + 1..]);
+    if k.is_empty() || (matches!(k, b"path" | b"linkpath" | b"uname" | b"gname") && v.contains(&0)) {
         return Err(err_tar_header());
     }
     Ok((k, v, rem))
@@ -926,9 +970,9 @@ impl<R: Read> TarReader<R> {
     }
 
     fn next_inner(&mut self) -> io::Result<Option<Header>> {
-        let mut pax: BTreeMap<String, String> = BTreeMap::new();
-        let mut long_name: Option<String> = None;
-        let mut long_link: Option<String> = None;
+        let mut pax: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut long_name: Option<Vec<u8>> = None;
+        let mut long_link: Option<Vec<u8>> = None;
         loop {
             if !self.skip()? {
                 return Ok(None);
@@ -939,26 +983,28 @@ impl<R: Read> TarReader<R> {
             match hdr.typeflag {
                 TYPE_X_HEADER | TYPE_X_GLOBAL_HEADER => {
                     let data = self.special(hdr.size)?;
-                    let s = String::from_utf8_lossy(&data).into_owned();
                     pax.clear();
-                    let mut rest = s.as_str();
+                    let mut rest = data.as_slice();
                     while !rest.is_empty() {
                         let (k, v, r) = parse_pax_record(rest)?;
-                        pax.insert(k.to_string(), v.to_string());
+                        pax.insert(String::from_utf8_lossy(k).into_owned(), v.to_vec());
                         rest = r;
                     }
                     if hdr.typeflag == TYPE_X_GLOBAL_HEADER {
+                        let pax_records =
+                            pax.into_iter().map(|(k, v)| (k, String::from_utf8_lossy(&v).into_owned())).collect();
                         return Ok(Some(Header {
                             typeflag: hdr.typeflag,
                             name: hdr.name,
-                            pax_records: pax,
+                            name_raw: hdr.name_raw,
+                            pax_records,
                             ..Header::default()
                         }));
                     }
                 }
                 TYPE_GNU_LONG_NAME | TYPE_GNU_LONG_LINK => {
                     let data = self.special(hdr.size)?;
-                    let s = parse_string(&data);
+                    let s = parse_bytes(&data).to_vec();
                     if hdr.typeflag == TYPE_GNU_LONG_NAME {
                         long_name = Some(s);
                     } else {
@@ -968,10 +1014,10 @@ impl<R: Read> TarReader<R> {
                 _ => {
                     merge_pax(&mut hdr, std::mem::take(&mut pax))?;
                     if let Some(n) = long_name.take().filter(|n| !n.is_empty()) {
-                        hdr.name = n;
+                        hdr.set_name_bytes(n);
                     }
                     if let Some(l) = long_link.take().filter(|l| !l.is_empty()) {
-                        hdr.linkname = l;
+                        hdr.set_linkname_bytes(l);
                     }
                     if hdr.typeflag == TYPE_REG_A {
                         hdr.typeflag = if hdr.name.ends_with('/') { TYPE_DIR } else { TYPE_REG };
@@ -1026,8 +1072,6 @@ impl<R: Read> TarReader<R> {
         };
         let mut h = Header {
             typeflag: blk[156],
-            name: parse_string(&blk[0..100]),
-            linkname: parse_string(&blk[157..257]),
             size: parse_numeric(&blk[124..136])?,
             mode: parse_numeric(&blk[100..108])?,
             uid: parse_numeric(&blk[108..116])?,
@@ -1035,29 +1079,43 @@ impl<R: Read> TarReader<R> {
             mtime: parse_numeric(&blk[136..148])?,
             ..Header::default()
         };
+        let mut name = parse_bytes(&blk[0..100]).to_vec();
+        h.set_linkname_bytes(parse_bytes(&blk[157..257]).to_vec());
         if format != Format::V7 {
             h.uname = parse_string(&blk[265..297]);
             h.gname = parse_string(&blk[297..329]);
             let prefix = match format {
-                Format::Ustar => parse_string(&blk[345..500]),
-                Format::Star => parse_string(&blk[345..476]),
-                _ => String::new(),
+                Format::Ustar => parse_bytes(&blk[345..500]),
+                Format::Star => parse_bytes(&blk[345..476]),
+                _ => &[],
             };
             if !prefix.is_empty() {
-                h.name = format!("{prefix}/{}", h.name);
+                name = [prefix, b"/", &name].concat();
             }
         }
+        h.set_name_bytes(name);
         Ok(Some(h))
     }
 }
 
 /// `mergePAX`: the PAX records that replace fields of the header.
-fn merge_pax(h: &mut Header, pax: BTreeMap<String, String>) -> io::Result<()> {
+fn merge_pax(h: &mut Header, pax: BTreeMap<String, Vec<u8>>) -> io::Result<()> {
     let int = |v: &str| v.parse::<i64>().map_err(|_| err_tar_header());
     for (k, v) in pax {
+        // the path and the link keep their bytes; the other records are text
         match k.as_str() {
-            "path" => h.name = v,
-            "linkpath" => h.linkname = v,
+            "path" => {
+                h.set_name_bytes(v);
+                continue;
+            }
+            "linkpath" => {
+                h.set_linkname_bytes(v);
+                continue;
+            }
+            _ => {}
+        }
+        let v = String::from_utf8_lossy(&v).into_owned();
+        match k.as_str() {
             "uname" => h.uname = v,
             "gname" => h.gname = v,
             "uid" => h.uid = int(&v)?,
@@ -1137,16 +1195,16 @@ fn fits_octal(x: i64, width: usize) -> bool {
 }
 
 /// `splitUSTARPath`: a name too long for the name field, split at a slash into the prefix and the name.
-fn split_ustar_path(name: &str) -> Option<(&str, &str)> {
+fn split_ustar_path(name: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut length = name.len();
     if length <= 100 || !name.is_ascii() {
         return None;
     } else if length > 156 {
         length = 156;
-    } else if name.as_bytes()[length - 1] == b'/' {
+    } else if name[length - 1] == b'/' {
         length -= 1;
     }
-    let i = name[..length].rfind('/')?;
+    let i = name[..length].iter().rposition(|&c| c == b'/')?;
     let (plen, nlen) = (i, name.len() - i - 1);
     if i == 0 || nlen > 100 || nlen == 0 || plen > 155 {
         return None;
@@ -1154,20 +1212,21 @@ fn split_ustar_path(name: &str) -> Option<(&str, &str)> {
     Some((&name[..i], &name[i + 1..]))
 }
 
-/// `formatPAXRecord`.
-fn pax_record(k: &str, v: &str) -> String {
+/// `formatPAXRecord`: the value is bytes, as a path that is not UTF-8 is.
+fn pax_record(k: &str, v: &[u8]) -> Vec<u8> {
+    let rec = |size: usize| [format!("{size} {k}=").as_bytes(), v, b"\n"].concat();
     let mut size = k.len() + v.len() + 3;
     size += size.to_string().len();
-    let mut rec = format!("{size} {k}={v}\n");
-    if rec.len() != size {
-        size = rec.len();
-        rec = format!("{size} {k}={v}\n");
+    let mut r = rec(size);
+    if r.len() != size {
+        r = rec(r.len());
     }
-    rec
+    r
 }
 
-fn to_ascii(s: &str) -> String {
-    s.chars().filter(char::is_ascii).collect()
+/// `toASCII`: the ASCII bytes (Go drops each rune that is not ASCII, and a byte that is not UTF-8 is such a rune).
+fn to_ascii(s: &[u8]) -> Vec<u8> {
+    s.iter().copied().filter(u8::is_ascii).collect()
 }
 
 impl<W: Write> TarWriter<W> {
@@ -1195,72 +1254,75 @@ impl<W: Write> TarWriter<W> {
         if size < 0 {
             return Err(invalid("archive/tar: header field too long"));
         }
-        let mut pax: BTreeMap<String, String> = h.pax_records.clone();
-        let (mut prefix, mut name) = ("", h.name.as_str());
-        if !(h.name.len() <= 100 && h.name.is_ascii()) {
-            match split_ustar_path(&h.name) {
+        let mut pax: BTreeMap<String, Vec<u8>> =
+            h.pax_records.iter().map(|(k, v)| (k.clone(), v.as_bytes().to_vec())).collect();
+        let (name_b, link_b) = (h.name_bytes(), h.linkname_bytes());
+        let (mut prefix, mut name): (&[u8], &[u8]) = (b"", name_b);
+        if !(name_b.len() <= 100 && name_b.is_ascii()) {
+            match split_ustar_path(name_b) {
                 Some((p, n)) => (prefix, name) = (p, n),
                 None => {
-                    pax.insert("path".into(), h.name.clone());
+                    pax.insert("path".into(), name_b.to_vec());
                 }
             }
         }
-        if !(h.linkname.len() <= 100 && h.linkname.is_ascii()) {
-            pax.insert("linkpath".into(), h.linkname.clone());
+        if !(link_b.len() <= 100 && link_b.is_ascii()) {
+            pax.insert("linkpath".into(), link_b.to_vec());
         }
         for (k, v) in [("uname", &h.uname), ("gname", &h.gname)] {
             if !(v.len() <= 32 && v.is_ascii()) {
-                pax.insert(k.into(), v.clone());
+                pax.insert(k.into(), v.as_bytes().to_vec());
             }
         }
         for (k, v, width) in [("size", size, 12), ("mtime", h.mtime, 12), ("uid", h.uid, 8), ("gid", h.gid, 8)] {
             if !fits_octal(v, width) {
-                pax.insert(k.into(), v.to_string());
+                pax.insert(k.into(), v.to_string().into_bytes());
             }
         }
         if !pax.is_empty() {
-            let data: String = pax.iter().map(|(k, v)| pax_record(k, v)).collect();
+            let data: Vec<u8> = pax.iter().flat_map(|(k, v)| pax_record(k, v)).collect();
             if data.len() as u64 > MAX_SPECIAL_FILE {
                 return Err(invalid("archive/tar: header field too long"));
             }
-            let (dir, file) = match h.name.rfind('/') {
-                Some(i) => (&h.name[..=i], &h.name[i + 1..]),
-                None => ("", h.name.as_str()),
+            let (dir, file) = match name_b.iter().rposition(|&c| c == b'/') {
+                Some(i) => (&name_b[..=i], &name_b[i + 1..]),
+                None => (&b""[..], name_b),
             };
-            let pax_name = crate::sandbox::go_clean(&format!("{dir}PaxHeaders.0/{file}"));
+            let pax_name = crate::util::clean_bytes(&[dir, b"PaxHeaders.0/", file].concat());
             let mut pax_name = to_ascii(&pax_name);
             pax_name.truncate(100);
-            let pax_name = pax_name.trim_end_matches('/').to_string();
-            let ph = Header { typeflag: TYPE_X_HEADER, name: pax_name, size: data.len() as i64, ..Header::default() };
-            self.write_block(&ph, "", ph.name.as_str(), "")?;
-            self.w.write_all(data.as_bytes())?;
+            while pax_name.last() == Some(&b'/') {
+                pax_name.pop();
+            }
+            let ph = Header {
+                typeflag: TYPE_X_HEADER,
+                name: String::from_utf8_lossy(&pax_name).into_owned(),
+                size: data.len() as i64,
+                ..Header::default()
+            };
+            self.write_block(&ph, b"", &pax_name, b"")?;
+            self.w.write_all(&data)?;
             let pad = (BLOCK - data.len() % BLOCK) % BLOCK;
             self.w.write_all(&[0u8; BLOCK][..pad])?;
         }
         let mut main = h.clone();
         main.size = size;
-        let linkname = if pax.contains_key("linkpath") { to_ascii(&h.linkname) } else { h.linkname.clone() };
+        let linkname = if pax.contains_key("linkpath") { to_ascii(link_b) } else { link_b.to_vec() };
         if pax.contains_key("path") {
-            prefix = "";
+            prefix = b"";
         }
-        let name_ascii;
-        let name = if pax.contains_key("path") {
-            name_ascii = to_ascii(name);
-            name_ascii.as_str()
-        } else {
-            name
-        };
-        self.write_block(&main, prefix, name, &linkname)?;
+        let name = if pax.contains_key("path") { to_ascii(name) } else { name.to_vec() };
+        self.write_block(&main, prefix, &name, &linkname)?;
         self.left = size as u64;
         self.pad = (BLOCK as u64 - size as u64 % BLOCK as u64) % BLOCK as u64;
         Ok(())
     }
 
-    fn write_block(&mut self, h: &Header, prefix: &str, name: &str, linkname: &str) -> io::Result<()> {
+    fn write_block(&mut self, h: &Header, prefix: &[u8], name: &[u8], linkname: &[u8]) -> io::Result<()> {
         let mut blk = [0u8; BLOCK];
-        let put = |b: &mut [u8], s: &str| {
+        let put = |b: &mut [u8], s: &[u8]| {
             let n = s.len().min(b.len());
-            b[..n].copy_from_slice(&s.as_bytes()[..n]);
+            b[..n].copy_from_slice(&s[..n]);
         };
         let num = |b: &mut [u8], x: i64| format_octal(b, if fits_octal(x, b.len()) { x } else { 0 });
         put(&mut blk[0..100], name);
@@ -1273,8 +1335,8 @@ impl<W: Write> TarWriter<W> {
         put(&mut blk[157..257], linkname);
         blk[257..263].copy_from_slice(b"ustar\0");
         blk[263..265].copy_from_slice(b"00");
-        put(&mut blk[265..297], &to_ascii(&h.uname));
-        put(&mut blk[297..329], &to_ascii(&h.gname));
+        put(&mut blk[265..297], &to_ascii(h.uname.as_bytes()));
+        put(&mut blk[297..329], &to_ascii(h.gname.as_bytes()));
         format_octal(&mut blk[329..337], 0);
         format_octal(&mut blk[337..345], 0);
         put(&mut blk[345..500], prefix);
