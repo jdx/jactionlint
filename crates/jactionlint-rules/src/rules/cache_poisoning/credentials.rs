@@ -6,7 +6,7 @@ use jactionlint_workflow::ast::{Job, Workflow, go_space};
 use jactionlint_workflow::uses::UsesKind;
 
 use super::{ID, RuleCachePoisoning};
-use crate::support::posture::{action_input, flatten_steps, is_false_literal, is_true_literal, step_action};
+use crate::support::posture::{action_input, flatten_steps, is_false_literal, step_action};
 
 /// `credentialDirs`: directories which hold credentials by their purpose: a cache of one of them saves the files.
 const CREDENTIAL_DIRS: &[&str] = &[
@@ -156,9 +156,8 @@ impl RuleCachePoisoning {
                 continue;
             }
             let Some(path) = action_input(a, "path") else { continue };
-            if action_input(a, "lookup-only").is_some_and(is_true_literal) {
-                continue; // it only checks that the entry exists: nothing is restored or saved
-            }
+            // "lookup-only: true" skips the download only: on a miss of the key, the post step of actions/cache
+            // saves the path as without it, and actions/cache/save does not read the input at all
             let mut pos = a.uses.as_ref().map(|u| u.pos).unwrap_or_default();
             if let Some(i) = a.inputs.as_ref().and_then(|m| m.get("path"))
                 && i.value.pos.line > 0

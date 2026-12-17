@@ -642,7 +642,13 @@ fn credential_caches() {
             0,
         ),
         ("a pull request workflow too", cache("~/.npmrc").replacen("on: push", "on: pull_request", 1), 1),
-        ("lookup-only", cache("~/.npmrc").replace("key: k\n", "key: k\n          lookup-only: true\n"), 0),
+        // lookup-only skips the download, not the save of the post step when the key misses
+        ("lookup-only", cache("~/.npmrc").replace("key: k\n", "key: k\n          lookup-only: true\n"), 1),
+        (
+            "lookup-only on save",
+            "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/cache/save@v4\n        with:\n          path: ~/.npmrc\n          key: k\n          lookup-only: true\n".to_string(),
+            1,
+        ),
         ("cache-mode none", cache("~/.npmrc").replace("jobs:\n", "cache-mode: none\njobs:\n"), 0),
         ("cache-mode read", cache("~/.npmrc").replace("jobs:\n", "cache-mode: read\njobs:\n"), 0),
     ];

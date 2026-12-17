@@ -275,6 +275,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   artifact in the background may still write its files while the next steps run: a check counts only when it starts
   after a wait for the download, and a checkout at the root cleans the files of the artifact away only when it does.
   v2 does not look at `background:`, so a background check hid the use of the artifact or the checkout after it.
+- **`lookup-only` does not stop a cache of credentials from being saved.** For `cache-poisoning` with the option
+  pedantic, a step of `actions/cache` or `actions/cache/save` whose `path` holds credentials is reported when it has
+  `lookup-only: true` too. The input only skips the download: after a miss of the key, the post step of
+  `actions/cache` still saves the path, and `actions/cache/save` does not read it. v2 skipped such a step.
 
 YAML is read by a port of the scanner and the parser of yaml.v4 (`internal/libyaml`, in the `libyaml` module of
 jactionlint-yaml, under go-yaml's Apache-2.0 and MIT licenses in `LICENSE-go-yaml`), so a broken file gets the
