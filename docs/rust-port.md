@@ -296,9 +296,12 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
 - **A ref that a group only tests does not make the group one per ref.** `concurrency-cancels-release` lets a tag
   push, a release or a manual run replace a run for the same ref when the group has the ref, the ref name or the
   commit (or, for a release or a manual run, the release or an input). Only a reference whose value is in the group
-  counts now: one written in it, in an operand of `||` or `&&`, or in an argument of `format()`, `join()` or
-  `toJSON()`. `release-${{ startsWith(github.ref, 'refs/tags/') }}` is `release-true` for every tag, so with
-  `cancel-in-progress: true` it is reported. v2 counted any reference in the group.
+  counts now: one written in it, in an operand of `||` or `&&` that can be its value, or in an argument of
+  `format()`, `join()` or `toJSON()`. The left operand of `&&` is only a test, as its value is falsy when it is the
+  result, and an operand behind a literal that decides the result (`false && github.ref`, `'all' || github.ref`) is
+  never the value. `release-${{ startsWith(github.ref, 'refs/tags/') }}` is `release-true` and `release-${{
+  github.ref && 'publish' }}` is `release-publish` for every tag, so with `cancel-in-progress: true` they are
+  reported. v2 counted any reference in the group.
 - **A push without filters runs for branches and for tags.** `concurrency-cancels-release` and `concurrency-limits`
   look at such a push once for a branch and once for a tag (a push with only `branches-ignore` or only
   `tags-ignore` for one kind), so the ref type is known: a `docker/build-push-action` with `push: ${{
