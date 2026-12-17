@@ -248,7 +248,7 @@ fn walk_permissions(p: &Permissions, f: &mut StrFn<'_>) {
     }
 }
 
-fn walk_env(e: Option<&Env>, f: &mut StrFn<'_>) {
+pub fn walk_env(e: Option<&Env>, f: &mut StrFn<'_>) {
     let Some(e) = e else { return };
     for v in e.vars.iter().flat_map(|m| m.values()) {
         f(&v.name);
@@ -268,7 +268,7 @@ fn walk_defaults(d: Option<&Defaults>, f: &mut StrFn<'_>) {
     }
 }
 
-fn walk_concurrency(c: Option<&Concurrency>, f: &mut StrFn<'_>) {
+pub fn walk_concurrency(c: Option<&Concurrency>, f: &mut StrFn<'_>) {
     let Some(c) = c else { return };
     opt(&c.group, f);
     walk_bool(c.cancel_in_progress.as_ref(), f);
@@ -276,7 +276,7 @@ fn walk_concurrency(c: Option<&Concurrency>, f: &mut StrFn<'_>) {
     opt(&c.expression, f);
 }
 
-fn walk_strategy(s: &Strategy, f: &mut StrFn<'_>) {
+pub fn walk_strategy(s: &Strategy, f: &mut StrFn<'_>) {
     if let Some(m) = &s.matrix {
         for r in m.rows.iter().flat_map(|m| m.values()) {
             opt(&r.name, f);
@@ -319,7 +319,7 @@ fn walk_raw(v: &RawYamlValue, f: &mut StrFn<'_>) {
     }
 }
 
-fn walk_container(c: &Container, f: &mut StrFn<'_>) {
+pub fn walk_container(c: &Container, f: &mut StrFn<'_>) {
     opt(&c.image, f);
     opt(&c.expression, f);
     if let Some(cr) = &c.credentials {
