@@ -218,6 +218,30 @@ pub(crate) fn write_new_file(p: &str, data: &[u8], mode: u32) -> Result<(), Stri
     f.write_all(data).map_err(|e| path_error("write", p, &e))
 }
 
+/// `os.ReadFile` of a file that a step could have replaced, such as the action.yml of a local action: on Unix the
+/// open does not block, and anything but a regular file is refused before it is read. A named pipe with no writer
+/// would otherwise block the runner for ever, outside the step and its timeout, and a device such as /dev/zero would
+/// never end. A link is followed, as in v2, because a repository may hold an action.yml that is a link. v2 reads
+/// whatever is there.
+pub(crate) fn read_regular_file(p: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut f = o.open(p)?;
+    let st = f.metadata()?;
+    if !st.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut b = Vec::with_capacity(usize::try_from(st.len()).unwrap_or(0));
+    f.read_to_end(&mut b)?;
+    Ok(b)
+}
+
 /// `os.RemoveAll` of a directory that steps could write in (the run directory, the home): a link is removed, not
 /// followed, and a path that does not exist is not an error. On Unix the tree is removed through directory handles
 /// with a work list ([`BeneathDir::remove_all`]), so a tree deeper than the stack, which a step can make by changing

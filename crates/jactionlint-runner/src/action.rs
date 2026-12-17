@@ -187,11 +187,14 @@ fn parse_go_int(s: &str) -> Option<i64> {
     i64::try_from(v).ok()
 }
 
-/// `loadActionMeta`: reads action.yml or action.yaml from a directory.
+/// `loadActionMeta`: reads action.yml or action.yaml from a directory. An earlier step can write the directory of a
+/// local action, so the file is read only if it is a regular file ([`crate::util::read_regular_file`]): a named pipe
+/// there would block the runner for ever. Anything else is passed over like a missing file. v2 reads it whatever it
+/// is.
 pub(crate) fn load_action_meta(d: &str) -> Result<ActionMeta, String> {
     let mut b = None;
     for name in ["action.yml", "action.yaml"] {
-        if let Ok(x) = std::fs::read(join2(d, name)) {
+        if let Ok(x) = crate::util::read_regular_file(join2(d, name)) {
             b = Some(x);
             break;
         }
@@ -915,5 +918,27 @@ mod tests {
         assert_eq!(action_read_grants(&remote, false, &[]), [s(&cached)]);
         assert_eq!(action_read_grants(&remote, true, &writable)[0], s(&cached));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A named pipe that an earlier step put in the place of the action.yml of a local action is not read: the read
+    /// would block the runner for ever, as no one writes to it. The action.yaml beside it is used instead, as for a
+    /// missing file, and a directory with nothing else has no metadata.
+    #[test]
+    fn load_action_meta_refuses_a_named_pipe() {
+        let t = crate::fetch::tests::TempDir::new();
+        let fifo = std::ffi::CString::new(t.0.join("action.yml").to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let d = t.0.to_str().unwrap().to_string();
+        let load = move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let d = d.clone();
+            std::thread::spawn(move || tx.send(super::load_action_meta(&d).map(|m| m.using)));
+            rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the read of action.yml blocked on a named pipe")
+        };
+        let err = load().unwrap_err();
+        assert!(err.ends_with("has no action.yml or action.yaml"), "{err}");
+        std::fs::write(t.0.join("action.yaml"), "runs:\n  using: node20\n  main: index.js\n").unwrap();
+        assert_eq!(load(), Ok("node20".to_string()));
     }
 }

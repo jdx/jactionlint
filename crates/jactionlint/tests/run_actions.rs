@@ -163,6 +163,30 @@ jobs:
     assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
 }
 
+/// A step that puts a named pipe in the place of the action.yml of a local action makes the step that uses it fail
+/// at once: the runner does not wait for a writer that never comes. v2 blocks there for ever.
+#[test]
+fn local_action_metadata_that_is_a_named_pipe() {
+    let _serial = one_at_a_time();
+    let wf = r#"on: push
+jobs:
+  j:
+    runs-on: self-hosted
+    steps:
+      - run: rm act/action.yml && mkfifo act/action.yml
+      - uses: ./act
+      - if: always()
+        run: echo "after the action"
+"#;
+    let act = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo inside-the-action\n";
+    let Some(r) = action_repo(wf, &[("act/action.yml", act)]) else { return };
+    let start = Instant::now();
+    let out = r.must_run(1, &[]);
+    assert_has(&out, &["has no action.yml or action.yaml", "after the action"], "output");
+    assert!(!out.contains("inside-the-action\n"), "the action ran:\n{out}");
+    assert!(start.elapsed() < Duration::from_secs(30), "{:?}", start.elapsed());
+}
+
 /// `TestNodeActionPrePostState`.
 #[test]
 fn node_action_pre_post_state() {

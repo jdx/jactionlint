@@ -196,7 +196,9 @@ impl Engine {
             }
             _ => return Err(format!("{} is not a reusable workflow", jactionlint_core::gofmt::go_quote(uses))),
         };
-        let b = std::fs::read(&file).map_err(|e| {
+        // a regular file only: with --in-place a step of an earlier job can write the checkout, and a named pipe there
+        // would block the runner for ever
+        let b = crate::util::read_regular_file(&file).map_err(|e| {
             format!("cannot read the reusable workflow {display}: {}", crate::util::path_error("open", &file, &e))
         })?;
         let (w, errs) = crate::cli::parse_workflow_bytes(&b);
