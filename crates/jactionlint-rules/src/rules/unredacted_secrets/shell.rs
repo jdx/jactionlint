@@ -16,7 +16,8 @@
 //!   - it is printed by `echo`, `printf` or `cat` of the variable (or of the substitution itself), unless stdout
 //!     goes to a file or into a pipe;
 //!   - with `set -x` on, the shell prints the assignment and every later command that uses the value;
-//!   - `echo "::add-mask::$KEY"` after the assignment and before the print makes it safe.
+//!   - `echo "::add-mask::$KEY"` after the assignment and before the print makes it safe, when it runs whenever the
+//!     print does: one in a branch, a loop or after `&&` counts only for the rest of that branch.
 //!
 //! The model has one question: what does this word hold, in terms of secrets, once the shell has expanded it
 //! ([`ShellSecretFlow::word_value`])? The value is "exact" (how is empty: the runner masks it) or "cut" (how names
@@ -58,6 +59,9 @@ struct Derived {
     secret: String,
     how: String,
     masked: bool,
+    /// The offset where the mask stops counting: the end of the branch (or loop, function, operand of `&&`, ...) of
+    /// the mask, since a command after it may run although the mask did not. usize::MAX for a mask that always runs.
+    mask_end: usize,
     reported: bool,
 }
 
@@ -228,7 +232,12 @@ impl ShellSecretFlow<'_, '_> {
             events.push((c.loc.offset, e));
         }
         events.sort_by_key(|e| e.0);
-        for (_, e) in events {
+        for (offset, e) in events {
+            for d in self.derived.values_mut() {
+                if d.masked && offset >= d.mask_end {
+                    d.masked = false;
+                }
+            }
             match e {
                 Event::Assign(a) => self.assign(a),
                 Event::Nested(c) => self.trace_nested(c),
@@ -430,8 +439,10 @@ impl ShellSecretFlow<'_, '_> {
     fn set(&mut self, offset: usize, name: &str, v: WVal, appends: bool) {
         if appends {
             if !self.derived.contains_key(name) && v.derived() {
-                self.derived
-                    .insert(name.to_string(), Derived { secret: v.secret, how: v.how, masked: false, reported: false });
+                self.derived.insert(
+                    name.to_string(),
+                    Derived { secret: v.secret, how: v.how, masked: false, mask_end: 0, reported: false },
+                );
             }
         } else {
             self.derived.remove(name);
@@ -439,8 +450,10 @@ impl ShellSecretFlow<'_, '_> {
             if v.ok && v.how.is_empty() {
                 self.secrets.insert(name.to_string(), v.secret);
             } else if v.derived() {
-                self.derived
-                    .insert(name.to_string(), Derived { secret: v.secret, how: v.how, masked: false, reported: false });
+                self.derived.insert(
+                    name.to_string(),
+                    Derived { secret: v.secret, how: v.how, masked: false, mask_end: 0, reported: false },
+                );
             }
         }
         if self.xtrace {
@@ -510,12 +523,15 @@ impl ShellSecretFlow<'_, '_> {
             }
         }
         // the runner only reads the mask from the output of the step: a mask that is redirected to a file or piped on
-        // is none
+        // is none. A mask that may not run (in a branch, a loop, after `&&`) counts only for the commands that run
+        // only after it: the rest of its branch.
         if let Some(name) = mask
             && !name.is_empty()
             && self.prints(c)
             && let Some(d) = self.derived.get_mut(&name)
         {
+            let end = if c.cond { c.cond_end } else { usize::MAX };
+            d.mask_end = if d.masked { d.mask_end.max(end) } else { end };
             d.masked = true;
         }
     }

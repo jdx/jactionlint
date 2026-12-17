@@ -468,6 +468,10 @@ Only on input where v2 crashes, runs out of memory or takes minutes. Each limit 
   `rev`, `tee`, `cut` and a `tr` or a plain `s/old/new/` of `sed` that cannot write a newline keep them out; another
   command that passes its input on (`cat`, `awk`, `jq`, ...) after the cut makes the record count again. v2 stopped
   following the value at the first stage that removes the newlines.
+- **A mask that may not run.** For the pedantic finding of `unredacted-secrets`, `echo "::add-mask::$KEY"` in a branch
+  of `if` or `case`, a loop, a function or after `&&` makes `$KEY` safe only for the commands after it in the same
+  branch: `if false; then echo "::add-mask::$KEY"; fi; echo "$KEY"` prints the value in clear text. v2 took every mask
+  for one that ran, wherever it was.
 - **A quoted `shell` key in the options of `child_process`.** For `command-injection` in `actions/github-script`,
   `{ "shell": true }` and `{ 'shell': '/bin/bash' }` turn on the shell of `spawn`, `execFile` and their sync forms,
   as the bare key does. v2 read only the bare key, so a quoted one hid the call.
