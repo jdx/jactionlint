@@ -62,6 +62,18 @@ impl Drop for Env {
     }
 }
 
+/// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`).
+fn tool_dirs() -> Vec<String> {
+    let mut v: Vec<String> =
+        std::env::var("PATH").unwrap_or_default().split(':').filter(|d| d.starts_with('/')).map(String::from).collect();
+    for d in ["/usr/bin", "/bin"] {
+        if !v.iter().any(|x| x == d) {
+            v.push(d.into());
+        }
+    }
+    v
+}
+
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var("PATH").unwrap_or_default();
     path.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(name)).find(|p| {
@@ -115,7 +127,7 @@ impl Env {
             home: s(&self.home),
             temp: s(&self.tmp),
             tool_cache: s(&self.real_home.join("run/tools")),
-            path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+            path_dirs: tool_dirs(),
             net,
             connect_ports: ports.to_vec(),
             extra_read: python_roots(),
@@ -129,15 +141,11 @@ impl Env {
         // the run directory is under the stand-in home, so only the three directories above are writable
         pol.argv = vec!["sh".into(), "-c".into(), script.into()];
         let parent: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
-        let extra: BTreeMap<String, String> = [
-            ("HOME", s(&self.home)),
-            ("TMPDIR", s(&self.tmp)),
-            ("PATH", "/usr/bin:/bin".into()),
-            ("CI", "true".into()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect();
+        let extra: BTreeMap<String, String> =
+            [("HOME", s(&self.home)), ("TMPDIR", s(&self.tmp)), ("PATH", tool_dirs().join(":")), ("CI", "true".into())]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
         pol.env = scrub_env(&parent, DEFAULT_PASS_ENV, &extra);
         pol.dir = s(&self.workspace);
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -209,7 +217,7 @@ echo hello > "$PWD/file.txt"
 mkdir -p "$PWD/sub/dir" && cp "$PWD/file.txt" "$PWD/sub/dir/copy.txt"
 echo ok > "$HOME/.profile"
 echo ok > "$TMPDIR/scratch"
-ls /usr/bin >/dev/null
+ls "${PATH%%:*}" >/dev/null
 echo to-stdout > /dev/stdout
 cat /etc/hostname >/dev/null 2>&1 || true
 echo done"#,

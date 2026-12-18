@@ -91,13 +91,16 @@ fn upload_files_skips_links_hidden_and_excluded() {
     write(&w, "dist/sub/b.txt", "b");
     write(&w, "dist/sub/skip/c.txt", "c");
     write(&w, "dist/.secret", "s");
-    std::os::unix::fs::symlink("/etc/passwd", join2(&w, "dist/link")).unwrap();
+    let outside = TempDir::new();
+    let target = join2(&real(&outside), "target.txt");
+    std::fs::write(&target, "t").unwrap();
+    std::os::unix::fs::symlink(&target, join2(&w, "dist/link")).unwrap();
     let (files, links) = upload_files(&w, &["dist/", "!dist/sub/skip", ""], false);
     assert_eq!(files, os(&["dist/a.txt", "dist/sub/b.txt"]));
     assert_eq!(links, 1);
     let (files, _) = upload_files(&w, &[" dist/** ", "!dist/sub/**"], true);
     assert_eq!(files, os(&["dist/.secret", "dist/a.txt"]));
-    let (files, links) = upload_files(&w, &[&format!("{w}/dist/link"), "../x", "/etc/passwd"], false);
+    let (files, links) = upload_files(&w, &[&format!("{w}/dist/link"), "../x", &target], false);
     assert!(files.is_empty());
     assert_eq!(links, 1);
 }
@@ -130,7 +133,8 @@ fn resolve_inside_refuses_links_out() {
     let t = TempDir::new();
     let w = real(&t);
     std::fs::create_dir_all(join2(&w, "in")).unwrap();
-    std::os::unix::fs::symlink("/etc", join2(&w, "out")).unwrap();
+    let outside = TempDir::new();
+    std::os::unix::fs::symlink(real(&outside), join2(&w, "out")).unwrap();
     assert_eq!(resolve_inside(&w, "in/new/file").unwrap(), join2(&w, "in/new/file"));
     assert_eq!(resolve_inside(&w, ".").unwrap(), w);
     let err = resolve_inside(&w, "out/x").unwrap_err();
