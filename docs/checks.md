@@ -2966,6 +2966,8 @@ To choose the number from data, run `arbitre --suggest-timeouts`. It reports how
 
 The rule `concurrency-limits` (in the `default` profile) reports a workflow without a `concurrency:` setting, and a workflow whose `concurrency:` is written as a plain group name (`concurrency: my-group`), which cannot cancel anything. By default GitHub runs every instance of a workflow at the same time, even when a new run supersedes the old ones. That wastes runner minutes and can make workflows race when they look for artifacts by workflow and job names.
 
+A job that only calls a reusable workflow which declares a top-level `concurrency:` is limited already, so a workflow whose jobs all do that is not reported. The called workflow is read from the repository for a local `./` call, and from GitHub for a call to another repository with `--online`. A called workflow that cannot be read counts as one without `concurrency:`.
+
 Example input:
 
 ```yaml
