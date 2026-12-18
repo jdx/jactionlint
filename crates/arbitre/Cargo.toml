@@ -44,5 +44,10 @@ tera.workspace = true
 unicode-segmentation.workspace = true
 usage-rs = { workspace = true, optional = true }
 
+# musl's allocator takes one lock for every allocation, so the threads that check files in parallel wait on each other
+# (the static Linux binaries of the release were 5x slower than v2 on 32 cores): see `main.rs`
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 serde_json.workspace = true

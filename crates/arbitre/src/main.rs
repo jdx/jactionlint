@@ -6,6 +6,12 @@ use std::process::ExitCode;
 use arbitre::Output;
 use arbitre::cli::Command;
 
+// musl's allocator has one global lock, which the threads that check files in parallel fight over (more time in the
+// kernel than in the linter on a many-core machine). The static Linux binaries are built for musl: see Cargo.toml.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     // The sandbox of `arbitre run` starts this program again as its helper: that must happen before anything else.
     arbitre_runner::sandbox::maybe_helper();
