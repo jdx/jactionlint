@@ -581,7 +581,33 @@ mod tests {
     }
 
     fn sh(script: &str) -> Policy {
-        Policy { argv: vec!["/bin/sh".into(), "-c".into(), script.into()], ..Policy::default() }
+        Policy { argv: vec![bin("sh"), "-c".into(), script.into()], ..Policy::default() }
+    }
+
+    /// The `env` of this machine: it is not in `/usr/bin` everywhere (NixOS).
+    fn env_binary() -> String {
+        bin("env")
+    }
+
+    /// The path of a tool in the `PATH` of this process: the commands of these tests run without a `PATH`, and
+    /// the default one of `/bin/sh` is not the one of a machine that has no FHS directories.
+    fn bin(name: &str) -> String {
+        // an unset PATH has no entry at all, unlike an empty one
+        let path = std::env::var_os("PATH");
+        path.iter()
+            .flat_map(std::env::split_paths)
+            // an empty entry of PATH is the current directory
+            .map(|d| if d.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { d })
+            .chain(["/usr/bin", "/bin"].map(std::path::PathBuf::from))
+            // absolute, so that a path of PATH which starts with `-` is no option of `exec`
+            .filter_map(|d| std::path::absolute(d.join(name)).ok()?.to_str().map(str::to_string))
+            .find_map(|p| find_executable(&p))
+            .unwrap_or_else(|| panic!("the test needs {name}"))
+    }
+
+    /// A path as one word of a shell script.
+    fn quoted(p: &str) -> String {
+        format!("'{}'", p.replace('\'', r"'\''"))
     }
 
     fn sink() -> Output {
@@ -692,7 +718,7 @@ mod tests {
         let ctx = Context::background().with_timeout(Duration::from_millis(100));
         FAIL_THREAD.with(|n| n.set(Some("sandbox-cancel")));
         let start = Instant::now();
-        let r = run_unrestricted(&ctx, &sh("exec sleep 30"), Io::default());
+        let r = run_unrestricted(&ctx, &sh(&format!("exec {} 30", quoted(&bin("sleep")))), Io::default());
         FAIL_THREAD.with(|n| n.set(None));
         assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
@@ -736,9 +762,9 @@ mod tests {
     /// of this process, whose environment can hold tokens.
     #[test]
     fn empty_env_inherits_nothing() {
-        assert!(std::env::var_os("PATH").is_some(), "the test needs a variable to leak");
+        assert!(std::env::vars_os().next().is_some(), "the test needs a variable to leak");
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let p = Policy { argv: vec!["/usr/bin/env".into()], ..Policy::default() };
+        let p = Policy { argv: vec![env_binary()], ..Policy::default() };
         let io = Io { stdout: Some(out.clone() as Output), ..Io::default() };
         assert_eq!(run_unrestricted(&Context::background(), &p, io).unwrap(), 0);
         let got = std::mem::take(&mut *out.lock().unwrap());
@@ -781,7 +807,7 @@ mod tests {
         assert_eq!(run_unrestricted(&Context::background(), &sh("echo hi; exit 3"), io).unwrap(), 3);
 
         let io = Io { stdin: Some(Box::new(FailingReader)), ..Io::default() };
-        match run_unrestricted(&Context::background(), &sh("cat"), io) {
+        match run_unrestricted(&Context::background(), &sh(&format!("exec {}", quoted(&bin("cat")))), io) {
             Err(RunError::Io(e)) => assert_eq!(e.to_string(), "input gone"),
             r => panic!("{r:?}"),
         }

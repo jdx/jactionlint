@@ -425,7 +425,13 @@ jobs:
     );
     std::fs::create_dir_all(dir.path().join(".github/workflows")).unwrap();
     std::fs::write(dir.path().join(".github/workflows/dry.yml"), wf).unwrap();
-    let (code, out, err) = run_main(dir.path(), &["dry", "--dry-run", "--no-lint", "--secret", "TOKEN=hunter2"]);
+    // A subprocess, to turn the color off whatever the environment of the test is
+    let dir_arg = dir.path().to_string_lossy().into_owned();
+    let (code, out, err) = run_bin(
+        None,
+        &["run", "-C", &dir_arg, "dry", "--dry-run", "--no-lint", "--secret", "TOKEN=hunter2"],
+        &[("NO_COLOR", "1")],
+    );
     assert_eq!(code, EXIT_OK, "{out}\n{err}");
     if cfg!(target_os = "linux") {
         for want in [

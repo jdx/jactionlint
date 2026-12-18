@@ -161,8 +161,9 @@ fn must_run(dir: &Path, want: i32, args: &[&str]) -> String {
 }
 
 /// `fakeDocker`.
-const FAKE_DOCKER: &str = r#"#!/bin/bash
+const FAKE_DOCKER: &str = r#"#!/bin/sh
 log="$FAKE_DOCKER_LOG"
+host_path=$PATH
 echo "$*" >> "$log"
 # what the dynamic loader of this machine would load into the client
 if [ -n "${LD_PRELOAD+x}" ]; then printf 'CLIENT LD_PRELOAD=%s\n' "$LD_PRELOAD" >> "$log"; fi
@@ -189,6 +190,9 @@ case "$cmd" in
     case "$*" in *"--entrypoint chown"*) if [ -n "$FAKE_CHOWN_HANG" ]; then exec sleep 30; fi ;; esac
     for a in "$@"; do
       case "$prev" in --env-file) echo "ENVFILE: $(cat "$a")" >> "$log"; cat "$a" >> "$log.cenv" ;; esac
+      # the sudo shim the job mounts: a command of the container finds it, never the sudo of this machine
+      # (made here, where PATH is the one of this machine, not the one of the image)
+      case "$a" in *:/usr/local/bin/sudo:ro) mkdir -p "$log.bin"; ln -sf "${a%:/usr/local/bin/sudo:ro}" "$log.bin/sudo" || exit 1 ;; esac
       prev=$a
     done
     if [ "$cmd" = create ]; then echo 0123456789abcdef; else echo "docker-action-output"; fi ;;
@@ -213,6 +217,9 @@ case "$cmd" in
       esac
     done
     shift
+    # the tools of this machine come after the ones of the image, which is where a system without /usr/bin has them
+    PATH="$PATH:$host_path"; export PATH
+    if [ -d "$log.bin" ]; then PATH="$log.bin:$PATH"; export PATH; fi
     exec "$@" ;;
 esac
 exit 0
