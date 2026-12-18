@@ -442,3 +442,34 @@ fn scheduled_advice() {
         e.message
     );
 }
+
+/// A caller that only delegates to local reusable workflows which declare a top-level `concurrency:` is limited
+/// already, and needs none of its own. A callee without one, or one that cannot be read, still gets the finding.
+#[test]
+fn caller_of_reusable_workflows_with_concurrency() {
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-limits-{}", std::process::id()));
+    let wf = dir.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    let limited = "on: workflow_call\nconcurrency:\n  group: gc\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let unlimited = "on: workflow_call\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    std::fs::write(wf.join("limited.yml"), limited).unwrap();
+    std::fs::write(wf.join("unlimited.yml"), unlimited).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let run = |src: &str| -> Vec<usize> {
+        let (Some(w), _) = arbitre_workflow::parse(src) else { panic!("invalid source") };
+        let mut r = RuleConcurrencyLimits::new("ci.yaml", src.as_bytes());
+        r.local_workflows = Some(Arc::new(LocalReusableWorkflowCache::new(&root, &root, None)));
+        r.base.set_config(Arc::new(rule_config(&[ID])));
+        let mut v = crate::pass::Visitor::new();
+        v.add_pass(&mut r);
+        v.visit(&w).unwrap();
+        r.base.take_errs().iter().map(|e| e.line).collect()
+    };
+    let call = |path: &str| format!("on: push\njobs:\n  a:\n    uses: ./.github/workflows/{path}\n");
+    assert_eq!(run(&call("limited.yml")), Vec::<usize>::new(), "callee with concurrency");
+    assert_eq!(run(&call("unlimited.yml")), vec![1], "callee without concurrency");
+    assert_eq!(run(&call("missing.yml")), vec![1], "callee that cannot be read");
+    let mixed = format!("{}  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", call("limited.yml"));
+    assert_eq!(run(&mixed), vec![1], "a job that is not limited");
+    let _ = std::fs::remove_dir_all(&dir);
+}
