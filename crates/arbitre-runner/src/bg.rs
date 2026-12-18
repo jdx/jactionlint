@@ -243,7 +243,11 @@ pub(crate) mod tests {
             let out = strip_ansi(&out);
             assert_eq!(code, crate::cli::EXIT_FAILURE, "{args:?}\n{out}");
             assert!(out.contains("error: the runner panicked: boom in the background step"), "{args:?}\n{out}");
-            assert!(out.contains("failure   j"), "{args:?}\n{out}");
+            // the summary pads the painted word, so with color on the padding is narrower: compare the words only
+            fn words(l: &str) -> Vec<&str> {
+                l.split_whitespace().collect()
+            }
+            assert!(out.lines().any(|l| words(l) == ["failure", "j"]), "{args:?}\n{out}");
         }
     }
 }
