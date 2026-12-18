@@ -191,7 +191,7 @@ case "$cmd" in
       case "$prev" in --env-file) echo "ENVFILE: $(cat "$a")" >> "$log"; cat "$a" >> "$log.cenv" ;; esac
       # the sudo shim the job mounts: a command of the container finds it, never the sudo of this machine
       # (made here, where PATH is the one of this machine, not the one of the image)
-      case "$a" in *:/usr/local/bin/sudo:ro) mkdir -p "$log.bin"; ln -sf "${a%:/usr/local/bin/sudo:ro}" "$log.bin/sudo" ;; esac
+      case "$a" in *:/usr/local/bin/sudo:ro) mkdir -p "$log.bin"; ln -sf "${a%:/usr/local/bin/sudo:ro}" "$log.bin/sudo" || exit 1 ;; esac
       prev=$a
     done
     if [ "$cmd" = create ]; then echo 0123456789abcdef; else echo "docker-action-output"; fi ;;

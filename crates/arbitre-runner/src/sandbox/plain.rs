@@ -592,11 +592,12 @@ mod tests {
     /// The path of a tool in the `PATH` of this process: the commands of these tests run without a `PATH`, and
     /// the default one of `/bin/sh` is not the one of a machine that has no FHS directories.
     fn bin(name: &str) -> String {
-        std::env::var("PATH")
-            .unwrap_or_default()
-            .split(':')
-            .map(|d| format!("{d}/{name}"))
-            .chain(["/usr/bin", "/bin"].map(|d| format!("{d}/{name}")))
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        std::env::split_paths(&path)
+            // an empty entry of PATH is the current directory
+            .map(|d| if d.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { d })
+            .chain(["/usr/bin", "/bin"].map(std::path::PathBuf::from))
+            .filter_map(|d| d.join(name).to_str().map(str::to_string))
             .find_map(|p| find_executable(&p))
             .unwrap_or_else(|| panic!("the test needs {name}"))
     }

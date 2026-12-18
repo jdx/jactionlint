@@ -397,9 +397,13 @@ mod mode_tests {
         write_file_keeping_mode(&file, b"new").unwrap();
         assert_eq!((std::fs::read_to_string(&file).unwrap().as_str(), mode(&file)), ("new", 0o640));
         // Setuid needs privileges in some sandboxes (EPERM), where only the plain bits are checked
-        if std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o4700)).is_ok() {
-            write_file_keeping_mode(&file, b"newer").unwrap();
-            assert_eq!(mode(&file), 0o700);
+        match std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o4700)) {
+            Ok(()) => {
+                write_file_keeping_mode(&file, b"newer").unwrap();
+                assert_eq!(mode(&file), 0o700);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(e) => panic!("{e}"),
         }
 
         // A new file is 0644, as in v2
