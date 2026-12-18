@@ -243,7 +243,16 @@ fn ruff_replaces_pyflakes() {
 #[test]
 fn failing_shellcheck_is_an_error() {
     let file = tool_project("failing_shellcheck");
-    let (status, _, stderr) = run(Path::new("/bin:/usr/bin"), None, &["--shellcheck=false", "--pyflakes=", f(&file)]);
+    // A script which fails, as `false` does, since `false` is not in /bin or /usr/bin on every system
+    let dir = empty_path("failing_shellcheck_bin");
+    let script = dir.join("failing-shellcheck");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let arg = format!("--shellcheck={}", script.display());
+    let (status, _, stderr) = run(&dir, None, &[&arg, "--pyflakes=", f(&file)]);
     assert_eq!(status, 3, "{stderr}");
     // Both bash scripts (lines 11 and 12) run at once, and the error is the one of whichever fails first, as in v2
     assert!(

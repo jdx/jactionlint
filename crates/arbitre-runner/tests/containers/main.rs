@@ -161,7 +161,7 @@ fn must_run(dir: &Path, want: i32, args: &[&str]) -> String {
 }
 
 /// `fakeDocker`.
-const FAKE_DOCKER: &str = r#"#!/bin/bash
+const FAKE_DOCKER: &str = r#"#!/bin/sh
 log="$FAKE_DOCKER_LOG"
 echo "$*" >> "$log"
 # what the dynamic loader of this machine would load into the client
@@ -189,6 +189,8 @@ case "$cmd" in
     case "$*" in *"--entrypoint chown"*) if [ -n "$FAKE_CHOWN_HANG" ]; then exec sleep 30; fi ;; esac
     for a in "$@"; do
       case "$prev" in --env-file) echo "ENVFILE: $(cat "$a")" >> "$log"; cat "$a" >> "$log.cenv" ;; esac
+      # the sudo shim the job mounts: a command of the container finds it, never the sudo of this machine
+      case "$a" in *:/usr/local/bin/sudo:ro) echo "${a%:/usr/local/bin/sudo:ro}" > "$log.sudo" ;; esac
       prev=$a
     done
     if [ "$cmd" = create ]; then echo 0123456789abcdef; else echo "docker-action-output"; fi ;;
@@ -213,6 +215,9 @@ case "$cmd" in
       esac
     done
     shift
+    if [ -f "$log.sudo" ]; then
+      mkdir -p "$log.bin"; ln -sf "$(cat "$log.sudo")" "$log.bin/sudo"; PATH="$log.bin:$PATH"; export PATH
+    fi
     exec "$@" ;;
 esac
 exit 0

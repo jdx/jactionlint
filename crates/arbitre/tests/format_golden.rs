@@ -269,7 +269,12 @@ fn ported_findings_print_like_the_goldens() {
 #[test]
 fn lint_and_print() {
     let mut gaps = Vec::new();
+    // The kinds of the SARIF template include github-script-syntax, which the linter registers only with node 20+
+    let have_node = common::have_node();
     for (name, file, format) in cases() {
+        if name == "template-sarif" && !have_node {
+            continue;
+        }
         let want = read(&format!("testdata/format/{file}"));
         let mut have = lint_and_print_with(&format);
         if file.ends_with(".sarif") {
