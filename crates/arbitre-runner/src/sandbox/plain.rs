@@ -597,8 +597,13 @@ mod tests {
             .split(':')
             .map(|d| format!("{d}/{name}"))
             .chain(["/usr/bin", "/bin"].map(|d| format!("{d}/{name}")))
-            .find(|p| std::path::Path::new(p).is_file())
+            .find_map(|p| find_executable(&p))
             .unwrap_or_else(|| panic!("the test needs {name}"))
+    }
+
+    /// A path as one word of a shell script.
+    fn quoted(p: &str) -> String {
+        format!("'{}'", p.replace('\'', r"'\''"))
     }
 
     fn sink() -> Output {
@@ -709,7 +714,7 @@ mod tests {
         let ctx = Context::background().with_timeout(Duration::from_millis(100));
         FAIL_THREAD.with(|n| n.set(Some("sandbox-cancel")));
         let start = Instant::now();
-        let r = run_unrestricted(&ctx, &sh(&format!("exec {} 30", bin("sleep"))), Io::default());
+        let r = run_unrestricted(&ctx, &sh(&format!("exec {} 30", quoted(&bin("sleep")))), Io::default());
         FAIL_THREAD.with(|n| n.set(None));
         assert_eq!(r.unwrap(), 128 + libc::SIGTERM);
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
@@ -798,7 +803,7 @@ mod tests {
         assert_eq!(run_unrestricted(&Context::background(), &sh("echo hi; exit 3"), io).unwrap(), 3);
 
         let io = Io { stdin: Some(Box::new(FailingReader)), ..Io::default() };
-        match run_unrestricted(&Context::background(), &sh(&bin("cat")), io) {
+        match run_unrestricted(&Context::background(), &sh(&format!("exec {}", quoted(&bin("cat")))), io) {
             Err(RunError::Io(e)) => assert_eq!(e.to_string(), "input gone"),
             r => panic!("{r:?}"),
         }
