@@ -933,6 +933,7 @@ impl Linter {
     /// it does not lint. `--changed-since` asks git again for the same reason.
     fn begin_run(&self) {
         self.begin_ignore_run();
+        self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
         self.check_workflows.lock().unwrap().clear();
         *self.required_checks.lock().unwrap() = RequiredChecksRun::default();
         if let Some(c) = &self.changed {
