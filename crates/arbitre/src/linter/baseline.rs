@@ -402,7 +402,8 @@ mod mode_tests {
                 write_file_keeping_mode(&file, b"newer").unwrap();
                 assert_eq!(mode(&file), 0o700);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+            // EPERM (1), not EACCES, which `PermissionDenied` also covers
+            Err(e) if e.raw_os_error() == Some(1) => {}
             Err(e) => panic!("{e}"),
         }
 
