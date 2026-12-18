@@ -546,15 +546,21 @@ impl Linter {
         cell
     }
 
-    /// `profiledConfigFor`: the configuration of the project with the profile of --profile.
-    fn profiled_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
-        let cfg: Cfg = if self.default_config.is_some() {
+    /// The configuration of the project before --profile and --select apply: --config-file, else the one of the
+    /// repository, else the user-global one.
+    fn source_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
+        if self.default_config.is_some() {
             self.default_config.clone()
         } else if let Some(c) = project.and_then(|p| p.config()) {
             Some(c.clone())
         } else {
             self.global_config.clone()
-        };
+        }
+    }
+
+    /// `profiledConfigFor`: the configuration of the project with the profile of --profile.
+    fn profiled_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
+        let cfg = self.source_config_for(project);
         let Some(profile) = self.profile else { return cfg };
         if cfg.as_ref().is_some_and(|c| c.profile == Some(profile)) {
             return cfg;
@@ -1018,6 +1024,7 @@ impl Linter {
 
     /// `LintFile`: checks one file and prints its findings.
     pub fn lint_file(&self, path: &str, project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
+        self.reset_strict_exit_by_config();
         let project = match project {
             Some(p) => Some(p),
             None => self.project_at(path)?,
@@ -1043,6 +1050,7 @@ impl Linter {
     /// `Lint`: checks the content as the file at the path and prints the findings. Without a project, it is found
     /// from the path when the file exists.
     pub fn lint(&self, path: &str, content: &[u8], project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
+        self.reset_strict_exit_by_config();
         let mut project = project;
         if project.is_none()
             && path != "<stdin>"
@@ -1156,7 +1164,8 @@ impl Linter {
 
         // Config priority: --config-file, then the configuration of the repository, then the user-global one
         let cfg = self.config_for(project);
-        if cfg.as_deref().is_some_and(|c| c.strict_exit) {
+        // Read from the source configuration: the caches of the profiled ones are keyed by address
+        if self.source_config_for(project).as_deref().is_some_and(|c| c.strict_exit) {
             self.strict_exit_by_config.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         match &cfg {
