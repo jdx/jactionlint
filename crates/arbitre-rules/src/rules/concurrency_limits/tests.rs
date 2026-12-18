@@ -499,7 +499,10 @@ fn callee_null_concurrency_and_escaping_path() {
 /// The metadata of a callee that is linted in the run (from its syntax tree) is the one that is read from the file.
 #[test]
 fn callee_concurrency_agrees_between_producers() {
-    let cache = LocalReusableWorkflowCache::new("/nonexistent-root", "/nonexistent-root", None);
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-agree-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
     for (i, (c, want)) in [
         ("concurrency:\n", false),
         ("concurrency: ~\n", false),
@@ -518,11 +521,12 @@ fn callee_concurrency_agrees_between_producers() {
             .has_concurrency;
         let (Some(w), _) = arbitre_workflow::parse(&src) else { panic!() };
         let ev = w.find_workflow_call_event().unwrap();
-        cache.write_workflow_call_event_from_workflow(&format!("/nonexistent-root/w{i}.yml"), ev, Some(&w));
+        cache.write_workflow_call_event_from_workflow(dir.join(format!("w{i}.yml")).to_str().unwrap(), ev, Some(&w));
         let from_ast = cache.find_metadata(&format!("./w{i}.yml")).ok().flatten().map(|m| m.has_concurrency);
         assert_eq!(from_file, want, "{c:?}");
         assert_eq!(from_ast, Some(want), "{c:?}: ast");
     }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A link in the repository that leads outside of it is not followed to read a callee.
