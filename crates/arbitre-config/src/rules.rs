@@ -475,6 +475,7 @@ pub const CONFIG_TOP_KEYS: &[&str] = &[
     "rules",
     "online",
     "online-options",
+    "strict-exit",
     "baseline",
     "self-hosted-runner",
     "config-variables",

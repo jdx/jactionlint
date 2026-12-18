@@ -589,6 +589,28 @@ fn fix_repository_includes_the_dependabot_configuration() {
     );
 }
 
+/// `strict-exit` in the config file makes a warning exit with status 1, like `--strict-exit`.
+#[test]
+fn command_strict_exit_config() {
+    let root = write_project(&[(".github/workflows/ci.yaml", FIX_WORKFLOW)]);
+    let path = ci_path(&root);
+    let cfg = s(&root.path().join("arbitre.yaml"));
+    let warn = "rules:\n  undefined-property: warn\n  missing-timeout: off\n";
+    let run = |extra: &[&str]| {
+        let mut all = vec!["--no-color", "--config-file", &cfg[..]];
+        all.extend(extra);
+        all.push(&path);
+        run_command("", None, &all).0
+    };
+    std::fs::write(&cfg, warn).unwrap();
+    assert_eq!(run(&[]), EXIT_OK, "warnings only");
+    assert_eq!(run(&["--strict-exit"]), EXIT_PROBLEMS, "the flag");
+    std::fs::write(&cfg, format!("strict-exit: true\n{warn}")).unwrap();
+    assert_eq!(run(&[]), EXIT_PROBLEMS, "strict-exit: true");
+    std::fs::write(&cfg, format!("strict-exit: false\n{warn}")).unwrap();
+    assert_eq!(run(&[]), EXIT_OK, "strict-exit: false");
+}
+
 /// `TestCommandFixWithoutArgumentsReportsTheDependabotConfiguration`.
 #[test]
 fn command_fix_without_arguments_reports_the_dependabot_configuration() {

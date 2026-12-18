@@ -255,6 +255,8 @@ pub struct Linter {
     on_dependabot_rules_created: Option<DependabotRulesHook>,
     config_file: String,
     min_severity: Severity,
+    /// Set when a configuration which a linted file uses has `strict-exit: true`.
+    strict_exit_by_config: std::sync::atomic::AtomicBool,
     online: online::OnlineSettings,
     baseline: LinterBaseline,
     warned_once: Mutex<BTreeSet<String>>,
@@ -399,6 +401,7 @@ impl Linter {
             on_dependabot_rules_created: opts.on_dependabot_rules_created,
             config_file: opts.config_file.clone(),
             min_severity: opts.min_severity,
+            strict_exit_by_config: std::sync::atomic::AtomicBool::new(false),
             online,
             baseline: LinterBaseline::default(),
             warned_once: Mutex::new(BTreeSet::new()),
@@ -543,15 +546,21 @@ impl Linter {
         cell
     }
 
-    /// `profiledConfigFor`: the configuration of the project with the profile of --profile.
-    fn profiled_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
-        let cfg: Cfg = if self.default_config.is_some() {
+    /// The configuration of the project before --profile and --select apply: --config-file, else the one of the
+    /// repository, else the user-global one.
+    fn source_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
+        if self.default_config.is_some() {
             self.default_config.clone()
         } else if let Some(c) = project.and_then(|p| p.config()) {
             Some(c.clone())
         } else {
             self.global_config.clone()
-        };
+        }
+    }
+
+    /// `profiledConfigFor`: the configuration of the project with the profile of --profile.
+    fn profiled_config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
+        let cfg = self.source_config_for(project);
         let Some(profile) = self.profile else { return cfg };
         if cfg.as_ref().is_some_and(|c| c.profile == Some(profile)) {
             return cfg;
@@ -575,6 +584,15 @@ impl Linter {
         let mut m = self.selected.lock().unwrap();
         let c = m.entry(key).or_insert_with(|| Arc::new(select_rules(cfg.as_deref(), ids)));
         Some(c.clone())
+    }
+
+    pub(crate) fn reset_strict_exit_by_config(&self) {
+        self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a configuration used by a linted file asked for `strict-exit`.
+    pub fn strict_exit_by_config(&self) -> bool {
+        self.strict_exit_by_config.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The rules which did not run for a file: the ones the port has not got yet, and the ones a factory skipped.
@@ -891,7 +909,10 @@ impl Linter {
     /// `LintFiles`: checks the files and prints the findings. Without a project, each file's is found from its path.
     pub fn lint_files(&self, paths: &[String], project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
         match paths.len() {
-            0 => return Ok(Vec::new()),
+            0 => {
+                self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
+                return Ok(Vec::new());
+            }
             1 => return self.lint_file(&paths[0], project),
             _ => {}
         }
@@ -922,6 +943,7 @@ impl Linter {
     /// it does not lint. `--changed-since` asks git again for the same reason.
     fn begin_run(&self) {
         self.begin_ignore_run();
+        self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
         self.check_workflows.lock().unwrap().clear();
         *self.required_checks.lock().unwrap() = RequiredChecksRun::default();
         if let Some(c) = &self.changed {
@@ -1002,6 +1024,7 @@ impl Linter {
 
     /// `LintFile`: checks one file and prints its findings.
     pub fn lint_file(&self, path: &str, project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
+        self.reset_strict_exit_by_config();
         let project = match project {
             Some(p) => Some(p),
             None => self.project_at(path)?,
@@ -1027,6 +1050,7 @@ impl Linter {
     /// `Lint`: checks the content as the file at the path and prints the findings. Without a project, it is found
     /// from the path when the file exists.
     pub fn lint(&self, path: &str, content: &[u8], project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
+        self.reset_strict_exit_by_config();
         let mut project = project;
         if project.is_none()
             && path != "<stdin>"
@@ -1140,6 +1164,10 @@ impl Linter {
 
         // Config priority: --config-file, then the configuration of the repository, then the user-global one
         let cfg = self.config_for(project);
+        // Read from the source configuration: the caches of the profiled ones are keyed by address
+        if self.source_config_for(project).as_deref().is_some_and(|c| c.strict_exit) {
+            self.strict_exit_by_config.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         match &cfg {
             Some(c) => self.warn_deprecations(c, cfg_key(&cfg)),
             None => self.debug("No config was found"),

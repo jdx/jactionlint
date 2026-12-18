@@ -116,7 +116,7 @@ These cases sit outside the plain rule sets of the profiles:
 | Value | Effect |
 | --- | --- |
 | `error` | arbitre prints the finding and exits with status 1. |
-| `warn` | arbitre prints the finding with a `warning:` prefix. The exit status does not change unless you pass `--strict-exit`. `warning` is accepted as a spelling of `warn`. |
+| `warn` | arbitre prints the finding with a `warning:` prefix. The exit status does not change unless you pass `--strict-exit` or set `strict-exit: true` in the config file. `warning` is accepted as a spelling of `warn`. |
 | `info` | The same as `warn`, with an `info:` prefix. |
 | `off` or `false` | The rule does not run. |
 | `true` | The rule runs at its default level. |
@@ -243,6 +243,7 @@ Every top-level key of the config file is in this table with its type, its defau
 | `generated-files` | `report`, `skip-policy` or `skip` | `skip-policy` | none | What to do with files that a tool wrote. See [Generated files](#generated-files). |
 | `shellcheck` | mapping | none | `--shellcheck-rcfile`, for `rcfile` | How shellcheck runs. See [Options for shellcheck](#options-for-shellcheck). |
 | `online` | boolean | `false` | `--online`, `--no-online`, `ARBITRE_ONLINE` | Turns on the online checks. See [Online options](#online-options). |
+| `strict-exit` | boolean | `false` | `--strict-exit` | Exit with status 1 for a finding of any level, not only `error`. |
 | `online-options` | mapping | see the table | `--online=MODE` and the `--online-*` options | Tunes the online checks. See [Online options](#online-options). |
 | `baseline` | `auto`, a boolean or a path | none | `--baseline`, `--no-baseline` | Hides the findings recorded in a baseline file. See [Baseline and fixes](#baseline-and-fixes). |
 | `fix` | mapping | none | `--fix-rules`, for `rules` | Limits the fixes. See [Baseline and fixes](#baseline-and-fixes). |

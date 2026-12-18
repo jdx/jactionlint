@@ -548,7 +548,7 @@ pub const CASES: &[(&str, &str)] = &[
     ),
     (
         "unknown-key: 1\n",
-        "could not parse config file {path}: unknown key \"unknown-key\" in the configuration at line 1, column 1. available keys are \"assume-default-permissions\", \"baseline\", \"check-falsy-ternary\", \"check-workflow-run-names\", \"config-secrets\", \"config-variables\", \"extends\", \"fix\", \"generated-files\", \"ignores\", \"max-run-lines\", \"online\", \"online-options\", \"paths\", \"platform\", \"profile\", \"require-checkout-before-local-action\", \"require-commit-hash\", \"require-expression-wrapping\", \"require-permissions\", \"require-shell\", \"required-actions\", \"required-checks\", \"rules\", \"self-hosted-runner\", \"shellcheck\", \"timeout-minutes\", \"update\"",
+        "could not parse config file {path}: unknown key \"unknown-key\" in the configuration at line 1, column 1. available keys are \"assume-default-permissions\", \"baseline\", \"check-falsy-ternary\", \"check-workflow-run-names\", \"config-secrets\", \"config-variables\", \"extends\", \"fix\", \"generated-files\", \"ignores\", \"max-run-lines\", \"online\", \"online-options\", \"paths\", \"platform\", \"profile\", \"require-checkout-before-local-action\", \"require-commit-hash\", \"require-expression-wrapping\", \"require-permissions\", \"require-shell\", \"required-actions\", \"required-checks\", \"rules\", \"self-hosted-runner\", \"shellcheck\", \"strict-exit\", \"timeout-minutes\", \"update\"",
     ),
     (
         "selfhosted-runner: {}\n",
