@@ -62,17 +62,29 @@ impl Drop for Env {
     }
 }
 
-/// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`).
+/// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`),
+/// plus the directories the tools really live in when they are links (Landlock checks the target of a link).
+/// Directories that hold the temporary fixtures (a `PATH` with `$HOME` or `/tmp` in it) are left out, so the
+/// fixtures stay out of the grants.
 fn tool_dirs() -> Vec<String> {
-    let mut v: Vec<String> = std::env::var("PATH")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|d| d.starts_with('/') && Path::new(d).is_dir())
-        .map(String::from)
-        .collect();
-    for d in ["/usr/bin", "/bin"] {
-        if Path::new(d).is_dir() && !v.iter().any(|x| x == d) {
-            v.push(d.into());
+    let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_default();
+    let mut v: Vec<String> = Vec::new();
+    let mut add = |d: &Path| {
+        let keep = d.is_absolute() && d.is_dir() && !tmp.starts_with(d) && !d.starts_with(&tmp);
+        let d = d.to_string_lossy().into_owned();
+        if keep && !v.contains(&d) {
+            v.push(d);
+        }
+    };
+    let path = std::env::var("PATH").unwrap_or_default();
+    for d in path.split(':').filter(|d| !d.is_empty()).chain(["/usr/bin", "/bin"]) {
+        add(Path::new(d));
+    }
+    for tool in ["sh", "env", "ls", "cat", "sleep", "mkdir", "cp", "ln"] {
+        if let Some(real) = which(tool).and_then(|p| std::fs::canonicalize(p).ok()) {
+            if let Some(dir) = real.parent() {
+                add(dir);
+            }
         }
     }
     v
@@ -213,18 +225,23 @@ fn exists(p: &Path) -> bool {
 
 fn escape_allowed() {
     let e = Env::new();
+    // a directory of the grants that can be listed (a directory of a PATH may be execute-only)
+    let listable = tool_dirs().into_iter().find(|d| std::fs::read_dir(d).is_ok()).expect("a readable tool directory");
     let out = e.must_run(
         Net::Open,
-        r#"
+        &format!(
+            r#"
+LISTABLE={listable:?}
 set -e
 echo hello > "$PWD/file.txt"
 mkdir -p "$PWD/sub/dir" && cp "$PWD/file.txt" "$PWD/sub/dir/copy.txt"
 echo ok > "$HOME/.profile"
 echo ok > "$TMPDIR/scratch"
-ls "${PATH%%:*}" >/dev/null
+ls "$LISTABLE" >/dev/null
 echo to-stdout > /dev/stdout
 cat /etc/hostname >/dev/null 2>&1 || true
-echo done"#,
+echo done"#
+        ),
     );
     assert!(out.contains("to-stdout") && out.contains("done"), "output: {out:?}");
     let b = std::fs::read_to_string(e.workspace.join("sub/dir/copy.txt")).unwrap_or_default();
