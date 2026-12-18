@@ -78,15 +78,6 @@ pub struct ReusableWorkflowMetadata {
     pub has_concurrency: bool,
 }
 
-/// A `concurrency:` written as YAML null (`concurrency:`, `null`, `~`) sets nothing, like the YAML reader of
-/// [`parse_reusable_workflow_metadata`] sees it. A quoted `'null'` is a group name.
-fn concurrency_is_null(c: &arbitre_workflow::ast::Concurrency) -> bool {
-    c.bare
-        && c.group
-            .as_ref()
-            .is_some_and(|g| !g.quoted && matches!(g.value.as_str(), "" | "~" | "null" | "Null" | "NULL"))
-}
-
 /// `calleeSecretUse`: the secrets which a local reusable workflow reads, by their names in lower case.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CalleeSecretUse {
@@ -321,7 +312,10 @@ impl LocalReusableWorkflowCache {
         }
 
         let mut m = ReusableWorkflowMetadata {
-            has_concurrency: w.is_some_and(|w| w.concurrency.as_ref().is_some_and(|c| !concurrency_is_null(c))),
+            // Read from the source by the reader of the files, so that both producers agree on YAML null and its tags
+            has_concurrency: w.is_some_and(|w| {
+                parse_reusable_workflow_metadata(w.source.as_bytes()).is_ok_and(|m| m.has_concurrency)
+            }),
             ..Default::default()
         };
         for i in event.inputs.iter().flatten() {

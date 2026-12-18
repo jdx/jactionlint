@@ -495,3 +495,32 @@ fn callee_null_concurrency_and_escaping_path() {
     assert!(cache.local_spec_in_repository("./.github/workflows/null.yml"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The metadata of a callee that is linted in the run (from its syntax tree) is the one that is read from the file.
+#[test]
+fn callee_concurrency_agrees_between_producers() {
+    let cache = LocalReusableWorkflowCache::new("/nonexistent-root", "/nonexistent-root", None);
+    for (i, (c, want)) in [
+        ("concurrency:\n", false),
+        ("concurrency: ~\n", false),
+        ("concurrency: 'null'\n", true),
+        ("concurrency: !!str null\n", true),
+        ("concurrency: |-\n  null\n", true),
+        ("concurrency:\n  group: g\n", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src =
+            format!("on: workflow_call\n{c}jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
+        let from_file = crate::support::reusable_workflow::parse_reusable_workflow_metadata(src.as_bytes())
+            .unwrap()
+            .has_concurrency;
+        let (Some(w), _) = arbitre_workflow::parse(&src) else { panic!() };
+        let ev = w.find_workflow_call_event().unwrap();
+        cache.write_workflow_call_event_from_workflow(&format!("/nonexistent-root/w{i}.yml"), ev, Some(&w));
+        let from_ast = cache.find_metadata(&format!("./w{i}.yml")).ok().flatten().map(|m| m.has_concurrency);
+        assert_eq!(from_file, want, "{c:?}");
+        assert!(from_ast.is_none_or(|a| a == want), "{c:?}: ast {from_ast:?}");
+    }
+}
