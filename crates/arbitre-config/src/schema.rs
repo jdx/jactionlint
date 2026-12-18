@@ -476,6 +476,12 @@ fn config_schema_object() -> Obj {
                 "Turns on the checks which query the GitHub API for the files this configuration applies to, like the --online flag. The default is false: nothing uses the network.",
             )),
         ),
+        (
+            "strict-exit",
+            j(s_bool(
+                "Exit with status 1 for a finding of any level, not only for error, like the --strict-exit flag. The default is false.",
+            )),
+        ),
         ("online-options", j(online_options_schema())),
         (
             "baseline",

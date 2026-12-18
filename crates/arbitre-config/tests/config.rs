@@ -845,3 +845,12 @@ fn recursive_aliases() {
         assert_eq!(parse_config(src.as_bytes()).err().as_deref(), want, "{src:?}");
     }
 }
+
+#[test]
+fn strict_exit_key() {
+    assert!(!parse_config(b"online: true\n").unwrap().strict_exit);
+    assert!(parse_config(b"strict-exit: true\n").unwrap().strict_exit);
+    let mut base = parse_config(b"strict-exit: true\n").unwrap();
+    base.merge(&parse_config(b"strict-exit: false\n").unwrap());
+    assert!(!base.strict_exit);
+}

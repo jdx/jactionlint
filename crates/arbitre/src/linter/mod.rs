@@ -255,6 +255,8 @@ pub struct Linter {
     on_dependabot_rules_created: Option<DependabotRulesHook>,
     config_file: String,
     min_severity: Severity,
+    /// Set when a configuration which a linted file uses has `strict-exit: true`.
+    strict_exit_by_config: std::sync::atomic::AtomicBool,
     online: online::OnlineSettings,
     baseline: LinterBaseline,
     warned_once: Mutex<BTreeSet<String>>,
@@ -399,6 +401,7 @@ impl Linter {
             on_dependabot_rules_created: opts.on_dependabot_rules_created,
             config_file: opts.config_file.clone(),
             min_severity: opts.min_severity,
+            strict_exit_by_config: std::sync::atomic::AtomicBool::new(false),
             online,
             baseline: LinterBaseline::default(),
             warned_once: Mutex::new(BTreeSet::new()),
@@ -570,11 +573,19 @@ impl Linter {
     /// repository, else the user-global one, with --profile and --select applied.
     pub(crate) fn config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
         let cfg = self.profiled_config_for(project);
+        if cfg.as_deref().is_some_and(|c| c.strict_exit) {
+            self.strict_exit_by_config.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let Some(ids) = &self.select_ids else { return cfg };
         let key = cfg_key(&cfg);
         let mut m = self.selected.lock().unwrap();
         let c = m.entry(key).or_insert_with(|| Arc::new(select_rules(cfg.as_deref(), ids)));
         Some(c.clone())
+    }
+
+    /// Whether a configuration used by a linted file asked for `strict-exit`.
+    pub fn strict_exit_by_config(&self) -> bool {
+        self.strict_exit_by_config.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The rules which did not run for a file: the ones the port has not got yet, and the ones a factory skipped.

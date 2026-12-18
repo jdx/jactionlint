@@ -157,11 +157,11 @@ impl Command<'_> {
         opts: LinterOptions,
         r: Run,
         fixed: &mut Option<FixResult>,
-    ) -> (Result<Vec<Error>, LintError>, usize) {
+    ) -> (Result<Vec<Error>, LintError>, usize, bool) {
         let format = opts.format.clone();
         let l = match Linter::new(self.stdout.clone(), self.stderr.clone(), opts) {
             Ok(l) => l,
-            Err(e) => return (Err(e), 0),
+            Err(e) => return (Err(e), 0, false),
         };
         let report = r.online_report.clone();
         let res = self.run_with(&l, &format, r, fixed);
@@ -171,7 +171,7 @@ impl Command<'_> {
         {
             self.eprintln(&format!("could not write --online-report: {}", e.message));
         }
-        (res, failed)
+        (res, failed, l.strict_exit_by_config())
     }
 
     fn run_with(
@@ -657,7 +657,7 @@ impl Command<'_> {
             working_dir: self.working_dir.clone(),
         };
         let mut fixed = None;
-        let (res, online_failed) = self.run_linter(opts, run, &mut fixed);
+        let (res, online_failed, strict_by_config) = self.run_linter(opts, run, &mut fixed);
         let errs = match res {
             Ok(errs) => errs,
             Err(e) => {
@@ -680,7 +680,7 @@ impl Command<'_> {
         if f.diff && fixed.as_ref().is_some_and(|r| !r.diff.is_empty()) {
             return EXIT_PROBLEMS;
         }
-        exit_status_of(&errs, f.strict_exit)
+        exit_status_of(&errs, f.strict_exit || strict_by_config)
     }
 }
 

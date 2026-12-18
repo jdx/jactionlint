@@ -4942,6 +4942,13 @@
         "null"
       ]
     },
+    "strict-exit": {
+      "description": "Exit with status 1 for a finding of any level, not only for error, like the --strict-exit flag. The default is false.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "timeout-minutes": {
       "additionalProperties": false,
       "deprecated": true,

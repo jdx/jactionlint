@@ -311,6 +311,8 @@ pub struct Config {
     pub online: bool,
     /// "auto" (or true), false or empty, or the path of the baseline file.
     pub baseline: String,
+    /// Makes a finding of any level end the run with status 1, like `--strict-exit`.
+    pub strict_exit: bool,
     pub online_options: OnlineOptions,
     /// The levels and options of the rules, in the order of the file.
     pub rules: IndexMap<String, RuleConfig>,
@@ -528,6 +530,7 @@ fn decode_config_field(c: &mut Ctor, key: &str, v: &Node, cfg: &mut Config) {
         "extends" => cfg.extends = c.strings(v).unwrap_or_default(),
         "online" => cfg.online = c.bool(v).unwrap_or(if null { false } else { cfg.online }),
         "baseline" => cfg.baseline = c.string(v, "string").unwrap_or_default(),
+        "strict-exit" => cfg.strict_exit = c.bool(v).unwrap_or(if null { false } else { cfg.strict_exit }),
         "online-options" => {
             if null {
                 cfg.online_options = OnlineOptions::default();
@@ -779,6 +782,9 @@ impl Config {
         }
         if has("baseline") {
             self.baseline = over.baseline.clone();
+        }
+        if has("strict-exit") {
+            self.strict_exit = over.strict_exit;
         }
         if has("online-options") {
             self.online_options = self.online_options.overlay(&over.online_options);
