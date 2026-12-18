@@ -521,6 +521,24 @@ fn callee_concurrency_agrees_between_producers() {
         cache.write_workflow_call_event_from_workflow(&format!("/nonexistent-root/w{i}.yml"), ev, Some(&w));
         let from_ast = cache.find_metadata(&format!("./w{i}.yml")).ok().flatten().map(|m| m.has_concurrency);
         assert_eq!(from_file, want, "{c:?}");
-        assert!(from_ast.is_none_or(|a| a == want), "{c:?}: ast {from_ast:?}");
+        assert_eq!(from_ast, Some(want), "{c:?}: ast");
     }
+}
+
+/// A link in the repository that leads outside of it is not followed to read a callee.
+#[cfg(unix)]
+#[test]
+fn callee_symlink_out_of_repository_is_not_read() {
+    let base = std::env::temp_dir().join(format!("arbitre-concurrency-link-{}", std::process::id()));
+    let repo = base.join("repo");
+    let wf = repo.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    std::fs::write(base.join("outside.yml"), "on: workflow_call\nconcurrency: g\njobs: {}\n").unwrap();
+    std::fs::write(wf.join("inside.yml"), "on: workflow_call\njobs: {}\n").unwrap();
+    std::os::unix::fs::symlink(base.join("outside.yml"), wf.join("link.yml")).unwrap();
+    let root = repo.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
+    assert!(cache.local_spec_in_repository("./.github/workflows/inside.yml"));
+    assert!(!cache.local_spec_in_repository("./.github/workflows/link.yml"));
+    let _ = std::fs::remove_dir_all(&base);
 }

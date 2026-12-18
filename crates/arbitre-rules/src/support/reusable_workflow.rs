@@ -192,7 +192,16 @@ impl LocalReusableWorkflowCache {
         if !r.is_local_workflow_call() || !self_repository_problem(spec).is_empty() {
             return false;
         }
-        gopath::is_path_in_dir(root, &gopath::join(&[root, &r.path]))
+        let file = gopath::join(&[root, &r.path]);
+        if !gopath::is_path_in_dir(root, &file) {
+            return false;
+        }
+        // A link in the checkout can lead out of the repository: compare the resolved paths. A file that cannot be
+        // resolved is left to the lookup, which reports it as unreadable.
+        match (std::fs::canonicalize(root), std::fs::canonicalize(&file)) {
+            (Ok(root), Ok(file)) => file.starts_with(root),
+            _ => true,
+        }
     }
 
     /// The root directory of the repository (`proj.RootDir()`), `None` for the null cache.
