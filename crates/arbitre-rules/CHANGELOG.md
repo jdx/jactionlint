@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/jdx/arbitre/compare/arbitre-rules-v0.0.1...arbitre-rules-v0.0.2) - 2026-12-18
+
+### Added
+
+- *(skipped-required-check)* report required checks skipped by a job condition ([#436](https://github.com/jdx/arbitre/pull/436))
+
+### Fixed
+
+- *(concurrency)* count the values of case() in a concurrency group ([#448](https://github.com/jdx/arbitre/pull/448))
+- *(concurrency-limits)* skip callers of reusable workflows that declare concurrency ([#444](https://github.com/jdx/arbitre/pull/444))
+
+### Other
+
+- *(release)* update the version to 3.0.0 in the download script, action.yml and the docs
+
 ## [0.0.1](https://github.com/jdx/arbitre/compare/arbitre-rules-v0.0.0...arbitre-rules-v0.0.1) - 2026-12-17
 
 ### Added

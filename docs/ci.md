@@ -149,7 +149,7 @@ jobs:
 [Docker image](./install.md#docker-image) lists the contents, the user and the tags of the image `ghcr.io/jdx/arbitre`. Two kinds of tag exist:
 
 - `ghcr.io/jdx/arbitre:latest`: the newest release, not the `main` branch. An option that only `main` has fails with `unknown option` in this image.
-- `ghcr.io/jdx/arbitre:3.0.0`: a specific release. <!-- x-release-version -->
+- `ghcr.io/jdx/arbitre:3.1.0`: a specific release. <!-- x-release-version -->
 
 ### Run the image
 

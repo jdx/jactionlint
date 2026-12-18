@@ -1,6 +1,6 @@
 [package]
 name = "arbitre-fix"
-version = "0.0.1"
+version = "0.0.2"
 description = "Internal crate of arbitre: automatic fixes and the update command. No stability promise"
 edition.workspace = true
 rust-version.workspace = true

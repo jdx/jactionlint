@@ -16,18 +16,18 @@ readme = "README.md"
 # version is the one of the internal version group in release-plz.toml. A stub crate is added here when something
 # depends on it.
 [workspace.dependencies]
-arbitre-config = { path = "crates/arbitre-config", version = "0.0.1" }
-arbitre-core = { path = "crates/arbitre-core", version = "0.0.1" }
-arbitre-data = { path = "crates/arbitre-data", version = "0.0.1" }
-arbitre-dependabot = { path = "crates/arbitre-dependabot", version = "0.0.1" }
-arbitre-expr = { path = "crates/arbitre-expr", version = "0.0.1" }
-arbitre-fix = { path = "crates/arbitre-fix", version = "0.0.1" }
-arbitre-github = { path = "crates/arbitre-github", version = "0.0.1", default-features = false }
-arbitre-rules = { path = "crates/arbitre-rules", version = "0.0.1" }
-arbitre-runner = { path = "crates/arbitre-runner", version = "0.0.1" }
-arbitre-shell = { path = "crates/arbitre-shell", version = "0.0.1" }
-arbitre-workflow = { path = "crates/arbitre-workflow", version = "0.0.1" }
-arbitre-yaml = { path = "crates/arbitre-yaml", version = "0.0.1" }
+arbitre-config = { path = "crates/arbitre-config", version = "0.0.2" }
+arbitre-core = { path = "crates/arbitre-core", version = "0.0.2" }
+arbitre-data = { path = "crates/arbitre-data", version = "0.0.2" }
+arbitre-dependabot = { path = "crates/arbitre-dependabot", version = "0.0.2" }
+arbitre-expr = { path = "crates/arbitre-expr", version = "0.0.2" }
+arbitre-fix = { path = "crates/arbitre-fix", version = "0.0.2" }
+arbitre-github = { path = "crates/arbitre-github", version = "0.0.2", default-features = false }
+arbitre-rules = { path = "crates/arbitre-rules", version = "0.0.2" }
+arbitre-runner = { path = "crates/arbitre-runner", version = "0.0.2" }
+arbitre-shell = { path = "crates/arbitre-shell", version = "0.0.2" }
+arbitre-workflow = { path = "crates/arbitre-workflow", version = "0.0.2" }
+arbitre-yaml = { path = "crates/arbitre-yaml", version = "0.0.2" }
 
 base64 = "0.23"
 # The tar.gz of octokit/webhooks, read by `cargo xtask event-payloads` (crates/xtask)
