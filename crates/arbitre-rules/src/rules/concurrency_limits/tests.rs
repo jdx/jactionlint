@@ -473,3 +473,25 @@ fn caller_of_reusable_workflows_with_concurrency() {
     assert_eq!(run(&mixed), vec![1], "a job that is not limited");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An explicit null `concurrency:` of the callee sets nothing, and a callee outside the repository is not read.
+#[test]
+fn callee_null_concurrency_and_escaping_path() {
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-null-{}", std::process::id()));
+    let wf = dir.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    let callee = |c: &str| {
+        format!("on: workflow_call\n{c}jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+    };
+    std::fs::write(wf.join("null.yml"), callee("concurrency:\n")).unwrap();
+    std::fs::write(wf.join("quoted.yml"), callee("concurrency: 'null'\n")).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
+    for (name, want) in [("null.yml", false), ("quoted.yml", true)] {
+        let m = cache.find_metadata(&format!("./.github/workflows/{name}")).unwrap().unwrap();
+        assert_eq!(m.has_concurrency, want, "{name}");
+    }
+    assert!(!cache.local_spec_in_repository("./../outside.yml"));
+    assert!(cache.local_spec_in_repository("./.github/workflows/null.yml"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -78,6 +78,15 @@ pub struct ReusableWorkflowMetadata {
     pub has_concurrency: bool,
 }
 
+/// A `concurrency:` written as YAML null (`concurrency:`, `null`, `~`) sets nothing, like the YAML reader of
+/// [`parse_reusable_workflow_metadata`] sees it. A quoted `'null'` is a group name.
+fn concurrency_is_null(c: &arbitre_workflow::ast::Concurrency) -> bool {
+    c.bare
+        && c.group
+            .as_ref()
+            .is_some_and(|g| !g.quoted && matches!(g.value.as_str(), "" | "~" | "null" | "Null" | "NULL"))
+}
+
 /// `calleeSecretUse`: the secrets which a local reusable workflow reads, by their names in lower case.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CalleeSecretUse {
@@ -183,6 +192,16 @@ impl LocalReusableWorkflowCache {
     /// `newNullLocalReusableWorkflowCache`: a cache which never finds a workflow, for a file outside of a repository.
     pub fn null(dbg: Option<DebugLog>) -> LocalReusableWorkflowCache {
         LocalReusableWorkflowCache { dbg, ..Default::default() }
+    }
+
+    /// Whether the local spec names a workflow file inside the repository, so that it may be read.
+    pub fn local_spec_in_repository(&self, spec: &str) -> bool {
+        let Some(root) = &self.root else { return false };
+        let r = UsesRef::parse(spec);
+        if !r.is_local_workflow_call() || !self_repository_problem(spec).is_empty() {
+            return false;
+        }
+        gopath::is_path_in_dir(root, &gopath::join(&[root, &r.path]))
     }
 
     /// The root directory of the repository (`proj.RootDir()`), `None` for the null cache.
@@ -302,7 +321,7 @@ impl LocalReusableWorkflowCache {
         }
 
         let mut m = ReusableWorkflowMetadata {
-            has_concurrency: w.is_some_and(|w| w.concurrency.is_some()),
+            has_concurrency: w.is_some_and(|w| w.concurrency.as_ref().is_some_and(|c| !concurrency_is_null(c))),
             ..Default::default()
         };
         for i in event.inputs.iter().flatten() {

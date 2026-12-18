@@ -55,6 +55,7 @@ impl RuleConcurrencyLimits {
     fn callee_limits(&self, j: &Job) -> bool {
         let Some(uses) = j.workflow_call.as_ref().and_then(|c| c.uses.as_ref()) else { return false };
         if let Some(cache) = &self.local_workflows
+            && cache.local_spec_in_repository(&uses.value)
             && let Ok(Some(m)) = cache.find_metadata(&uses.value)
         {
             return m.has_concurrency;
