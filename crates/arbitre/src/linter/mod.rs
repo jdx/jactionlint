@@ -261,9 +261,8 @@ pub struct Linter {
     baseline: LinterBaseline,
     warned_once: Mutex<BTreeSet<String>>,
     profile: Option<Profile>,
-    /// Keyed by the address of the source configuration, which the entry keeps alive so the address is not reused.
-    profiled: Mutex<HashMap<usize, (Cfg, Arc<Config>)>>,
-    selected: Mutex<HashMap<usize, (Cfg, Arc<Config>)>>,
+    profiled: Mutex<HashMap<usize, Arc<Config>>>,
+    selected: Mutex<HashMap<usize, Arc<Config>>>,
     select_ids: Option<BTreeSet<String>>,
     no_ignores: bool,
     warned: Mutex<HashSet<usize>>,
@@ -562,10 +561,10 @@ impl Linter {
         }
         let key = cfg_key(&cfg);
         let mut m = self.profiled.lock().unwrap();
-        let (_, c) = m.entry(key).or_insert_with(|| {
+        let c = m.entry(key).or_insert_with(|| {
             let mut c = cfg.as_deref().cloned().unwrap_or_default();
             c.profile = Some(profile);
-            (cfg.clone(), Arc::new(c))
+            Arc::new(c)
         });
         Some(c.clone())
     }
@@ -577,7 +576,7 @@ impl Linter {
         let Some(ids) = &self.select_ids else { return cfg };
         let key = cfg_key(&cfg);
         let mut m = self.selected.lock().unwrap();
-        let (_, c) = m.entry(key).or_insert_with(|| (cfg.clone(), Arc::new(select_rules(cfg.as_deref(), ids))));
+        let c = m.entry(key).or_insert_with(|| Arc::new(select_rules(cfg.as_deref(), ids)));
         Some(c.clone())
     }
 
