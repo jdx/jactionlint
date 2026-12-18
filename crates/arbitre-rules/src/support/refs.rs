@@ -223,9 +223,9 @@ pub fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
             // conditions are only tests. A falsy literal condition never selects its value, and a truthy literal one
             // selects it for every run, so that nothing after it is reachable.
             ExprNode::FuncCall { callee, args, .. } if go_equal_fold(callee, "case") => {
-                let mut pairs = args.chunks_exact(2);
+                let (pairs, rest) = args.as_chunks::<2>();
                 let mut reachable = true;
-                for pair in &mut pairs {
+                for pair in pairs {
                     match literal_truth(&pair[0]) {
                         Some(false) => {}
                         Some(true) => {
@@ -236,7 +236,7 @@ pub fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
                         None => collect(&pair[1], out),
                     }
                 }
-                if reachable && let Some(default) = pairs.remainder().first() {
+                if reachable && let Some(default) = rest.first() {
                     collect(default, out);
                 }
             }
