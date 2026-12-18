@@ -761,7 +761,7 @@ mod tests {
     /// of this process, whose environment can hold tokens.
     #[test]
     fn empty_env_inherits_nothing() {
-        assert!(std::env::var_os("PATH").is_some(), "the test needs a variable to leak");
+        assert!(std::env::vars_os().next().is_some(), "the test needs a variable to leak");
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let p = Policy { argv: vec![env_binary()], ..Policy::default() };
         let io = Io { stdout: Some(out.clone() as Output), ..Io::default() };
