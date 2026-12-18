@@ -219,6 +219,15 @@ pub fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
                     collect(right, out);
                 }
             },
+            // `case(c1, v1, c2, v2, default)` is one of the values v1, v2 and the default; the conditions are only tests.
+            ExprNode::FuncCall { callee, args, .. } if go_equal_fold(callee, "case") => {
+                let last = args.len().wrapping_sub(1);
+                for (i, a) in args.iter().enumerate() {
+                    if i % 2 == 1 || i == last {
+                        collect(a, out);
+                    }
+                }
+            }
             ExprNode::FuncCall { callee, args, .. }
                 if ["format", "join", "tojson"].iter().any(|f| go_equal_fold(callee, f)) =>
             {
