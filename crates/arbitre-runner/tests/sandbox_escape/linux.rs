@@ -64,13 +64,14 @@ impl Drop for Env {
 
 /// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`),
 /// plus the directories the tools really live in when they are links (Landlock checks the target of a link).
-/// Directories that hold the temporary fixtures (a `PATH` with `$HOME` or `/tmp` in it) are left out, so the
-/// fixtures stay out of the grants.
+/// The home directory and its parents are left out (a `PATH` with `$HOME` in it): the fixtures, secret included, are
+/// created under it, so they must stay out of the grants. Directories below it, like `~/.cargo/bin`, are kept.
 fn tool_dirs() -> Vec<String> {
-    let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_default();
+    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok()).unwrap_or_default();
     let mut v: Vec<String> = Vec::new();
     let mut add = |d: &Path| {
-        let keep = d.is_absolute() && d.is_dir() && !tmp.starts_with(d) && !d.starts_with(&tmp);
+        let d = std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        let keep = d.is_absolute() && d.is_dir() && !home.starts_with(&d);
         let d = d.to_string_lossy().into_owned();
         if keep && !v.contains(&d) {
             v.push(d);
