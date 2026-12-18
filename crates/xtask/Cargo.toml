@@ -1,0 +1,40 @@
+[package]
+name = "xtask"
+# Never published: the tools of this repository, which write and check its generated files. `cargo xtask` runs it
+# (the alias is in .cargo/config.toml).
+version = "0.0.0"
+publish = false
+description = "The tools of the arbitre repository: the generators of the data tables and the docs, and their checks"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+arbitre = { path = "../arbitre" }
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+arbitre-data.workspace = true
+arbitre-fix.workspace = true
+arbitre-github.workspace = true
+arbitre-rules.workspace = true
+# The configuration of the examples of docs/checks.md, which the playground lints with too
+arbitre-wasm = { path = "../arbitre-wasm" }
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+miniz_oxide.workspace = true
+pulldown-cmark.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+# Reads arbitre.usage.kdl back and renders docs/cli-reference.md from it (`cargo xtask cli-doc`)
+usage = { package = "usage-lib", version = "7.6.0", default-features = false, features = ["markdown"] }
+
+[dev-dependencies]
+tiny_http.workspace = true

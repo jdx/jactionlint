@@ -1,0 +1,12 @@
+rules:
+  artipacked: off
+  concurrency-limits: off
+  dangerous-triggers: off
+  excessive-permissions: off
+  missing-permissions: off
+  missing-timeout: off
+  obfuscation: off
+  unpinnable-action:
+    pedantic: true
+  unpinned-images: off
+  unpinned-uses: off

@@ -1,0 +1,183 @@
+{
+  "errs": [
+    {
+      "message": "a check of another tool",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 1,
+      "column": 5,
+      "kind": "my-check",
+      "id": "my-check",
+      "severity": "info",
+      "fix": {
+        "description": "",
+        "edits": [
+          {
+            "start": 8,
+            "end": 8,
+            "new_text": " # checked"
+          }
+        ]
+      },
+      "endLine": 1,
+      "endColumn": 9
+    },
+    {
+      "message": "the job has no timeout-minutes",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 3,
+      "column": 3,
+      "kind": "missing-timeout",
+      "id": "missing-timeout",
+      "severity": "warning",
+      "events": [
+        "pull_request",
+        "push"
+      ],
+      "permissions": {
+        "*": "read",
+        "contents": "write"
+      },
+      "endLine": 3,
+      "endColumn": 5,
+      "noFix": {
+        "code": "option-required",
+        "reason": "set the missing-timeout option default-minutes to enable the fix",
+        "option": "missing-timeout.default-minutes"
+      }
+    },
+    {
+      "message": "the greeting is obfuscated",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 6,
+      "column": 9,
+      "kind": "obfuscation",
+      "id": "obfuscation",
+      "severity": "error",
+      "fix": {
+        "description": "Replace the greeting",
+        "edits": [
+          {
+            "start": 97,
+            "end": 103,
+            "new_text": ""
+          },
+          {
+            "start": 77,
+            "end": 96,
+            "new_text": "hello"
+          }
+        ]
+      },
+      "endLine": 6,
+      "endColumn": 12
+    },
+    {
+      "message": "the step may run insecure commands",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 7,
+      "column": 9,
+      "kind": "insecure-commands",
+      "id": "insecure-commands",
+      "severity": "error",
+      "fix": {
+        "description": "Prefix the command",
+        "unsafe": true,
+        "edits": [
+          {
+            "start": 117,
+            "end": 117,
+            "new_text": "x"
+          }
+        ]
+      },
+      "endLine": 7,
+      "endColumn": 12
+    },
+    {
+      "message": "echo is lowercase",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 7,
+      "column": 14,
+      "kind": "missing-permissions",
+      "id": "missing-permissions",
+      "severity": "warning",
+      "fix": {
+        "description": "Uppercase echo",
+        "edits": [
+          {
+            "start": 117,
+            "end": 121,
+            "new_text": "ECHO"
+          }
+        ]
+      },
+      "endLine": 7,
+      "endColumn": 22
+    },
+    {
+      "message": "the step overlaps the fix before",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 8,
+      "column": 9,
+      "kind": "expression",
+      "id": "template-injection",
+      "severity": "error",
+      "fix": {
+        "description": "Delete the command",
+        "edits": [
+          {
+            "start": 119,
+            "end": 139,
+            "new_text": ""
+          }
+        ]
+      },
+      "endLine": 8,
+      "endColumn": 12
+    },
+    {
+      "message": "the fix of this finding is broken",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 8,
+      "column": 14,
+      "kind": "unpinned-uses",
+      "id": "unpinned-uses",
+      "severity": "error",
+      "fix": {
+        "description": "Reversed edit",
+        "edits": [
+          {
+            "start": 5,
+            "end": 3,
+            "new_text": ""
+          }
+        ]
+      },
+      "endLine": 8,
+      "endColumn": 24
+    }
+  ],
+  "baselined": [
+    {
+      "message": "the label ubuntu-latest moves",
+      "filepath": "testdata/format/fixes.yaml",
+      "line": 4,
+      "column": 14,
+      "kind": "mutable-runner-label",
+      "id": "mutable-runner-label",
+      "severity": "warning",
+      "fix": {
+        "description": "Pin the runner",
+        "edits": [
+          {
+            "start": 33,
+            "end": 46,
+            "new_text": "ubuntu-24.04"
+          }
+        ]
+      },
+      "endLine": 4,
+      "endColumn": 27
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+local fast = new Mapping<String, Step> {
+    ["cargo_fmt"] = Builtins.cargo_fmt
+    // Only our own scripts; testdata contains intentionally broken shell scripts
+    ["shellcheck"] {
+        glob = "scripts/*.bash"
+        check = "shellcheck {{files}}"
+    }
+    // Dog fooding: lint our own workflows with the arbitre in this tree. This is the step shape which
+    // hk needs to show the diagnostics with rule IDs (diagnostic_format = "sarif") and to apply the fixes
+    // of arbitre as a patch (check_diff). Findings without a fix fall back to `arbitre --fix`. It runs the
+    // default profile, like every repository that configures nothing: our workflows pin their actions, set
+    // permissions, timeouts and concurrency groups, and stay that way.
+    ["arbitre"] {
+        glob = List(".github/workflows/*.yaml", ".github/workflows/*.yml", ".github/dependabot.y*ml")
+        batch = true
+        diagnostic_format = "sarif"
+        check = "cargo run --quiet --package arbitre -- --format sarif {{files}}"
+        check_diff = "hk util sarif-diff -- cargo run --quiet --package arbitre -- --format sarif {{files}}"
+        fix = "cargo run --quiet --package arbitre -- --fix {{files}}"
+    }
+}
+
+local slow = new Mapping<String, Step> {
+    ["cargo_clippy"] = Builtins.cargo_clippy
+    // The generated files that the rule registry and the linter write: cargo xtask (crates/xtask) writes and checks
+    // them. They read the crates, so any Rust file can make them stale.
+    ["rules_doc"] {
+        glob = List("docs/rules.md", "crates/**/*.rs")
+        check = "cargo xtask rules-doc --check"
+        fix = "cargo xtask rules-doc"
+        exclusive = true
+    }
+    ["cli_doc"] {
+        glob = List("arbitre.usage.kdl", "docs/cli-reference.md", "crates/**/*.rs")
+        check = "cargo xtask cli-doc --check"
+        fix = "cargo xtask cli-doc"
+        exclusive = true
+    }
+    ["config_schema"] {
+        glob = List("schema/*.json", "crates/**/*.rs", "crates/arbitre-data/src/facts_schema.json")
+        check = "cargo xtask schema --check"
+        fix = "cargo xtask schema"
+        exclusive = true
+    }
+    ["checks_doc"] {
+        glob = List("docs/checks.md", "crates/**/*.rs", "crates/arbitre-wasm/src/exampleconfig.yaml")
+        check = "cargo xtask check-checks -quiet ./docs/checks.md"
+        fix = "cargo xtask check-checks -fix -quiet ./docs/checks.md"
+        exclusive = true
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps = fast
+    }
+    ["pre-push"] {
+        steps = (fast) {
+            ...slow
+            ["cargo_test"] {
+                glob = List("**/*.rs", "Cargo.toml", "Cargo.lock", "testdata/**")
+                check = "cargo test --workspace"
+            }
+        }
+    }
+    ["fix"] {
+        fix = true
+        steps = (fast) { ...slow }
+    }
+    ["check"] {
+        steps = (fast) { ...slow }
+    }
+}

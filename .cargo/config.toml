@@ -1,0 +1,18 @@
+[alias]
+# The tools of the repository (crates/xtask): `cargo xtask help` lists them. No `--` at the end: mbx, the cargo
+# wrapper, does not manage an alias that ends with one and hands it to cargo, which then builds without the wrapper and
+# cannot replace the outputs that mbx shares read-only with its cache in CI. cargo run passes everything after the
+# name of the tool to xtask anyway.
+xtask = "run --quiet --package xtask"
+
+# Windows (MSVC): link the C runtime into the executable, as the Go binaries of v2 are self-contained. Without it the
+# binary needs the Visual C++ redistributable (vcruntime140.dll), which Windows Server Core and fresh machines lack.
+# The release (release-v3.yaml) and the Windows tests build with it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

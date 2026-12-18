@@ -1,0 +1,8 @@
+on: push
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "こんにちは😀" # one
+      - run: echo two
+      - run: echo three

@@ -1,0 +1,27 @@
+# Repositories the differential harness runs over, one per line: a directory or label=directory.
+# ~ expands to the home directory. Blank lines and # comments are ignored. Missing directories are skipped
+# and listed in the report.
+~/src/aube-action-arbitre
+~/src/aube-arbitre
+~/src/blog-arbitre
+~/src/clx-arbitre
+~/src/communique-arbitre
+~/src/demand-arbitre
+~/src/ensembler-arbitre
+~/src/fnox-arbitre
+~/src/mbx-cache-arbitre
+~/src/mise-action-arbitre
+~/src/mise-versions-arbitre
+~/src/mr-boxington-action-arbitre
+~/src/mr-boxington-arbitre
+~/src/omapac-arbitre
+~/src/packslip-arbitre
+~/src/pitchfork-arbitre
+~/src/pklr-arbitre
+~/src/renovate-config-arbitre
+~/src/tak-arbitre
+~/src/usage-arbitre
+~/src/usage-sh-arbitre
+~/src/vfox-gcloud-arbitre
+~/src/xx-arbitre
+~/src/mise

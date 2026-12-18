@@ -1,0 +1,23 @@
+[package]
+name = "arbitre-fix"
+version = "0.0.1"
+description = "Internal crate of arbitre: automatic fixes and the update command. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+regex.workspace = true
+sha2.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

@@ -1,0 +1,16 @@
+/.testtimestamp
+/.linttimestamp
+/.bumptimestamp
+/env.sh
+/.github/arbitre.yaml
+/.github/arbitre.yml
+/man/arbitre.1
+/man/arbitre.1.html
+/docs/public/playground
+/.idea
+/docs/node_modules
+/docs/.vitepress/dist
+/docs/.vitepress/cache
+/upstream/
+.claude/settings.local.json
+/target

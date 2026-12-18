@@ -1,0 +1,19 @@
+on: push
+permissions: {}
+jobs:
+  a:
+    # arbitre ignore=undefined-property
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo a
+      # arbitre ignore=template-injection,undefined-variable,no-such-id
+      - run: echo ${{ github.event.issue.title }}
+      # arbitre ignore=expression-type, undefined-variable
+      # arbitre ignore=missing-timeout
+      - run: echo b
+      # actionlint ignore=some message that matches nothing
+      - run: echo c
+      # arbitre ignore=template-injection
+      - run: echo d
+    # arbitre ignore=orphan-at-the-end

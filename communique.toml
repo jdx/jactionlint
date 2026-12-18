@@ -1,0 +1,21 @@
+context = """
+arbitre is a static checker for GitHub Actions workflow files, maintained as a fork of rhysd/actionlint. It validates workflow syntax, ${{ }} expressions, action inputs and outputs, reusable workflows, runner labels and security issues, and integrates shellcheck and pyflakes for run scripts.
+
+arbitre was called jactionlint up to v2. v3 is a rewrite of v2 (Go) in Rust under the new name, released as `v3.*` tags and published to crates.io as the `arbitre` crate. v3.0.0 is the first release from Rust and under the name arbitre: its notes describe the new name (the renamed packages, files and variables, and the config files and ignore comments of jactionlint that v3 still reads with a warning) and the switch from Go (installation, `--format` templates in Tera, the differences that docs/v3-migration.md lists) rather than every commit of the port. The other crates of the workspace are internals with tags of their own (`arbitre-core-v*`), which are not releases of the project.
+"""
+
+system_extra = """
+Do not include a 'Sponsor arbitre' section, sponsorship blurb, or any funding callout in the generated notes. A sponsor section is appended by a separate CI step; emitting one here causes a duplicate.
+
+Credit only people other than @jdx. @jdx maintains arbitre and writes most changes, so never credit @jdx: no "(@jdx)", "by @jdx", or thanks to @jdx. Credit by username anyone else who wrote a change or is named in its description as a co-author or as the person who reported the problem, also on a bullet for a change @jdx wrote. Only a bullet with no one else to credit ends with its PR link and no username.
+"""
+
+[defaults]
+emoji = false
+
+# The releases of the command, `vX.Y.Z`. Without the pattern the tags of the internal crates
+# (`arbitre-core-v0.0.2`) could be taken for the previous release. The previous release of v3.0.0 is v2.7.2, the
+# last Go release.
+[packages.arbitre]
+paths = ["crates", "Cargo.toml", "Cargo.lock", "action.yml", "Dockerfile", "scripts/download-arbitre.bash"]
+tag_pattern = "v*"

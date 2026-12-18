@@ -1,0 +1,14 @@
+/testdata/** -text
+/scripts/generate-popular-actions/testdata/** -text
+/scripts/generate-webhook-events/testdata/** -text
+/scripts/generate-availability/testdata/** -text
+/scripts/generate-event-payloads/testdata/** -text
+/scripts/generate-arbitre-matcher/test/** -text
+/schema/*.json -text
+# The fixtures of the Rust tests, compared byte for byte or parsed with their line breaks: a checkout with
+# core.autocrlf=true must not turn them into CRLF
+/crates/*/tests/data/** -text
+/crates/*/src/**/testdata/** -text
+/crates/arbitre/tests/format/** -text
+# Embedded by include_str! and compared with schema/arbitre-facts.json
+/crates/arbitre-data/src/facts_schema.json -text

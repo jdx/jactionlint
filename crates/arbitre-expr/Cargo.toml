@@ -1,0 +1,20 @@
+[package]
+name = "arbitre-expr"
+version = "0.0.1"
+description = "Internal crate of arbitre: the ${{ }} expression language. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+arbitre-core.workspace = true
+
+[dev-dependencies]
+# By path only, without a version: cargo publish drops such a dev-dependency. With the version of the workspace it
+# would need arbitre-data on crates.io first, and release-plz publishes in the order of the normal dependencies only.
+arbitre-data = { path = "../arbitre-data" }
+regex.workspace = true

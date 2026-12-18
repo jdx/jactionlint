@@ -1,0 +1,365 @@
+name: release-plz
+
+# Releases arbitre (crates/). See release-plz.toml and "Cut a release" in CONTRIBUTING.md.
+#
+# On every push to main, release-plz opens or updates a release pull request that bumps the versions and writes the
+# changelogs. Merging it runs the release job: it publishes the crates to crates.io with trusted publishing, tags
+# them (`vX.Y.Z` for `arbitre`) and drafts the GitHub release of `arbitre`. release-v3.yaml then attaches the
+# binaries and pushes the image, communique rewrites the notes of the draft, and publish-release publishes it. After
+# that the wheels go to PyPI, the download script is checked against the release, a commit to main bumps the version
+# that the action, the download script and the docs name and updates the Homebrew cask, and the issues and pull
+# requests that the release fixes get a comment.
+#
+# Each crate has a Trusted Publisher on crates.io naming this repository and this file, release-plz.yaml. Renaming
+# the file breaks publishing until the publishers are updated. There is no CARGO_REGISTRY_TOKEN secret.
+#
+# RELEASE_PLZ_TOKEN is a token of jdx with contents and pull requests write. A release pull request opened with
+# the token of the run would not start CI, and the draft release is not visible to that token by its tag.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, for the whole workflow: two runs would both publish, a run that is cancelled half-way through
+# leaves some crates released and others not, and the release job of one run must not race the release-pr job of the
+# next, which rewrites the branch being released. A queued run is correct on its own: it finds the work done.
+# `queue: max` keeps every waiting run: by default a newer waiting run replaces an older one, and release-plz releases
+# only for the merge of a release PR, so a merge right after one would drop its release.
+concurrency:
+  group: release-plz-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    name: Release
+    # Forks never publish, and neither does a run on another branch
+    if: ${{ github.repository_owner == 'jdx' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Trusted publishing: the OIDC token proves that this workflow, in this repository, is the configured publisher
+      id-token: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Exchanges the OIDC token for a short-lived crates.io token
+      - name: Authenticate with crates.io
+        id: crates-io-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # Publishes the versions crates.io does not have yet, tags them and drafts the release of `arbitre`. Without
+      # a merged release pull request there is nothing new, and it does nothing.
+      - name: Run release-plz
+        id: release-plz
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
+      # A run can release any of the crates, in any order, so the tag of the command is picked by name
+      - name: Find the tag of arbitre
+        id: tag
+        env:
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          tag=""
+          if [[ -n "$RELEASES" ]]; then
+            tag=$(jq -r '[.[] | select(.package_name == "arbitre")][0].tag // ""' <<<"$RELEASES")
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "arbitre tag: ${tag:-<not released>}"
+
+  # The archives, the checksums, the packslip and the image of the release (release-v3.yaml), on the draft before
+  # it is published
+  upload-assets:
+    name: Upload assets
+    needs: release
+    if: ${{ needs.release.outputs.tag != '' }}
+    permissions:
+      # A called workflow gets at most the permissions of its caller
+      contents: write
+      id-token: write
+      attestations: write
+      packages: write
+    uses: ./.github/workflows/release-v3.yaml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    # The macOS binaries are signed and notarized
+    secrets:
+      CERTIFICATES_P12: ${{ secrets.CERTIFICATES_P12 }}
+      CERTIFICATES_P12_PASS: ${{ secrets.CERTIFICATES_P12_PASS }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+
+  # release-plz drafts the release with its changelog. communique replaces that with notes written from the commits,
+  # pull requests and diffs since the previous release (the `arbitre` package of communique.toml: the `v*` tags),
+  # and a sponsor section is appended. It improves the release and does not gate it: when it fails, the release-plz
+  # notes stay.
+  enhance-release:
+    name: Enhance release notes
+    needs: release
+    if: ${{ needs.release.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # communique compares the tag with the previous one
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          cache: false
+          mise_toml: |
+            [tools]
+            communique = "latest"
+      # The token of jdx: a draft release is not found by its tag, so communique lists the releases, which needs
+      # write access
+      - name: Rewrite the notes of the draft with communique
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          # communique writes the review report before it updates the release,
+          # so add the report to the summary even when that update fails.
+          append_coverage() {
+            if [[ -f "$RUNNER_TEMP/communique-coverage.md" ]]; then
+              cat "$RUNNER_TEMP/communique-coverage.md" >> "$GITHUB_STEP_SUMMARY" ||
+                echo "::warning::could not add the communique coverage report to the job summary"
+            fi
+          }
+          trap append_coverage EXIT
+          communique generate "$TAG" --package arbitre --github-release --review-report "$RUNNER_TEMP/communique-coverage.md"
+      # Also when communique failed: the notes of release-plz get the section too
+      - name: Append the sponsor section
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+        run: |
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          if grep -qiE '^##.*Sponsor arbitre' <<<"$body"; then
+            echo "Sponsor section already present in $TAG release notes; skipping append."
+            exit 0
+          fi
+          {
+            printf '%s\n' "$body"
+            cat <<'EOF'
+
+          ## 💚 Sponsor arbitre
+
+          arbitre is a fork of [rhysd/actionlint](https://github.com/rhysd/actionlint), maintained by [@jdx](https://github.com/jdx), an open source developer at [**entire.io**](https://entire.io/), the title sponsor of his open source work.
+
+          If arbitre has a place in your development workflow, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep arbitre fast, free, and independent.
+          EOF
+          } > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  publish-release:
+    name: Publish release
+    # Not without its assets: a published release is immutable
+    needs: [release, upload-assets, enhance-release]
+    if: ${{ needs.release.outputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  # The wheels of release-v3.yaml, for pip, pipx and uv, after the release is published. A pre-release is never
+  # published to PyPI. A trusted publisher on PyPI cannot name a called workflow, so this job is here and not in
+  # release-v3.yaml: the trusted publisher of the project arbitre names this file, release-plz.yaml, and the
+  # environment pypi.
+  pypi:
+    name: Publish to PyPI
+    needs: [release, upload-assets, publish-release]
+    if: ${{ needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          skip-existing: true
+
+  # The release is published: check that the download script gets it, as users do.
+  # The script takes only X.Y.Z versions, so pre-releases skip this, as they skip PyPI.
+  download-check:
+    name: Check the download
+    needs: [release, publish-release]
+    if: ${{ needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ format('refs/tags/{0}', needs.release.outputs.tag) }}
+          persist-credentials: false
+      - name: Download the release with the download script
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          bash ./scripts/download-arbitre.bash "${TAG#v}" "$dir"
+          "$dir/arbitre" --version
+          version="$("$dir/arbitre" --version)"
+          [ "${version%%$'\n'*}" = "${TAG#v}" ]
+
+  # What names the published release, which the release pull request cannot bump: the default of the download
+  # script, which users fetch from main, and the action examples of the docs, which pin the release by commit hash as
+  # the default profile asks. The same commit updates the Homebrew cask, whose URLs name the assets of the release.
+  # The lines marked `x-release-version` (action.yml, the image tag, the version of the site) are set in the release
+  # pull request (the release-pr job), so the tagged commit carries them; they are set here again in case that step
+  # did not run before the merge. Not for a pre-release, which users do not get by default.
+  bump-version:
+    name: Bump the version on main
+    needs: [release, upload-assets, publish-release]
+    if: ${{ needs.release.outputs.tag != '' && !contains(needs.release.outputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # Every tag, to find the commit of the release
+          fetch-depth: 0
+          # main is protected: the push needs the token of jdx, GITHUB_TOKEN cannot bypass the protection
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew-cask
+          path: ${{ runner.temp }}/cask
+      - name: Update the version and the cask
+        run: |
+          set -euxo pipefail
+          version="${TAG#v}"
+          sha="$(git rev-list -n 1 "$TAG")"
+          sed -i -E "s/^version=\"[0-9]+\.[0-9]+\.[0-9]+\"/version=\"${version}\"/" scripts/download-arbitre.bash
+          grep -qxF "version=\"${version}\"" scripts/download-arbitre.bash
+          # The lines that carry the marker x-release-version, whatever the syntax of their file
+          for f in action.yml docs/.vitepress/version.ts docs/ci.md; do
+            sed -i -E "/x-release-version/ s/[0-9]+\.[0-9]+\.[0-9]+/${version}/" "$f"
+            grep -q "${version}.*x-release-version" "$f"
+          done
+          # The delimiter of the s command is | because the pattern contains a #
+          for doc in README.md docs/index.md docs/ci.md; do
+            sed -i -E "s|(uses: jdx/arbitre@)[0-9a-f]{40}( # v)[0-9]+\.[0-9]+\.[0-9]+|\1${sha}\2${version}|" "$doc"
+            grep -q "uses: jdx/arbitre@${sha} # v${version}" "$doc"
+          done
+          git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
+            commit -am "chore(release): update the version to ${version} in the download script, action.yml and the docs"
+          cp "$RUNNER_TEMP/cask/arbitre.rb" Casks/arbitre.rb
+          git add Casks/arbitre.rb
+          git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
+            commit -m "chore(release): update the Homebrew cask to ${version}"
+          git show --stat HEAD~1 HEAD
+          git push origin HEAD:main
+
+  comment-release-fixes:
+    name: Comment on what the release fixes
+    needs: [release, publish-release]
+    if: ${{ needs.release.outputs.tag != '' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      discussions: write
+    uses: jdx/workflows/.github/workflows/comment-release-fixes.yml@4c952564543dd54d60f15ef4062af7fb60c5561d # v1.1.0
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      marker_prefix: arbitre-fixed-in
+
+  release-pr:
+    name: Release PR
+    if: ${{ github.repository_owner == 'jdx' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Opens or updates the pull request with the token of jdx, so that CI runs on it
+      - name: Run release-plz
+        id: release-plz
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      # The tagged commit carries its own version: `uses: jdx/arbitre@vX.Y.Z`, or the commit of that tag, which the
+      # docs pin, downloads the default `version` of action.yml. release-please bumped it in the release pull request
+      # of v2; release-plz bumps only the crates and their changelogs, so this step sets the lines marked
+      # x-release-version on the branch of the pull request to the version of the crate arbitre. What needs the
+      # published release (the download script, the cask, the commit hash in the docs) waits for bump-version. The
+      # commit is the bot's, so that release-plz keeps updating the pull request instead of recreating it. A
+      # pre-release leaves the defaults at the last release.
+      - name: Find the branch of the release pull request
+        id: pr
+        if: ${{ steps.release-plz.outputs.prs_created == 'true' }}
+        env:
+          PR: ${{ steps.release-plz.outputs.pr }}
+        run: echo "branch=$(jq -r '.head_branch // ""' <<<"$PR")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.pr.outputs.branch != '' }}
+        with:
+          ref: ${{ steps.pr.outputs.branch }}
+          # The push to the branch of the pull request, with the token of jdx so that CI runs on the commit
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+      - name: Set the version of action.yml and the docs in the release pull request
+        if: ${{ steps.pr.outputs.branch != '' }}
+        env:
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/arbitre/Cargo.toml | head -n 1)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "arbitre $version is a pre-release: the defaults stay at the last release"
+            exit 0
+          fi
+          for f in action.yml docs/.vitepress/version.ts docs/ci.md; do
+            sed -i -E "/x-release-version/ s/[0-9]+\.[0-9]+\.[0-9]+/${version}/" "$f"
+            grep -q "${version}.*x-release-version" "$f"
+          done
+          if git diff --quiet; then
+            echo "action.yml and the docs already name ${version}"
+            exit 0
+          fi
+          git -c user.email='41898282+github-actions[bot]@users.noreply.github.com' -c user.name='github-actions[bot]' \
+            commit -am "chore(release): set the version of action.yml and the docs to ${version}"
+          git push origin "HEAD:${BRANCH}"

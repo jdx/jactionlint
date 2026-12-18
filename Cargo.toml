@@ -1,0 +1,62 @@
+# The Rust port of arbitre, which becomes v3 (docs/rust-port.md). The crates are split by the dependency order of
+# the port, so that a change to a rule does not rebuild the parsers and the parsers build in parallel.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+# `version` is absent on purpose: the binary and the libraries do not share one number (see release-plz.toml).
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+repository = "https://github.com/jdx/arbitre"
+readme = "README.md"
+
+# Internal crates are listed here with both `path` and `version`, so that `cargo publish` can replace the path. The
+# version is the one of the internal version group in release-plz.toml. A stub crate is added here when something
+# depends on it.
+[workspace.dependencies]
+arbitre-config = { path = "crates/arbitre-config", version = "0.0.1" }
+arbitre-core = { path = "crates/arbitre-core", version = "0.0.1" }
+arbitre-data = { path = "crates/arbitre-data", version = "0.0.1" }
+arbitre-dependabot = { path = "crates/arbitre-dependabot", version = "0.0.1" }
+arbitre-expr = { path = "crates/arbitre-expr", version = "0.0.1" }
+arbitre-fix = { path = "crates/arbitre-fix", version = "0.0.1" }
+arbitre-github = { path = "crates/arbitre-github", version = "0.0.1", default-features = false }
+arbitre-rules = { path = "crates/arbitre-rules", version = "0.0.1" }
+arbitre-runner = { path = "crates/arbitre-runner", version = "0.0.1" }
+arbitre-shell = { path = "crates/arbitre-shell", version = "0.0.1" }
+arbitre-workflow = { path = "crates/arbitre-workflow", version = "0.0.1" }
+arbitre-yaml = { path = "crates/arbitre-yaml", version = "0.0.1" }
+
+base64 = "0.23"
+# The tar.gz of octokit/webhooks, read by `cargo xtask event-payloads` (crates/xtask)
+flate2 = "1"
+getrandom = "0.4"
+indexmap = "2"
+libc = "0.2"
+# zlib for the playground links of docs/checks.md (`cargo xtask check-checks`)
+miniz_oxide = "0.9"
+# The contexts reference of github/docs, read by `cargo xtask availability` (crates/xtask)
+pulldown-cmark = { version = "0.13", default-features = false }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }
+# The page of the events that trigger workflows, read by `cargo xtask webhook-events` (crates/xtask)
+scraper = { version = "0.29", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tera = { version = "2", features = ["preserve_order"] }
+tiny_http = "0.12"
+unicode-general-category = "1"
+unicode-segmentation = "1"
+# The command line: its parser, help, completion scripts and the spec arbitre.usage.kdl (https://usage.jdx.dev)
+usage-rs = { version = "7.6.0", features = ["diagnostics", "completions"] }
+# The WebAssembly playground (crates/arbitre-wasm). wasm-bindgen is pinned: the wasm-bindgen command that writes
+# the JavaScript glue (the docs:wasm task of mise.toml) must have the same version.
+wasm-bindgen = "=0.2.130"
+web-time = "1"
+
+[profile.dev]
+debug = 1

@@ -1,0 +1,48 @@
+[package]
+name = "arbitre-runner"
+version = "0.0.1"
+description = "Internal crate of arbitre: the run command, which runs workflow jobs locally. No stability promise"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["github-actions", "linter"]
+categories = ["development-tools"]
+
+[dependencies]
+getrandom.workspace = true
+indexmap.workspace = true
+arbitre-config.workspace = true
+arbitre-core.workspace = true
+arbitre-expr.workspace = true
+arbitre-workflow.workspace = true
+arbitre-yaml.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tiny_http.workspace = true
+usage-rs.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# The escape suite of the sandbox runs the test binary itself as the helper of the sandbox, so its main must call
+# sandbox::maybe_helper before anything else: it cannot use libtest.
+[[test]]
+name = "sandbox_escape"
+harness = false
+
+# The container tests run jobs whose steps go through the sandbox, and set environment variables for the fake
+# engine: they have their own harness too.
+[[test]]
+name = "containers"
+harness = false
+
+# The test of remote actions points the downloads at a fake GitHub with fetch::set_bases, which only reaches its own
+# process, so it runs the workflow there and its steps through the sandbox: it has its own harness too.
+[[test]]
+name = "remote_actions"
+harness = false

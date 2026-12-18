@@ -1,0 +1,163 @@
+min_version = "2026.9.7"
+
+[tools]
+# arbitre builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup locally and from the runner
+# in CI, as in the other Rust projects of the maintainer.
+mr-boxington = { version = "latest", minimum_release_age = "0s" }
+hk = "latest"
+pkl = "latest"
+shellcheck = "0.11.0"
+zizmor = "1.33.1"
+uv = "latest"
+"pipx:pyflakes" = "4.0.3"
+
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
+
+[tasks.build]
+description = "Build the arbitre executable (target/release/arbitre)"
+run = "cargo build --release --locked -p arbitre"
+
+[tasks.generate]
+description = "Regenerate the data tables of crates/arbitre-data and crates/arbitre-expr (fetches data from GitHub) and docs/rules.md"
+run = ["cargo xtask generate", "cargo xtask rules-doc"]
+
+[tasks."schema-pin"]
+description = "Pin the latest actions/runner schemas that the schema_conformance test compares the parser with. Usage: mise run schema-pin [commit]"
+run = "scripts/update-schema-pin.bash {{arg(name=\"commit\", default=\"\")}}"
+
+[tasks.rules-doc]
+description = "Regenerate docs/rules.md from the rule registry (run after adding or changing a rule)"
+run = "cargo xtask rules-doc"
+
+[tasks."rules-doc:check"]
+description = "Fail when docs/rules.md is outdated"
+run = "cargo xtask rules-doc --check"
+
+[tasks.cli-doc]
+description = "Regenerate the usage spec arbitre.usage.kdl and docs/cli-reference.md from the declaration of the command line (run after changing an option)"
+run = "cargo xtask cli-doc"
+
+[tasks."cli-doc:check"]
+description = "Fail when arbitre.usage.kdl or docs/cli-reference.md is outdated"
+run = "cargo xtask cli-doc --check"
+
+[tasks.schema]
+description = "Regenerate schema/*.json from the rule registry (run after adding or changing a rule, an option, a config key or a field of the output or the facts)"
+run = "cargo xtask schema"
+
+[tasks."schema:check"]
+description = "Fail when the JSON Schemas in schema/ are outdated"
+run = "cargo xtask schema --check"
+
+[tasks."checks-doc"]
+description = "Rewrite the outputs and the playground links of the examples of docs/checks.md"
+run = "cargo xtask check-checks -fix -quiet ./docs/checks.md"
+
+[tasks."rule-ids"]
+description = "Record newly registered rule IDs in testdata/rule_ids.d/<name>.txt. Usage: mise run rule-ids <name>"
+env = { ARBITRE_UPDATE_RULE_IDS = "{{arg(name=\"name\")}}" }
+run = "cargo test -p arbitre --test repo_guards rule_ids_are_stable"
+
+[tasks.profiles]
+description = "Record the group, level and profile of every rule in testdata/profiles.txt (run after changing them)"
+env = { ARBITRE_UPDATE_PROFILES = "1" }
+run = "cargo test -p arbitre --test repo_guards rule_profiles_snapshot"
+
+[tasks.test]
+description = "Run all tests"
+run = "cargo test --workspace"
+
+[tasks."upstream:setup"]
+description = "On demand, materialize all four pinned sparse upstream references for review and updates"
+run = "bash ./scripts/upstream/run-node.sh node ./scripts/upstream/main.mjs setup"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/upstream/main.mjs setup"
+
+[tasks."upstream:check"]
+description = "Check accepted pins without fetching unmaterialized upstream references"
+run = "bash ./scripts/upstream/run-node.sh node ./scripts/upstream/main.mjs check"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/upstream/main.mjs check"
+
+[tasks."upstream:update"]
+description = "Check latest releases and advance candidates with no source review required"
+run = "bash ./scripts/upstream/run-node.sh node ./scripts/upstream/main.mjs update --apply-latest"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/upstream/main.mjs update --apply-latest"
+
+[tasks."upstream:test"]
+description = "Test upstream management (98% line, 70% branch, 98% function coverage)"
+run = "bash ./scripts/upstream/run-node.sh node --experimental-test-coverage --test-coverage-include=scripts/upstream/main.mjs --test-coverage-include=scripts/upstream/feature-review.mjs --test-coverage-lines=98 --test-coverage-branches=70 --test-coverage-functions=98 --test ./scripts/upstream/main.test.mjs"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node --experimental-test-coverage --test-coverage-include=scripts/upstream/main.mjs --test-coverage-include=scripts/upstream/feature-review.mjs --test-coverage-lines=98 --test-coverage-branches=70 --test-coverage-functions=98 --test ./scripts/upstream/main.test.mjs"
+
+[tasks.lint]
+description = "Run all checks (what CI runs): rustfmt, clippy, shellcheck, the workflows of this repository and the generated docs and schemas"
+run = "hk check --all"
+
+[tasks.lint-fix]
+description = "Run all checks and fix what can be fixed"
+run = "hk fix --all"
+
+[tasks.man]
+description = "Generate the man page man/arbitre.1 with ronn"
+tools = { ruby = "3.3" }
+run = "bash ./scripts/build-man.bash"
+
+[tasks.matcher]
+description = "Generate .github/arbitre-matcher.json"
+run = "bash ./scripts/upstream/run-node.sh node ./scripts/generate-arbitre-matcher/main.mjs .github/arbitre-matcher.json"
+run_windows = "pwsh -NoProfile -File ./scripts/upstream/run-node.ps1 node ./scripts/generate-arbitre-matcher/main.mjs .github/arbitre-matcher.json"
+
+[tasks."matcher:fixtures"]
+description = "Update the test data of generate-arbitre-matcher after the default error format changes"
+depends = ["build"]
+run = [
+  "./target/release/arbitre --color ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/escape.txt || true",
+  "./target/release/arbitre --no-color ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/no_escape.txt || true",
+  "./target/release/arbitre --format json ./testdata/err/one_error.yaml > ./scripts/generate-arbitre-matcher/test/want.json || true",
+]
+
+[tasks.clean]
+description = "Remove build outputs"
+run = [
+  "rm -f ./man/arbitre.1 ./man/arbitre.1.html",
+  "rm -rf ./target ./docs/public/playground ./docs/.vitepress/dist ./docs/.vitepress/cache",
+]
+
+[tasks."docs:wasm"]
+description = "Build the playground WebAssembly from crates/arbitre-wasm (docs/public/playground/arbitre_wasm_bg.wasm and its wasm-bindgen glue)"
+# The command must have the version of the wasm-bindgen crate in Cargo.lock
+tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.130" }
+run = "bash ./scripts/build-wasm.bash"
+
+[tasks."docs:dev"]
+description = "Run the documentation site (VitePress) with live reload"
+depends = ["docs:wasm"]
+dir = "docs"
+run = ["bash ../scripts/upstream/run-node.sh npm install", "bash ../scripts/upstream/run-node.sh npm run docs:dev"]
+run_windows = ["pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm install", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm run docs:dev"]
+
+[tasks."docs:build"]
+description = "Build the documentation site (VitePress) into docs/.vitepress/dist; fails on dead links, lost anchors and dead #fragments"
+depends = ["docs:wasm"]
+dir = "docs"
+run = ["bash ../scripts/upstream/run-node.sh npm ci", "bash ../scripts/upstream/run-node.sh npm run docs:build", "bash ../scripts/upstream/run-node.sh npm run verify"]
+run_windows = ["pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm ci", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm run docs:build", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm run verify"]
+
+[tasks."docs:og"]
+description = "Render the social card (og.png, made by the docs build) into docs/.vitepress/cache/og.png to look at it"
+dir = "docs"
+run = ["bash ../scripts/upstream/run-node.sh npm ci", "bash ../scripts/upstream/run-node.sh node --experimental-strip-types .vitepress/og/og.ts .vitepress/cache/og.png"]
+run_windows = ["pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm ci", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 node --experimental-strip-types .vitepress/og/og.ts .vitepress/cache/og.png"]
+
+[tasks."docs:preview"]
+description = "Serve the built documentation site"
+dir = "docs"
+run = "bash ../scripts/upstream/run-node.sh npm run docs:preview"
+run_windows = "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm run docs:preview"
+
+[tasks."docs:test"]
+description = "Test the playground: permalink codec and the real wasm against the links in docs/checks.md"
+depends = ["docs:wasm"]
+dir = "docs"
+run = ["bash ../scripts/upstream/run-node.sh npm ci", "bash ../scripts/upstream/run-node.sh npm test"]
+run_windows = ["pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm ci", "pwsh -NoProfile -File ../scripts/upstream/run-node.ps1 npm test"]

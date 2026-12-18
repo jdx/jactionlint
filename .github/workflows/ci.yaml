@@ -1,0 +1,146 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit-tests:
+    name: Unit tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # All the tools of mise.toml: shellcheck and pyflakes, whose tests are skipped without them, node for the
+      # upstream manager, and mbx, the `cargo` wrapper. Installing mbx from mise.lock puts it on PATH for the
+      # mr-boxington action, so the action and the wrapper use one mbx. Rust comes from the runner.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      # crates/arbitre/tests/golden.rs and the other harnesses compare the findings with the golden files of testdata
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+      - parallel:
+          - name: Check upstream pins
+            run: mise run upstream:check
+          - name: Test upstream manager
+            run: mise run upstream:test
+      - name: Dog fooding 🐶
+        shell: bash
+        run: |
+          echo "::add-matcher::.github/arbitre-matcher.json"
+          cargo run --quiet --locked --package arbitre -- --color
+  wasm:
+    name: Wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      # Builds the playground from crates/arbitre-wasm, then runs the playground tests against it (the permalinks
+      # in docs/checks.md etc.)
+      - name: Test playground
+        run: mise run docs:test
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # This job only builds Rust, so it installs only mbx, the `cargo` wrapper in mise.toml. Rust comes from the
+      # runner.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          install_args: mr-boxington
+          cache: false
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - run: rustup component add clippy rustfmt
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      - uses: jdx/mr-boxington-action@3f106fb3da31d787c9c05b5b3fdb3f9b4ffca0b6 # v1.10.0
+      - run: rustup component add clippy rustfmt
+      # rustfmt, clippy, shellcheck, the workflows of this repository, and docs/rules.md, schema/*.json, the
+      # examples of docs/checks.md, arbitre.usage.kdl and docs/cli-reference.md, which cargo xtask writes (hk.pkl)
+      - run: hk check --all
+  docker:
+    name: Dockerfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The image built from the crates of this commit (BINARY=source, the default of the Dockerfile)
+      - name: Build image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          push: false
+      - name: Test Docker image
+        run: docker container run
+          --mount type=bind,source="$(pwd)",target=/mnt/app
+          --workdir /mnt/app
+          -- ${{ steps.image.outputs.digest }} --color --verbose
+      - name: Lint Dockerfile with hadolint
+        run: docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --ignore DL3018 --ignore DL3066 --strict-labels - < Dockerfile
+
+  # Aggregator that required-status-checks can target. If any upstream job
+  # failed or was skipped, this job exits non-zero so the PR is blocked. Lets
+  # the branch-protection rule depend on one name instead of the whole matrix.
+  final:
+    name: final
+    needs: [unit-tests, wasm, rust, lint, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    # Run on success or upstream failure but skip when the workflow is
+    # cancelled; `always()` would override cancel-in-progress.
+    if: ${{ !cancelled() }}
+    steps:
+      - name: Gate on upstream job results
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = False
+          for name, data in sorted(needs.items()):
+              result = data.get("result", "unknown")
+              print(f"{name}: {result}")
+              if result != "success":
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY

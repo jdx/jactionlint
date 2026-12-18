@@ -1,0 +1,111 @@
+# release-plz releases arbitre (crates/). See CONTRIBUTING.md ("Cut a release") and docs/rust-port.md.
+#
+# On every push to main it opens or updates a release pull request that bumps the versions and writes the changelogs.
+# Merging it publishes to crates.io with trusted publishing, tags `vX.Y.Z`, and drafts the GitHub release of
+# `arbitre`, which .github/workflows/release-plz.yaml fills with the binaries (release-v3.yaml), rewrites with
+# communique and publishes.
+[workspace]
+pr_labels = ["release"]
+# Releases happen by merging a release PR, not by any push that happens to carry a version bump
+release_always = false
+# Only a change that users see (feat, fix, perf, security, revert) opens a release pull request, as with release-please
+# for v2: not the commit that bumps the version in the docs after a release, nor a change of the docs, the tests or CI
+# alone
+release_commits = "^(feat|fix|perf|security|revert)(\\(.*\\))?!?:"
+# The library targets have no stability promise (every crate says so), so their public API is not a semver contract
+semver_check = false
+# A library: crates.io is its distribution. Only the command has a GitHub release (see below).
+git_release_enable = false
+
+# Two version tiers, as in mr-boxington:
+#
+# `arbitre` is the command. Its promise is the command line, the configuration and the output, and its version
+# continues the one of the Go releases of v2: 3.0.0 is the first release from Rust.
+#
+# The other crates are internals with no promise. They share one 0.x version, so that a release moves them together
+# and semver itself says that any release may break them.
+[[package]]
+name = "arbitre"
+publish = true
+git_release_enable = true
+# Drafted so that communique rewrites the notes before anyone sees them; release-plz.yaml publishes it afterwards
+git_release_draft = true
+# A SemVer pre-release (3.1.0-rc.1) is a GitHub pre-release
+git_release_type = "auto"
+# The release of the command is the release of the project, as the Go releases of v2 were
+git_release_latest = true
+# The tags of the Go releases (v2.7.2), so that the action, the download script and the docs, which name `vX.Y.Z`,
+# keep working. The other crates keep the default of a workspace (`arbitre-core-v0.0.2`).
+git_tag_name = "v{{ version }}"
+# The changelog of v1 and v2, which release-please wrote, goes on with v3
+changelog_path = "./CHANGELOG.md"
+
+[[package]]
+name = "arbitre-config"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-core"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-data"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-dependabot"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-expr"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-fix"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-github"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-rules"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-runner"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-shell"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-workflow"
+version_group = "arbitre-internals"
+publish = true
+
+[[package]]
+name = "arbitre-yaml"
+version_group = "arbitre-internals"
+publish = true
+
+# The playground in WebAssembly is built for the docs site, never published (publish = false in its Cargo.toml)
+[[package]]
+name = "arbitre-wasm"
+release = false
+
+# The tools of the repository (`cargo xtask`), never published (publish = false in its Cargo.toml)
+[[package]]
+name = "xtask"
+release = false
