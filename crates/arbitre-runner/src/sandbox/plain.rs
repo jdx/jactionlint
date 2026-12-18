@@ -581,7 +581,7 @@ mod tests {
     }
 
     fn sh(script: &str) -> Policy {
-        Policy { argv: vec!["/bin/sh".into(), "-c".into(), script.into()], ..Policy::default() }
+        Policy { argv: vec![bin("sh"), "-c".into(), script.into()], ..Policy::default() }
     }
 
     /// The `env` of this machine: it is not in `/usr/bin` everywhere (NixOS).
@@ -599,7 +599,8 @@ mod tests {
             // an empty entry of PATH is the current directory
             .map(|d| if d.as_os_str().is_empty() { std::path::PathBuf::from(".") } else { d })
             .chain(["/usr/bin", "/bin"].map(std::path::PathBuf::from))
-            .filter_map(|d| d.join(name).to_str().map(str::to_string))
+            // absolute, so that a path of PATH which starts with `-` is no option of `exec`
+            .filter_map(|d| std::path::absolute(d.join(name)).ok()?.to_str().map(str::to_string))
             .find_map(|p| find_executable(&p))
             .unwrap_or_else(|| panic!("the test needs {name}"))
     }
