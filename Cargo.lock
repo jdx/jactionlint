@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-config"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
  "arbitre-expr",
@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "unicode-general-category",
  "web-time",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-data"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
  "serde",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-dependabot"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-expr"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
  "arbitre-data",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-fix"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-github"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-rules"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-runner"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-config",
  "arbitre-core",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-shell"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
  "regex",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-workflow"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
  "arbitre-yaml",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "arbitre-yaml"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "arbitre-core",
 ]
