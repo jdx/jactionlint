@@ -81,10 +81,10 @@ fn tool_dirs() -> Vec<String> {
         add(Path::new(d));
     }
     for tool in ["sh", "env", "ls", "cat", "sleep", "mkdir", "cp", "ln"] {
-        if let Some(real) = which(tool).and_then(|p| std::fs::canonicalize(p).ok()) {
-            if let Some(dir) = real.parent() {
-                add(dir);
-            }
+        if let Some(real) = which(tool).and_then(|p| std::fs::canonicalize(p).ok())
+            && let Some(dir) = real.parent()
+        {
+            add(dir);
         }
     }
     v
@@ -227,11 +227,13 @@ fn escape_allowed() {
     let e = Env::new();
     // a directory of the grants that can be listed (a directory of a PATH may be execute-only)
     let listable = tool_dirs().into_iter().find(|d| std::fs::read_dir(d).is_ok()).expect("a readable tool directory");
+    // single quotes keep the shell from expanding a `$` in the path
+    let listable = format!("'{}'", listable.replace('\'', "'\\''"));
     let out = e.must_run(
         Net::Open,
         &format!(
             r#"
-LISTABLE={listable:?}
+LISTABLE={listable}
 set -e
 echo hello > "$PWD/file.txt"
 mkdir -p "$PWD/sub/dir" && cp "$PWD/file.txt" "$PWD/sub/dir/copy.txt"
