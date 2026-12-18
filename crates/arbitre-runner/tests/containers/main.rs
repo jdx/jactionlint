@@ -163,6 +163,7 @@ fn must_run(dir: &Path, want: i32, args: &[&str]) -> String {
 /// `fakeDocker`.
 const FAKE_DOCKER: &str = r#"#!/bin/sh
 log="$FAKE_DOCKER_LOG"
+host_path=$PATH
 echo "$*" >> "$log"
 # what the dynamic loader of this machine would load into the client
 if [ -n "${LD_PRELOAD+x}" ]; then printf 'CLIENT LD_PRELOAD=%s\n' "$LD_PRELOAD" >> "$log"; fi
@@ -216,6 +217,8 @@ case "$cmd" in
       esac
     done
     shift
+    # the tools of this machine come after the ones of the image, which is where a system without /usr/bin has them
+    PATH="$PATH:$host_path"; export PATH
     if [ -d "$log.bin" ]; then PATH="$log.bin:$PATH"; export PATH; fi
     exec "$@" ;;
 esac
