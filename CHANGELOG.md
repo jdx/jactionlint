@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.1.0](https://github.com/jdx/arbitre/compare/v3.0.0...v3.1.0) - 2026-12-18
+
+### Added
+
+- *(config)* add a strict-exit key ([#450](https://github.com/jdx/arbitre/pull/450))
+- *(skipped-required-check)* report required checks skipped by a job condition ([#436](https://github.com/jdx/arbitre/pull/436))
+
+### Fixed
+
+- *(concurrency-limits)* skip callers of reusable workflows that declare concurrency ([#444](https://github.com/jdx/arbitre/pull/444))
+
+### Other
+
+- do not depend on host state ([#442](https://github.com/jdx/arbitre/pull/442))
+- use mimalloc on musl to stop the allocator lock slowing parallel linting ([#443](https://github.com/jdx/arbitre/pull/443))
+- *(release)* update the version to 3.0.0 in the download script, action.yml and the docs
+
 ## [3.0.0](https://github.com/jdx/arbitre/compare/v2.7.2...v3.0.0) - 2026-12-17
 
 jactionlint is now **arbitre**, rewritten in Rust. See the [v3 migration guide](https://arbitre.jdx.dev/v3-migration) for what changed.

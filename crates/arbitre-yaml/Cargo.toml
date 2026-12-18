@@ -1,6 +1,6 @@
 [package]
 name = "arbitre-yaml"
-version = "0.0.1"
+version = "0.0.2"
 description = "Internal crate of arbitre: a YAML node tree with the positions and tags of yaml.v4. No stability promise"
 edition.workspace = true
 rust-version.workspace = true

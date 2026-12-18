@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/jdx/arbitre/compare/arbitre-runner-v0.0.1...arbitre-runner-v0.0.2) - 2026-12-18
+
+### Fixed
+
+- *(sandbox)* detect a nested macOS sandbox in available() ([#449](https://github.com/jdx/arbitre/pull/449))
+
+### Other
+
+- do not depend on host state ([#442](https://github.com/jdx/arbitre/pull/442))
+- *(release)* update the version to 3.0.0 in the download script, action.yml and the docs
+
 ## [0.0.1](https://github.com/jdx/arbitre/compare/arbitre-runner-v0.0.0...arbitre-runner-v0.0.1) - 2026-12-17
 
 ### Added

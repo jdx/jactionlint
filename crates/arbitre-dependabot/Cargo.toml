@@ -1,6 +1,6 @@
 [package]
 name = "arbitre-dependabot"
-version = "0.0.1"
+version = "0.0.2"
 description = "Internal crate of arbitre: Dependabot configuration, action metadata and actions.lock. No stability promise"
 edition.workspace = true
 rust-version.workspace = true
