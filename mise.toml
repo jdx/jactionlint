@@ -4,7 +4,7 @@ min_version = "2026.9.7"
 # arbitre builds through mbx, the `cargo` wrapper below. Rust itself comes from rustup locally and from the runner
 # in CI, as in the other Rust projects of the maintainer.
 mr-boxington = { version = "latest", minimum_release_age = "0s" }
-hk = "latest"
+hk = { version = "latest", minimum_release_age = "0s" }
 pkl = "latest"
 shellcheck = "0.11.0"
 zizmor = "1.33.1"
