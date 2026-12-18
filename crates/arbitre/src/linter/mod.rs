@@ -573,14 +573,15 @@ impl Linter {
     /// repository, else the user-global one, with --profile and --select applied.
     pub(crate) fn config_for(&self, project: Option<&Arc<Project>>) -> Cfg {
         let cfg = self.profiled_config_for(project);
-        if cfg.as_deref().is_some_and(|c| c.strict_exit) {
-            self.strict_exit_by_config.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         let Some(ids) = &self.select_ids else { return cfg };
         let key = cfg_key(&cfg);
         let mut m = self.selected.lock().unwrap();
         let c = m.entry(key).or_insert_with(|| Arc::new(select_rules(cfg.as_deref(), ids)));
         Some(c.clone())
+    }
+
+    pub(crate) fn reset_strict_exit_by_config(&self) {
+        self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Whether a configuration used by a linted file asked for `strict-exit`.
@@ -902,7 +903,10 @@ impl Linter {
     /// `LintFiles`: checks the files and prints the findings. Without a project, each file's is found from its path.
     pub fn lint_files(&self, paths: &[String], project: Option<Arc<Project>>) -> Result<Vec<Error>, LintError> {
         match paths.len() {
-            0 => return Ok(Vec::new()),
+            0 => {
+                self.strict_exit_by_config.store(false, std::sync::atomic::Ordering::Relaxed);
+                return Ok(Vec::new());
+            }
             1 => return self.lint_file(&paths[0], project),
             _ => {}
         }
@@ -1152,6 +1156,9 @@ impl Linter {
 
         // Config priority: --config-file, then the configuration of the repository, then the user-global one
         let cfg = self.config_for(project);
+        if cfg.as_deref().is_some_and(|c| c.strict_exit) {
+            self.strict_exit_by_config.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         match &cfg {
             Some(c) => self.warn_deprecations(c, cfg_key(&cfg)),
             None => self.debug("No config was found"),

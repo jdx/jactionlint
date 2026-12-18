@@ -109,6 +109,7 @@ impl Linter {
     ) -> Result<FixResult, LintError> {
         let mut res = FixResult::default();
         if paths.is_empty() {
+            self.reset_strict_exit_by_config();
             return Ok(res);
         }
         let max_passes = if opts.max_passes == 0 { MAX_FIX_PASSES } else { opts.max_passes };
