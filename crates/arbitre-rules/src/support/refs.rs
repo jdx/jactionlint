@@ -219,13 +219,25 @@ pub fn group_value_refs(g: &Str) -> Vec<Vec<String>> {
                     collect(right, out);
                 }
             },
-            // `case(c1, v1, c2, v2, default)` is one of the values v1, v2 and the default; the conditions are only tests.
+            // `case(c1, v1, c2, v2, default)` is the value of the first true condition, else the default. The
+            // conditions are only tests. A falsy literal condition never selects its value, and a truthy literal one
+            // selects it for every run, so that nothing after it is reachable.
             ExprNode::FuncCall { callee, args, .. } if go_equal_fold(callee, "case") => {
-                let last = args.len().wrapping_sub(1);
-                for (i, a) in args.iter().enumerate() {
-                    if i % 2 == 1 || i == last {
-                        collect(a, out);
+                let mut pairs = args.chunks_exact(2);
+                let mut reachable = true;
+                for pair in &mut pairs {
+                    match literal_truth(&pair[0]) {
+                        Some(false) => {}
+                        Some(true) => {
+                            collect(&pair[1], out);
+                            reachable = false;
+                            break;
+                        }
+                        None => collect(&pair[1], out),
                     }
+                }
+                if reachable && let Some(default) = pairs.remainder().first() {
+                    collect(default, out);
                 }
             }
             ExprNode::FuncCall { callee, args, .. }
