@@ -1,3 +1,0 @@
-obfuscation
-bot-conditions
-misfeature

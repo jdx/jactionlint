@@ -1,8 +1,0 @@
-on: push
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo '${{ secrets.GITHUB_TOKEN }}'
-      - run: echo '${{ secrets.FOO }}'

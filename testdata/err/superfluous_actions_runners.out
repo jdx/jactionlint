@@ -1,3 +1,0 @@
-test.yaml:7:15: action "softprops/action-gh-release@v2" is superfluous: the runner already has the tools to do this. use `gh release create` in a script step [superfluous-actions]
-test.yaml:11:15: action "softprops/action-gh-release@v2" is superfluous: the runner already has the tools to do this. use `gh release create` in a script step [superfluous-actions]
-test.yaml:18:15: action "softprops/action-gh-release@v2" is superfluous: the runner already has the tools to do this. use `gh release create` in a script step [superfluous-actions]

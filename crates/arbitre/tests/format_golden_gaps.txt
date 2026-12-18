@@ -1,1 +1,0 @@
-# The goldens of testdata/format which the port cannot print yet from its own linting (see tests/format_golden.rs).
