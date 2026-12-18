@@ -14,7 +14,41 @@ pub(super) fn available(_net: Net) -> Result<(), String> {
     if std::fs::metadata(SANDBOX_EXEC).is_err() {
         return Err(format!("{SANDBOX_EXEC} is missing; the macOS sandbox needs it"));
     }
-    Ok(())
+    probe()
+}
+
+/// Whether `sandbox-exec` can apply a profile here. A process that is already sandboxed (a Nix build on macOS, say)
+/// cannot nest another one: `sandbox_apply` fails with "Operation not permitted". The probe applies the same profile
+/// `prepare` does, since a trivial `(allow default)` one is accepted where the real one is not. Cached.
+fn probe() -> Result<(), String> {
+    static PROBE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    PROBE
+        .get_or_init(|| {
+            let dir = private_temp_dir("arbitre-seatbelt-probe-")?;
+            let result = (|| {
+                let profile = dir.join("profile.sb");
+                std::fs::write(&profile, seatbelt_profile(&Policy::default())).map_err(|e| e.to_string())?;
+                let out = Command::new(SANDBOX_EXEC)
+                    .arg("-f")
+                    .arg(&profile)
+                    .arg("/usr/bin/true")
+                    .output()
+                    .map_err(|e| format!("cannot run {SANDBOX_EXEC}: {e}"))?;
+                if out.status.success() {
+                    Ok(())
+                } else {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    Err(format!(
+                        "{SANDBOX_EXEC} cannot apply a profile here ({}): {}; is this process already sandboxed?",
+                        out.status,
+                        err.trim()
+                    ))
+                }
+            })();
+            let _ = std::fs::remove_dir_all(&dir);
+            result
+        })
+        .clone()
 }
 
 /// `Describe`: which restrictions are in force on this machine, for diagnostics.
