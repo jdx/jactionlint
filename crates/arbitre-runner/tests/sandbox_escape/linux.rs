@@ -64,10 +64,14 @@ impl Drop for Env {
 
 /// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`).
 fn tool_dirs() -> Vec<String> {
-    let mut v: Vec<String> =
-        std::env::var("PATH").unwrap_or_default().split(':').filter(|d| d.starts_with('/')).map(String::from).collect();
+    let mut v: Vec<String> = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| d.starts_with('/') && Path::new(d).is_dir())
+        .map(String::from)
+        .collect();
     for d in ["/usr/bin", "/bin"] {
-        if !v.iter().any(|x| x == d) {
+        if Path::new(d).is_dir() && !v.iter().any(|x| x == d) {
             v.push(d.into());
         }
     }
@@ -517,7 +521,7 @@ fn run_exit_status_and_fail_closed() {
         net: Net::Open,
         ..Options::default()
     });
-    pol.env = vec!["PATH=/usr/bin:/bin".into()];
+    pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
     pol.argv = vec!["definitely-not-installed".into()];
     let r = sandbox::run(&Context::background(), &pol, Io::default());
     assert!(matches!(&r, Err(RunError::Setup(m)) if m.contains("not found")), "not found: {r:?}");
@@ -550,11 +554,11 @@ fn cancel_kills_tree(run: fn(&Context, &Policy, Io) -> Result<i32, RunError>, e:
         workspace: s(&e.workspace),
         home: s(&e.home),
         temp: s(&e.tmp),
-        path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+        path_dirs: tool_dirs(),
         net: Net::Open,
         ..Options::default()
     });
-    pol.env = vec!["PATH=/usr/bin:/bin".into()];
+    pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
     pol.dir = s(&e.workspace);
     pol.argv = vec![
         "sh".into(),
@@ -589,7 +593,7 @@ fn run_unrestricted() {
     let e = Env::new();
     let mut pol = Policy {
         argv: vec!["sh".into(), "-c".into(), "echo out; echo err >&2; echo \"$X\"; pwd; exit 3".into()],
-        env: vec!["PATH=/usr/bin:/bin".into(), "X=from-env".into()],
+        env: vec![format!("PATH={}", tool_dirs().join(":")), "X=from-env".into()],
         dir: s(&e.workspace),
         ..Policy::default()
     };
@@ -639,11 +643,11 @@ fn background_keeps_output_open() {
             workspace: s(&e.workspace),
             home: s(&e.home),
             temp: s(&e.tmp),
-            path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+            path_dirs: tool_dirs(),
             net: Net::Open,
             ..Options::default()
         });
-        pol.env = vec!["PATH=/usr/bin:/bin".into()];
+        pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
         pol.dir = s(&e.workspace);
         pol.argv = vec!["sh".into(), "-c".into(), format!("sleep 60 & echo $! > {}; echo done", pidfile.display())];
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
