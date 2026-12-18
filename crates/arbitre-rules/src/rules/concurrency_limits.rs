@@ -2,13 +2,15 @@
 //! instance of a workflow at once even when a newer run supersedes the older ones, which wastes runner minutes and
 //! can race on artifacts.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use arbitre_core::gofmt::go_to_lower;
 use arbitre_core::{Fix, NoFix, NoFixCode};
 use arbitre_expr::ExprNode;
 use arbitre_fix::source::SrcDoc;
-use arbitre_workflow::ast::{Event, Pos, Str, Workflow, go_space};
+use arbitre_github::OnlineSession;
+use arbitre_workflow::ast::{Event, Job, Pos, Str, Workflow, go_space};
+use arbitre_workflow::uses::UsesRef;
 use regex::bytes::Regex;
 
 use super::concurrency_cancels_release::{CALLER_EVENT, push_scenarios, release_signal};
@@ -17,7 +19,9 @@ use crate::pass::{Pass, VisitResult};
 use crate::rule::{ActionScope, Rule, RuleBase, RuleFactory};
 use crate::support::exprs::placeholders;
 use crate::support::helpers::{PULL_REQUEST_EVENTS, first_key_line, is_copilot_setup_steps, only_workflow_call};
+use crate::support::online::{remote_workflow, remote_workflow_lookup};
 use crate::support::refs::{Scenario, job_ids_in_order};
+use crate::support::reusable_workflow::LocalReusableWorkflowCache;
 
 const ID: &str = "concurrency-limits";
 
@@ -26,6 +30,10 @@ pub struct RuleConcurrencyLimits {
     base: RuleBase,
     src: Vec<u8>,
     path: String,
+    /// The local reusable workflows, read to tell whether a called workflow limits its runs itself.
+    local_workflows: Option<Arc<LocalReusableWorkflowCache>>,
+    /// The online session, with which the reusable workflows of other repositories are read.
+    online: Option<Arc<OnlineSession>>,
 }
 
 impl RuleConcurrencyLimits {
@@ -36,7 +44,28 @@ impl RuleConcurrencyLimits {
             base: RuleBase::new(ID, "Checks that workflows limit concurrent runs with \"concurrency:\""),
             src: src.to_vec(),
             path: path.to_string(),
+            local_workflows: None,
+            online: None,
         }
+    }
+
+    /// Whether the job only calls a reusable workflow that declares a top-level `concurrency:` itself, so the call
+    /// is limited already. A callee that cannot be read counts as one that does not limit its runs. Remote callees
+    /// are read only with --online.
+    fn callee_limits(&self, j: &Job) -> bool {
+        let Some(uses) = j.workflow_call.as_ref().and_then(|c| c.uses.as_ref()) else { return false };
+        if let Some(cache) = &self.local_workflows
+            && cache.local_spec_in_repository(&uses.value)
+            && let Ok(Some(m)) = cache.find_metadata(&uses.value)
+        {
+            return m.has_concurrency;
+        }
+        let Some(online) = &self.online else { return false };
+        let r = UsesRef::parse(&uses.value);
+        if !remote_workflow_lookup(&r) {
+            return false;
+        }
+        matches!(remote_workflow(online, &r.owner, &r.repo, &r.subpath, &r.reference), Ok(Some(m)) if m.has_concurrency)
     }
 }
 
@@ -434,9 +463,10 @@ impl Pass for RuleConcurrencyLimits {
         }
         // Every job needs a limit, at the workflow or on the job itself. That includes the jobs which call a reusable
         // workflow: a concurrency group in the called workflow can deadlock with the one of the caller, so the caller
-        // is where the limit belongs (zizmor#1619).
+        // is where the limit belongs (zizmor#1619). A caller that only delegates to reusable workflows which declare
+        // a top-level "concurrency:" of their own needs none: the called workflow limits its runs already.
         let jobs: Vec<_> = n.jobs.iter().flat_map(|m| m.values()).collect();
-        if jobs.is_empty() || jobs.iter().all(|j| j.concurrency.is_some()) {
+        if jobs.is_empty() || jobs.iter().all(|j| j.concurrency.is_some() || self.callee_limits(j)) {
             return Ok(());
         }
 
@@ -490,7 +520,10 @@ pub static FACTORY: RuleFactory = RuleFactory {
         if !config_rule_enabled(env.config.as_deref(), ID) {
             return Vec::new();
         }
-        vec![Box::new(RuleConcurrencyLimits::new(env.path, env.src))]
+        let mut r = RuleConcurrencyLimits::new(env.path, env.src);
+        r.local_workflows = Some(env.local_reusable_workflows.clone());
+        r.online = env.online.clone();
+        vec![Box::new(r)]
     },
 };
 

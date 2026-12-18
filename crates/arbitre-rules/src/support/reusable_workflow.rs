@@ -74,6 +74,8 @@ pub struct ReusableWorkflowMetadata {
     /// The effective permissions of each job by its ID as written: its own, or the ones of the workflow when it has
     /// none. `None` when neither declares any: the job gets what the caller grants, so there is nothing to compare.
     pub job_permissions: IndexMap<String, Option<ReusableWorkflowPermissions>>,
+    /// The workflow declares a top-level `concurrency:`, so a caller that only delegates to it is limited already.
+    pub has_concurrency: bool,
 }
 
 /// `calleeSecretUse`: the secrets which a local reusable workflow reads, by their names in lower case.
@@ -181,6 +183,25 @@ impl LocalReusableWorkflowCache {
     /// `newNullLocalReusableWorkflowCache`: a cache which never finds a workflow, for a file outside of a repository.
     pub fn null(dbg: Option<DebugLog>) -> LocalReusableWorkflowCache {
         LocalReusableWorkflowCache { dbg, ..Default::default() }
+    }
+
+    /// Whether the local spec names a workflow file inside the repository, so that it may be read.
+    pub fn local_spec_in_repository(&self, spec: &str) -> bool {
+        let Some(root) = &self.root else { return false };
+        let r = UsesRef::parse(spec);
+        if !r.is_local_workflow_call() || !self_repository_problem(spec).is_empty() {
+            return false;
+        }
+        let file = gopath::join(&[root, &r.path]);
+        if !gopath::is_path_in_dir(root, &file) {
+            return false;
+        }
+        // A link in the checkout can lead out of the repository: compare the resolved paths. A file that cannot be
+        // resolved is left to the lookup, which reports it as unreadable.
+        match (std::fs::canonicalize(root), std::fs::canonicalize(&file)) {
+            (Ok(root), Ok(file)) => file.starts_with(root),
+            _ => true,
+        }
     }
 
     /// The root directory of the repository (`proj.RootDir()`), `None` for the null cache.
@@ -299,7 +320,13 @@ impl LocalReusableWorkflowCache {
             return;
         }
 
-        let mut m = ReusableWorkflowMetadata::default();
+        let mut m = ReusableWorkflowMetadata {
+            // Read from the source by the reader of the files, so that both producers agree on YAML null and its tags
+            has_concurrency: w.is_some_and(|w| {
+                parse_reusable_workflow_metadata(w.source.as_bytes()).is_ok_and(|m| m.has_concurrency)
+            }),
+            ..Default::default()
+        };
         for i in event.inputs.iter().flatten() {
             let ty = match i.ty {
                 WorkflowCallEventInputType::Boolean => ExprType::Bool,
@@ -622,6 +649,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
     // yaml.Unmarshal into a struct of three yaml.Node fields, which keep the nodes as they are: an alias stays an
     // alias node, which has no content
     let (mut on, mut permissions, mut jobs): (Option<Node>, Option<Node>, Option<Node>) = (None, None, None);
+    let mut has_concurrency = false;
     let mut c = Ctor::for_document(&doc.root);
     if let Some(root) = doc.root.content.first() {
         let root_aliases = written_aliases(root);
@@ -638,6 +666,7 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
             // A recursive alias is followed here: the constructor knows it by its address, which a copy does not have
             "permissions" => permissions = Some(c.alias_target(v).map_or_else(|| v.clone(), |t| (*t).clone())),
             "jobs" => jobs = (!is_alias_value(k, v)).then(|| v.clone()),
+            "concurrency" => has_concurrency = !(v.kind == Kind::Scalar && v.tag == "!!null"),
             _ => {}
         });
     }
@@ -680,6 +709,8 @@ pub fn parse_reusable_workflow_metadata(src: &[u8]) -> Result<ReusableWorkflowMe
             n.line, n.column
         ));
     };
+
+    m.has_concurrency = has_concurrency;
 
     // The permissions of the workflow, and the effective ones of each job
     let wp = decode_permissions_node(&doc_ctor, permissions.as_ref());

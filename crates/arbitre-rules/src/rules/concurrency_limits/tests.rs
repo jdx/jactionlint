@@ -442,3 +442,107 @@ fn scheduled_advice() {
         e.message
     );
 }
+
+/// A caller that only delegates to local reusable workflows which declare a top-level `concurrency:` is limited
+/// already, and needs none of its own. A callee without one, or one that cannot be read, still gets the finding.
+#[test]
+fn caller_of_reusable_workflows_with_concurrency() {
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-limits-{}", std::process::id()));
+    let wf = dir.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    let limited = "on: workflow_call\nconcurrency:\n  group: gc\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    let unlimited = "on: workflow_call\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+    std::fs::write(wf.join("limited.yml"), limited).unwrap();
+    std::fs::write(wf.join("unlimited.yml"), unlimited).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let run = |src: &str| -> Vec<usize> {
+        let (Some(w), _) = arbitre_workflow::parse(src) else { panic!("invalid source") };
+        let mut r = RuleConcurrencyLimits::new("ci.yaml", src.as_bytes());
+        r.local_workflows = Some(Arc::new(LocalReusableWorkflowCache::new(&root, &root, None)));
+        r.base.set_config(Arc::new(rule_config(&[ID])));
+        let mut v = crate::pass::Visitor::new();
+        v.add_pass(&mut r);
+        v.visit(&w).unwrap();
+        r.base.take_errs().iter().map(|e| e.line).collect()
+    };
+    let call = |path: &str| format!("on: push\njobs:\n  a:\n    uses: ./.github/workflows/{path}\n");
+    assert_eq!(run(&call("limited.yml")), Vec::<usize>::new(), "callee with concurrency");
+    assert_eq!(run(&call("unlimited.yml")), vec![1], "callee without concurrency");
+    assert_eq!(run(&call("missing.yml")), vec![1], "callee that cannot be read");
+    let mixed = format!("{}  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n", call("limited.yml"));
+    assert_eq!(run(&mixed), vec![1], "a job that is not limited");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An explicit null `concurrency:` of the callee sets nothing, and a callee outside the repository is not read.
+#[test]
+fn callee_null_concurrency_and_escaping_path() {
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-null-{}", std::process::id()));
+    let wf = dir.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    let callee = |c: &str| {
+        format!("on: workflow_call\n{c}jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+    };
+    std::fs::write(wf.join("null.yml"), callee("concurrency:\n")).unwrap();
+    std::fs::write(wf.join("quoted.yml"), callee("concurrency: 'null'\n")).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
+    for (name, want) in [("null.yml", false), ("quoted.yml", true)] {
+        let m = cache.find_metadata(&format!("./.github/workflows/{name}")).unwrap().unwrap();
+        assert_eq!(m.has_concurrency, want, "{name}");
+    }
+    assert!(!cache.local_spec_in_repository("./../outside.yml"));
+    assert!(cache.local_spec_in_repository("./.github/workflows/null.yml"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The metadata of a callee that is linted in the run (from its syntax tree) is the one that is read from the file.
+#[test]
+fn callee_concurrency_agrees_between_producers() {
+    let dir = std::env::temp_dir().join(format!("arbitre-concurrency-agree-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
+    for (i, (c, want)) in [
+        ("concurrency:\n", false),
+        ("concurrency: ~\n", false),
+        ("concurrency: 'null'\n", true),
+        ("concurrency: !!str null\n", true),
+        ("concurrency: |-\n  null\n", true),
+        ("concurrency:\n  group: g\n", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src =
+            format!("on: workflow_call\n{c}jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n");
+        let from_file = crate::support::reusable_workflow::parse_reusable_workflow_metadata(src.as_bytes())
+            .unwrap()
+            .has_concurrency;
+        let (Some(w), _) = arbitre_workflow::parse(&src) else { panic!() };
+        let ev = w.find_workflow_call_event().unwrap();
+        cache.write_workflow_call_event_from_workflow(dir.join(format!("w{i}.yml")).to_str().unwrap(), ev, Some(&w));
+        let from_ast = cache.find_metadata(&format!("./w{i}.yml")).ok().flatten().map(|m| m.has_concurrency);
+        assert_eq!(from_file, want, "{c:?}");
+        assert_eq!(from_ast, Some(want), "{c:?}: ast");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A link in the repository that leads outside of it is not followed to read a callee.
+#[cfg(unix)]
+#[test]
+fn callee_symlink_out_of_repository_is_not_read() {
+    let base = std::env::temp_dir().join(format!("arbitre-concurrency-link-{}", std::process::id()));
+    let repo = base.join("repo");
+    let wf = repo.join(".github/workflows");
+    std::fs::create_dir_all(&wf).unwrap();
+    std::fs::write(base.join("outside.yml"), "on: workflow_call\nconcurrency: g\njobs: {}\n").unwrap();
+    std::fs::write(wf.join("inside.yml"), "on: workflow_call\njobs: {}\n").unwrap();
+    std::os::unix::fs::symlink(base.join("outside.yml"), wf.join("link.yml")).unwrap();
+    let root = repo.to_str().unwrap().to_string();
+    let cache = LocalReusableWorkflowCache::new(&root, &root, None);
+    assert!(cache.local_spec_in_repository("./.github/workflows/inside.yml"));
+    assert!(!cache.local_spec_in_repository("./.github/workflows/link.yml"));
+    let _ = std::fs::remove_dir_all(&base);
+}

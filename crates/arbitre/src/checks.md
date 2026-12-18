@@ -2966,6 +2966,8 @@ To choose the number from data, run `arbitre --suggest-timeouts`. It reports how
 
 The rule `concurrency-limits` (in the `default` profile) reports a workflow without a `concurrency:` setting, and a workflow whose `concurrency:` is written as a plain group name (`concurrency: my-group`), which cannot cancel anything. By default GitHub runs every instance of a workflow at the same time, even when a new run supersedes the old ones. That wastes runner minutes and can make workflows race when they look for artifacts by workflow and job names.
 
+A job that only calls a reusable workflow which declares a top-level `concurrency:` is limited already, so a workflow whose jobs all do that is not reported. The called workflow is read from the repository for a local `./` call, and from GitHub for a call to another repository with `--online`. A called workflow that cannot be read counts as one without `concurrency:`. The rule does not check that the group of the called workflow is shared by the runs: a group that is different for every run limits nothing.
+
 Example input:
 
 ```yaml
@@ -3025,7 +3027,7 @@ For such a workflow the advice is `cancel-in-progress: false`, so that a new run
 - workflows where every job sets its own `concurrency:`;
 - the workflow `.github/workflows/copilot-setup-steps.yml`: GitHub runs it when the Copilot coding agent starts, from a job with a fixed ID, and a concurrency group has no use there.
 
-A caller workflow whose jobs all call reusable workflows is reported like any other, because a `concurrency:` in the called workflow can deadlock with the one of its caller (see [concurrency deadlock](#check-concurrency-deadlock)), so the caller is where the limit belongs.
+A caller workflow with a job that has no `concurrency:` of its own and does not call a reusable workflow that declares a top-level `concurrency:` is reported like any other, because a `concurrency:` in the called workflow can deadlock with the one of its caller (see [concurrency deadlock](#check-concurrency-deadlock)), so the caller is where the limit belongs.
 
 **Schedule-only and manual-only workflows.** With the option `pedantic` (on under the `pedantic` profile, off otherwise, so the `default` profile reports what it always did) the rule also reports a workflow that only a `schedule` or a `workflow_dispatch` starts, as zizmor does. A run of such a workflow is not superseded by a commit, but it can overlap with the next scheduled run, with a manual one, or with itself when it takes longer than the interval. The advice differs from the one for pull requests on purpose:
 

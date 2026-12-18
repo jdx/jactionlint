@@ -62,6 +62,7 @@ fn meta(
         outputs: outputs.iter().map(|o| (go_to_lower(o), output(o))).collect(),
         secrets: secrets.iter().map(|s| (go_to_lower(&s.name), s.clone())).collect(),
         job_permissions: IndexMap::new(),
+        has_concurrency: false,
     }
 }
 
