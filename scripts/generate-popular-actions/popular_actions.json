@@ -319,8 +319,8 @@
     },
     {
         "slug": "google-github-actions/upload-cloud-storage",
-        "tags": ["v1", "v2", "v3"],
-        "next": "v4"
+        "tags": ["v1", "v2", "v3", "v4"],
+        "next": "v5"
     },
     {
         "slug": "goreleaser/goreleaser-action",
@@ -511,8 +511,8 @@
     },
     {
         "slug": "release-drafter/release-drafter",
-        "tags": ["v5", "v6", "v7"],
-        "next": "v8"
+        "tags": ["v5", "v6", "v7", "v8"],
+        "next": "v9"
     },
     {
       "slug": "anthropics/claude-code-action",
