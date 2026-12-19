@@ -62,6 +62,35 @@ impl Drop for Env {
     }
 }
 
+/// The directories tools are found in: the `PATH` of the host, then the FHS ones (NixOS has no `/usr/bin/ls`),
+/// plus the directories the tools really live in when they are links (Landlock checks the target of a link).
+/// The home directory and its parents are left out (a `PATH` with `$HOME` in it): the fixtures, secret included, are
+/// created under it, so they must stay out of the grants. Directories below it, like `~/.cargo/bin`, are kept.
+fn tool_dirs() -> Vec<String> {
+    let home = std::env::var_os("HOME").and_then(|h| std::fs::canonicalize(h).ok()).unwrap_or_default();
+    let mut v: Vec<String> = Vec::new();
+    let mut add = |d: &Path| {
+        let d = std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        let keep = d.is_absolute() && d.is_dir() && !home.starts_with(&d);
+        let d = d.to_string_lossy().into_owned();
+        if keep && !v.contains(&d) {
+            v.push(d);
+        }
+    };
+    let path = std::env::var("PATH").unwrap_or_default();
+    for d in path.split(':').filter(|d| !d.is_empty()).chain(["/usr/bin", "/bin"]) {
+        add(Path::new(d));
+    }
+    for tool in ["sh", "env", "ls", "cat", "sleep", "mkdir", "cp", "ln"] {
+        if let Some(real) = which(tool).and_then(|p| std::fs::canonicalize(p).ok())
+            && let Some(dir) = real.parent()
+        {
+            add(dir);
+        }
+    }
+    v
+}
+
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var("PATH").unwrap_or_default();
     path.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(name)).find(|p| {
@@ -115,7 +144,7 @@ impl Env {
             home: s(&self.home),
             temp: s(&self.tmp),
             tool_cache: s(&self.real_home.join("run/tools")),
-            path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+            path_dirs: tool_dirs(),
             net,
             connect_ports: ports.to_vec(),
             extra_read: python_roots(),
@@ -129,15 +158,11 @@ impl Env {
         // the run directory is under the stand-in home, so only the three directories above are writable
         pol.argv = vec!["sh".into(), "-c".into(), script.into()];
         let parent: Vec<String> = std::env::vars().map(|(k, v)| format!("{k}={v}")).collect();
-        let extra: BTreeMap<String, String> = [
-            ("HOME", s(&self.home)),
-            ("TMPDIR", s(&self.tmp)),
-            ("PATH", "/usr/bin:/bin".into()),
-            ("CI", "true".into()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect();
+        let extra: BTreeMap<String, String> =
+            [("HOME", s(&self.home)), ("TMPDIR", s(&self.tmp)), ("PATH", tool_dirs().join(":")), ("CI", "true".into())]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
         pol.env = scrub_env(&parent, DEFAULT_PASS_ENV, &extra);
         pol.dir = s(&self.workspace);
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -201,18 +226,25 @@ fn exists(p: &Path) -> bool {
 
 fn escape_allowed() {
     let e = Env::new();
+    // a directory of the grants that can be listed (a directory of a PATH may be execute-only)
+    let listable = tool_dirs().into_iter().find(|d| std::fs::read_dir(d).is_ok()).expect("a readable tool directory");
+    // single quotes keep the shell from expanding a `$` in the path
+    let listable = format!("'{}'", listable.replace('\'', "'\\''"));
     let out = e.must_run(
         Net::Open,
-        r#"
+        &format!(
+            r#"
+LISTABLE={listable}
 set -e
 echo hello > "$PWD/file.txt"
 mkdir -p "$PWD/sub/dir" && cp "$PWD/file.txt" "$PWD/sub/dir/copy.txt"
 echo ok > "$HOME/.profile"
 echo ok > "$TMPDIR/scratch"
-ls /usr/bin >/dev/null
+ls "$LISTABLE" >/dev/null
 echo to-stdout > /dev/stdout
 cat /etc/hostname >/dev/null 2>&1 || true
-echo done"#,
+echo done"#
+        ),
     );
     assert!(out.contains("to-stdout") && out.contains("done"), "output: {out:?}");
     let b = std::fs::read_to_string(e.workspace.join("sub/dir/copy.txt")).unwrap_or_default();
@@ -509,7 +541,7 @@ fn run_exit_status_and_fail_closed() {
         net: Net::Open,
         ..Options::default()
     });
-    pol.env = vec!["PATH=/usr/bin:/bin".into()];
+    pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
     pol.argv = vec!["definitely-not-installed".into()];
     let r = sandbox::run(&Context::background(), &pol, Io::default());
     assert!(matches!(&r, Err(RunError::Setup(m)) if m.contains("not found")), "not found: {r:?}");
@@ -542,11 +574,11 @@ fn cancel_kills_tree(run: fn(&Context, &Policy, Io) -> Result<i32, RunError>, e:
         workspace: s(&e.workspace),
         home: s(&e.home),
         temp: s(&e.tmp),
-        path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+        path_dirs: tool_dirs(),
         net: Net::Open,
         ..Options::default()
     });
-    pol.env = vec!["PATH=/usr/bin:/bin".into()];
+    pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
     pol.dir = s(&e.workspace);
     pol.argv = vec![
         "sh".into(),
@@ -581,7 +613,7 @@ fn run_unrestricted() {
     let e = Env::new();
     let mut pol = Policy {
         argv: vec!["sh".into(), "-c".into(), "echo out; echo err >&2; echo \"$X\"; pwd; exit 3".into()],
-        env: vec!["PATH=/usr/bin:/bin".into(), "X=from-env".into()],
+        env: vec![format!("PATH={}", tool_dirs().join(":")), "X=from-env".into()],
         dir: s(&e.workspace),
         ..Policy::default()
     };
@@ -631,11 +663,11 @@ fn background_keeps_output_open() {
             workspace: s(&e.workspace),
             home: s(&e.home),
             temp: s(&e.tmp),
-            path_dirs: vec!["/usr/bin".into(), "/bin".into()],
+            path_dirs: tool_dirs(),
             net: Net::Open,
             ..Options::default()
         });
-        pol.env = vec!["PATH=/usr/bin:/bin".into()];
+        pol.env = vec![format!("PATH={}", tool_dirs().join(":"))];
         pol.dir = s(&e.workspace);
         pol.argv = vec!["sh".into(), "-c".into(), format!("sleep 60 & echo $! > {}; echo done", pidfile.display())];
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));

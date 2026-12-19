@@ -213,6 +213,24 @@ pub(crate) mod tests {
         Some((code, String::from_utf8_lossy(&out.lock().unwrap()).into_owned()))
     }
 
+    /// The output without its color escapes, which the environment may force on.
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut it = s.chars();
+        while let Some(c) = it.next() {
+            if c == '\x1b' {
+                for c in it.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
     /// A background step whose thread panics is a failed step: before, its result was never recorded, so the job
     /// waited for it forever and the run did not end.
     #[test]
@@ -222,9 +240,14 @@ pub(crate) mod tests {
         );
         for args in [&[][..], &["--parallel", "2"][..]] {
             let (code, out) = run_workflow(&wf, args).expect("the run panicked or did not end");
+            let out = strip_ansi(&out);
             assert_eq!(code, crate::cli::EXIT_FAILURE, "{args:?}\n{out}");
             assert!(out.contains("error: the runner panicked: boom in the background step"), "{args:?}\n{out}");
-            assert!(out.contains("failure   j"), "{args:?}\n{out}");
+            // the summary pads the painted word, so with color on the padding is narrower: compare the words only
+            fn words(l: &str) -> Vec<&str> {
+                l.split_whitespace().collect()
+            }
+            assert!(out.lines().any(|l| words(l) == ["failure", "j"]), "{args:?}\n{out}");
         }
     }
 }
